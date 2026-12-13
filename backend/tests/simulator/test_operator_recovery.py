@@ -33,7 +33,7 @@ def _setup(ride_config, scenarios):
 def test_operator_recheck_preset_shape():
     p = PRESETS_BY_ID["operator_recheck"]
     assert p["label"] == "Operator performs visual check"
-    assert p["category"] == "operator"
+    assert p["category"] == "recovery"  # audited as a recovery action, not a fault
     assert p["command"] == {"action": "operator_check", "params": {}}
 
 

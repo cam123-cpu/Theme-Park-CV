@@ -136,6 +136,11 @@ test.describe("fault flows (inject from READY via the UI fault menu)", () => {
     await backend.startRun("operator_check_missing", 4);
     await dash.open();
     await dash.expectState("HOLD", 20_000);
+    // HOLD can be entered while gates are still finishing verification; wait until the
+    // backend's blocking list settles to the operator check alone, then assert the UI.
+    await expect
+      .poll(async () => (await backend.current()).blocking_reasons.map((r) => r.check_id), { timeout: 10_000 })
+      .toEqual(["operator.visual_check"]);
     const top = dash.reasons.first();
     await expect(top).toContainText("UNKNOWN");
     await expect(top).toContainText("Operator visual check not observed");

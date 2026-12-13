@@ -12,7 +12,8 @@ test("audit export: JSON + HTML report links return the run's audit, chain verif
   await dash.confirmToReady();
   const runId = (await backend.current()).run_id;
 
-  // Chain badge (polled by the UI from /verify).
+  // Chain badge (polled by the UI from /verify) lives in Details → Export.
+  await dash.openDetails("Export");
   await expect(page.getByText(/CHAIN VERIFIED/)).toBeVisible({ timeout: 15_000 });
   const verify = await (await request.get(`/api/runs/${runId}/verify`)).json();
   expect(verify.ok).toBe(true);

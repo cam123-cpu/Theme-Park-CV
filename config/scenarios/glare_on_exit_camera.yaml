@@ -1,0 +1,30 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+# Multi-camera scenario: needs the demo config's three simulated cameras (ARCHITECTURE §11).
+scenario_id: glare_on_exit_camera
+title: Sun glare on the exit camera
+description: Low sun washes out the exit oblique camera. C1-R1-S1 is already hidden from the overhead camera; the platform camera still verifies it, so the station stays clear.
+category: system
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 10.0
+  action: occlude_seat
+  params:
+    seat: C1-R1-S1
+    fraction: 0.7
+    camera: sim_overhead
+- t: 11.0
+  action: glare
+  params:
+    camera: sim_exit_oblique
+    value: 0.7
+checkpoints:
+- t: 11.5
+  decision: CLEAR
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: 'The glared camera is unusable (quality UNKNOWN -> non-blocking WARN while another camera is usable); its checks are decided by the remaining angles. A check no usable camera covers would be UNKNOWN -> HOLD.'

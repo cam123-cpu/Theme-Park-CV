@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from app.domain.models import (
     BBox,
+    CameraConfig,
     OperatorGesture,
     PersonRole,
     SceneArticle,
+    SceneCameraView,
     SceneGate,
     ScenePerson,
     SceneRender,
@@ -15,8 +17,8 @@ from app.domain.models import (
 )
 
 from .entities import APPROVED_LOCATIONS
-from .geometry import Rect, person_rect, rider_rect, shift
-from .observe import bbox
+from .geometry import IDENTITY, Rect, affine_rect, person_rect, rider_rect, shift
+from .observe import View, bbox, view_occlusion
 from .world import World
 
 
@@ -92,3 +94,33 @@ def build_scene(world: World, camera_frozen: bool = False) -> SceneRender:
         phase=world.phase,
     )
 
+
+
+def build_camera_views(world: World, extra_cameras: list[CameraConfig]) -> list[SceneCameraView]:
+    """One SceneCameraView per simulated camera (primary first) for the multi-angle UI.
+
+    Occluders are in each camera's own pixel coordinates: seats occluded from that angle
+    (global jacket occlusion, view-specific occlusion, rear seats, people in front) and the
+    global occlusion band.
+    """
+    views = [View(world.camera, world.cam, None)] + [
+        View(c, world.cam_state(c.camera_id), c.station_transform) for c in extra_cameras]
+    out: list[SceneCameraView] = []
+    for v in views:
+        occluders: list[BBox] = []
+        if world.train.aligned:
+            for sid in world.seat_ids:
+                if v.angled and sid not in v.camera.seat_regions:
+                    continue
+                occ = max(world.riders[sid].occlusion, view_occlusion(world, v, sid))
+                if occ > 0:
+                    occluders.append(bbox(affine_rect(v.transform, _occluder(world.seat_rects[sid], occ))))
+        if v.state.global_occlusion > 0:
+            occluders.append(bbox((0.0, 0.0, float(v.camera.width), v.camera.height * v.state.global_occlusion)))
+        out.append(SceneCameraView(
+            camera_id=v.camera.camera_id, name=v.camera.name, width=v.camera.width, height=v.camera.height,
+            transform=[list(row) for row in (v.transform or IDENTITY)], occluders=occluders,
+            frozen=v.state.frozen, failed=v.state.failed,
+            lighting=round(world.effective_lighting(v.state), 3), glare=round(v.state.glare, 3),
+        ))
+    return out

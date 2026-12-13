@@ -1,0 +1,23 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+# Multi-camera scenario: needs the demo config's three simulated cameras (ARCHITECTURE §11).
+scenario_id: camera_disagreement_restraint
+title: Cameras disagree on a lap bar
+description: The platform camera reads the C2-R1-S2 lap bar as OPEN while the overhead and exit cameras read it LOCKED.
+category: restraint
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: view_disagreement
+  params:
+    seat: C2-R1-S2
+    camera: sim_platform_oblique
+    restraint: OPEN
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R1-S2.restraint
+  settle_by_s: 12.0
+  article_seats: {}
+  notes: 'A hazard seen from any angle wins: HOLD with "camera disagreement: sim_overhead PASS vs sim_platform_oblique HOLD". Not overridable.'

@@ -96,8 +96,10 @@ from .tracker import TrackState, TrackStore
 log = logging.getLogger(__name__)
 
 FALSE_DETECTION_MIN_REASON = 8
-# H1: FALSE_DETECTION_CONFIRMED on a confident HOLD (confidence >= immediate_hold_conf) is
-# still the operator's call, but at most this many per load cycle (hard-coded, not config).
+# H1: FALSE_DETECTION_CONFIRMED is the operator's call, but at most this many per load cycle
+# (hard-coded, not config). Every accepted confirmation counts, whatever the track's status or
+# confidence (pen-test: low-confidence escalated HOLD, blocking PENDING_WARNING and RECHECK
+# tracks were previously suppressible without limit).
 MAX_FALSE_DETECTIONS_PER_CYCLE = 3
 
 _LOOSE_ACTIONS = (
@@ -136,7 +138,7 @@ class LooseArticleEngineImpl:
         self._last_capture: float | None = None  # capture time of the last usable frame (M4)
         self._unusable: str | None = None  # why the current frame is not evidence (C1)
         self._seats: list[SeatObservation] = []
-        self._confident_false_detections = 0  # this cycle (H1 cap)
+        self._false_detections = 0  # accepted this cycle (H1 cap, every status)
         # escalation window (H2): violations within the last W usable frames
         self._window = max(self.t.escalate_after_frames, 1) + self.t.track_max_missed_frames
 
@@ -147,14 +149,14 @@ class LooseArticleEngineImpl:
         self.store.clear()
         self._last_frame_key = None
         self._last_capture = None
-        self._confident_false_detections = 0
+        self._false_detections = 0
         self._transitions.clear()
 
     def new_cycle(self) -> None:
         """Start of a new load cycle (called via StationEvaluator.reset_cycle)."""
         self.store.end_cycle()
         self._last_frame_key = None
-        self._confident_false_detections = 0
+        self._false_detections = 0
 
     def tracks(self) -> list[LooseArticleTrack]:
         """Copies of the active tracks (blocking, pending, recently cleared/allowed)."""
@@ -259,27 +261,22 @@ class LooseArticleEngineImpl:
                 )
             if st.suppressed:
                 return reject(f"track {tr.track_id} is already confirmed as a false detection")
-            confident_hold = (
-                tr.status == ArticleTrackStatus.HOLD
-                and dpol.conf_meets(tr.confidence, self.t.immediate_hold_conf)
-            )
-            if confident_hold:
-                if self._confident_false_detections >= MAX_FALSE_DETECTIONS_PER_CYCLE:
-                    log.warning(
-                        "FALSE_DETECTION_CONFIRMED refused on %s (confidence %.2f): cap of %d per cycle reached",
-                        tr.track_id, tr.confidence, MAX_FALSE_DETECTIONS_PER_CYCLE,
-                    )
-                    return reject(
-                        f"False-detection refused: limit of {MAX_FALSE_DETECTIONS_PER_CYCLE} false-detection "
-                        f"confirmations on confident HOLDs per load cycle reached — resolve {tr.track_id} "
-                        "with guest secured / operator removed"
-                    )
-                self._confident_false_detections += 1
+            if self._false_detections >= MAX_FALSE_DETECTIONS_PER_CYCLE:
                 log.warning(
-                    "FALSE_DETECTION_CONFIRMED on confident HOLD %s (confidence %.2f) by %s (%d/%d this cycle): %s",
-                    tr.track_id, tr.confidence, action.operator_id, self._confident_false_detections,
-                    MAX_FALSE_DETECTIONS_PER_CYCLE, reason,
+                    "FALSE_DETECTION_CONFIRMED refused on %s (%s, confidence %.2f): cap of %d per cycle reached",
+                    tr.track_id, tr.status.value, tr.confidence, MAX_FALSE_DETECTIONS_PER_CYCLE,
                 )
+                return reject(
+                    f"False-detection refused: limit of {MAX_FALSE_DETECTIONS_PER_CYCLE} false-detection "
+                    f"confirmations per load cycle reached — resolve {tr.track_id} "
+                    "with guest secured / operator removed"
+                )
+            self._false_detections += 1
+            log.warning(
+                "FALSE_DETECTION_CONFIRMED on %s %s (confidence %.2f, blocks_dispatch=%s) by %s (%d/%d this cycle): %s",
+                tr.status.value, tr.track_id, tr.confidence, tr.blocks_dispatch, action.operator_id,
+                self._false_detections, MAX_FALSE_DETECTIONS_PER_CYCLE, reason,
+            )
             prev = self._triple(st)
             st.suppressed = True
             st.false_reason = reason

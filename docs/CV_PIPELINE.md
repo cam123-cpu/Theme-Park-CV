@@ -26,10 +26,29 @@ Code: `backend/app/vision/`. Entry points: `VideoSource(config, camera_id, sourc
                                               └─ FrameObservation (camera-config pixel space) + annotated JPEG
 ```
 
+Capture-side input bounds (decompression-bomb guard, pen test): right after `cv2.VideoCapture` opens, the
+header's `CAP_PROP_FRAME_WIDTH/HEIGHT` are checked against `PipelineSettings.max_source_width` /
+`max_source_height` (4096) and `max_source_pixels` (4096×2160 ≈ 8.8 MP). An oversized source is refused before
+any frame is decoded: camera `FAILED` with `error = "video source refused: resolution WxH exceeds limit ...
+(header)"`, which the domain turns into a SYSTEM_HEALTH FAULT. Headers can lie or be missing (0 = unknown), so
+every decoded frame's shape is checked too; an oversized frame is dropped (never published to the pipeline) and
+the capture fails with `"... (decoded frame)"`. File sources open with `CAP_PROP_N_THREADS =
+decode_threads` (2) because each FFmpeg decoder thread holds its own frame buffers. The capture→pipeline
+hand-off is a single slot (latest frame only), so frames never queue up. Measured with
+`VideoSource` on the pen-test clips (peak working set of the process, fake detector, 4–6 s):
+
+| Clip | Before | After |
+|---|---|---|
+| 320×240 control | 63 MB, processed | 59 MB, processed |
+| 4096×2160 (largest allowed) | - | 251 MB, processed (downscaled to 960 px) |
+| 4000×4000 (1.6 MB file) | 631 MB, processed | 66 MB, FAILED (refused from header) |
+| 8000×8000 (1.4 MB file) | 2196 MB, processed | 107 MB, FAILED (refused from header) |
+
 Module map:
 
 | Module | Role |
 |---|---|
+| `onnx_guard.py` | refuses ONNX models with external data (stdlib protobuf walk); loaders pass the checked bytes to onnxruntime |
 | `detectors.py` | `Detector` protocol, `YoloxOnnxDetector`, `UnavailableDetector`, letterbox / grid decode / NMS, model registry with verification + fallback |
 | `model_table.py` | pinned model table (URL, size, SHA-256, name, version), shared with `scripts/download_models.py` |
 | `taxonomy_map.py` | thin re-export; the single COCO → `ArticleClass` mapping is `app.loose_articles.taxonomy.map_detector_label` |
@@ -59,6 +78,14 @@ path/size/mtime) before trusting a file: a truncated or corrupt `yolox_nano.onnx
 model (`yolox_s.onnx`) if one loads; the fallback is noted in `health.error`. The reported model version comes
 from the table, never from the filename. `CTD_ALLOW_UNVERIFIED_MODELS=1` lets you use an unpinned file; it is
 then reported with version `unverified`. The pose model is verified the same way.
+
+**ONNX external data is always refused** (`onnx_guard.py`), verified or not, and **including with
+`CTD_ALLOW_UNVERIFIED_MODELS=1`**: a tensor with `data_location=EXTERNAL` or `external_data` entries (in graph
+initializers, sparse initializers, node attributes, subgraphs or model-local functions) would make
+onnxruntime open a file path chosen by the model file. A model that cannot be parsed is refused too (fail
+closed). The detector and the restraint classifier hand the *checked bytes* to `InferenceSession`, not the
+path, so the file cannot change between check and load. The refusal shows up as a load failure
+(`model_available: false`, detector fallback, or the restraint placeholder) with the reason in the error.
 
 ### Seats
 * Seat polygons come from the video camera in the ride config, scaled to the processed frame size.
@@ -147,7 +174,7 @@ neither hips nor shoulders visible, posture is UNKNOWN, confidence 0.0,
 | `dropped_frames` | **lost** frames only: captured frames overwritten in the capture slot before `next_frame` ever saw them. Frames that were seen but deliberately not processed because of the `max_process_fps` budget are counted separately as `VideoSource.skipped_frames` and shown on the HUD as "budget-skipped" (not a health problem) |
 | `lighting_score` | mean luminance of a 160-px thumbnail / 100, clipped to 0..1 (washed-out > 235 also scores low) |
 | `global_occlusion` | fraction of 10×10 thumbnail blocks with std < 2 (lens cap, blocked view) |
-| `status` | OK; DEGRADED if lighting/occlusion/fps outside `system_health` or calibration aspect mismatch; STALE when no new frame for > `stale_frame_timeout_ms` (health-only observation, seats empty, `frame_timestamp` = last real frame); FAILED when the source cannot be opened, gives no frames within 5 s, the capture thread crashed (exception text in `error`), or a webcam failed `webcam_read_retries` (30) consecutive reads (transient read failures are retried every 50 ms first) |
+| `status` | OK; DEGRADED if lighting/occlusion/fps outside `system_health` or calibration aspect mismatch; STALE when no new frame for > `stale_frame_timeout_ms` (health-only observation, seats empty, `frame_timestamp` = last real frame); FAILED when the source cannot be opened, gives no frames within 5 s, the capture thread crashed (exception text in `error`), or a webcam failed `webcam_read_retries` (30) consecutive reads (transient read failures are retried every 50 ms first), or the source exceeds the resolution bounds (header or decoded frame; see §1) |
 | `model_available` | false with `UnavailableDetector` (missing / unverified / unloadable weights) or if the detector throws on a frame |
 | `error` | calibration mismatch, model error, detector fallback note, joined with "; " |
 
@@ -194,7 +221,9 @@ Ultralytics YOLO is deliberately not used (AGPL-3.0, DECISIONS #3). MediaPipe is
 (DECISIONS #4). SHA-256 values are pinned in `backend/app/vision/model_table.py` (loaded by
 `scripts/download_models.py`) and listed in `models/README.md`. On a SHA mismatch `download_models.py` writes
 nothing and explains why; `--allow-unpinned` keeps the file anyway, but the app still refuses it unless
-`CTD_ALLOW_UNVERIFIED_MODELS=1`.
+`CTD_ALLOW_UNVERIFIED_MODELS=1` (and refuses ONNX external data regardless, §1). Downloads are capped at the
+pinned size + max(1 %, 64 KiB): a larger `Content-Length` aborts before reading, a longer body aborts as soon
+as the cap is passed, and nothing is written.
 
 ## 3. Real vs placeholder
 

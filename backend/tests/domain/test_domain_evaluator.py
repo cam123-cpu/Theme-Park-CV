@@ -376,6 +376,24 @@ def test_check_transitions_only_on_change(rig):
         (f"seat.{S}.restraint", CheckStatus.PASS, CheckStatus.HOLD)]
 
 
+def test_blocks_dispatch_flip_is_a_transition(rig):
+    """D1 (fuzz I4): an advisory WARN (ARMS_RAISED) that becomes a verifying WARN when the rider
+    lowers the arms flips the decision CLEAR -> PENDING; that must carry a CheckTransition."""
+    _, _, r = rig
+    r.settle()
+    cid = f"seat.{S}.posture"
+    res = r.step(seats={S: dict(posture=Posture.ARMS_RAISED, posture_conf=0.9)})
+    assert res.decision == D.CLEAR
+    assert [(t.check_id, t.to_status) for t in res.check_transitions] == [(cid, CheckStatus.WARN)]
+    res = r.step()  # upright again: raw PASS after a non-PASS -> verifying (blocking) WARN
+    c = check(res, cid)
+    assert c.status == CheckStatus.WARN and c.blocks_dispatch
+    assert res.decision == D.PENDING
+    assert [(t.check_id, t.from_status, t.to_status) for t in res.check_transitions] == [
+        (cid, CheckStatus.WARN, CheckStatus.WARN)]
+    assert r.step().check_transitions == []  # still verifying WARN: no change, no transition
+
+
 def test_reset_clears_temporal_state(rig):
     ev, _, r = rig
     r.settle()

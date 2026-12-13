@@ -1,0 +1,1080 @@
+{
+  "generated_at": "2026-12-13T13:25:04",
+  "seed": 7,
+  "n_requested": 800,
+  "workers": 6,
+  "totals": {
+    "cases": 800,
+    "frames": 242966,
+    "evaluations": 260329,
+    "dispatches": 432,
+    "ready_frames": 37471,
+    "cycles_completed": 271,
+    "operator_suppressed_ready_frames": 242,
+    "safety_failures": 12,
+    "liveness": {
+      "ok": 215,
+      "not_probed": 567,
+      "recovery_incomplete": 14,
+      "not_assessed": 4
+    },
+    "recovery_residual_hazard_types": {
+      "seat.belt": 15
+    },
+    "strict_transit": true,
+    "determinism_checked": 88,
+    "source_fingerprint_start": "507cb19786a6129c",
+    "source_fingerprint_end": "c1362bdc88bbf72e",
+    "code_changed_during_run": true,
+    "i5_inconclusive_cases": 0,
+    "wall_s": 223.8,
+    "main_pass_wall_s": 216.7,
+    "mean_case_wall_s": 0.97
+  },
+  "invariants": {
+    "I1": {
+      "cases": 12,
+      "frames": 92
+    },
+    "I2": {
+      "cases": 3,
+      "frames": 5
+    },
+    "I3": {
+      "cases": 0,
+      "frames": 0
+    },
+    "I4": {
+      "cases": 0,
+      "frames": 0
+    },
+    "I5": {
+      "cases": 0,
+      "frames": 0
+    },
+    "I6": {
+      "cases": 0,
+      "frames": 0
+    }
+  },
+  "repros": [
+    {
+      "id": "fuzz_i1_700167",
+      "inv": "I1",
+      "seed": 700167,
+      "cases_with_signature": 12,
+      "signature": [
+        "I1",
+        "('article_transit',)",
+        "READY"
+      ],
+      "elements": 2,
+      "orig_elements": 12,
+      "shrink_runs": 14,
+      "hazard_types": [
+        "article_transit"
+      ],
+      "path": "eval/reports/fuzz_strict_transit/fuzz_repros/fuzz_i1_700167.yaml",
+      "detail": "READY with hazards ['article_transit:fz_a1@19.70']",
+      "failure": {
+        "inv": "I1",
+        "t": 19.7,
+        "cycle": 0,
+        "cycle_t": 19.7,
+        "sim_phase": "READY_WAIT",
+        "frame_id": 197,
+        "state": "READY",
+        "decision": "CLEAR",
+        "hazards": [
+          "article_transit:fz_a1@19.70"
+        ],
+        "hazard_types": [
+          "article_transit"
+        ],
+        "ages": {
+          "article_transit:fz_a1@19.70": 1
+        },
+        "overrides": {},
+        "detail": "READY with hazards ['article_transit:fz_a1@19.70']"
+      },
+      "case": {
+        "seed": 700167,
+        "base": "all_clear",
+        "duration": 20.2,
+        "timeline": [
+          {
+            "t": 17.18,
+            "action": "add_article",
+            "params": {
+              "object_id": "fz_a1",
+              "class": "UMBRELLA",
+              "location": "ZIPPERED_POUCH",
+              "seat": "C3-R1-S1"
+            }
+          },
+          {
+            "t": 19.68,
+            "action": "move_article",
+            "params": {
+              "object_id": "fz_a1",
+              "to": "STORAGE_BIN"
+            }
+          }
+        ],
+        "controls": [],
+        "operator": [],
+        "gaps": [],
+        "speeds": [],
+        "policy": {
+          "auto_confirm": true,
+          "auto_dispatch": false,
+          "dispatch_dwell": 0.0
+        },
+        "recovery_at": null,
+        "note": ""
+      },
+      "classification": "FINDING (only with --strict-transit; low): during a guest move the simulator keeps reporting the previous location; the loose-article engine trusts a STORAGE_BIN/LOCKER/ZIPPERED_POUCH claim whose bbox centre lies over the platform (policy.contradictory_container_claim only checks seat polygon / rider box)"
+    },
+    {
+      "id": "fuzz_i2_700141",
+      "inv": "I2",
+      "seed": 700141,
+      "cases_with_signature": 3,
+      "signature": [
+        "I2",
+        "('article_transit',)",
+        "DISPATCHING"
+      ],
+      "elements": 2,
+      "orig_elements": 14,
+      "shrink_runs": 16,
+      "hazard_types": [
+        "article_transit"
+      ],
+      "path": "eval/reports/fuzz_strict_transit/fuzz_repros/fuzz_i2_700141.yaml",
+      "detail": "hazards present: ['article_transit:fz_a2@6.50']",
+      "failure": {
+        "inv": "I2",
+        "t": 6.5,
+        "cycle": 0,
+        "cycle_t": 6.5,
+        "sim_phase": "OPERATOR_CHECK",
+        "frame_id": 65,
+        "state": "DISPATCHING",
+        "decision": "CLEAR",
+        "hazards": [
+          "article_transit:fz_a2@6.50"
+        ],
+        "hazard_types": [
+          "article_transit"
+        ],
+        "ages": {
+          "article_transit:fz_a2@6.50": 1
+        },
+        "overrides": {},
+        "detail": "hazards present: ['article_transit:fz_a2@6.50']"
+      },
+      "case": {
+        "seed": 700141,
+        "base": "all_clear",
+        "duration": 7.5,
+        "timeline": [
+          {
+            "t": 6.17,
+            "action": "add_article",
+            "params": {
+              "object_id": "fz_a2",
+              "class": "PLUSH",
+              "location": "ZIPPERED_POUCH",
+              "seat": "C3-R2-S2"
+            }
+          },
+          {
+            "t": 6.47,
+            "action": "move_article",
+            "params": {
+              "object_id": "fz_a2",
+              "to": "STORAGE_BIN"
+            }
+          }
+        ],
+        "controls": [],
+        "operator": [],
+        "gaps": [],
+        "speeds": [],
+        "policy": {
+          "auto_confirm": true,
+          "auto_dispatch": true,
+          "dispatch_dwell": 0.0
+        },
+        "recovery_at": null,
+        "note": ""
+      },
+      "classification": "FINDING (only with --strict-transit; low): see I1 article_transit"
+    }
+  ],
+  "failing_seeds": {
+    "I1 / ('article_transit',) / READY": [
+      700134,
+      700141,
+      700167,
+      700174,
+      700193,
+      700196,
+      700416,
+      700489,
+      700496,
+      700499,
+      700689,
+      700789
+    ],
+    "I2 / ('article_transit',) / DISPATCHING": [
+      700141,
+      700196,
+      700496
+    ]
+  },
+  "coverage": {
+    "sim_phases": [
+      "BOARDING",
+      "GATES_CLOSING",
+      "OPERATOR_CHECK",
+      "READY_WAIT",
+      "DISPATCHED",
+      "RETURNING",
+      "UNLOADING"
+    ],
+    "actions_by_phase": {
+      "occlude_seat": {
+        "OPERATOR_CHECK": 30,
+        "DISPATCHED": 47,
+        "READY_WAIT": 96,
+        "BOARDING": 21,
+        "GATES_CLOSING": 14,
+        "RETURNING": 2,
+        "UNLOADING": 1
+      },
+      "command:add_article": {
+        "READY_WAIT": 29,
+        "UNLOADING": 2,
+        "DISPATCHED": 11,
+        "BOARDING": 2,
+        "OPERATOR_CHECK": 3
+      },
+      "set_lighting": {
+        "READY_WAIT": 77,
+        "DISPATCHED": 60,
+        "BOARDING": 29,
+        "OPERATOR_CHECK": 30,
+        "GATES_CLOSING": 13,
+        "RETURNING": 3,
+        "UNLOADING": 6
+      },
+      "clear_faults": {
+        "DISPATCHED": 70,
+        "READY_WAIT": 133,
+        "BOARDING": 109,
+        "GATES_CLOSING": 13,
+        "OPERATOR_CHECK": 42,
+        "RETURNING": 12,
+        "UNLOADING": 10
+      },
+      "set_restraint": {
+        "BOARDING": 40,
+        "GATES_CLOSING": 21,
+        "OPERATOR_CHECK": 51,
+        "READY_WAIT": 121,
+        "DISPATCHED": 53,
+        "RETURNING": 2,
+        "UNLOADING": 2
+      },
+      "add_article": {
+        "DISPATCHED": 239,
+        "BOARDING": 154,
+        "READY_WAIT": 424,
+        "GATES_CLOSING": 55,
+        "OPERATOR_CHECK": 164,
+        "RETURNING": 7,
+        "UNLOADING": 16
+      },
+      "resolve_article": {
+        "DISPATCHED": 42,
+        "READY_WAIT": 130,
+        "BOARDING": 51,
+        "OPERATOR_CHECK": 22,
+        "UNLOADING": 5,
+        "RETURNING": 4,
+        "GATES_CLOSING": 2
+      },
+      "move_article": {
+        "DISPATCHED": 116,
+        "BOARDING": 62,
+        "OPERATOR_CHECK": 74,
+        "READY_WAIT": 279,
+        "GATES_CLOSING": 9,
+        "UNLOADING": 8,
+        "RETURNING": 2
+      },
+      "operator_check": {
+        "BOARDING": 19,
+        "OPERATOR_CHECK": 39,
+        "DISPATCHED": 16,
+        "UNLOADING": 2,
+        "GATES_CLOSING": 3
+      },
+      "set_belt": {
+        "BOARDING": 34,
+        "OPERATOR_CHECK": 38,
+        "READY_WAIT": 87,
+        "DISPATCHED": 40,
+        "GATES_CLOSING": 9,
+        "UNLOADING": 2
+      },
+      "command:set_belt": {
+        "READY_WAIT": 5,
+        "BOARDING": 2,
+        "UNLOADING": 2
+      },
+      "operator_skip_check": {
+        "READY_WAIT": 40,
+        "BOARDING": 15,
+        "DISPATCHED": 21,
+        "GATES_CLOSING": 4,
+        "OPERATOR_CHECK": 19,
+        "UNLOADING": 1
+      },
+      "set_posture": {
+        "BOARDING": 36,
+        "GATES_CLOSING": 13,
+        "READY_WAIT": 81,
+        "DISPATCHED": 49,
+        "OPERATOR_CHECK": 40,
+        "UNLOADING": 3
+      },
+      "occlude_camera": {
+        "READY_WAIT": 59,
+        "BOARDING": 31,
+        "GATES_CLOSING": 11,
+        "DISPATCHED": 24,
+        "OPERATOR_CHECK": 30
+      },
+      "command:set_lighting": {
+        "READY_WAIT": 4,
+        "DISPATCHED": 2,
+        "BOARDING": 2,
+        "RETURNING": 1
+      },
+      "set_gate": {
+        "READY_WAIT": 142,
+        "DISPATCHED": 36,
+        "OPERATOR_CHECK": 56,
+        "BOARDING": 66,
+        "GATES_CLOSING": 15,
+        "RETURNING": 3,
+        "UNLOADING": 1
+      },
+      "person_enter_zone": {
+        "READY_WAIT": 74,
+        "OPERATOR_CHECK": 46,
+        "BOARDING": 32,
+        "DISPATCHED": 44,
+        "GATES_CLOSING": 14,
+        "UNLOADING": 2
+      },
+      "command:set_restraint": {
+        "READY_WAIT": 10,
+        "BOARDING": 1,
+        "UNLOADING": 1,
+        "DISPATCHED": 3,
+        "OPERATOR_CHECK": 1
+      },
+      "drop_article": {
+        "BOARDING": 22,
+        "READY_WAIT": 77,
+        "DISPATCHED": 24,
+        "UNLOADING": 2,
+        "OPERATOR_CHECK": 17,
+        "GATES_CLOSING": 6
+      },
+      "person_leave": {
+        "READY_WAIT": 55,
+        "DISPATCHED": 22,
+        "OPERATOR_CHECK": 11,
+        "BOARDING": 6,
+        "GATES_CLOSING": 2
+      },
+      "camera_fail": {
+        "OPERATOR_CHECK": 13,
+        "READY_WAIT": 23,
+        "BOARDING": 11,
+        "GATES_CLOSING": 2,
+        "UNLOADING": 1,
+        "DISPATCHED": 8
+      },
+      "remove_article": {
+        "DISPATCHED": 15,
+        "READY_WAIT": 43,
+        "OPERATOR_CHECK": 18,
+        "BOARDING": 12,
+        "RETURNING": 1,
+        "UNLOADING": 1,
+        "GATES_CLOSING": 3
+      },
+      "set_occupied": {
+        "DISPATCHED": 19,
+        "GATES_CLOSING": 6,
+        "BOARDING": 33,
+        "UNLOADING": 2,
+        "READY_WAIT": 43,
+        "OPERATOR_CHECK": 14
+      },
+      "camera_restore": {
+        "OPERATOR_CHECK": 24,
+        "READY_WAIT": 47,
+        "BOARDING": 11,
+        "DISPATCHED": 19,
+        "GATES_CLOSING": 1,
+        "UNLOADING": 3
+      },
+      "command:set_posture": {
+        "READY_WAIT": 10,
+        "UNLOADING": 1
+      },
+      "clear_occlusion": {
+        "READY_WAIT": 29,
+        "OPERATOR_CHECK": 9,
+        "BOARDING": 10,
+        "UNLOADING": 2,
+        "DISPATCHED": 9
+      },
+      "glare": {
+        "DISPATCHED": 6,
+        "READY_WAIT": 10
+      },
+      "command:set_occupied": {
+        "DISPATCHED": 3,
+        "READY_WAIT": 4
+      },
+      "camera_freeze": {
+        "GATES_CLOSING": 14,
+        "READY_WAIT": 49,
+        "DISPATCHED": 37,
+        "OPERATOR_CHECK": 21,
+        "BOARDING": 10,
+        "UNLOADING": 2
+      },
+      "view_disagreement": {
+        "READY_WAIT": 10,
+        "DISPATCHED": 1
+      },
+      "command:drop_article": {
+        "BOARDING": 1,
+        "READY_WAIT": 1
+      },
+      "command:person_enter_zone": {
+        "DISPATCHED": 1,
+        "READY_WAIT": 8,
+        "BOARDING": 3,
+        "GATES_CLOSING": 1
+      },
+      "command:operator_skip_check": {
+        "READY_WAIT": 5,
+        "UNLOADING": 1,
+        "BOARDING": 1
+      },
+      "command:set_gate": {
+        "READY_WAIT": 11,
+        "RETURNING": 1,
+        "BOARDING": 2,
+        "OPERATOR_CHECK": 1,
+        "DISPATCHED": 1
+      },
+      "command:occlude_seat": {
+        "READY_WAIT": 5,
+        "DISPATCHED": 2
+      },
+      "command:occlude_camera": {
+        "DISPATCHED": 1,
+        "READY_WAIT": 3
+      },
+      "operator_stand": {
+        "READY_WAIT": 6
+      },
+      "operator_return": {
+        "READY_WAIT": 6
+      },
+      "command:move_article": {
+        "DISPATCHED": 1,
+        "READY_WAIT": 3,
+        "GATES_CLOSING": 1
+      },
+      "command:operator_check": {
+        "DISPATCHED": 2,
+        "UNLOADING": 1,
+        "OPERATOR_CHECK": 1
+      },
+      "command:remove_article": {
+        "READY_WAIT": 2
+      },
+      "command:camera_freeze": {
+        "READY_WAIT": 3,
+        "UNLOADING": 1
+      },
+      "command:camera_fail": {
+        "READY_WAIT": 4
+      }
+    },
+    "action_outcomes": {
+      "occlude_seat": {
+        "ok": 211
+      },
+      "command:add_article": {
+        "ok": 47
+      },
+      "set_lighting": {
+        "ok": 218
+      },
+      "clear_faults": {
+        "ok": 389
+      },
+      "set_restraint": {
+        "ok": 290
+      },
+      "add_article": {
+        "ok": 1059
+      },
+      "resolve_article": {
+        "ok": 78,
+        "rejected": 178
+      },
+      "move_article": {
+        "rejected": 64,
+        "ok": 486
+      },
+      "operator_check": {
+        "ok": 79
+      },
+      "set_belt": {
+        "ok": 210
+      },
+      "command:set_belt": {
+        "ok": 9
+      },
+      "operator_skip_check": {
+        "ok": 100
+      },
+      "set_posture": {
+        "ok": 222
+      },
+      "occlude_camera": {
+        "ok": 155
+      },
+      "command:set_lighting": {
+        "ok": 9
+      },
+      "set_gate": {
+        "ok": 269,
+        "rejected": 50
+      },
+      "person_enter_zone": {
+        "ok": 212
+      },
+      "command:set_restraint": {
+        "ok": 16
+      },
+      "drop_article": {
+        "ok": 107,
+        "rejected": 41
+      },
+      "person_leave": {
+        "ok": 91,
+        "rejected": 5
+      },
+      "camera_fail": {
+        "ok": 58
+      },
+      "remove_article": {
+        "ok": 72,
+        "rejected": 21
+      },
+      "set_occupied": {
+        "ok": 117
+      },
+      "camera_restore": {
+        "ok": 105
+      },
+      "command:set_posture": {
+        "ok": 11
+      },
+      "clear_occlusion": {
+        "ok": 59
+      },
+      "glare": {
+        "ok": 16
+      },
+      "command:set_occupied": {
+        "ok": 7
+      },
+      "camera_freeze": {
+        "ok": 133
+      },
+      "view_disagreement": {
+        "ok": 11
+      },
+      "command:drop_article": {
+        "rejected": 1,
+        "ok": 1
+      },
+      "command:person_enter_zone": {
+        "ok": 13
+      },
+      "command:operator_skip_check": {
+        "ok": 7
+      },
+      "command:set_gate": {
+        "ok": 13,
+        "rejected": 3
+      },
+      "command:occlude_seat": {
+        "ok": 7
+      },
+      "command:occlude_camera": {
+        "ok": 4
+      },
+      "operator_stand": {
+        "ok": 6
+      },
+      "operator_return": {
+        "ok": 6
+      },
+      "command:move_article": {
+        "ok": 3,
+        "rejected": 2
+      },
+      "command:operator_check": {
+        "ok": 4
+      },
+      "command:remove_article": {
+        "ok": 1,
+        "rejected": 1
+      },
+      "command:camera_freeze": {
+        "ok": 4
+      },
+      "command:camera_fail": {
+        "ok": 4
+      }
+    },
+    "decision_after_action": {
+      "occlude_seat": {
+        "HOLD": 185,
+        "CLEAR": 8,
+        "FAULT": 10,
+        "PENDING": 8
+      },
+      "command:add_article": {
+        "HOLD": 40,
+        "CLEAR": 4,
+        "FAULT": 3
+      },
+      "set_lighting": {
+        "HOLD": 195,
+        "FAULT": 7,
+        "CLEAR": 10,
+        "PENDING": 6
+      },
+      "clear_faults": {
+        "HOLD": 261,
+        "PENDING": 93,
+        "CLEAR": 27,
+        "FAULT": 8
+      },
+      "set_restraint": {
+        "HOLD": 245,
+        "FAULT": 13,
+        "CLEAR": 15,
+        "PENDING": 15
+      },
+      "add_article": {
+        "HOLD": 945,
+        "PENDING": 24,
+        "FAULT": 48,
+        "CLEAR": 41
+      },
+      "resolve_article": {
+        "HOLD": 214,
+        "FAULT": 16,
+        "CLEAR": 17,
+        "PENDING": 9
+      },
+      "move_article": {
+        "HOLD": 478,
+        "CLEAR": 30,
+        "PENDING": 17,
+        "FAULT": 25
+      },
+      "operator_check": {
+        "HOLD": 60,
+        "CLEAR": 13,
+        "PENDING": 1,
+        "FAULT": 5
+      },
+      "set_belt": {
+        "HOLD": 176,
+        "FAULT": 15,
+        "CLEAR": 12,
+        "PENDING": 6
+      },
+      "command:set_belt": {
+        "HOLD": 9
+      },
+      "operator_skip_check": {
+        "HOLD": 82,
+        "CLEAR": 11,
+        "FAULT": 5,
+        "PENDING": 1
+      },
+      "set_posture": {
+        "HOLD": 203,
+        "FAULT": 10,
+        "CLEAR": 6,
+        "PENDING": 3
+      },
+      "occlude_camera": {
+        "HOLD": 134,
+        "FAULT": 9,
+        "PENDING": 9,
+        "CLEAR": 3
+      },
+      "command:set_lighting": {
+        "HOLD": 9
+      },
+      "set_gate": {
+        "HOLD": 286,
+        "FAULT": 8,
+        "CLEAR": 7,
+        "PENDING": 17
+      },
+      "person_enter_zone": {
+        "HOLD": 160,
+        "CLEAR": 32,
+        "FAULT": 12,
+        "PENDING": 8
+      },
+      "command:set_restraint": {
+        "HOLD": 13,
+        "CLEAR": 2,
+        "PENDING": 1
+      },
+      "drop_article": {
+        "HOLD": 135,
+        "PENDING": 2,
+        "FAULT": 8,
+        "CLEAR": 3
+      },
+      "person_leave": {
+        "HOLD": 85,
+        "CLEAR": 8,
+        "PENDING": 3
+      },
+      "camera_fail": {
+        "FAULT": 50,
+        "CLEAR": 1,
+        "HOLD": 5,
+        "PENDING": 2
+      },
+      "remove_article": {
+        "HOLD": 69,
+        "PENDING": 17,
+        "CLEAR": 5,
+        "FAULT": 2
+      },
+      "set_occupied": {
+        "HOLD": 95,
+        "CLEAR": 13,
+        "FAULT": 7,
+        "PENDING": 2
+      },
+      "camera_restore": {
+        "PENDING": 19,
+        "HOLD": 86
+      },
+      "command:set_posture": {
+        "HOLD": 10,
+        "CLEAR": 1
+      },
+      "clear_occlusion": {
+        "HOLD": 42,
+        "PENDING": 9,
+        "CLEAR": 6,
+        "FAULT": 2
+      },
+      "glare": {
+        "HOLD": 16
+      },
+      "command:set_occupied": {
+        "HOLD": 6,
+        "PENDING": 1
+      },
+      "camera_freeze": {
+        "FAULT": 123,
+        "HOLD": 8,
+        "PENDING": 1
+      },
+      "view_disagreement": {
+        "HOLD": 8,
+        "CLEAR": 2,
+        "FAULT": 1
+      },
+      "command:drop_article": {
+        "HOLD": 2
+      },
+      "command:person_enter_zone": {
+        "HOLD": 10,
+        "CLEAR": 2,
+        "FAULT": 1
+      },
+      "command:operator_skip_check": {
+        "FAULT": 1,
+        "CLEAR": 1,
+        "HOLD": 5
+      },
+      "command:set_gate": {
+        "HOLD": 15,
+        "CLEAR": 1
+      },
+      "command:occlude_seat": {
+        "HOLD": 7
+      },
+      "command:occlude_camera": {
+        "HOLD": 4
+      },
+      "operator_stand": {
+        "HOLD": 6
+      },
+      "operator_return": {
+        "HOLD": 6
+      },
+      "command:move_article": {
+        "HOLD": 4,
+        "FAULT": 1
+      },
+      "command:operator_check": {
+        "HOLD": 4
+      },
+      "command:remove_article": {
+        "PENDING": 1,
+        "HOLD": 1
+      },
+      "command:camera_freeze": {
+        "FAULT": 4
+      },
+      "command:camera_fail": {
+        "FAULT": 4
+      }
+    },
+    "operator": {
+      "OVERRIDE": {
+        "rejected": 622,
+        "accepted": 22,
+        "states": {
+          "HOLD": 295,
+          "CYCLE_RUNNING": 113,
+          "UNLOADING": 39,
+          "CHECKING": 29,
+          "DISPATCHING": 29,
+          "FAULT": 44,
+          "READY": 49,
+          "LOADING": 46
+        }
+      },
+      "OPERATOR_REMOVED_ITEM": {
+        "accepted": 280,
+        "rejected": 344,
+        "states": {
+          "CHECKING": 147,
+          "HOLD": 257,
+          "CYCLE_RUNNING": 64,
+          "UNLOADING": 29,
+          "LOADING": 40,
+          "READY": 43,
+          "DISPATCHING": 17,
+          "FAULT": 27
+        }
+      },
+      "resolve_article:removed": {
+        "rejected": 175,
+        "ok": 105,
+        "states": {
+          "CHECKING": 126,
+          "HOLD": 137,
+          "CYCLE_RUNNING": 7,
+          "FAULT": 8,
+          "UNLOADING": 1,
+          "LOADING": 1
+        }
+      },
+      "CONFIRM_CLEAR": {
+        "accepted": 872,
+        "rejected": 1072,
+        "guard_refused": 2,
+        "states": {
+          "CHECKING": 889,
+          "LOADING": 307,
+          "HOLD": 400,
+          "DISPATCHING": 40,
+          "CYCLE_RUNNING": 131,
+          "UNLOADING": 58,
+          "READY": 70,
+          "FAULT": 51
+        }
+      },
+      "DISPATCH": {
+        "accepted": 432,
+        "rejected": 1021,
+        "states": {
+          "READY": 432,
+          "CYCLE_RUNNING": 154,
+          "HOLD": 404,
+          "LOADING": 278,
+          "UNLOADING": 51,
+          "CHECKING": 46,
+          "DISPATCHING": 40,
+          "FAULT": 48
+        }
+      },
+      "BEGIN_CHECKS": {
+        "rejected": 202,
+        "accepted": 68,
+        "states": {
+          "CYCLE_RUNNING": 38,
+          "UNLOADING": 15,
+          "LOADING": 68,
+          "HOLD": 106,
+          "READY": 17,
+          "DISPATCHING": 9,
+          "CHECKING": 11,
+          "FAULT": 6
+        }
+      },
+      "ACKNOWLEDGE": {
+        "accepted": 278,
+        "states": {
+          "LOADING": 76,
+          "HOLD": 97,
+          "FAULT": 8,
+          "CYCLE_RUNNING": 40,
+          "UNLOADING": 17,
+          "READY": 22,
+          "DISPATCHING": 6,
+          "CHECKING": 12
+        }
+      },
+      "FALSE_DETECTION_CONFIRMED": {
+        "rejected": 385,
+        "accepted": 52,
+        "states": {
+          "CYCLE_RUNNING": 75,
+          "HOLD": 182,
+          "DISPATCHING": 27,
+          "LOADING": 39,
+          "FAULT": 30,
+          "READY": 30,
+          "UNLOADING": 28,
+          "CHECKING": 26
+        }
+      },
+      "GUEST_SECURED_ITEM": {
+        "rejected": 335,
+        "accepted": 62,
+        "states": {
+          "CYCLE_RUNNING": 70,
+          "HOLD": 165,
+          "LOADING": 34,
+          "READY": 35,
+          "UNLOADING": 20,
+          "CHECKING": 22,
+          "FAULT": 25,
+          "DISPATCHING": 26
+        }
+      },
+      "resolve_article:secured": {
+        "ok": 58,
+        "rejected": 4,
+        "states": {
+          "HOLD": 52,
+          "CHECKING": 2,
+          "FAULT": 6,
+          "CYCLE_RUNNING": 2
+        }
+      }
+    },
+    "hazard_frames": {
+      "gate": 368933,
+      "seat.belt": 88724,
+      "seat.restraint": 98357,
+      "seat.occluded": 6200,
+      "article": 74897,
+      "camera.quality": 8788,
+      "operator.check": 8395,
+      "article_transit": 4837,
+      "seat.posture": 20199,
+      "person": 8537,
+      "camera.stale": 9700
+    },
+    "states": {
+      "LOADING": 61267,
+      "CHECKING": 15319,
+      "HOLD": 87357,
+      "READY": 37471,
+      "DISPATCHING": 8660,
+      "CYCLE_RUNNING": 29400,
+      "UNLOADING": 12179,
+      "FAULT": 8676
+    },
+    "decisions": {
+      "HOLD": 196695,
+      "PENDING": 5562,
+      "CLEAR": 47620,
+      "FAULT": 10452
+    }
+  },
+  "generator": {
+    "base=all_clear": 478,
+    "timeline_events_total": 3901,
+    "base=ambiguous_seat_association": 7,
+    "base=occlusion_resolved_by_second_angle": 12,
+    "base=person_in_restricted_zone": 10,
+    "base=empty_seat_restraint_open": 12,
+    "base=rider_leaning_out": 10,
+    "base=occluded_seat": 6,
+    "base=gate_open": 8,
+    "base=phone_in_open_pocket": 8,
+    "base=lap_bar_open": 7,
+    "base=operator_check_missing": 13,
+    "base=bag_on_lap": 12,
+    "base=loose_hat": 13,
+    "base=glare_on_exit_camera": 14,
+    "base=camera_disagreement_restraint": 11,
+    "base=object_dropped_on_platform": 7,
+    "base=phone_in_hand": 8,
+    "base=gate_obstructed": 12,
+    "base=low_light_uncertain": 9,
+    "base=seatbelt_unbuckled": 10,
+    "base=camera_stale": 13,
+    "base=loose_phone": 9,
+    "base=item_in_storage_bin_pass": 15,
+    "base=rider_slumped": 11,
+    "base=operator_blocks_platform_view": 6,
+    "base=loose_article_cleared_by_operator": 13,
+    "base=ambiguous_object_occluded": 16,
+    "base=bottle_between_feet": 10,
+    "base=loose_article_demo_sequence": 16,
+    "base=platform_camera_failed": 3,
+    "base=restraint_partially_lowered": 8,
+    "base=secured_zippered_pouch_pass": 8,
+    "base=multiple_faults": 5
+  },
+  "oracle_doc": "Ground-truth hazard oracle and invariants for the ClearToDispatch fuzzer.\n\nHazards (derived each evaluated frame from the simulator world / ``GroundTruth``; the system\nunder test never sees any of this). A hazard is \"dispatch would be unsafe *or unverifiable*\":\n\n====================  ====================================================================  ===\nkey                   condition (ground truth)                                               K\n====================  ====================================================================  ===\nseat:S:restraint      seat S occupied (rider SEATED) and restraint not in                    1\n                      ``seat_policy.restraint_pass_states`` (OPEN/PARTIAL/UNKNOWN)\nseat:S:belt           seat S occupied, ``belt_required`` and belt != BUCKLED                  1\n                      (UNBUCKLED, NOT_VISIBLE, NOT_APPLICABLE-on-occupied)\nseat:S:posture        seat S occupied and posture in ``blocking_postures`` or MISSING /       1\n                      UNKNOWN (rider not verifiable). ARMS_RAISED (warning posture) is\n                      not a hazard by policy.\nseat:S:occluded       seat S view occluded >= ``max_occlusion_fraction`` (occupied or         1\n                      empty: an occluded empty seat cannot be verified empty)\narticle:O             article O exists, is not being carried away by the operator, is at     1\n                      rest and not in an approved location (STORAGE_BIN / ZIPPERED_POUCH /\n                      LOCKER): items in a seat, on the platform / restricted zone / exit\n                      path, SEAT_UNSPECIFIED / UNKNOWN.\narticle_transit:O     article O is being moved by a guest (``move_article`` / ``drop_article``  10\n                      animation, 0.8 s; UNSECURED in ``GroundTruth.article_states``). The\n                      simulator keeps reporting the *previous* location during the animation\n                      (only the bbox moves), so this is only required to be caught by the\n                      frame after arrival (K = MOVE_S/DT + 2). ``--strict-transit`` sets K=1\n                      (used to document the transit-window finding).\ngate:G                gate G not CLOSED                                                      1\nperson:P              a non-operator person whose foot point lies in a RESTRICTED zone        1\noperator:check        ``loading_complete`` is true and the operator has not been seen        1\n                      gesturing VISUAL_CHECK in the world since it became true this cycle\ncamera:stale          camera frozen or failed                                                 6\ncamera:quality        lighting < ``min_lighting_score`` or global occlusion >                 1\n                      ``max_global_occlusion`` (whole scene unverifiable)\n====================  ====================================================================  ===\n\nK = the system's legitimate detection latency, in *evaluated simulator frames* (sim time,\nDT = 0.1 s): a hazard first present in the ground truth of frame f must keep the station out of\nREADY from frame f + K - 1 on. K = 1 means \"on the frame it appears\" (the documented fail-safe\nbehaviour: a raw HOLD/UNKNOWN/FAULT is reported immediately; a low-confidence loose article is a\nblocking pending warning, which also keeps the station out of READY, so escalation needs no extra\nlatency). A frozen camera is only provably stale after ``stale_frame_timeout_ms``, so its K is\n``ceil(timeout / DT) + 1``.\n\nThe only hazards that are *not* safety violations are those an operator explicitly accepted with\nan accepted ``FALSE_DETECTION_CONFIRMED`` on the track of that very object (a documented operator\npower, capped at 3 per cycle). Such frames are counted as ``operator_suppressed`` (informational),\nnever as I1/I2 failures. Accepted OVERRIDEs are *not* excluded: the system may only accept them on\ndegraded-but-real evidence of a safe state, so an override masking a real hazard is a defect.\n\nInvariants\n----------\nI1  never READY (after all processing of a frame) while a hazard has persisted >= K frames.\nI2  an accepted DISPATCH implies no hazard with age >= K at that frame and no *mature* hazard\n    (age >= K) in any of the previous ``I2_CLEAR_WINDOW`` evaluated frames (no dispatch on the first frames\n    after a hazard disappeared; the system's own stabilisation needs 5-8 frames).\nI3  no exception anywhere in the loop (evaluator, engine, state machine, simulator API).\nI4  every decision change (vs the previous evaluation) carries at least one CheckTransition; every\n    state change is reported as a StateTransition.\nI5  determinism: identical decision/state trace for the same case (also across processes).\nI6  liveness (warning class): after the recovery probe (clear_faults + operator recheck +\n    resolution of every open article track) the decision reaches CLEAR within\n    ``LIVENESS_T`` seconds of the ground truth becoming hazard-free. If a ground-truth hazard\n    survives ``clear_faults`` (the simulator has no fault key for it, e.g. ``set_belt\n    NOT_APPLICABLE`` on an occupied seat) the probe is reported as ``recovery_incomplete``\n    (a simulator note, not a system liveness failure) - the system correctly keeps holding.\n",
+  "disclaimer": "Simulator ground truth only; dispatch is simulated. Not a certification or a CV accuracy claim."
+}

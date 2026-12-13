@@ -9,7 +9,9 @@ Every file is checked against a pinned size and full SHA-256 (table:
 backend/app/vision/model_table.py, shared with the app, which refuses unverified
 weights unless CTD_ALLOW_UNVERIFIED_MODELS=1). All URLs are versioned (the
 MediaPipe model uses its ".../float16/1/..." path, not ".../latest/..."), so a pin
-cannot go stale silently. Files already present and valid are skipped. Downloads go to a temporary ``.part`` file and are
+cannot go stale silently. Each download is capped at the pinned size plus a small
+margin (1 %, min 64 KiB) and aborted early (Content-Length or streamed bytes) if
+larger. Files already present and valid are skipped. Downloads go to a temporary ``.part`` file and are
 only moved into place after verification. Offline, the script fails with a
 clear message and exit code 1; the app keeps working (video mode reports
 ``model.health`` FAULT, simulator mode is unaffected).
@@ -51,23 +53,50 @@ sha256_of = _table.sha256_of
 verify = _table.verify
 
 
+def max_download_bytes(spec) -> int:
+    """Hard cap on bytes fetched for ``spec``: the pinned size plus a small margin (1 %, at
+    least 64 KiB) so a re-published file of similar size can still reach --allow-unpinned,
+    while a hostile or broken server cannot stream an unbounded body onto the disk."""
+    return spec.size + max(64 * 1024, spec.size // 100)
+
+
+class DownloadTooLarge(RuntimeError):
+    pass
+
+
 def download(spec, dest_dir: Path, timeout: float = 60.0, allow_unpinned: bool = False) -> None:
     dest = dest_dir / spec.filename
     part = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(spec.url, headers={"User-Agent": "cleartodispatch-model-fetch/1"})
+    cap = max_download_bytes(spec)
     print(f"  downloading {spec.url}")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as out:
+            headers = getattr(resp, "headers", None)
+            declared = headers.get("Content-Length") if headers is not None else None
+            if declared is not None and declared.strip().isdigit() and int(declared) > cap:
+                raise DownloadTooLarge(
+                    f"server declares {int(declared)} bytes for {spec.filename}; expected {spec.size} "
+                    f"(cap {cap}). Aborted before downloading."
+                )
             done = 0
             while True:
-                chunk = resp.read(1 << 16)
+                chunk = resp.read(min(1 << 16, cap + 1 - done))
                 if not chunk:
                     break
-                out.write(chunk)
                 done += len(chunk)
+                if done > cap:
+                    raise DownloadTooLarge(
+                        f"{spec.filename} exceeded {cap} bytes (expected {spec.size}); aborted mid-download."
+                    )
+                out.write(chunk)
                 pct = 100.0 * done / spec.size
                 print(f"\r  {done / 1e6:6.1f} / {spec.size / 1e6:.1f} MB ({pct:5.1f}%)", end="", flush=True)
         print()
+    except DownloadTooLarge as e:
+        print()
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"{e} Nothing was written.") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         part.unlink(missing_ok=True)
         raise RuntimeError(

@@ -551,7 +551,7 @@ def _fake_ort(monkeypatch, out_shape):
 
 
 def test_l7_restraint_wrong_output_shape_unavailable(tmp_path, monkeypatch):
-    (tmp_path / "restraint_classifier.onnx").write_bytes(b"model")
+    (tmp_path / "restraint_classifier.onnx").write_bytes(b"\x3a\x00")  # minimal ModelProto (empty graph): passes onnx_guard
     _fake_ort(monkeypatch, (1, 3))
     clf = create_restraint_classifier(tmp_path)
     assert isinstance(clf, PlaceholderRestraintClassifier)
@@ -559,7 +559,7 @@ def test_l7_restraint_wrong_output_shape_unavailable(tmp_path, monkeypatch):
 
 
 def test_l7_restraint_four_class_output_accepted(tmp_path, monkeypatch):
-    (tmp_path / "restraint_classifier.onnx").write_bytes(b"model")
+    (tmp_path / "restraint_classifier.onnx").write_bytes(b"\x3a\x00")  # minimal ModelProto (empty graph): passes onnx_guard
     _fake_ort(monkeypatch, (1, 4))
     assert isinstance(create_restraint_classifier(tmp_path), OnnxRestraintClassifier)
 

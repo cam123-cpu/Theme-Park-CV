@@ -45,6 +45,7 @@ from app.domain.models import (  # noqa: E402
 )
 from app.domain.policies import point_in_polygon  # noqa: E402
 from app.domain.state_machine import StationStateMachine  # noqa: E402
+from app.fusion import create_evaluator  # noqa: E402
 from app.simulator import SimulatorSource  # noqa: E402
 
 DT = SimulatorSource.DT
@@ -151,7 +152,10 @@ def _hazards(src: SimulatorSource, frame, cfg: RideConfig, use_faults: bool) -> 
     if use_faults:
         # person:* faults are registered when the guest *starts* walking; the hazard is judged
         # geometrically below (foot point inside a RESTRICTED zone), like every other truth item.
-        out += [f"fault:{k}" for k in w.faults if not k.startswith("person:")]
+        # view:* faults degrade one camera angle of a multi-camera station (glare, a frozen angle, a
+        # mis-read, the operator standing in front of one camera); they are sensing faults, not
+        # hazards: the fused decision must still be right on the truth items below.
+        out += [f"fault:{k}" for k in w.faults if not k.startswith(("person:", "view:"))]
     for pid, person in w.persons.items():
         for z in src.camera.zones:
             if z.zone_type == ZoneType.RESTRICTED and point_in_polygon(person.x, person.y, z.polygon):
@@ -302,7 +306,10 @@ def run_scenario(
 ) -> RunResult:
     sc = scenarios[sid]
     src = SimulatorSource(config, sid, seed=seed, scenarios=scenarios)
-    ev = StationEvaluator(config, config.primary_camera_simulator, RunMode.SIMULATOR)
+    # Same evaluator the runtime uses: multi-camera fusion when the config lists several
+    # simulated cameras, otherwise the single-camera StationEvaluator.
+    ev = create_evaluator(config, config.primary_camera_simulator, RunMode.SIMULATOR)
+    multi = getattr(ev, "multi_camera", False)
     sm = StationStateMachine(config)
     use_faults = expects_hold(sc) if hazard_from_faults is None else hazard_from_faults
     pending_cps = sorted(sc.checkpoints, key=lambda c: c["t"])
@@ -327,7 +334,8 @@ def run_scenario(
         frame = src.step()
         now = src.sim_time
         w0 = time.perf_counter()
-        result = ev.evaluate(frame.observation, now)
+        result = (ev.evaluate(frame.observation, now, frame.extra_observations) if multi
+                  else ev.evaluate(frame.observation, now))
         wall_ms = (time.perf_counter() - w0) * 1000.0
         for event in frame.events:
             if event.get("kind") == "operator_action":

@@ -20,6 +20,7 @@ import numpy as np
 from app.loose_articles.taxonomy import map_detector_label
 
 from .model_table import BY_FILENAME, allow_unverified, verify_cached
+from .onnx_guard import load_checked_onnx
 from .paths import SETUP_INSTRUCTIONS, models_dir
 
 log = logging.getLogger(__name__)
@@ -223,7 +224,10 @@ class YoloxOnnxDetector:
         opts.intra_op_num_threads = num_threads
         opts.inter_op_num_threads = 1
         opts.log_severity_level = 3
-        self._session = ort.InferenceSession(str(self.model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        # Bytes, not the path: refused if the model uses external data (onnx_guard), and the
+        # bytes checked are the bytes loaded.
+        model_bytes = load_checked_onnx(self.model_path)
+        self._session = ort.InferenceSession(model_bytes, sess_options=opts, providers=["CPUExecutionProvider"])
         inp = self._session.get_inputs()[0]
         self._input_name = inp.name
         shape = inp.shape

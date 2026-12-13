@@ -56,16 +56,35 @@ function Initialize-Venv {
     return $py
 }
 
+# Installs from backend/requirements.lock (exact pins + SHA-256, pip --require-hashes) when the
+# venv is Python >= 3.12 (what the lock is resolved for). Python 3.11, or CTD_NO_LOCK=1, falls
+# back to the loose requirements.txt with a warning. MediaPipe is not in the lock (see README).
 function Install-BackendDeps([string]$Py) {
     $req = Join-Path $BackendDir 'requirements.txt'
+    $lock = Join-Path $BackendDir 'requirements.lock'
     $stamp = Join-Path $VenvDir '.ctd-requirements.sha256'
-    $want = (Get-FileHash -LiteralPath $req -Algorithm SHA256).Hash.ToLower()
+    $useLock = $false
+    if ((Test-Path -LiteralPath $lock) -and $env:CTD_NO_LOCK -ne '1') {
+        if (Invoke-Native $Py @('-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)') -Quiet) { $useLock = $true }
+        else { Write-Warn 'Python < 3.12: requirements.lock does not apply; installing the UNPINNED requirements.txt' }
+    } elseif ($env:CTD_NO_LOCK -eq '1') {
+        Write-Warn 'CTD_NO_LOCK=1: installing the UNPINNED requirements.txt (no hash checking)'
+    }
+    if ($useLock) { $want = 'lock:' + (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLower() }
+    else { $want = (Get-FileHash -LiteralPath $req -Algorithm SHA256).Hash.ToLower() }
     $have = if (Test-Path -LiteralPath $stamp) { (Get-Content -LiteralPath $stamp -Raw).Trim() } else { '' }
     if ($want -eq $have -and (Invoke-Native $Py @('-c', 'import fastapi, uvicorn, httpx, websockets') -Quiet)) {
         Write-Info 'backend dependencies up to date'; return
     }
-    Write-Info 'installing backend dependencies (backend/requirements.txt)'
-    if (-not (Invoke-Native $Py @('-m', 'pip', 'install', '-r', $req))) { Stop-WithError 'pip install failed (offline? see output above)' }
+    if ($useLock) {
+        Write-Info 'installing backend dependencies (backend/requirements.lock, --require-hashes)'
+        if (-not (Invoke-Native $Py @('-m', 'pip', 'install', '--require-hashes', '-r', $lock))) {
+            Stop-WithError 'pip install from requirements.lock failed (offline? hash mismatch? see output above; $env:CTD_NO_LOCK=1 uses the loose spec)'
+        }
+    } else {
+        Write-Info 'installing backend dependencies (backend/requirements.txt)'
+        if (-not (Invoke-Native $Py @('-m', 'pip', 'install', '-r', $req))) { Stop-WithError 'pip install failed (offline? see output above)' }
+    }
     # Same format as the bash scripts write (no trailing newline) so both share the stamp.
     [System.IO.File]::WriteAllText($stamp, $want)
 }

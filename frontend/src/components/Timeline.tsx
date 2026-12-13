@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useAppState } from "../lib/AppContext";
 import type { AuditEvent } from "../lib/contracts";
 import { formatTime } from "../lib/format";
-import { EVENT_FILTERS, EVENT_TYPE_LABEL, eventMatches, type EventFilter } from "../lib/status";
-import { SourceBadge } from "./common";
+import { EVENT_FILTERS, EVENT_TYPE_LABEL, SOURCE_META, eventMatches, type EventFilter } from "../lib/status";
 import { Icon } from "./Icon";
 
 export function Timeline() {
@@ -31,45 +30,41 @@ export function Timeline() {
   };
 
   return (
-    <section className="panel timeline" aria-labelledby="tl-h">
-      <header className="panel-head">
-        <h2 id="tl-h">Audit timeline</h2>
-        <div className="panel-head-right">
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => setNewestFirst((v) => !v)}
-            aria-label={
-              newestFirst
-                ? "Order: newest first. Switch to chronological"
-                : "Order: chronological. Switch to newest first"
-            }
-          >
-            {newestFirst ? "Newest first" : "Chronological"}
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${follow ? "btn-on" : ""}`}
-            aria-pressed={follow}
-            onClick={() => setFollow((v) => !v)}
-          >
-            Follow live
-          </button>
+    <section className="timeline" aria-label="Audit timeline">
+      <div className="tl-bar">
+        <div className="tl-filters" role="group" aria-label="Filter events by type">
+          {EVENT_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`chip ${filter === f.id ? "chip-on" : ""}`}
+              aria-pressed={filter === f.id}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+          <span className="tl-count tnum muted">{filtered.length} events</span>
         </div>
-      </header>
-      <div className="tl-filters" role="group" aria-label="Filter events by type">
-        {EVENT_FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            className={`chip ${filter === f.id ? "chip-on" : ""}`}
-            aria-pressed={filter === f.id}
-            onClick={() => setFilter(f.id)}
-          >
-            {f.label}
-          </button>
-        ))}
-        <span className="tl-count tnum muted">{filtered.length}</span>
+        <span className="tl-spacer" />
+        <button
+          type="button"
+          className="btn btn-xs btn-quiet"
+          onClick={() => setNewestFirst((v) => !v)}
+          aria-label={
+            newestFirst ? "Order: newest first. Switch to chronological" : "Order: chronological. Switch to newest first"
+          }
+        >
+          {newestFirst ? "Newest first" : "Chronological"}
+        </button>
+        <button
+          type="button"
+          className={`btn btn-xs btn-quiet ${follow ? "btn-on" : ""}`}
+          aria-pressed={follow}
+          onClick={() => setFollow((v) => !v)}
+        >
+          Follow live
+        </button>
       </div>
       {(replayLoading || replayError) && (
         <div className={`tl-status ${replayError ? "fb-bad" : ""}`} role="status">
@@ -84,7 +79,7 @@ export function Timeline() {
             <>
               <span className="tl-time tnum">{formatTime(e.timestamp)}</span>
               <span className={`tl-type tl-type-${e.event_type}`}>{EVENT_TYPE_LABEL[e.event_type]}</span>
-              <SourceBadge source={e.source} compact />
+              <span className={`tl-src ${SOURCE_META[e.source].cls}`} title={SOURCE_META[e.source].label}>{SOURCE_META[e.source].short}</span>
               <span className="tl-summary">{e.summary}</span>
               {e.snapshot_id ? (
                 <span className="tl-snap" title="Has evidence snapshot — click to replay">

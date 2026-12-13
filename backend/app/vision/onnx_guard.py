@@ -1,0 +1,155 @@
+"""Refuse ONNX models that reference *external data* (pen-test hardening).
+
+An ONNX file can keep tensor bytes outside the model (``TensorProto.data_location =
+EXTERNAL`` plus ``external_data`` entries naming a file path). Loading such a model makes
+onnxruntime open and memory-map whatever path the model names, relative to the model
+directory: an untrusted model file could read arbitrary local files into the process or
+point at huge / special files. Pinned weights (model_table.py) never use external data,
+and ``CTD_ALLOW_UNVERIFIED_MODELS=1`` must not open that door, so every ONNX file is
+checked here before onnxruntime sees it, verified or not.
+
+Stdlib only: a minimal protobuf wire-format walker over the fields that can carry a
+TensorProto (graph initializers, sparse initializers, node attributes, subgraphs and
+model-local functions). Anything it cannot parse is refused (fail closed). Callers load
+the *same bytes* they checked (``InferenceSession(model_bytes)``), so the file cannot be
+swapped between check and load, and onnxruntime has no model directory to resolve
+external paths against.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+class OnnxRejected(ValueError):
+    """The model uses external data or could not be parsed safely."""
+
+
+# Field numbers from onnx.proto (IR v3+).
+_MODEL_GRAPH, _MODEL_FUNCTIONS = 7, 25
+_GRAPH_NODE, _GRAPH_INITIALIZER, _GRAPH_SPARSE_INIT = 1, 5, 15
+_NODE_ATTRIBUTE = 5
+_FUNCTION_NODE = 7
+_ATTR_T, _ATTR_G, _ATTR_TENSORS, _ATTR_GRAPHS, _ATTR_SPARSE, _ATTR_SPARSES = 5, 6, 10, 11, 22, 23
+_SPARSE_VALUES, _SPARSE_INDICES = 1, 2
+_TENSOR_EXTERNAL_DATA, _TENSOR_DATA_LOCATION = 13, 14
+_EXTERNAL = 1
+_MAX_DEPTH = 64
+
+
+def _varint(buf: memoryview, i: int) -> tuple[int, int]:
+    shift = result = 0
+    while True:
+        if i >= len(buf) or shift > 63:
+            raise OnnxRejected("truncated or malformed varint")
+        b = buf[i]
+        i += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return result, i
+        shift += 7
+
+
+def _fields(buf: memoryview):
+    """Yield (field_number, wire_type, value) where value is an int or a memoryview (LEN)."""
+    i, n = 0, len(buf)
+    while i < n:
+        key, i = _varint(buf, i)
+        field, wt = key >> 3, key & 7
+        if field == 0:
+            raise OnnxRejected("invalid field number 0")
+        if wt == 0:
+            v, i = _varint(buf, i)
+            yield field, wt, v
+        elif wt == 1:
+            if i + 8 > n:
+                raise OnnxRejected("truncated fixed64")
+            i += 8
+        elif wt == 2:
+            ln, i = _varint(buf, i)
+            if i + ln > n:
+                raise OnnxRejected("truncated length-delimited field")
+            yield field, wt, buf[i : i + ln]
+            i += ln
+        elif wt == 5:
+            if i + 4 > n:
+                raise OnnxRejected("truncated fixed32")
+            i += 4
+        else:
+            raise OnnxRejected(f"unsupported wire type {wt}")
+
+
+def _tensor(buf: memoryview, where: str) -> None:
+    for f, wt, v in _fields(buf):
+        if f == _TENSOR_EXTERNAL_DATA and wt == 2:
+            raise OnnxRejected(f"tensor in {where} uses external data (external_data entries)")
+        if f == _TENSOR_DATA_LOCATION and wt == 0 and v == _EXTERNAL:
+            raise OnnxRejected(f"tensor in {where} uses external data (data_location=EXTERNAL)")
+
+
+def _sparse(buf: memoryview, where: str) -> None:
+    for f, wt, v in _fields(buf):
+        if f in (_SPARSE_VALUES, _SPARSE_INDICES) and wt == 2:
+            _tensor(v, where)
+
+
+def _attribute(buf: memoryview, depth: int) -> None:
+    for f, wt, v in _fields(buf):
+        if wt != 2:
+            continue
+        if f in (_ATTR_T, _ATTR_TENSORS):
+            _tensor(v, "node attribute")
+        elif f in (_ATTR_SPARSE, _ATTR_SPARSES):
+            _sparse(v, "node attribute")
+        elif f in (_ATTR_G, _ATTR_GRAPHS):
+            _graph(v, depth + 1)
+
+
+def _nodes(buf: memoryview, node_field: int, depth: int) -> None:
+    for f, wt, v in _fields(buf):
+        if f == node_field and wt == 2:
+            for nf, nwt, nv in _fields(v):
+                if nf == _NODE_ATTRIBUTE and nwt == 2:
+                    _attribute(nv, depth)
+
+
+def _graph(buf: memoryview, depth: int) -> None:
+    if depth > _MAX_DEPTH:
+        raise OnnxRejected("subgraph nesting too deep")
+    for f, wt, v in _fields(buf):
+        if wt != 2:
+            continue
+        if f == _GRAPH_INITIALIZER:
+            _tensor(v, "graph initializer")
+        elif f == _GRAPH_SPARSE_INIT:
+            _sparse(v, "graph sparse initializer")
+    _nodes(buf, _GRAPH_NODE, depth)
+
+
+def check_onnx_bytes(data: bytes) -> None:
+    """Raise OnnxRejected if ``data`` is not a parseable ONNX ModelProto or uses external data."""
+    buf = memoryview(data)
+    saw_graph = False
+    for f, wt, v in _fields(buf):
+        if f == _MODEL_GRAPH and wt == 2:
+            saw_graph = True
+            _graph(v, 0)
+        elif f == _MODEL_FUNCTIONS and wt == 2:
+            _nodes(v, _FUNCTION_NODE, 0)
+    if not saw_graph:
+        raise OnnxRejected("no graph found (not an ONNX model?)")
+
+
+def load_checked_onnx(path: str | Path) -> bytes:
+    """Read an ONNX file and return its bytes after the external-data check.
+    Pass the returned bytes (not the path) to ``onnxruntime.InferenceSession``."""
+    p = Path(path)
+    data = p.read_bytes()
+    try:
+        check_onnx_bytes(data)
+    except OnnxRejected as e:
+        raise OnnxRejected(
+            f"{p.name} refused: {e}. ONNX models with external data are never loaded "
+            "(not even with CTD_ALLOW_UNVERIFIED_MODELS=1); re-export with all weights embedded."
+        ) from e
+    return data

@@ -111,6 +111,9 @@ export class Dashboard {
   readonly clearFaults: Locator;
   readonly timeline: Locator;
   readonly replayBanner: Locator;
+  readonly attention: Locator;
+  readonly demoToggle: Locator;
+  readonly detailsToggle: Locator;
 
   constructor(readonly page: Page) {
     this.headline = page.getByTestId("state-headline");
@@ -119,19 +122,39 @@ export class Dashboard {
     this.stateReason = this.decisionPanel.locator(".state-reason");
     this.confirm = page.getByRole("button", { name: "Confirm all clear" });
     this.dispatch = page.getByRole("button", { name: "Dispatch (simulated)" });
-    this.reasons = page.getByRole("list", { name: "Blocking reasons in priority order" }).getByRole("button");
-    this.reasonsCount = this.decisionPanel.locator(".reasons-h .count");
+    // Zone 3 ("What needs attention"): each ranked reason is a button.reason (inline
+    // loose-article action buttons live in the same list item but are not reasons).
+    this.attention = page.getByRole("complementary", { name: "What needs attention" });
+    this.reasons = page.getByRole("list", { name: "Blocking reasons in priority order" }).locator("button.reason");
+    this.reasonsCount = this.attention.locator(".reasons-h .count");
     this.seatsVerified = page.getByRole("region", { name: "Seats" }).locator(".panel-head-right");
-    this.feedback = this.decisionPanel.locator(".feedback");
+    this.feedback = this.attention.locator(".feedback");
     this.injectFault = page.getByRole("button", { name: /Inject fault/ });
     this.clearFaults = page.getByRole("button", { name: "Clear faults" });
     this.timeline = page.getByRole("list", { name: "Audit events" });
     this.replayBanner = page.getByTestId("replay-banner");
+    this.demoToggle = page.getByRole("button", { name: "Demo controls", exact: true });
+    this.detailsToggle = page.getByRole("button", { name: "Details", exact: true });
   }
 
+  /** Opens the dashboard and the presenter "Demo controls" bar (specs drive the demo via the UI). */
   async open(): Promise<void> {
     await this.page.goto("/");
     await expect(this.page.locator(".footer .stream-ind")).toContainText("LIVE", { timeout: 15_000 });
+    await this.openDemoControls();
+  }
+
+  async openDemoControls(): Promise<void> {
+    if ((await this.demoToggle.getAttribute("aria-expanded")) !== "true") await this.demoToggle.click();
+    await expect(this.page.getByRole("toolbar", { name: "Demo controls" })).toBeVisible();
+  }
+
+  /** Opens the Details drawer (closed by default) on the given tab. */
+  async openDetails(tab: "Timeline" | "Checks" | "System" | "Export"): Promise<void> {
+    if ((await this.detailsToggle.getAttribute("aria-expanded")) !== "true") await this.detailsToggle.click();
+    const t = this.page.getByRole("tablist", { name: "Details" }).getByRole("tab", { name: tab });
+    await t.click();
+    await expect(t).toHaveAttribute("aria-selected", "true");
   }
 
   seat(id: string): Locator {

@@ -19,4 +19,4 @@ expected:
   - seat.C1-R1-S2.restraint
   settle_by_s: 13.0
   article_seats: {}
-  notes: 'Unknown is not safe: occlusion > max_occlusion_fraction -> UNKNOWN -> HOLD. Overridable by operator.'
+  notes: 'Unknown is not safe: occlusion > max_occlusion_fraction -> UNKNOWN -> HOLD. Only the occupancy reading (degraded real evidence) may be overridden; restraint/belt/posture overrides are refused because their values are not observed. Clear the view or check in person.'

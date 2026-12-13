@@ -203,6 +203,15 @@ export interface EvidenceRef {
   note: string | null;
 }
 
+/** One camera's view of a check (multi-camera backends). */
+export interface CheckCameraView {
+  camera_id: string;
+  status: CheckStatus;
+  confidence: number | null;
+  usable: boolean;
+  note: string | null;
+}
+
 export interface StationCheck {
   check_id: string;
   name: string;
@@ -224,6 +233,8 @@ export interface StationCheck {
   stability: StabilityInfo;
   evidence: EvidenceRef | null;
   candidate_seats: string[];
+  /** Per-camera evidence for this check (optional; multi-camera backends only). */
+  views?: CheckCameraView[];
 }
 
 export type HighlightKind = "seat" | "zone" | "gate" | "camera" | "operator" | "article" | "train";
@@ -420,6 +431,8 @@ export interface SceneRender {
   lighting: number;
   occluders: BBox[];
   camera_frozen: boolean;
+  /** Multi-camera render info (optional; shape owned by the backend). */
+  camera_views?: unknown;
   phase: string;
 }
 
@@ -472,6 +485,8 @@ export interface StationSnapshot {
   paused: boolean;
   speed: number;
   last_event_seq: number;
+  /** Multi-camera (optional; absent from older backends). */
+  camera_ids?: string[];
 }
 
 // ---------------------------------------------------------------- scenarios

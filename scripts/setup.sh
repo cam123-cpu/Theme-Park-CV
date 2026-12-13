@@ -3,7 +3,8 @@
 #
 # Idempotent and fast on re-runs:
 #   1. create .venv if missing (Python >= 3.11)
-#   2. pip install backend/requirements.txt when it changed (hash stamp in .venv)
+#   2. pip install backend/requirements.lock (--require-hashes; Python 3.11 or CTD_NO_LOCK=1:
+#      loose backend/requirements.txt) when it changed (hash stamp in .venv)
 #   3. npm ci/install in frontend/ when package-lock.json changed
 #   4. npm run build when frontend/dist is missing or older than the sources
 #   5. download CV models if missing (non-fatal; the app runs without them)
@@ -14,6 +15,7 @@
 #   --no-models       skip step 5               (CTD_SKIP_MODELS=1)
 #   --force-build     always rebuild the frontend
 #   PYTHON=/path/to/python   interpreter used to create the venv
+#   CTD_NO_LOCK=1     install the loose requirements.txt instead of the hashed lock
 # Works from any cwd and with spaces in the repo path.
 set -euo pipefail
 

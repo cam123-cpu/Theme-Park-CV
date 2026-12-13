@@ -106,10 +106,12 @@ class Person:
 class Operator:
     x: float = PANEL_POS[0]
     y: float = PANEL_POS[1]
-    mode: str = "PANEL"  # PANEL/OUT/CHECK/BACK
+    mode: str = "PANEL"  # PANEL/OUT/CHECK/BACK, or TO/STAND/RETURN (operator_stand / operator_return)
     mode_start: float = 0.0
     check_done: bool = False
     skip: bool = False
+    target: tuple[float, float] = PANEL_POS  # operator_stand destination
+    from_pos: tuple[float, float] = PANEL_POS  # start of the current TO / RETURN walk
 
     @property
     def gesturing(self) -> bool:
@@ -133,7 +135,13 @@ class Train:
 
 @dataclass
 class CameraState:
+    """Per-camera condition. ``lighting`` is the station lighting and is only read from the
+    primary camera's state (``world.cam``); every camera applies its own ``glare``."""
+
     lighting: float = 1.0
     global_occlusion: float = 0.0
     frozen: bool = False
     failed: bool = False
+    glare: float = 0.0  # 0..1; effective lighting = station lighting * (1 - glare)
+    seat_occlusion: dict[str, float] = field(default_factory=dict)  # view-specific (seat -> fraction)
+    misreads: dict[str, RestraintState] = field(default_factory=dict)  # seat -> reported restraint

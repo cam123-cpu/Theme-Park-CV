@@ -142,6 +142,35 @@ export function CheckCard({ c, focus }: { c: StationCheck; focus?: boolean }) {
         <KV k="Frame" v={`${c.frame_id} @ ${formatTime(c.timestamp)}`} mono />
         {c.candidate_seats.length > 0 && <KV k="Candidates" v={c.candidate_seats.join(", ")} mono />}
       </dl>
+      {c.views && c.views.length > 0 && (
+        <table className="hist cc-views" aria-label={`Camera views for ${c.check_id}`}>
+          <thead>
+            <tr>
+              <th>Camera</th>
+              <th>Status</th>
+              <th>Conf</th>
+              <th>Usable</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.views.map((v) => {
+              const vm = CHECK_STATUS_META[v.status] ?? CHECK_STATUS_META.UNKNOWN;
+              return (
+                <tr key={v.camera_id}>
+                  <td className="mono">{v.camera_id}</td>
+                  <td className={`txt-tone tone-${vm.tone}`}>
+                    <Icon name={vm.icon} size={11} /> {vm.label}
+                  </td>
+                  <td className="tnum">{formatConf(v.confidence)}</td>
+                  <td>{v.usable ? "yes" : "no"}</td>
+                  <td>{v.note ?? "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
       {c.evidence?.note && <p className="cc-note">Note: {c.evidence.note}</p>}
     </article>
   );

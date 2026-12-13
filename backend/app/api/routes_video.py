@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -25,10 +26,13 @@ except ImportError:  # python-multipart < 0.0.13
 from app.domain.models import RunMode
 from app.runtime.errors import RuntimeApiError
 
-from .deps import ALLOWED_VIDEO_EXTENSIONS, Ctx
+from .deps import ALLOWED_VIDEO_EXTENSIONS, AppContext, Ctx
 
 router = APIRouter(prefix="/api/video", tags=["video"])
+log = logging.getLogger(__name__)
 BOUNDARY = "frame"
+# Files this endpoint wrote (see _unique_upload_name); only these count toward / are pruned by the quota.
+STORED_NAME_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}-")
 
 
 def _safe_name(name: str) -> str:
@@ -67,12 +71,102 @@ def _unique_upload_name(original: str) -> str:
     return f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}-{_safe_name(original)}"
 
 
+# ------------------------------------------------------------------ quota (M2)
+def _quota_error(ctx: AppContext, message: str) -> RuntimeApiError:
+    return RuntimeApiError(
+        507,
+        "UPLOAD_QUOTA_EXCEEDED",
+        message,
+        {"quota_bytes": ctx.upload_quota_bytes, "max_files": ctx.upload_max_files},
+    )
+
+
+def _writing(ctx: AppContext) -> set[str]:
+    return ctx.extra.setdefault("uploads_writing", set())  # type: ignore[return-value]
+
+
+def uploads_in_use(ctx: AppContext) -> set[str]:
+    """Upload file names the active run is reading (never pruned)."""
+    run = ctx.manager.run
+    if run is None:
+        return set()
+    sources: list[object] = [getattr(run, "video_source", None)]
+    extra = getattr(run, "video_sources", None)
+    if isinstance(extra, (list, tuple, set, dict)):
+        sources.extend(extra.values() if isinstance(extra, dict) else extra)
+    return {s.split(":", 1)[1] for s in sources if isinstance(s, str) and s.startswith("upload:")}
+
+
+def _stored_uploads(upload_dir: Path) -> list[tuple[Path, int, float]]:
+    out = []
+    try:
+        entries = list(upload_dir.iterdir())
+    except FileNotFoundError:
+        return []
+    for p in entries:
+        if not STORED_NAME_RE.match(p.name):
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if p.is_file():
+            out.append((p, st.st_size, st.st_mtime))
+    return sorted(out, key=lambda t: (t[2], t[0].name))  # oldest first
+
+
+def reserve_upload(ctx: AppContext, token: str, incoming: int) -> list[str]:
+    """Make room for an upload of up to ``incoming`` bytes, pruning the oldest stored uploads
+    that are not in use, then reserve the space. Raises 507 if it cannot fit.
+
+    Runs under the run-manager lock (``manager.call``) so a run cannot start on a file while it
+    is being deleted. A quota or file limit of 0 disables that limit.
+    """
+    quota, max_files = ctx.upload_quota_bytes, ctx.upload_max_files
+    if quota and incoming > quota:
+        raise _quota_error(ctx, f"Upload is larger than the {quota // (1024 * 1024)} MB upload quota.")
+    writing = _writing(ctx)
+    files = [f for f in _stored_uploads(ctx.upload_dir) if f[0].name not in writing]
+    reserved = ctx.uploads_reserved
+    total = sum(size for _, size, _ in files) + sum(reserved.values())
+    count = len(files) + len(reserved)
+    protected = uploads_in_use(ctx)
+    pruned: list[str] = []
+    candidates = [f for f in files if f[0].name not in protected]
+
+    def over() -> bool:
+        return bool((max_files and count + 1 > max_files) or (quota and total + incoming > quota))
+
+    while over() and candidates:
+        path, size, _ = candidates.pop(0)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:  # e.g. open elsewhere on Windows: keep it, try the next one
+            log.warning("could not prune upload %s: %s", path.name, e)
+            continue
+        log.info("pruned old upload %s (%d bytes) to stay within the upload quota", path.name, size)
+        pruned.append(path.name)
+        total -= size
+        count -= 1
+    if over():
+        raise _quota_error(
+            ctx,
+            "Upload storage is full: the remaining uploads are in use by the active run. "
+            "Stop the run or remove files from the upload directory.",
+        )
+    reserved[token] = incoming
+    return pruned
+
+
 class _UploadSink:
     """Streaming multipart consumer: writes the ``file`` part straight to disk (M2)."""
 
-    def __init__(self, upload_dir: Path, max_bytes: int) -> None:
+    def __init__(self, upload_dir: Path, max_bytes: int, on_create: Callable[[str], None] | None = None) -> None:
         self.upload_dir = upload_dir
         self.max_bytes = max_bytes
+        self.on_create = on_create
         self.size = 0
         self.dest: Path | None = None
         self.original = ""
@@ -119,6 +213,8 @@ class _UploadSink:
             )
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         dest = self.upload_dir / _unique_upload_name(self.original)
+        if self.on_create is not None:
+            self.on_create(dest.name)
         self._out = dest.open("xb")  # never overwrite (L5)
         self.dest = dest
         self._in_file = True
@@ -170,7 +266,29 @@ async def upload(request: Request, ctx: Ctx) -> dict[str, Any]:
         raise RuntimeApiError(
             415, "MULTIPART_REQUIRED", "Upload the clip as multipart/form-data with a 'file' field."
         )
-    sink = _UploadSink(ctx.upload_dir, max_bytes)
+    # M2: the body can be at most Content-Length bytes (the server enforces the framing), so
+    # reserve that much of the upload-dir budget up front, pruning old uploads if needed.
+    token = uuid.uuid4().hex
+    await ctx.manager.call(reserve_upload, ctx, token, declared)
+    writing = _writing(ctx)
+    created: list[str] = []
+
+    def on_create(name: str) -> None:
+        created.append(name)
+        writing.add(name)
+
+    try:
+        return await _receive_upload(request, ctx, max_bytes, boundary, on_create)
+    finally:
+        ctx.uploads_reserved.pop(token, None)
+        for name in created:
+            writing.discard(name)
+
+
+async def _receive_upload(
+    request: Request, ctx: AppContext, max_bytes: int, boundary: bytes, on_create: Callable[[str], None]
+) -> dict[str, Any]:
+    sink = _UploadSink(ctx.upload_dir, max_bytes, on_create)
     callbacks = {
         name: getattr(sink, name)
         for name in (

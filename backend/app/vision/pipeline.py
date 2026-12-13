@@ -22,6 +22,9 @@ Honesty rules baked in here (see docs/CV_PIPELINE.md):
   freshness rule turns a dead feed into FAULT). After ``stale_frame_timeout_ms``
   a health-only observation with status STALE is also emitted, and if the
   capture cannot be opened a FAILED observation is emitted.
+* Decompression-bomb guard: a source whose header (or any decoded frame) exceeds
+  max_source_width / max_source_height / max_source_pixels is refused -> FAILED
+  (SYSTEM_HEALTH FAULT), and the oversized frame is never processed.
 * Geometry in observations is in CameraConfig pixel space (the space the ride
   config polygons use), even if frames are a different size or downscaled.
 """
@@ -103,6 +106,16 @@ class PipelineSettings:
     webcam_read_retries: int = 30
     webcam_retry_wait_s: float = 0.05
     capture_join_timeout_s: float = 3.0
+    # Decompression-bomb guard (pen test: an 8000x8000 solid-colour MP4 of 1.4 MB drove
+    # RSS to 2.4 GB because max_width downscaling happens only after a full decode).
+    # Sources whose header or any decoded frame exceeds these bounds are refused
+    # (camera FAILED -> SYSTEM_HEALTH FAULT) before / instead of processing.
+    max_source_width: int = 4096
+    max_source_height: int = 4096
+    max_source_pixels: int = 4096 * 2160  # DCI 4K (~8.8 MP)
+    # FFmpeg decoder threads for file sources (0 = OpenCV default, one per core). Each
+    # thread holds its own frame buffers, so a small fixed count bounds decoder memory.
+    decode_threads: int = 2
 
 
 def resolve_source(source: str) -> tuple[str, Any]:
@@ -150,8 +163,15 @@ class _Capture(threading.Thread):
         read_retries: int = 30,
         retry_wait_s: float = 0.05,
         join_timeout_s: float = 3.0,
+        *,
+        max_width: int = 4096,
+        max_height: int = 4096,
+        max_pixels: int = 4096 * 2160,
+        decode_threads: int = 0,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
+        self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
+        self.decode_threads = max(0, int(decode_threads))
         self.kind, self.target, self.loop, self.clock = kind, target, loop, clock
         self.read_retries = max(0, int(read_retries))
         self.retry_wait_s = retry_wait_s
@@ -202,12 +222,36 @@ class _Capture(threading.Thread):
             if not p.is_file():
                 self.error = f"video file not found: {p}"
                 return None
-            cap = self._make_capture(str(p))
+            if self.decode_threads:
+                cap = self._make_capture(str(p), cv2.CAP_ANY, [cv2.CAP_PROP_N_THREADS, self.decode_threads])
+            else:
+                cap = self._make_capture(str(p))
         if not cap.isOpened():
             self.error = f"could not open {self.kind} source {self.target}"
             cap.release()
             return None
+        # Refuse oversized sources from the container header, before any frame is decoded.
+        # 0 / garbage means "unknown": the per-frame guard in _loop still applies.
+        try:
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        except (TypeError, ValueError, OverflowError):
+            w = h = 0
+        if w > 0 and h > 0 and (why := self._oversize(w, h)):
+            self.error = f"video source refused: {why} (header)"
+            log.warning("capture %s: %s", self.target, self.error)
+            cap.release()
+            return None
         return cap
+
+    def _oversize(self, w: int, h: int) -> str | None:
+        """Reason string if a w x h frame exceeds the configured source bounds, else None."""
+        if w > self.max_width or h > self.max_height or w * h > self.max_pixels:
+            return (
+                f"resolution {w}x{h} exceeds limit {self.max_width}x{self.max_height} / "
+                f"{self.max_pixels / 1e6:.1f} MP (decompression-bomb guard)"
+            )
+        return None
 
     def run(self) -> None:
         try:
@@ -265,7 +309,16 @@ class _Capture(threading.Thread):
                         self.error = f"webcam stopped delivering frames ({self.read_retries + 1} consecutive failed reads)"
                         self.failed = True
                     break
+            # Headers can lie: check every decoded frame too. Drop it (never published to the
+            # pipeline) and fail the capture.
+            shape = getattr(frame, "shape", ())
+            if len(shape) < 2 or (why := self._oversize(int(shape[1]), int(shape[0]))):
+                self.error = f"video source refused: {why or f'unexpected frame shape {shape}'} (decoded frame)"
+                log.warning("capture %s: %s", self.target, self.error)
+                self.failed = True
+                break
             now = self.clock()
+            # Single-slot hand-off: only the newest frame is kept, so frames never accumulate.
             with self.lock:
                 self.frame = frame
                 self.seq += 1
@@ -359,8 +412,10 @@ class VideoSource:
             self._source_error = None
             s = self.settings
             self._capture = _Capture(
-                kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s
-            )
+                kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s,
+                max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
+                decode_threads=s.decode_threads,
+            )  # fmt: skip
             self._capture.start()
         self.kind = kind
 

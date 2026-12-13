@@ -22,15 +22,26 @@ person_enter_zone           {person_id, zone (zone_id, default dispatch_envelope
 person_leave                {person_id}
 operator_skip_check         {}
 operator_check              {}
-set_lighting                {value: 0..1}
-occlude_seat                {seat, fraction? = 0.6}
-clear_occlusion             {seat}
-occlude_camera              {fraction}   (global occlusion; simulator extension)
-camera_freeze               {}
-camera_fail                 {}
-camera_restore              {}
+set_lighting                {value: 0..1}   (station lighting: every camera)
+occlude_seat                {seat, fraction? = 0.6, camera?}
+clear_occlusion             {seat, camera?}
+occlude_camera              {fraction, camera?}   (global occlusion; simulator extension)
+camera_freeze               {camera?}
+camera_fail                 {camera?}
+camera_restore              {camera?}   (no camera: every camera)
+glare                       {camera, value: 0..1}   (that camera's lighting x (1 - value))
+view_disagreement           {seat, camera, restraint}   (that camera mis-reads the lap bar)
+operator_stand              {seat? | x, y}   (operator walks there and stays; seat: in
+                            front of that seat's column on the load platform)
+operator_return             {}
 operator_action             {action_type, target_object_id?, reason?}
 ==========================  ==================================================
+
+``camera`` (multi-camera simulator) names a simulated camera. Without it the camera actions
+keep their single-camera meaning: ``occlude_seat`` blocks the seat on *every* camera (a
+jacket over the seat), freeze / fail / ``occlude_camera`` act on the primary camera, and
+``camera_restore`` restores every camera. Per-camera effects register ``view:<camera>:...``
+fault keys (and ``view:operator:stand``): sensing degradations of one angle, not hazards.
 
 ``operator_action`` does not change the world: the engine emits it as a
 ``{"kind": "operator_action", ...}`` event for the RunManager / eval harness.
@@ -76,6 +87,10 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "camera_freeze": (),
     "camera_fail": (),
     "camera_restore": (),
+    "glare": ("camera", "value"),
+    "view_disagreement": ("seat", "camera", "restraint"),
+    "operator_stand": (),
+    "operator_return": (),
     "operator_action": ("action_type",),
 }
 KNOWN_ACTIONS = frozenset(ACTION_PARAMS)
@@ -107,6 +122,12 @@ def validate_action(action: str, params: dict[str, Any]) -> None:
         enums["to"] = ArticleLocation
     elif action == "operator_action":
         enums["action_type"] = OperatorActionType
+    elif action == "view_disagreement":
+        enums["restraint"] = RestraintState
+    if "camera" in params and not isinstance(params["camera"], str):
+        raise ValueError(f"action {action!r}: camera must be a camera id")
+    if action == "operator_stand" and "seat" not in params and not ("x" in params and "y" in params):
+        raise ValueError("operator_stand needs seat or x and y")
     for key, enum in enums.items():
         try:
             enum(params[key])
@@ -148,6 +169,16 @@ def _set_fault(world: World, key: str, label: str, active: bool) -> None:
         world.faults[key] = label
     else:
         world.faults.pop(key, None)
+
+
+def _camera(world: World, params: dict[str, Any]) -> str | None:
+    """The targeted camera id (None = legacy / primary). Raises for an unknown camera."""
+    cid = params.get("camera")
+    if cid is None:
+        return None
+    if not world.has_camera(str(cid)):
+        raise ActionError(f"unknown simulated camera {cid!r}")
+    return str(cid)
 
 
 def _article(world: World, params: dict[str, Any]) -> Article:
@@ -296,41 +327,114 @@ def _set_lighting(world: World, p: dict[str, Any], label: str) -> str:
 
 def _occlude_seat(world: World, p: dict[str, Any], label: str) -> str:
     r = _rider(world, p)
-    r.occlusion = min(1.0, max(0.0, float(p.get("fraction", 0.6))))
+    cid = _camera(world, p)
+    fraction = min(1.0, max(0.0, float(p.get("fraction", 0.6))))
+    if cid is not None:
+        st = world.cam_state(cid)
+        st.seat_occlusion[r.seat_id] = fraction
+        _set_fault(world, f"view:{cid}:seat:{r.seat_id}", label, fraction > 0)
+        return f"{r.seat_id} occluded {fraction:.2f} from camera {cid}"
+    r.occlusion = fraction
     _set_fault(world, f"seat:{r.seat_id}:occlusion", label, r.occlusion > 0)
     return f"{r.seat_id} occluded {r.occlusion:.2f}"
 
 
 def _clear_occlusion(world: World, p: dict[str, Any], label: str) -> str:
     r = _rider(world, p)
+    cid = _camera(world, p)
+    if cid is not None:
+        world.cam_state(cid).seat_occlusion.pop(r.seat_id, None)
+        world.faults.pop(f"view:{cid}:seat:{r.seat_id}", None)
+        return f"{r.seat_id} occlusion cleared on camera {cid}"
     r.occlusion = 0.0
     world.faults.pop(f"seat:{r.seat_id}:occlusion", None)
     return f"{r.seat_id} occlusion cleared"
 
 
 def _occlude_camera(world: World, p: dict[str, Any], label: str) -> str:
-    world.cam.global_occlusion = min(1.0, max(0.0, float(p["fraction"])))
-    _set_fault(world, "camera:occlusion", label, world.cam.global_occlusion > 0.0)
-    return f"camera global occlusion -> {world.cam.global_occlusion:.2f}"
+    cid = _camera(world, p)
+    st = world.cam_state(cid)
+    st.global_occlusion = min(1.0, max(0.0, float(p["fraction"])))
+    key = "camera:occlusion" if cid is None else f"view:{cid}:occlusion"
+    _set_fault(world, key, label, st.global_occlusion > 0.0)
+    return f"camera{'' if cid is None else ' ' + cid} global occlusion -> {st.global_occlusion:.2f}"
 
 
 def _camera_freeze(world: World, p: dict[str, Any], label: str) -> str:
-    world.cam.frozen = True
-    _set_fault(world, "camera:freeze", label, True)
-    return "camera frozen"
+    cid = _camera(world, p)
+    world.cam_state(cid).frozen = True
+    _set_fault(world, "camera:freeze" if cid is None else f"view:{cid}:freeze", label, True)
+    return "camera frozen" if cid is None else f"camera {cid} frozen"
 
 
 def _camera_fail(world: World, p: dict[str, Any], label: str) -> str:
-    world.cam.failed = True
-    _set_fault(world, "camera:fail", label, True)
-    return "camera failed"
+    cid = _camera(world, p)
+    world.cam_state(cid).failed = True
+    _set_fault(world, "camera:fail" if cid is None else f"view:{cid}:fail", label, True)
+    return "camera failed" if cid is None else f"camera {cid} failed"
+
+
+def _restore_view(world: World, cid: str | None) -> None:
+    st = world.cam_state(cid)
+    st.frozen = st.failed = False
+    name = cid or world.camera.camera_id
+    if st is world.cam:
+        world.faults.pop("camera:freeze", None)
+        world.faults.pop("camera:fail", None)
+    world.faults.pop(f"view:{name}:freeze", None)
+    world.faults.pop(f"view:{name}:fail", None)
 
 
 def _camera_restore(world: World, p: dict[str, Any], label: str) -> str:
-    world.cam.frozen = world.cam.failed = False
-    world.faults.pop("camera:freeze", None)
-    world.faults.pop("camera:fail", None)
+    cid = _camera(world, p)
+    if cid is not None:
+        _restore_view(world, cid)
+        return f"camera {cid} restored"
+    _restore_view(world, None)
+    for other in world.extra_camera_ids:
+        _restore_view(world, other)
     return "camera restored"
+
+
+def _glare(world: World, p: dict[str, Any], label: str) -> str:
+    cid = _camera(world, p)
+    if cid is None:
+        raise ActionError("glare needs a camera")
+    st = world.cam_state(cid)
+    st.glare = min(1.0, max(0.0, float(p["value"])))
+    _set_fault(world, f"view:{cid}:glare", label, st.glare > 0.0)
+    return f"glare on camera {cid} -> {st.glare:.2f}"
+
+
+def _view_disagreement(world: World, p: dict[str, Any], label: str) -> str:
+    r = _rider(world, p)
+    cid = _camera(world, p)
+    if cid is None:
+        raise ActionError("view_disagreement needs a camera")
+    state = RestraintState(p["restraint"])
+    world.cam_state(cid).misreads[r.seat_id] = state
+    _set_fault(world, f"view:{cid}:misread:{r.seat_id}", label, True)
+    return f"camera {cid} reads {r.seat_id} restraint as {state}"
+
+
+def _operator_stand(world: World, p: dict[str, Any], label: str) -> str:
+    if "seat" in p:
+        seat = str(p["seat"])
+        if seat not in world.seat_rects:
+            raise ActionError(f"unknown seat {seat!r}")
+        x1, _, x2, _ = world.seat_rects[seat]
+        x, y = (x1 + x2) / 2, float(p.get("y", 560.0))
+    else:
+        x, y = float(p["x"]), float(p["y"])
+    world.operator_stand(x, y)
+    _set_fault(world, "view:operator:stand", label, True)
+    return f"operator standing at ({x:.0f}, {y:.0f})"
+
+
+def _operator_return(world: World, p: dict[str, Any], label: str) -> str:
+    world.operator_return()
+    world.faults.pop("view:operator:stand", None)
+    return "operator returning to the panel"
 
 
 _HANDLERS = {
@@ -354,6 +458,10 @@ _HANDLERS = {
     "camera_freeze": _camera_freeze,
     "camera_fail": _camera_fail,
     "camera_restore": _camera_restore,
+    "glare": _glare,
+    "view_disagreement": _view_disagreement,
+    "operator_stand": _operator_stand,
+    "operator_return": _operator_return,
 }
 
 
@@ -395,6 +503,23 @@ def restore_key(world: World, key: str) -> None:
         world.operator.skip = False
         if not world.operator.check_done and world.operator.mode == "PANEL" and world.loading_latched:
             world.start_operator_check()
+    elif kind == "view":
+        cam, _, what = rest.partition(":")
+        if cam == "operator":
+            world.operator_return()
+        elif world.has_camera(cam):
+            st = world.cam_state(cam)
+            prop, _, seat = what.partition(":")
+            if prop in ("freeze", "fail"):
+                st.frozen = st.failed = False
+            elif prop == "glare":
+                st.glare = 0.0
+            elif prop == "occlusion":
+                st.global_occlusion = 0.0
+            elif prop == "seat":
+                st.seat_occlusion.pop(seat, None)
+            elif prop == "misread":
+                st.misreads.pop(seat, None)
     elif kind == "camera":
         if rest == "lighting":
             world.cam.lighting = 1.0

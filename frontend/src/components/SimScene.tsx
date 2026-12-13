@@ -28,6 +28,9 @@ import {
   type Tone,
 } from "../lib/status";
 import type { Selection } from "../lib/store";
+import { Icon } from "./Icon";
+import { emptySeatWarnOnly } from "./SeatGrid";
+import { checksForSeat } from "../lib/format";
 
 const pts = (p: Polygon) => p.map(([x, y]) => `${x},${y}`).join(" ");
 const bounds = (p: Polygon) => {
@@ -327,8 +330,8 @@ function Rider({ r, poly, offset }: { r: SceneRider; poly: Polygon; offset: numb
       )}
       {tag && (
         <g className="posture-tag">
-          <rect x={cx - 34} y={sb.y2 - 18} width={68} height={14} rx={2} />
-          <text x={cx} y={sb.y2 - 7.5} textAnchor="middle">
+          <rect x={cx - 34} y={sb.y1 + 22} width={68} height={14} rx={2} />
+          <text x={cx} y={sb.y1 + 32.5} textAnchor="middle">
             {tag}
           </text>
         </g>
@@ -671,7 +674,7 @@ export function SimScene({ snapshot, highlight, pulse, onSelect }: SimSceneProps
         return (
           <g
             key={id}
-            className={`seat-region tone-${meta.tone}`}
+            className={`seat-region tone-${meta.tone} ${scene.train_visible ? "" : "is-quiet"}`}
             role="button"
             tabIndex={-1}
             aria-label={`Seat ${id}: ${meta.label}${s ? ` — ${s.summary}` : ""}`}
@@ -696,17 +699,41 @@ export function SimScene({ snapshot, highlight, pulse, onSelect }: SimSceneProps
           );
         })}
 
-      {/* seat id badges (on top of riders) */}
+      {/* seat labels (on top of riders): id + status icon; non-pass seats get a status word */}
       {Object.entries(scene.seat_polygons).map(([id, p]) => {
         const s = seatById.get(id);
-        const meta = CHECK_STATUS_META[s?.status ?? "UNKNOWN"];
+        const status = s?.status ?? "UNKNOWN";
+        const meta = CHECK_STATUS_META[status];
         const b = bounds(p);
+        const w = b.x2 - b.x1;
+        // No train in the station (on circuit): keep the empty berth calm — ids only.
+        // Empty seat with only a non-blocking warning (e.g. open restraint): no flag (matches the strip).
+        const quietEmpty = !!s && emptySeatWarnOnly(s, checksForSeat(snapshot, s));
+        const flag = scene.train_visible && !quietEmpty && status !== "PASS" && status !== "NOT_APPLICABLE";
+        const fw = meta.label.length * 11 + 38;
         return (
           <g key={id} className={`seat-badge tone-${meta.tone}`} pointerEvents="none">
-            <rect x={b.x1 + 3} y={b.y1 + 3} width={76} height={17} rx={2} />
-            <text x={b.x1 + 8} y={b.y1 + 15.5}>
+            <text x={b.x1 + 8} y={b.y1 + 17} className="seat-badge-id">
               {id}
             </text>
+            {!flag && status === "PASS" && (
+              <Icon name="check" size={15} x={b.x2 - 21} y={b.y1 + 5} strokeWidth={3} className="seat-badge-ok" />
+            )}
+            {flag && (
+              <g className="seat-flag">
+                <rect x={b.x1 + (w - fw) / 2} y={b.y2 - 33} width={fw} height={28} rx={14} />
+                <Icon
+                  name={meta.icon}
+                  size={17}
+                  x={b.x1 + (w - fw) / 2 + 9}
+                  y={b.y2 - 28.5}
+                  strokeWidth={2.8}
+                />
+                <text x={b.x1 + (w - fw) / 2 + 30} y={b.y2 - 13.5}>
+                  {meta.label}
+                </text>
+              </g>
+            )}
           </g>
         );
       })}

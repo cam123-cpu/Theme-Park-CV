@@ -20,9 +20,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app.api import routes_meta, routes_runs, routes_video, ws
-from app.api.deps import API_VERSION, MAX_UPLOAD_BYTES, AppContext
+from app.api import routes_audit, routes_meta, routes_runs, routes_video, ws
+from app.api.deps import (
+    API_VERSION,
+    LOOPBACK_HOSTS,
+    MAX_UPLOAD_BYTES,
+    UPLOAD_MAX_FILES,
+    UPLOAD_QUOTA_BYTES,
+    WS_MAX_CLIENTS,
+    AppContext,
+)
 from app.api.errors import install_error_handlers
+from app.api.security import RateLimitMiddleware, SecurityHeadersMiddleware, default_rules
 from app.config.loader import REPO_ROOT, load_ride_config
 from app.runtime.errors import RuntimeApiError
 from app.runtime.factories import RunFactory, VideoSourcePolicy
@@ -42,14 +51,50 @@ class AppSettings:
     factory: RunFactory | None = None
     frontend_dist: Path | None = None
     max_upload_bytes: int = MAX_UPLOAD_BYTES
-    allow_webcam: bool | None = None  # None -> env CTD_ALLOW_WEBCAM (default on: local demo)
-    cors_origins: list[str] = field(
-        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
-    )
+    allow_webcam: bool | None = None  # None -> env CTD_ALLOW_WEBCAM (default off; L4)
+    # None -> env CTD_CORS_ORIGINS (comma-separated), default the Vite dev server on :5173.
+    cors_origins: list[str] | None = None
+    # Extra host names (beyond loopback) a same-origin WebSocket may use; env CTD_ALLOWED_HOSTS.
+    allowed_hosts: list[str] | None = None
+    upload_quota_bytes: int | None = None  # None -> env CTD_UPLOAD_QUOTA_MB (default 1024)
+    upload_max_files: int | None = None  # None -> env CTD_UPLOAD_MAX_FILES (default 20)
+    ws_max_clients: int = WS_MAX_CLIENTS
+    rate_limit: bool | None = None  # None -> env CTD_RATE_LIMIT (default on)
+    rate_limits: dict[str, float] = field(default_factory=dict)  # overrides for default_rules()
+
+
+DEFAULT_CORS_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
+
+
+def _env_list(name: str, default: tuple[str, ...]) -> list[str]:
+    raw = os.environ.get(name)
+    if raw is None:
+        return list(default)
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError as e:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from e
+    if value < 0:
+        raise ValueError(f"{name} must be >= 0, got {value}")
+    return value
 
 
 def _env_autostart() -> bool:
     return os.environ.get("CTD_AUTOSTART", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
 
 
 def create_app(settings: AppSettings | None = None) -> FastAPI:
@@ -61,14 +106,27 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     if s.allow_webcam is not None:
         policy.allow_webcam = s.allow_webcam
     manager = RunManager(loaded, db, factory=s.factory, loop_enabled=s.loop_enabled, video_policy=policy)
+    cors_origins = list(s.cors_origins) if s.cors_origins is not None else _env_list(
+        "CTD_CORS_ORIGINS", DEFAULT_CORS_ORIGINS
+    )
+    extra_hosts = s.allowed_hosts if s.allowed_hosts is not None else _env_list("CTD_ALLOWED_HOSTS", ())
     ctx = AppContext(
         loaded=loaded,
         db=db,
         manager=manager,
         upload_dir=upload_dir,
         max_upload_bytes=s.max_upload_bytes,
-        cors_origins=list(s.cors_origins),
+        cors_origins=cors_origins,
+        upload_quota_bytes=s.upload_quota_bytes
+        if s.upload_quota_bytes is not None
+        else _env_int("CTD_UPLOAD_QUOTA_MB", UPLOAD_QUOTA_BYTES // (1024 * 1024)) * 1024 * 1024,
+        upload_max_files=s.upload_max_files
+        if s.upload_max_files is not None
+        else _env_int("CTD_UPLOAD_MAX_FILES", UPLOAD_MAX_FILES),
+        ws_max_clients=s.ws_max_clients,
+        allowed_hosts=[*LOOPBACK_HOSTS, *extra_hosts],
     )
+    rate_limit = _env_flag("CTD_RATE_LIMIT", True) if s.rate_limit is None else s.rate_limit
     autostart = _env_autostart() if s.autostart is None else s.autostart
 
     @asynccontextmanager
@@ -90,16 +148,22 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.ctx = ctx
+    # Middleware: the last added is outermost. Security headers wrap everything (429s and
+    # CORS preflights included); CORS headers are added to 429s so the dashboard can read them.
+    if rate_limit:
+        app.add_middleware(RateLimitMiddleware, rules=default_rules(**s.rate_limits))  # type: ignore[arg-type]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=s.cors_origins,
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_credentials=False,  # no cookies or auth: nothing to send with credentials
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(SecurityHeadersMiddleware)  # type: ignore[arg-type]
     install_error_handlers(app)
     app.include_router(routes_meta.router)
     app.include_router(routes_runs.router)
+    app.include_router(routes_audit.router)
     app.include_router(routes_video.router)
     app.include_router(ws.router)
     _mount_frontend(app, s.frontend_dist or REPO_ROOT / "frontend" / "dist")

@@ -52,7 +52,7 @@ test("wow moment: raise lap bar C2-R1-S2 from READY → HOLD, evidence, clear �
   // Clear faults → re-verifying (transient, ~0.5 s at 1x) → CLEAR awaiting a fresh confirm.
   const sawVerifying = page.waitForFunction(
     () => {
-      const reason = document.querySelector(".decision-panel .state-reason")?.textContent ?? "";
+      const reason = document.querySelector(".status-header .state-reason")?.textContent ?? "";
       const seat = document.querySelector('button.seat-card[data-seat="C2-R1-S2"]')?.getAttribute("aria-label") ?? "";
       return reason.startsWith("Verifying") || seat.includes("VERIFYING");
     },

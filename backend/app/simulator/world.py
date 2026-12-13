@@ -87,11 +87,17 @@ from .geometry import (
     shift,
 )
 
+_OPERATOR_IDLE_MODES = ("PANEL", "TO", "STAND", "RETURN")
+
 
 class World:
-    def __init__(self, config: RideConfig, camera: CameraConfig) -> None:
+    def __init__(self, config: RideConfig, camera: CameraConfig, extra_cameras: tuple[str, ...] = ()) -> None:
         self.config = config
         self.camera = camera
+        # Other simulated cameras (multi-camera mode). Their per-camera condition lives in
+        # ``view_states``; ``cam`` is the primary camera's state (and the station lighting).
+        self.extra_camera_ids: tuple[str, ...] = tuple(c for c in extra_cameras if c != camera.camera_id)
+        self.view_states: dict[str, CameraState] = {c: CameraState() for c in self.extra_camera_ids}
         self.seat_ids = [s for s in config.seat_ids() if s in camera.seat_regions]
         self.seat_rects: dict[str, Rect] = {s: poly_bounds(camera.seat_regions[s]) for s in self.seat_ids}
         self.zone_rects: dict[str, Rect] = {z.zone_id: poly_bounds(z.polygon) for z in camera.zones}
@@ -166,6 +172,7 @@ class World:
             self.faults["operator:check"] = "operator_skip_check"
         self.train = Train(mode_start=self.t)
         self.cam = CameraState(lighting=float(initial.get("lighting", 1.0)))
+        self.view_states = {c: CameraState() for c in self.extra_camera_ids}
         if self.cam.lighting < 0.6:
             self.faults["camera:lighting"] = f"set_lighting {self.cam.lighting:.2f}"
         self.loading_latched = False
@@ -213,7 +220,7 @@ class World:
         if ct < self.gates_closed_t - 1e-9:
             return "GATES_CLOSING"
         op = self.operator
-        if op.mode != "PANEL" or (not op.check_done and not op.skip):
+        if op.mode not in _OPERATOR_IDLE_MODES or (not op.check_done and not op.skip):
             return "OPERATOR_CHECK"
         return "READY_WAIT"
 
@@ -223,6 +230,23 @@ class World:
 
     def seat_in_row(self, seat: str) -> int:
         return parse_seat_id(seat)[2]
+
+    # ---------------------------------------------------------------- cameras
+    @property
+    def camera_ids(self) -> list[str]:
+        return [self.camera.camera_id, *self.extra_camera_ids]
+
+    def has_camera(self, camera_id: str) -> bool:
+        return camera_id == self.camera.camera_id or camera_id in self.view_states
+
+    def cam_state(self, camera_id: str | None) -> CameraState:
+        """Condition of one camera (None or the primary id -> the primary camera)."""
+        if camera_id is None or camera_id == self.camera.camera_id:
+            return self.cam
+        return self.view_states[camera_id]
+
+    def effective_lighting(self, state: CameraState) -> float:
+        return self.cam.lighting * (1.0 - state.glare)
 
     # --------------------------------------------------------------- geometry
     def rider_walk_pos(self, r: Rider) -> tuple[float, float] | None:
@@ -369,6 +393,26 @@ class World:
             op.x, op.y = lerp(CHECK_POS[0], PANEL_POS[0], u), lerp(CHECK_POS[1], PANEL_POS[1], u)
             if el >= OP_WALK_S - 1e-9:
                 op.mode, op.mode_start = "PANEL", self.t
+        elif op.mode in ("TO", "RETURN"):
+            dest = op.target if op.mode == "TO" else PANEL_POS
+            u = ease(el / OP_WALK_S)
+            op.x, op.y = lerp(op.from_pos[0], dest[0], u), lerp(op.from_pos[1], dest[1], u)
+            if el >= OP_WALK_S - 1e-9:
+                op.mode, op.mode_start = ("STAND" if op.mode == "TO" else "PANEL"), self.t
+        elif op.mode == "STAND":
+            op.x, op.y = op.target
+
+    def operator_stand(self, x: float, y: float) -> None:
+        """Operator walks to (x, y) and stays there (e.g. in front of a camera) until operator_return."""
+        op = self.operator
+        op.from_pos, op.target = (op.x, op.y), (x, y)
+        op.mode, op.mode_start = "TO", self.t
+
+    def operator_return(self) -> None:
+        op = self.operator
+        if op.mode in ("TO", "STAND"):
+            op.from_pos = (op.x, op.y)
+            op.mode, op.mode_start = "RETURN", self.t
 
     def abort_operator_check(self) -> None:
         op = self.operator
@@ -455,7 +499,7 @@ class World:
                 r.belt = BeltState.UNBUCKLED
                 r.exit_start = self.t + EXIT_DELAY + EXIT_STEP * k
                 k += 1
-        self.faults = {k2: v for k2, v in self.faults.items() if k2.startswith("camera:")}
+        self.faults = {k2: v for k2, v in self.faults.items() if k2.startswith(("camera:", "view:"))}
 
     # ------------------------------------------------------------------ truth
     def article_state(self, art: Article) -> str:

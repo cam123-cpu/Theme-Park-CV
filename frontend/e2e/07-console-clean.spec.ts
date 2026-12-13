@@ -22,7 +22,8 @@ test("no console errors during the main demo flow", async ({ backend, dash, page
   await dash.expectAwaitingConfirm(10_000);
   await dash.confirmToReady();
 
-  // Replay round-trip.
+  // Replay round-trip (timeline lives in the Details drawer).
+  await dash.openDetails("Timeline");
   await dash.timeline.getByRole("button", { name: /^Replay evidence for event/ }).first().click();
   await expect(dash.replayBanner).toBeVisible();
   await page.getByRole("button", { name: "Exit replay" }).click();

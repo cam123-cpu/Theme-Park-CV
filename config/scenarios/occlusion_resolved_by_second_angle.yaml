@@ -1,0 +1,25 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+# Multi-camera scenario: needs the demo config's three simulated cameras (ARCHITECTURE §11).
+scenario_id: occlusion_resolved_by_second_angle
+title: Occlusion resolved by a second angle
+description: A guest's arm blocks the overhead camera's view of C1-R1-S2; the platform and exit cameras still see the seat, so it stays verified.
+category: system
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: occlude_seat
+  params:
+    seat: C1-R1-S2
+    fraction: 0.7
+    camera: sim_overhead
+checkpoints:
+- t: 11.5
+  decision: CLEAR
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: 'Overhead view of C1-R1-S2 is UNKNOWN (occluded) but the angled cameras report a stable PASS: fused PASS, explanation "Verified by sim_platform_oblique (no clear view from sim_overhead)". Single-camera mode would HOLD.'

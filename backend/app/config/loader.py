@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -16,9 +18,93 @@ from app.domain.models import ArticleLocation, Posture, RestraintState, RideConf
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
+log = logging.getLogger(__name__)
+
 
 class ConfigError(RuntimeError):
     pass
+
+
+class UnsafeYamlError(ValueError):
+    """A YAML file was refused before parsing (too large, or uses anchors/aliases)."""
+
+
+# Pen-test: YAML hardening for every repo YAML (ride configs and scenarios).
+# No shipped file comes near 1 MB or uses anchors/aliases, so aliases are refused outright:
+# that removes "billion laughs" style alias expansion, and a config stays readable as written.
+MAX_YAML_BYTES = 1_000_000
+
+
+def safe_yaml_load(path: str | Path, *, max_bytes: int = MAX_YAML_BYTES) -> Any:
+    """``yaml.safe_load`` with a file-size cap and a ban on anchors/aliases.
+
+    Raises :class:`UnsafeYamlError` (a ``ValueError``) for a refused file and lets
+    ``yaml.YAMLError`` through for malformed YAML."""
+    p = Path(path)
+    with p.open("rb") as fh:
+        data = fh.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise UnsafeYamlError(f"{p.name}: YAML file exceeds {max_bytes} bytes (refused)")
+    text = data.decode("utf-8")
+    # Event stream is linear in the input: aliases are reported, never expanded.
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+            raise UnsafeYamlError(f"{p.name}: YAML anchors/aliases are not allowed (refused)")
+    return yaml.safe_load(text)
+
+
+# Pen-test: toggles that switch off a safety check, gate, stabilization, audit integrity or
+# privacy. A config that sets any of them is refused unless this env var is exactly "1";
+# when allowed, the flags are exposed (LoadedConfig.unsafe_overrides / unsafe_config_flags).
+UNSAFE_CONFIG_ENV = "CTD_ALLOW_UNSAFE_CONFIG"
+MIN_PASS_STABLE_FRAMES = 3  # below this, HOLD->PASS stabilization is effectively off
+MIN_CLEAR_STABLE_FRAMES = 3  # below this, loose-article RECHECK->CLEARED is effectively unverified
+
+
+def unsafe_config_flags(cfg: RideConfig) -> list[str]:
+    """Every safety-weakening toggle set in ``cfg`` as ``"dotted.name=value"`` (stable order).
+
+    Empty for the shipped configs. Call it on the live config to surface overrides
+    (``/api/health``, ``RUN_STARTED``); it never raises."""
+    flags: list[str] = []
+    sp = cfg.station_policy
+    if not sp.operator_confirmation_required:
+        flags.append("station_policy.operator_confirmation_required=false")
+    if not sp.require_operator_visual_check:
+        flags.append("station_policy.require_operator_visual_check=false")
+    if not sp.require_train_alignment:
+        flags.append("station_policy.require_train_alignment=false")
+    seat = cfg.seat_policy
+    if not seat.belt_required:
+        flags.append("seat_policy.belt_required=false")
+    if seat.empty_seat_restraint_policy == "PASS":
+        flags.append("seat_policy.empty_seat_restraint_policy=PASS")
+    if Posture.SLUMPED not in seat.blocking_postures:
+        flags.append("seat_policy.blocking_postures=missing SLUMPED")
+    la = cfg.loose_articles
+    if not la.platform_objects_block:
+        flags.append("loose_articles.platform_objects_block=false")
+    if not la.ambiguous_blocks:
+        flags.append("loose_articles.ambiguous_blocks=false")
+    for cls in sorted(la.classes, key=lambda c: c.value):
+        action = la.classes[cls].action
+        if action != "HOLD":
+            flags.append(f"loose_articles.classes.{cls.value}.action={action}")
+    if la.thresholds.clear_stable_frames < MIN_CLEAR_STABLE_FRAMES:
+        flags.append(f"loose_articles.thresholds.clear_stable_frames={la.thresholds.clear_stable_frames}")
+    if cfg.stability.pass_stable_frames < MIN_PASS_STABLE_FRAMES:
+        flags.append(f"stability.pass_stable_frames={cfg.stability.pass_stable_frames}")
+    if not cfg.fusion.require_all_cameras:
+        flags.append("fusion.require_all_cameras=false")
+    if not cfg.audit.hash_chain:
+        flags.append("audit.hash_chain=false")
+    if not cfg.privacy.face_blur:
+        flags.append("privacy.face_blur=false")
+    return flags
+
+
+def unsafe_config_allowed() -> bool:
+    return os.environ.get(UNSAFE_CONFIG_ENV) == "1"
 
 
 # M3: policy values that can never be "safe", whatever a config file says.
@@ -48,6 +134,8 @@ class LoadedConfig:
     config: RideConfig
     path: Path
     config_hash: str  # sha256 of canonical JSON of the validated config (first 16 hex)
+    # Safety-weakening toggles accepted because CTD_ALLOW_UNSAFE_CONFIG=1 (empty otherwise).
+    unsafe_overrides: tuple[str, ...] = ()
 
 
 def default_config_path() -> Path:
@@ -133,8 +221,10 @@ def load_ride_config(path: str | Path | None = None) -> LoadedConfig:
     if not p.exists():
         raise ConfigError(f"ride config not found: {p}")
     try:
-        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
+        raw = safe_yaml_load(p)
+    except UnsafeYamlError as e:
+        raise ConfigError(f"ride config {p} refused: {e}") from e
+    except (yaml.YAMLError, UnicodeDecodeError) as e:
         raise ConfigError(f"ride config {p} is not valid YAML: {e}") from e
     if not isinstance(raw, dict):
         raise ConfigError(f"ride config {p} must be a mapping")
@@ -145,4 +235,13 @@ def load_ride_config(path: str | Path | None = None) -> LoadedConfig:
     errors = _semantic_checks(cfg)
     if errors:
         raise ConfigError(f"ride config {p} is invalid:\n  - " + "\n  - ".join(errors))
-    return LoadedConfig(config=cfg, path=p, config_hash=config_hash(cfg))
+    flags = unsafe_config_flags(cfg)
+    if flags:
+        if not unsafe_config_allowed():
+            raise ConfigError(
+                f"ride config {p} disables safety checks (refused):\n  - " + "\n  - ".join(flags)
+                + f"\nSet {UNSAFE_CONFIG_ENV}=1 only for a deliberate, supervised test; the overrides are then"
+                " reported in /api/health and the run's audit trail."
+            )
+        log.warning("UNSAFE ride config %s accepted via %s=1: %s", p, UNSAFE_CONFIG_ENV, ", ".join(flags))
+    return LoadedConfig(config=cfg, path=p, config_hash=config_hash(cfg), unsafe_overrides=tuple(flags))

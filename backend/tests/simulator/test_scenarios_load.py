@@ -47,7 +47,7 @@ def test_scenario_well_formed(scenarios, ride_config, sid):
     pattern = re.compile(
         r"^(seat\.(?P<seat>[^.]+)\.(occupancy|restraint|belt|posture|loose_article)"
         r"|station\.gate\.(?P<gate>\w+)|station\.(restricted_zone|platform_objects|train_alignment)"
-        r"|operator\.visual_check|camera\.sim_overhead\.(freshness|quality)|model\.health)$"
+        r"|operator\.visual_check|camera\.(?P<cam>\w+)\.(freshness|quality)|model\.health)$"
     )
     checks = list(sc.expected.blocking_checks)
     for cp in sc.checkpoints:
@@ -57,6 +57,7 @@ def test_scenario_well_formed(scenarios, ride_config, sid):
         assert m, cid
         assert m.group("seat") in (None, *seats)
         assert m.group("gate") in (None, *gates)
+        assert m.group("cam") in (None, *ride_config.simulator_camera_ids())  # multi-camera scenarios
     for ev in sc.timeline:
         assert 0 <= ev.t < sc.duration_s
     if sc.expected.decision.value != "CLEAR":

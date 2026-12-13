@@ -1,14 +1,7 @@
 import { useApp, useAppState } from "../lib/AppContext";
 import type { LooseArticleTrack, SeatView, StationCheck, StationSnapshot } from "../lib/contracts";
-import { checksForSeat, formatConf, groupSeats, seatVerifying } from "../lib/format";
-import {
-  SECURED_SHORT,
-  SECURED_STATE_META,
-  checkMeta,
-  humanize,
-  isTrainAway,
-  type StatusMeta,
-} from "../lib/status";
+import { checksForSeat, groupSeats, seatVerifying } from "../lib/format";
+import { SECURED_SHORT, checkMeta, humanize, isTrainAway, type StatusMeta } from "../lib/status";
 import { Icon } from "./Icon";
 import { useHoldPulse } from "./useHoldPulse";
 
@@ -18,27 +11,42 @@ const NOT_VERIFIED = new Set(["HOLD", "UNKNOWN", "FAULT"]);
  * An empty seat whose only finding is a non-blocking WARN (e.g. its restraint is open).
  * Presentation only: the backend status (WARN) stays in the accessible name.
  */
-function emptySeatWarnOnly(seat: SeatView, checks: StationCheck[]): boolean {
+export function emptySeatWarnOnly(seat: SeatView, checks: StationCheck[]): boolean {
   if (seat.occupancy !== "EMPTY" || seat.status !== "WARN") return false;
   return checks.every(
-    (c) =>
-      !NOT_VERIFIED.has(c.status) && !(c.status === "WARN" && (c.blocks_dispatch || c.stability?.verifying)),
+    (c) => !NOT_VERIFIED.has(c.status) && !(c.status === "WARN" && (c.blocks_dispatch || c.stability?.verifying)),
   );
 }
 
 const EMPTY_META: StatusMeta = { label: "EMPTY", icon: "dash", tone: "muted", pattern: "none" };
+
+/** Short findings for a seat that is not a plain pass (field values come from SeatView). */
+function seatFindings(seat: SeatView, checks: StationCheck[], tracks: LooseArticleTrack[]): string[] {
+  const out: string[] = [];
+  const empty = seat.occupancy === "EMPTY";
+  const occCheck = checks.find((c) => c.kind === "occupancy");
+  if (occCheck?.status === "UNKNOWN" || seat.occupancy === "UNKNOWN") out.push("Occ UNKNOWN");
+  if (seat.restraint !== "LOCKED") out.push(`Bar ${humanize(seat.restraint)}`);
+  if (!empty && seat.belt !== "BUCKLED" && seat.belt !== "NOT_APPLICABLE") out.push(`Belt ${humanize(seat.belt)}`);
+  if (!empty && seat.posture !== "UPRIGHT") out.push(humanize(seat.posture));
+  for (const t of tracks) out.push(`${t.article_class} ${SECURED_SHORT[t.secured_state]}`);
+  return out;
+}
 
 export function SeatCard({
   seat,
   snapshot,
   selected,
   pulse,
+  away = false,
   onSelect,
 }: {
   seat: SeatView;
   snapshot: StationSnapshot;
   selected: boolean;
   pulse?: boolean;
+  /** Train away (on circuit / unloading): results are paused, keep the card quiet. */
+  away?: boolean;
   onSelect(): void;
 }) {
   const checks = checksForSeat(snapshot, seat);
@@ -47,13 +55,11 @@ export function SeatCard({
   const emptyNote = emptySeatWarnOnly(seat, checks);
   const backendMeta = checkMeta(seat.status, { verifying: seat.status === "WARN" && !!verifying });
   const meta = emptyNote ? EMPTY_META : backendMeta;
-  const tracks: LooseArticleTrack[] = snapshot.articles.filter(
+  const tracks = snapshot.articles.filter(
     (a) => seat.articles.includes(a.track_id) || (a.seat_id === seat.seat_id && a.status !== "CLEARED"),
   );
   const empty = seat.occupancy === "EMPTY";
-  const occCheck = checks.find((c) => c.kind === "occupancy");
-  const occ = occCheck?.status === "UNKNOWN" ? "UNKNOWN" : humanize(seat.occupancy);
-  const restraintOpen = seat.restraint === "OPEN" || seat.restraint === "PARTIAL";
+  const findings = seat.status === "PASS" && tracks.length === 0 ? [] : seatFindings(seat, checks, tracks);
   return (
     <button
       type="button"
@@ -63,72 +69,42 @@ export function SeatCard({
       onClick={onSelect}
       data-seat={seat.seat_id}
       data-testid={`seat-card-${seat.seat_id}`}
+      title={seat.summary}
     >
       <span className="sc-head">
         <span className="sc-id mono">{seat.seat_id}</span>
-        <span className={`sc-status tone-${meta.tone} ${meta.label.length > 6 ? "sc-status-long" : ""}`}>
-          <Icon name={meta.icon} size={13} />
+        <span className={`sc-status tone-${meta.tone} ${meta.label.length > 5 ? "sc-status-long" : ""}`}>
+          <Icon name={meta.icon} size={12} strokeWidth={2.6} />
           {meta.label}
         </span>
       </span>
-      <span className="sc-rows">
-        <span className="sc-k">Occ</span>
-        <span className={`sc-v ${occ === "UNKNOWN" ? "v-unk" : ""}`}>{occ}</span>
-        <span className="sc-k">Bar</span>
-        <span className={`sc-v ${restraintOpen ? (emptyNote ? "v-warn" : "v-bad") : ""}`}>
-          {seat.restraint === "LOCKED" && <Icon name="lock" size={10} />} {humanize(seat.restraint)}
-        </span>
-        <span className="sc-k">Belt</span>
-        <span className={`sc-v ${seat.belt === "UNBUCKLED" ? "v-bad" : ""}`}>
-          {empty ? "—" : humanize(seat.belt)}
-        </span>
-        <span className="sc-k">Pose</span>
-        <span className={`sc-v ${!empty && seat.posture !== "UPRIGHT" ? "v-bad" : ""}`}>
-          {empty ? "—" : humanize(seat.posture)}
-        </span>
-        <span className="sc-k">Item</span>
-        <span className="sc-v">
-          {tracks.length === 0
-            ? "none"
-            : tracks.map((t) => (
-                <span
-                  key={t.track_id}
-                  className={`sc-article tone-${SECURED_STATE_META[t.secured_state].tone}`}
-                >
-                  {t.article_class} · {SECURED_SHORT[t.secured_state]}
-                </span>
-              ))}
-        </span>
-      </span>
-      <span className="sc-foot">
+      <span className="sc-detail">
         {verifying ? (
-          <span
-            className="sc-progress"
-            aria-label={`Verifying ${verifying.k} of ${verifying.n} stable frames`}
-          >
+          <span className="sc-progress" aria-label={`Verifying ${verifying.k} of ${verifying.n} stable frames`}>
             <span className="sc-progress-bar">
               <span style={{ width: `${(Math.min(verifying.k, verifying.n) / verifying.n) * 100}%` }} />
             </span>
             <span className="tnum">
-              verifying {Math.min(verifying.k, verifying.n)}/{verifying.n}
+              {Math.min(verifying.k, verifying.n)}/{verifying.n}
             </span>
           </span>
         ) : emptyNote ? (
-          <span className="sc-note-warn" title={seat.summary}>
-            <Icon name="warn" size={10} />{" "}
-            {restraintOpen ? "restraint open" : `restraint ${humanize(seat.restraint).toLowerCase()}`}
+          <span className="sc-note">
+            <Icon name="warn" size={10} /> restraint {humanize(seat.restraint).toLowerCase()}
           </span>
+        ) : away ? (
+          <span className="sc-quiet">Paused</span>
+        ) : findings.length ? (
+          <span className="sc-findings">{findings.join(" · ")}</span>
         ) : (
-          <span className="sc-summary" title={seat.summary}>
-            {seat.summary}
-          </span>
+          <span className="sc-quiet">{empty ? "Empty" : "Occupied"}</span>
         )}
-        {!emptyNote && <span className="sc-conf tnum">{formatConf(seat.confidence)}</span>}
       </span>
     </button>
   );
 }
 
+/** Compact seat strip under the station view (mirrors the train: S1 top, S2 bottom). */
 export function SeatGrid() {
   const { select } = useApp();
   const live = useAppState((s) => s.live);
@@ -137,12 +113,10 @@ export function SeatGrid() {
   const isLiveFeed = useAppState((s) => s.replay === null && s.stream.status === "live");
   const snapshot = replay?.snapshot ?? live;
   const pulse = useHoldPulse(snapshot, isLiveFeed);
-  if (!snapshot)
-    return <section className="panel seat-grid-panel" aria-label="Seats" id="seats" tabIndex={-1} />;
+  if (!snapshot) return <section className="seats" aria-label="Seats" id="seats" tabIndex={-1} />;
   const groups = groupSeats(snapshot.seats);
   const selectedSeats = new Set<string>();
-  if (selection?.kind === "seat")
-    [selection.id, ...(selection.ids ?? [])].forEach((i) => selectedSeats.add(i));
+  if (selection?.kind === "seat") [selection.id, ...(selection.ids ?? [])].forEach((i) => selectedSeats.add(i));
   if (selection?.kind === "article") {
     const t = snapshot.articles.find((a) => a.track_id === selection.id);
     if (t?.seat_id) selectedSeats.add(t.seat_id);
@@ -152,35 +126,29 @@ export function SeatGrid() {
   const away = isTrainAway(snapshot.station_state);
   const untrusted = snapshot.decision === "FAULT";
   return (
-    <section className="panel seat-grid-panel" aria-labelledby="seats-h" id="seats" tabIndex={-1}>
-      <header className="panel-head">
+    <section className="seats" aria-labelledby="seats-h" id="seats" tabIndex={-1}>
+      <header className="seats-head">
         <h2 id="seats-h">Seats</h2>
         <div className="panel-head-right tnum">
-          {away && (
-            <span className="away-tag">
-              {snapshot.station_state === "UNLOADING" ? "Unloading" : "Train away"}
-            </span>
-          )}
-          <span className="muted">
-            {passed}/{snapshot.seats.length} verified
+          {passed}/{snapshot.seats.length} verified
+        </div>
+        {away && (
+          <span className="away-tag">{snapshot.station_state === "UNLOADING" ? "Unloading" : "Train away"}</span>
+        )}
+        {untrusted && (
+          <span className="seat-untrusted" role="note">
+            <Icon name="bolt" size={12} /> System FAULT — seat results come from untrusted imagery (dimmed), not a
+            verified pass.
           </span>
-        </div>
+        )}
       </header>
-      {untrusted && (
-        <div className="seat-untrusted" role="note">
-          <Icon name="bolt" size={13} /> System FAULT — seat results below come from untrusted imagery and are
-          shown dimmed. They do not indicate a verified pass.
-        </div>
-      )}
       <div
-        className={`seat-grid ${untrusted ? "is-untrusted" : ""} ${away && !untrusted ? "is-away" : ""}`}
+        className={`seat-strip ${untrusted ? "is-untrusted" : ""} ${away && !untrusted ? "is-away" : ""}`}
         role="list"
       >
         {groups.map((g) => (
           <div key={g.car} className="car-group" role="listitem" aria-label={`Car ${g.car}`}>
-            <div className="car-title">
-              CAR {g.car} <span className="car-rows-hint">R1 · R2 →</span>
-            </div>
+            <div className="car-title">Car {g.car}</div>
             <div className="car-rows">
               {g.rows.map((r) => (
                 <div key={r.row} className="row-group" aria-label={`Car ${g.car} row ${r.row}`}>
@@ -191,6 +159,7 @@ export function SeatGrid() {
                       snapshot={snapshot}
                       selected={selectedSeats.has(s.seat_id)}
                       pulse={!!pulse?.seats.has(s.seat_id)}
+                      away={away}
                       onSelect={() => select({ kind: "seat", id: s.seat_id })}
                     />
                   ))}

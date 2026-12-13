@@ -28,6 +28,7 @@ test("timeline replay: click an evidence event → REPLAY banner with stored fra
   await dash.clearFaults.click(); // live goes back to CHECKING; the replay must still show the stored HOLD frame
   await expect(dash.topState).toHaveAccessibleName(/^Live station state CHECKING/, { timeout: 10_000 });
 
+  await dash.openDetails("Timeline");
   const row = dash.timeline.getByRole("button", { name: new RegExp(`^Replay evidence for event ${ev!.seq}:`) });
   await row.click();
   await expect(dash.replayBanner).toBeVisible();

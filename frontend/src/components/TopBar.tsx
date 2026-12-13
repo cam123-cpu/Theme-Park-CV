@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp, useAppState } from "../lib/AppContext";
-import { formatClock, formatMs } from "../lib/format";
-import { CAMERA_STATUS_META, STATION_STATE_META } from "../lib/status";
-import { Pill } from "./common";
+import { formatClock } from "../lib/format";
+import { STATION_STATE_META } from "../lib/status";
 import { Icon } from "./Icon";
 
 function Clock() {
@@ -28,16 +27,22 @@ function skipTo(id: string) {
   };
 }
 
-export function TopBar() {
-  const { catalog, api } = useApp();
+export interface TopBarProps {
+  demoOpen?: boolean;
+  onToggleDemo?(): void;
+  detailsOpen?: boolean;
+  onToggleDetails?(): void;
+}
+
+export function TopBar({ demoOpen = false, onToggleDemo, detailsOpen = false, onToggleDetails }: TopBarProps) {
+  const { catalog, api, reloadCatalog } = useApp();
   const live = useAppState((s) => s.live);
   const replay = useAppState((s) => s.replay);
   const stream = useAppState((s) => s.stream.status);
-  // The top bar always reflects the LIVE feed (never a replayed frame).
-  const snap = live;
+  // The live chip always reflects the LIVE feed (never a replayed frame).
   const cfg = catalog.config?.config;
   const notLive = stream !== "live";
-  const stateMeta = snap ? STATION_STATE_META[snap.station_state] : null;
+  const stateMeta = live ? STATION_STATE_META[live.station_state] : null;
 
   return (
     <header className="topbar" role="banner">
@@ -49,59 +54,61 @@ export function TopBar() {
           Skip to seats
         </a>
       </nav>
-      <div className="tb-brand">
-        <span className="wordmark">
-          Clear<span>To</span>Dispatch
+      <span className="wordmark">
+        Clear<span>To</span>Dispatch
+      </span>
+      <span className="tb-ride">
+        {cfg?.ride_name ?? "Ride"}
+        <span className="tb-sep" aria-hidden>
+          /
         </span>
-        <span className="tb-sub">Visual verification · decision support</span>
-      </div>
-      <div className="tb-ride">
-        <div className="tb-ride-name">{cfg?.ride_name ?? "Ride"}</div>
-        <div className="tb-station">
-          {cfg?.station_name ?? (catalog.backendUp === false ? "Backend offline" : "—")}
-        </div>
-      </div>
-      <div className="tb-group">
-        {snap && (
-          <span className={`mode-pill mode-${snap.mode}`}>
-            <Icon name={snap.mode === "SIMULATOR" ? "sim" : "video"} size={13} />
-            {snap.mode}
-          </span>
-        )}
-        {api.isMock && <span className="mode-pill mode-mock">MOCK DATA</span>}
-        {snap && <Pill meta={CAMERA_STATUS_META[snap.health.camera_status]} size="sm" />}
-        {snap && (
-          <span className="tb-metrics tnum" aria-label="Camera rate and latency">
-            {snap.health.camera_status !== "STALE" && snap.health.camera_status !== "FAILED" && (
-              <span>
-                Camera <b>{snap.health.fps.toFixed(0)}</b> fps
-              </span>
-            )}
-            <span>
-              frame <b>{formatMs(snap.health.frame_age_ms)}</b> old
-            </span>
-            <span className="tb-metric-proc">
-              processing <b>{formatMs(snap.health.processing_ms)}</b>
-            </span>
-          </span>
-        )}
-      </div>
+        {cfg?.station_name ?? (catalog.backendUp === false ? "Backend offline" : "—")}
+      </span>
+      {live && (
+        <span className="tb-mode">
+          <Icon name={live.mode === "SIMULATOR" ? "sim" : "video"} size={13} />
+          {live.mode === "SIMULATOR" ? "Simulator" : "Video"}
+        </span>
+      )}
+      {api.isMock && <span className="tb-mode tb-mock">Mock data</span>}
+      <span className="tb-spacer" />
+      {catalog.backendUp === false && !api.isMock && (
+        <button type="button" className="btn btn-sm btn-warn" onClick={reloadCatalog} title={catalog.error ?? undefined}>
+          Backend offline — retry
+        </button>
+      )}
+      {stateMeta ? (
+        <span
+          className={`live-chip tone-${notLive ? "stale" : stateMeta.tone}`}
+          aria-label={`Live station state ${stateMeta.label}${notLive ? ", not live" : ""}`}
+        >
+          <Icon name={stateMeta.icon} size={13} strokeWidth={2.6} />
+          {stateMeta.label}
+          {notLive && <small>NOT LIVE</small>}
+          {replay && !notLive && <small>LIVE</small>}
+        </span>
+      ) : (
+        <span className="live-chip tone-muted">NO DATA</span>
+      )}
       <Clock />
-      <div className="tb-state">
-        {stateMeta ? (
-          <span
-            className={`state-pill tone-${notLive ? "stale" : stateMeta.tone} pat-${notLive ? "none" : stateMeta.pattern}`}
-            aria-label={`Live station state ${stateMeta.label}${notLive ? ", not live" : ""}`}
-          >
-            <Icon name={stateMeta.icon} size={22} strokeWidth={2.6} />
-            {stateMeta.label}
-            {notLive && <small>NOT LIVE</small>}
-            {replay && !notLive && <small>LIVE</small>}
-          </span>
-        ) : (
-          <span className="state-pill tone-muted">NO DATA</span>
-        )}
-      </div>
+      <button
+        type="button"
+        className={`btn btn-quiet ${detailsOpen ? "btn-on" : ""}`}
+        aria-expanded={detailsOpen}
+        aria-controls="details-drawer"
+        onClick={onToggleDetails}
+      >
+        <Icon name="file" size={14} /> Details
+      </button>
+      <button
+        type="button"
+        className={`btn btn-quiet ${demoOpen ? "btn-on" : ""}`}
+        aria-expanded={demoOpen}
+        aria-controls="demo-bar"
+        onClick={onToggleDemo}
+      >
+        <Icon name="sim" size={14} /> Demo controls
+      </button>
     </header>
   );
 }

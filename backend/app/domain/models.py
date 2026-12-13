@@ -14,10 +14,11 @@ Conventions
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SCHEMA_VERSION = "1.0.0"
 
@@ -398,6 +399,22 @@ class EvidenceRef(Contract):
     note: str | None = None
 
 
+class CameraVerdict(Contract):
+    """One camera's view of a check (multi-camera fusion, ARCHITECTURE §11).
+
+    ``role`` says how fusion used it: pass | verifying | na | advisory | override | hazard |
+    hazard_unknown | article_pending | no_view | not_covered | dropped.
+    """
+
+    camera_id: str
+    status: CheckStatus
+    raw_status: CheckStatus | None = None
+    confidence: float | None = None
+    usable: bool
+    role: str = ""
+    note: str = ""
+
+
 class StationCheck(Contract):
     check_id: str  # e.g. "seat.C2-R1-S2.restraint", "station.gate.G3"
     name: str
@@ -420,6 +437,8 @@ class StationCheck(Contract):
     stability: StabilityInfo = Field(default_factory=StabilityInfo)
     evidence: EvidenceRef | None = None
     candidate_seats: list[str] = Field(default_factory=list)
+    # Multi-camera fusion only: every camera's verdict on this check (empty for one camera).
+    views: list[CameraVerdict] = Field(default_factory=list)
 
 
 class HighlightTarget(Contract):
@@ -577,7 +596,11 @@ class AuditEvent(Contract):
     config_hash: str
     snapshot_id: str | None = None
     prev_hash: str
-    hash: str  # sha256(prev_hash + canonical_json(event without hash))
+    hash: str  # HMAC-SHA256(key, prev_hash + canonical_json(event without hash)); legacy: sha256
+    # Audit integrity (omitted from the hashed body when None, so legacy events still verify).
+    key_id: str | None = None  # first 16 hex of sha256(audit key); None = legacy unkeyed
+    snapshot_sha256: str | None = None  # sha256 of the cited snapshot JSON
+    jpeg_sha256: str | None = None  # sha256 of the cited snapshot JPEG
 
 
 # --------------------------------------------------------------------------
@@ -623,6 +646,23 @@ class ScenePerson(Contract):
     gesture: OperatorGesture
 
 
+class SceneCameraView(Contract):
+    """One simulated camera angle. The UI draws it by applying ``transform`` (2x3 affine,
+    station-plane -> camera pixels) to the shared station-plane scene. ``occluders`` are in
+    this camera's pixel coordinates."""
+
+    camera_id: str
+    name: str
+    width: int
+    height: int
+    transform: list[list[float]]
+    occluders: list[BBox] = Field(default_factory=list)
+    frozen: bool = False
+    failed: bool = False
+    lighting: float = 1.0
+    glare: float = 0.0
+
+
 class SceneRender(Contract):
     width: int
     height: int
@@ -638,6 +678,8 @@ class SceneRender(Contract):
     occluders: list[BBox] = Field(default_factory=list)
     camera_frozen: bool = False
     phase: str  # simulator phase label, e.g. "BOARDING", "CHECKING", "DEPARTED"
+    # Multi-camera simulator: one entry per simulated camera (primary first).
+    camera_views: list[SceneCameraView] = Field(default_factory=list)
 
 
 class GroundTruth(Contract):
@@ -703,6 +745,8 @@ class StationSnapshot(Contract):
     paused: bool = False
     speed: float = 1.0
     last_event_seq: int = 0
+    # Cameras that fed this snapshot (primary first; >1 = multi-camera fusion).
+    camera_ids: list[str] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------
@@ -766,6 +810,34 @@ class CameraConfig(Contract):
     seat_regions: dict[str, Polygon]
     zones: list[ZoneConfig] = Field(default_factory=list)
     gates: list[GateConfig] = Field(default_factory=list)
+    # Simulated cameras only: 2x3 affine [[a, b, c], [d, e, f]] mapping station-plane
+    # coordinates (the primary simulator camera, 1280x720 overhead) to this camera's pixels:
+    # x' = a*x + b*y + c, y' = d*x + e*y + f. None = identity (the station plane itself).
+    station_transform: list[list[float]] | None = None
+
+    @field_validator("station_transform")
+    @classmethod
+    def _check_transform(cls, v: list[list[float]] | None) -> list[list[float]] | None:
+        if v is None:
+            return v
+        if len(v) != 2 or any(len(row) != 3 for row in v):
+            raise ValueError("station_transform must be a 2x3 matrix")
+        if not all(math.isfinite(x) for row in v for x in row):
+            raise ValueError("station_transform must be finite")
+        det = v[0][0] * v[1][1] - v[0][1] * v[1][0]
+        if abs(det) < 1e-6:
+            raise ValueError("station_transform must be invertible")
+        return v
+
+
+class FusionConfig(Contract):
+    """Multi-camera fusion policy (ARCHITECTURE §11)."""
+
+    # Any camera FAULT (stale/failed/model down) -> FAULT. False: a faulted camera drops out,
+    # the remaining coverage decides and a non-blocking "redundancy degraded" WARN is shown.
+    require_all_cameras: bool = True
+    # Conflicting positive readings (e.g. OCCUPIED vs EMPTY) -> HOLD (False: UNKNOWN; both block).
+    disagreement_holds: bool = True
 
 
 class LayoutConfig(Contract):
@@ -876,6 +948,31 @@ class RideConfig(Contract):
     audit: AuditConfig = Field(default_factory=AuditConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     policy_version: str = "policy-1.0.0"
+    # Simulated cameras that observe the station together (empty -> [primary_camera_simulator]).
+    simulator_cameras: list[str] = Field(default_factory=list)
+    fusion: FusionConfig = Field(default_factory=FusionConfig)
+
+    @model_validator(mode="after")
+    def _check_simulator_cameras(self) -> RideConfig:
+        ids = {c.camera_id: c for c in self.cameras}
+        if len(set(self.simulator_cameras)) != len(self.simulator_cameras):
+            raise ValueError("simulator_cameras must not contain duplicates")
+        for cid in self.simulator_cameras:
+            cam = ids.get(cid)
+            if cam is None:
+                raise ValueError(f"simulator_cameras: {cid!r} is not a defined camera")
+            if cam.kind != "simulated":
+                raise ValueError(f"simulator_cameras: {cid!r} is not a simulated camera")
+            if cid != self.primary_camera_simulator and cam.station_transform is None:
+                raise ValueError(f"simulator_cameras: {cid!r} needs a station_transform")
+        if self.simulator_cameras and self.primary_camera_simulator not in self.simulator_cameras:
+            raise ValueError("simulator_cameras must include primary_camera_simulator")
+        return self
+
+    def simulator_camera_ids(self) -> list[str]:
+        """Simulated cameras in use, primary first."""
+        rest = [c for c in self.simulator_cameras if c != self.primary_camera_simulator]
+        return [self.primary_camera_simulator, *rest]
 
     def seat_ids(self) -> list[str]:
         return [

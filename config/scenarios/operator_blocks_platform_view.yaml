@@ -1,0 +1,44 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+# Multi-camera scenario: needs the demo config's three simulated cameras (ARCHITECTURE §11).
+scenario_id: operator_blocks_platform_view
+title: Operator blocks the only clear view
+description: C2-R1-S2 is hidden from the overhead and exit cameras (a coat over the backrest); only the platform camera sees it. The operator then stands in front of that camera, so nobody sees the seat until the operator steps away.
+category: operator
+seed: 7
+duration_s: 18.0
+initial: {}
+timeline:
+- t: 10.0
+  action: occlude_seat
+  params:
+    seat: C2-R1-S2
+    fraction: 0.7
+    camera: sim_overhead
+- t: 10.0
+  action: occlude_seat
+  params:
+    seat: C2-R1-S2
+    fraction: 0.7
+    camera: sim_exit_oblique
+- t: 10.0
+  action: operator_stand
+  params:
+    seat: C2-R1-S2
+- t: 13.0
+  action: operator_return
+  params: {}
+checkpoints:
+- t: 9.5
+  decision: CLEAR
+- t: 12.0
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R1-S2.occupancy
+- t: 13.3
+  decision: PENDING
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 15.0
+  article_seats: {}
+  notes: 'No usable camera covers C2-R1-S2 while the operator stands in front of the platform camera -> UNKNOWN -> HOLD. When the operator steps away the platform view must re-earn its streak (PENDING, verifying) before CLEAR.'

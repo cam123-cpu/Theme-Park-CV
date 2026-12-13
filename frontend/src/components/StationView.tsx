@@ -10,26 +10,6 @@ import { useHoldPulse } from "./useHoldPulse";
 
 const pts = (p: Polygon) => p.map(([x, y]) => `${x},${y}`).join(" ");
 
-function Legend() {
-  const items: { cls: string; label: string }[] = [
-    { cls: "lg-pass", label: "PASS" },
-    { cls: "lg-warn", label: "VERIFYING / WARN" },
-    { cls: "lg-hold", label: "HOLD" },
-    { cls: "lg-unknown", label: "UNKNOWN" },
-    { cls: "lg-fault", label: "FAULT" },
-  ];
-  return (
-    <div className="legend" aria-label="Seat status legend">
-      {items.map((i) => (
-        <span key={i.cls} className="legend-item">
-          <span className={`legend-swatch ${i.cls}`} aria-hidden />
-          {i.label}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function VideoView({
   snapshot,
   camera,
@@ -121,30 +101,13 @@ export function StationView() {
   const notLive = !replay && stream !== "live";
   const isVideo = snapshot?.mode === "VIDEO";
 
+  const cameras = snapshot?.camera_ids ?? [];
+
   return (
     <section
-      className={`panel station-view ${notLive ? "is-stale" : ""} ${replay ? "is-replay" : ""}`}
+      className={`station-view ${notLive ? "is-stale" : ""} ${replay ? "is-replay" : ""}`}
       aria-label="Station view"
     >
-      <header className="panel-head">
-        <h2>Station view</h2>
-        <div className="panel-head-right">
-          {isVideo ? (
-            <button
-              type="button"
-              className={`btn btn-xs ${calibration ? "btn-on" : ""}`}
-              aria-pressed={calibration}
-              onClick={() => setCalibration((v) => !v)}
-              disabled={!videoCamera}
-              title={videoCamera ? "Show seat/zone calibration polygons" : "Config not loaded"}
-            >
-              Calibration overlay
-            </button>
-          ) : (
-            <Legend />
-          )}
-        </div>
-      </header>
       <div className="station-canvas">
         {!snapshot ? (
           <div className="video-empty">
@@ -160,38 +123,52 @@ export function StationView() {
             <p>Snapshot has no scene render.</p>
           </div>
         )}
-        {snapshot && (
-          <>
-            <div
-              className={`hud hud-tl ${isVideo ? "hud-model" : "hud-sim"}`}
-              title={
-                isVideo
-                  ? "Model inference on camera frames"
-                  : "Simulator ground truth with simulated confidence — not a model output"
-              }
-            >
-              <Icon name={isVideo ? "cpu" : "sim"} size={13} />
-              {isVideo
-                ? `MODEL INFERENCE · ${snapshot.source_version}`
-                : `SIMULATED GROUND TRUTH · ${snapshot.source_version}`}
-            </div>
-            <div className="hud hud-tr tnum">
-              {snapshot.scene?.phase ? (
-                <span className="hud-phase" title={`Simulator phase ${snapshot.scene.phase}`}>
-                  <span className="hud-k">Sim phase</span> {simPhaseLabel(snapshot.scene.phase)}
-                </span>
-              ) : null}
-              <span>Frame {snapshot.frame_id}</span>
-              <span className="hud-time">{formatTime(snapshot.timestamp)}</span>
-            </div>
-          </>
-        )}
         {notLive && snapshot && (
           <div className="stale-veil" role="presentation">
             <span>LAST KNOWN STATE — NOT LIVE</span>
           </div>
         )}
       </div>
+      {snapshot && (
+        <div className="sv-caption">
+          <span
+            className={`sv-source ${isVideo ? "src-model" : "src-sim"}`}
+            title={
+              isVideo
+                ? "Model inference on camera frames"
+                : "Simulator ground truth with simulated confidence — not a model output"
+            }
+          >
+            <Icon name={isVideo ? "cpu" : "sim"} size={12} />
+            {isVideo
+              ? `MODEL INFERENCE · ${snapshot.source_version}`
+              : `SIMULATED GROUND TRUTH · ${snapshot.source_version}`}
+          </span>
+          {cameras.length > 1 && (
+            <span className="sv-cams" title={cameras.join(", ")}>
+              <Icon name="camera" size={12} /> {cameras.length} cameras
+            </span>
+          )}
+          <span className="sv-spacer" />
+          {snapshot.scene?.phase ? (
+            <span title={`Simulator phase ${snapshot.scene.phase}`}>{simPhaseLabel(snapshot.scene.phase)}</span>
+          ) : null}
+          <span className="tnum">Frame {snapshot.frame_id}</span>
+          <span className="tnum sv-time">{formatTime(snapshot.timestamp)}</span>
+          {isVideo && (
+            <button
+              type="button"
+              className={`btn btn-xs btn-quiet ${calibration ? "btn-on" : ""}`}
+              aria-pressed={calibration}
+              onClick={() => setCalibration((v) => !v)}
+              disabled={!videoCamera}
+              title={videoCamera ? "Show seat/zone calibration polygons" : "Config not loaded"}
+            >
+              Calibration overlay
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

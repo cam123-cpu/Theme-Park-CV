@@ -387,7 +387,7 @@ function VideoModeBody(p: {
   );
 }
 
-function ExportArea({ runId }: { runId: string | null }) {
+export function ExportArea({ runId }: { runId: string | null }) {
   const { api } = useApp();
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -468,8 +468,9 @@ function ExportArea({ runId }: { runId: string | null }) {
   );
 }
 
-export function ControlBar() {
-  const { api, catalog, run, reloadCatalog } = useApp();
+/** Presenter-only controls (scenario, playback, fault injection, video). Not operator controls. */
+export function DemoBar() {
+  const { api, catalog, run } = useApp();
   const live = useAppState((s) => s.live);
   const runId = useAppState((s) => s.runId);
   const [lastScenario, setLastScenario] = useState<string | null>(null);
@@ -477,9 +478,6 @@ export function ControlBar() {
   useEffect(() => {
     if (live?.scenario_id) setLastScenario(live.scenario_id);
   }, [live?.scenario_id]);
-  useEffect(() => {
-    if (live) noteSnapshot(live.run_id);
-  }, [live]);
 
   const noRun = !live ? "No active run" : null;
   const isSim = live?.mode === "SIMULATOR";
@@ -489,12 +487,15 @@ export function ControlBar() {
   const active = useMemo(() => live?.active_faults ?? [], [live?.active_faults]);
 
   return (
-    <div className="controlbar" role="toolbar" aria-label="Run controls">
+    <div className="demo-bar" id="demo-bar" role="toolbar" aria-label="Demo controls">
+      <span className="demo-tag" aria-hidden>
+        Demo
+      </span>
       <ScenarioPicker scenarios={catalog.scenarios} current={live?.scenario_id ?? null} />
       <div className="cb-group" role="group" aria-label="Playback">
         <button
           type="button"
-          className="btn btn-icon-text"
+          className="btn"
           disabled={!!noRun}
           title={noRun ?? undefined}
           onClick={() => void run(paused ? "Play" : "Pause", () => api.control(paused ? "play" : "pause"))}
@@ -547,21 +548,17 @@ export function ControlBar() {
       <div className="cb-spacer" />
       {switching && (
         <span className="cb-switching" role="status" aria-live="polite">
-          <Icon name="hourglass" size={13} />{" "}
-          {switching.kind === "reset" ? "Resetting…" : "Switching scenario…"}
+          <Icon name="hourglass" size={13} /> {switching.kind === "reset" ? "Resetting…" : "Switching scenario…"}
         </span>
       )}
-      {catalog.backendUp === false && !api.isMock && (
-        <button
-          type="button"
-          className="btn btn-sm btn-warn"
-          onClick={reloadCatalog}
-          title={catalog.error ?? undefined}
-        >
-          Backend offline — retry
-        </button>
-      )}
-      <ExportArea runId={runId} />
     </div>
   );
+}
+
+/** Feeds every live snapshot to the scenario-switch latch (must run even when the demo bar is closed). */
+export function useSwitchLatch() {
+  const live = useAppState((s) => s.live);
+  useEffect(() => {
+    if (live) noteSnapshot(live.run_id);
+  }, [live]);
 }

@@ -44,6 +44,9 @@ class SourceFrame:
     ground_truth: GroundTruth | None = None  # simulator only, eval use
     annotated_jpeg: bytes | None = None  # vision only
     events: list[dict[str, Any]] = field(default_factory=list)  # e.g. fault injected notes
+    # Multi-camera simulator: observations of the other simulated cameras for the same tick
+    # (camera_id -> observation). ``observation`` stays the primary camera's.
+    extra_observations: dict[str, FrameObservation] = field(default_factory=dict)
 
 
 @runtime_checkable

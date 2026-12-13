@@ -6,15 +6,26 @@ import type { AuditEvent } from "../lib/contracts";
 import { evidenceForCheck, stabilityText } from "../lib/format";
 import { articleWhere, humanizeText, isInTransit, simPhaseLabel } from "../lib/status";
 import { makeStore, renderApp, spyApi } from "../test/helpers";
-import { ControlBar } from "./ControlBar";
+import { ExportArea } from "./ControlBar";
+import { AttentionPanel } from "./AttentionPanel";
+import { StatusHeader } from "./StatusHeader";
+import { SystemInfo } from "./DetailsDrawer";
 import { vi } from "vitest";
-import { DecisionPanel } from "./DecisionPanel";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import { Footer } from "./Footer";
 import { SeatGrid } from "./SeatGrid";
 import { StationChecks } from "./StationChecks";
 import { StationView } from "./StationView";
 import { TopBar } from "./TopBar";
+
+function DecisionPanel() {
+  return (
+    <>
+      <StatusHeader />
+      <AttentionPanel />
+    </>
+  );
+}
 
 describe("presentation helpers", () => {
   it("humanizes raw identifiers in titles", () => {
@@ -82,7 +93,8 @@ describe("UX behaviours", () => {
     );
     expect(screen.queryByRole("list", { name: "Blocking reasons in priority order" })).toBeNull();
     expect(screen.queryByLabelText("Pending warnings")).toBeNull();
-    expect(screen.getAllByText("Train away").length).toBe(2);
+    expect(screen.getAllByText("Train away").length).toBe(1);
+    expect(screen.getByText(/Train away — results are paused/)).toBeInTheDocument();
   });
 
   it("collapses pending warnings and hides override outside CHECKING/HOLD", () => {
@@ -158,6 +170,7 @@ describe("UX behaviours", () => {
         <StationChecks />
         <Footer />
         <TopBar />
+        <SystemInfo />
       </>,
       makeStore(holdLapBarSnapshot),
     );
@@ -197,7 +210,7 @@ describe("UX behaviours", () => {
       gaps: [],
       expectedLastSeq: null,
     });
-    renderApp(<ControlBar />, makeStore(readySnapshot), api);
+    renderApp(<ExportArea runId={readySnapshot.run_id} />, makeStore(readySnapshot), api);
     expect(await screen.findByText(/CHAIN NOT VERIFIED \(disabled\)/)).toBeInTheDocument();
     expect(screen.queryByText(/CHAIN VERIFIED/)).toBeNull();
   });

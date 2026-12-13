@@ -1,7 +1,7 @@
 # ClearToDispatch demo in Docker (UNTESTED in the authoring environment).
 #   docker compose up --build        -> http://localhost:8000
 #   PORT=9000 docker compose up      -> http://localhost:9000
-# Audit DB and uploads persist in the ctd-data volume.
+# Audit DB, audit keys/anchor log and uploads persist in the ctd-data volume (/data).
 # SECURITY: the API has NO authentication (operator actions, run control, uploads).
 # The port is therefore published on 127.0.0.1 only. Do not change BIND to 0.0.0.0
 # or expose it on a network unless you put an authenticating proxy in front of it.
@@ -23,6 +23,19 @@ services:
       CTD_ALLOW_WEBCAM: "${CTD_ALLOW_WEBCAM:-0}"  # no camera devices inside the container
     volumes:
       - ctd-data:/data
+    # Hardening (pen test): read-only root filesystem, writable only /data (volume) and
+    # /tmp (small tmpfs); bounded memory and process/thread count; no Linux capabilities;
+    # no privilege escalation via setuid binaries. Models must be baked in at build time.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
 volumes:

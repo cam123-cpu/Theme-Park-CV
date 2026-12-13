@@ -9,7 +9,8 @@ import {
   readySnapshot,
 } from "../fixtures/snapshots";
 import { makeStore, renderApp, spyApi } from "../test/helpers";
-import { DecisionPanel } from "./DecisionPanel";
+import { AttentionPanel } from "./AttentionPanel";
+import { StatusHeader } from "./StatusHeader";
 import { ReasonModal } from "./ReasonModal";
 import { ReplayBanner } from "./ReplayBanner";
 import { SeatGrid } from "./SeatGrid";
@@ -18,6 +19,16 @@ import { Timeline } from "./Timeline";
 import { StreamBanner } from "./StreamBanner";
 import { Dashboard } from "../App";
 import { render } from "@testing-library/react";
+
+/** Status header (state + primary actions) and the attention list, as on the dashboard. */
+function DecisionPanel() {
+  return (
+    <>
+      <StatusHeader />
+      <AttentionPanel />
+    </>
+  );
+}
 
 describe("DecisionPanel", () => {
   it("shows the state headline and blocking reasons in rank order", () => {

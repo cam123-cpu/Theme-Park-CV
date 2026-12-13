@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+# Multi-camera scenario: needs the demo config's three simulated cameras (ARCHITECTURE §11).
+scenario_id: platform_camera_failed
+title: Platform camera failed
+description: The platform oblique camera loses its signal; with require_all_cameras the station faults even though the other angles still see everything.
+category: system
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: camera_fail
+  params:
+    camera: sim_platform_oblique
+expected:
+  decision: FAULT
+  blocking_checks:
+  - camera.sim_platform_oblique.freshness
+  settle_by_s: 12.0
+  article_seats: {}
+  notes: 'fusion.require_all_cameras: true -> any camera FAULT is a station FAULT. With false the camera would drop out (non-blocking "redundancy degraded" WARN) and the remaining angles decide.'

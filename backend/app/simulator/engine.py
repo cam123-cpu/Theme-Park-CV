@@ -19,6 +19,12 @@
   ``operator_skip_check`` (persists until ``clear_faults``).
 * ``apply_control`` command types: inject, command, clear_faults,
   load_scenario, resolve_article. Returns ``{"ok", "message", "fault_id"?}``.
+* Multi-camera (``config.simulator_cameras`` with more than one camera, and the
+  source built on the primary simulator camera): every frame also carries
+  ``extra_observations`` (camera id -> observation) for the other cameras, and
+  the scene carries ``camera_views``. Each extra camera has its own frame counter,
+  RNG (seeded from seed, cycle and camera id) and freeze/fail state; the primary
+  observation is computed exactly as in single-camera mode.
 """
 
 from __future__ import annotations
@@ -43,9 +49,9 @@ from app.domain.models import (
 from .actions import ActionError, apply_action, clear_all, describe, validate_action
 from .entities import DT
 from .faults import PRESETS_BY_ID
-from .observe import SOURCE_VERSION, build_observation, degrade_health
+from .observe import SOURCE_VERSION, View, build_observation, degrade_health
 from .scenarios import load_scenarios
-from .scene import build_scene
+from .scene import build_camera_views, build_scene
 from .world import World
 
 MAX_CATCHUP_STEPS = 20
@@ -68,6 +74,9 @@ class SimulatorSource:
         self.config = config
         self.scenarios = scenarios if scenarios is not None else load_scenarios()
         self.camera = config.camera(camera_id or config.primary_camera_simulator)
+        sim_ids = config.simulator_camera_ids()
+        multi = self.camera.camera_id == config.primary_camera_simulator and len(sim_ids) > 1
+        self.extra_cameras = [config.camera(c) for c in sim_ids[1:]] if multi else []
         self._seed_override = seed
         self._frame_id = 0
         self._start_time: float | None = None
@@ -80,16 +89,21 @@ class SimulatorSource:
     def _load(self, scenario_id: str) -> None:
         self._scenario = self.scenarios[scenario_id]
         self.seed = self._seed_override if self._seed_override is not None else self._scenario.seed
-        self.world = World(self.config, self.camera)
+        self.world = World(self.config, self.camera, tuple(c.camera_id for c in self.extra_cameras))
         self.cycle = 0
         self._last_frame: SourceFrame | None = None
         self._last_fresh: tuple[FrameObservation, SceneRender] | None = None
+        self._extra_last: dict[str, FrameObservation] = {}
+        self._extra_frame_ids: dict[str, int] = {c.camera_id: 0 for c in self.extra_cameras}
         self._last_state: StationState | None = None
         self._begin_cycle()
 
     def _begin_cycle(self) -> None:
         self.world.reset_cycle(self._scenario.initial, self.seed, self.cycle)
         self._rng = random.Random(self.seed * 31 + self.cycle)
+        self._extra_rngs = {c.camera_id: random.Random(f"{self.seed}:{self.cycle}:{c.camera_id}")
+                            for c in self.extra_cameras}
+        self._extra_frozen: dict[str, FrameObservation] = {}
         self._timeline = sorted(self._scenario.timeline, key=lambda e: e.t)
         self._tl_idx = 0
         self._frozen: tuple[FrameObservation, SceneRender] | None = None
@@ -130,10 +144,36 @@ class SimulatorSource:
         else:
             self._frozen = None
             obs, scene = self._fresh(ts)
+        extra = self._extra_observations(ts)
+        if self.extra_cameras:
+            scene = scene.model_copy(update={"camera_views": build_camera_views(self.world, self.extra_cameras)})
         events, self._pending_events = self._pending_events, []
-        frame = SourceFrame(observation=obs, scene=scene, ground_truth=self._ground_truth(), events=events)
+        frame = SourceFrame(observation=obs, scene=scene, ground_truth=self._ground_truth(), events=events,
+                            extra_observations=extra)
         self._last_frame = frame
         return frame
+
+    def _extra_observations(self, ts: float) -> dict[str, FrameObservation]:
+        out: dict[str, FrameObservation] = {}
+        for cam in self.extra_cameras:
+            cid = cam.camera_id
+            state = self.world.cam_state(cid)
+            if state.frozen or state.failed:
+                if cid not in self._extra_frozen:
+                    self._extra_frozen[cid] = self._extra_last.get(cid) or self._fresh_extra(cam, state, ts)
+                out[cid] = degrade_health(self._extra_frozen[cid], self.world, state)
+            else:
+                self._extra_frozen.pop(cid, None)
+                out[cid] = self._fresh_extra(cam, state, ts)
+        return out
+
+    def _fresh_extra(self, cam, state, ts: float) -> FrameObservation:  # noqa: ANN001
+        cid = cam.camera_id
+        self._extra_frame_ids[cid] += 1
+        view = View(cam, state, cam.station_transform)
+        obs = build_observation(self.world, self._extra_rngs[cid], self._extra_frame_ids[cid], ts, view)
+        self._extra_last[cid] = obs
+        return obs
 
     def _fresh(self, ts: float) -> tuple[FrameObservation, SceneRender]:
         self._frame_id += 1

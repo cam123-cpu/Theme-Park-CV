@@ -16,7 +16,9 @@ A scenario file is a :class:`ScenarioDefinition` mapping:
     set_occupied, add_article, move_article, remove_article, drop_article,
     set_gate, person_enter_zone, person_leave, operator_skip_check,
     operator_check, set_lighting, occlude_seat, clear_occlusion, occlude_camera,
-    camera_freeze, camera_fail, camera_restore, operator_action).
+    camera_freeze, camera_fail, camera_restore, glare, view_disagreement,
+    operator_stand, operator_return, operator_action). Camera actions take an
+    optional ``camera`` (multi-camera simulator).
 
 ``expected``
     decision at the end of the scenario (``duration_s``), the blocking check
@@ -35,10 +37,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
 from pydantic import ValidationError
 
-from app.config.loader import REPO_ROOT
+from app.config.loader import REPO_ROOT, safe_yaml_load
 from app.domain.models import (
     ArticleClass,
     ArticleLocation,
@@ -60,7 +61,16 @@ REQUIRED_SCENARIOS: tuple[str, ...] = (
     "phone_in_hand", "phone_in_open_pocket", "item_in_storage_bin_pass", "secured_zippered_pouch_pass",
     "object_dropped_on_platform", "ambiguous_object_occluded", "loose_article_cleared_by_operator",
     "loose_article_demo_sequence", "ambiguous_seat_association",
+    # multi-camera (ARCHITECTURE §11): need config.simulator_cameras with the demo's three cameras
+    "occlusion_resolved_by_second_angle", "camera_disagreement_restraint", "platform_camera_failed",
+    "operator_blocks_platform_view", "glare_on_exit_camera",
 )
+# Scenarios whose expected result depends on multi-camera fusion (a single overhead camera
+# would decide differently). Single-camera tests skip them.
+MULTI_CAMERA_SCENARIOS: frozenset[str] = frozenset({
+    "occlusion_resolved_by_second_angle", "camera_disagreement_restraint", "platform_camera_failed",
+    "operator_blocks_platform_view", "glare_on_exit_camera",
+})
 
 
 def _validate_initial(sid: str, initial: dict[str, Any]) -> None:
@@ -101,7 +111,7 @@ def load_scenarios(dir: Path | None = None) -> dict[str, ScenarioDefinition]:
         raise ValueError(f"no scenario files in {directory}")
     out: dict[str, ScenarioDefinition] = {}
     for path in files:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = safe_yaml_load(path)  # size cap + no anchors/aliases (pen-test); raises ValueError
         if not isinstance(raw, dict):
             raise ValueError(f"{path.name}: scenario file must be a mapping")
         try:

@@ -234,3 +234,113 @@ def test_frame_quality_metrics():
     assert uniform_block_map(covered).mean() == 1.0
     noisy = np.random.default_rng(0).integers(0, 255, (90, 160)).astype(np.uint8)
     assert uniform_block_map(noisy).mean() == 0.0
+
+
+# ---------------------------------------------------------------- decompression-bomb guard
+
+
+def test_oversized_source_refused_from_header(ride_config, tmp_path, fake_detector):
+    """A source over the resolution bound is refused before decoding: FAILED, nothing processed.
+    Tiny bound + tiny clip keeps this fast (the real default is 4096 px / ~8.8 MP)."""
+    from _vision_videos import write_test_video
+
+    path = write_test_video(tmp_path / "bomb.avi", n_frames=5, size=(64, 48))
+    det = fake_detector([PERSON])
+    tiny = PipelineSettings(max_process_fps=200.0, max_source_width=32, max_source_height=32, max_source_pixels=1024)
+    src = make_source(ride_config, path, det, settings=tiny)
+    try:
+        f = poll(src, lambda f: True, timeout=3.0)
+        h = f.observation.health
+        assert h.status == CameraStatus.FAILED
+        assert "refused" in h.error and "64x48" in h.error and "header" in h.error
+        assert f.observation.seats == []
+        assert det.calls == 0
+        assert src._capture.seq == 0  # no frame was ever handed to the pipeline
+    finally:
+        src.close()
+
+
+@pytest.mark.parametrize("limits", [dict(max_source_width=40), dict(max_source_height=40), dict(max_source_pixels=2000)])
+def test_each_source_bound_applies(ride_config, tmp_path, fake_detector, limits):
+    from _vision_videos import write_test_video
+
+    path = write_test_video(tmp_path / "b.avi", n_frames=3, size=(64, 48))
+    src = make_source(ride_config, path, fake_detector(), settings=PipelineSettings(max_process_fps=200.0, **limits))
+    try:
+        f = poll(src, lambda f: True, timeout=3.0)
+        assert f.observation.health.status == CameraStatus.FAILED and "refused" in f.observation.health.error
+    finally:
+        src.close()
+
+
+def test_source_within_bounds_still_processed(ride_config, test_video, fake_detector):
+    det = fake_detector()
+    exact = PipelineSettings(max_process_fps=200.0, max_source_width=640, max_source_height=360,
+                             max_source_pixels=640 * 360)  # fmt: skip
+    src = make_source(ride_config, test_video, det, settings=exact)
+    try:
+        f = poll(src, lambda f: f.observation.seats != [])
+        assert f.observation.health.status != CameraStatus.FAILED and det.calls >= 1
+    finally:
+        src.close()
+
+
+def test_oversized_decoded_frame_dropped_when_header_lies(ride_config, monkeypatch, fake_detector):
+    """Header reports nothing useful (0x0) but frames decode huge: the frame is dropped,
+    never published, and the capture fails -> FAILED health."""
+    import numpy as np
+
+    from app.vision.pipeline import _Capture
+
+    class LyingCap:
+        released = False
+
+        def isOpened(self):
+            return True
+
+        def get(self, prop):
+            return 0.0  # unknown width/height/fps
+
+        def set(self, *a):
+            return True
+
+        def read(self):
+            return True, np.zeros((48, 64, 3), np.uint8)
+
+        def release(self):
+            self.released = True
+
+    fake = LyingCap()
+    monkeypatch.setattr(_Capture, "_make_capture", lambda self, *a: fake)
+    det = fake_detector()
+    tiny = PipelineSettings(max_process_fps=200.0, max_source_width=32, max_source_height=32, max_source_pixels=1024)
+    src = VideoSource(ride_config, "platform_cam_1", "webcam:0", detector=det, pose=BBoxHeuristicPose(), settings=tiny)
+    try:
+        f = poll(src, lambda f: True, timeout=3.0)
+        assert f.observation.health.status == CameraStatus.FAILED
+        assert "decoded frame" in f.observation.health.error
+        assert src._capture.seq == 0 and src._capture.frame is None and det.calls == 0
+        assert fake.released
+    finally:
+        src.close()
+
+
+def test_file_capture_requests_bounded_decoder_threads(ride_config, test_video, monkeypatch, fake_detector):
+    import cv2
+
+    from app.vision.pipeline import _Capture
+
+    calls = []
+    real = _Capture._make_capture
+
+    def spy(self, *a):
+        calls.append(a)
+        return real(self, *a)
+
+    monkeypatch.setattr(_Capture, "_make_capture", spy)
+    src = make_source(ride_config, test_video, fake_detector(), settings=PipelineSettings(max_process_fps=200.0))
+    try:
+        poll(src, lambda f: True)
+        assert calls and calls[0][1:] == (cv2.CAP_ANY, [cv2.CAP_PROP_N_THREADS, 2])
+    finally:
+        src.close()

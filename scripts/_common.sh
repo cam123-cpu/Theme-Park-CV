@@ -48,16 +48,36 @@ ensure_venv() {
 
 file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 
+# Installs from backend/requirements.lock (exact pins + SHA-256, pip --require-hashes) when
+# the venv is Python >= 3.12 (what the lock is resolved for). Python 3.11, or CTD_NO_LOCK=1,
+# falls back to the loose backend/requirements.txt with a warning. MediaPipe is not in the
+# lock (optional, installed separately with --no-deps; see README).
 ensure_backend_deps() {
-  local req="$BACKEND_DIR/requirements.txt" stamp="$VENV_DIR/.ctd-requirements.sha256" want have=""
-  want="$(file_hash "$req")"
+  local req="$BACKEND_DIR/requirements.txt" lock="$BACKEND_DIR/requirements.lock"
+  local stamp="$VENV_DIR/.ctd-requirements.sha256" want have="" use_lock=0
+  if [[ -f "$lock" && "${CTD_NO_LOCK:-0}" != "1" ]]; then
+    if "$VPY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
+      use_lock=1
+    else
+      warn "Python < 3.12: requirements.lock does not apply; installing the UNPINNED requirements.txt"
+    fi
+  elif [[ "${CTD_NO_LOCK:-0}" == "1" ]]; then
+    warn "CTD_NO_LOCK=1: installing the UNPINNED requirements.txt (no hash checking)"
+  fi
+  if [[ $use_lock == 1 ]]; then want="lock:$(file_hash "$lock")"; else want="$(file_hash "$req")"; fi
   [[ -f "$stamp" ]] && have="$(cat "$stamp")"
   if [[ "$want" == "$have" ]] && "$VPY" -c 'import fastapi, uvicorn, httpx, websockets' >/dev/null 2>&1; then
     info "backend dependencies up to date"
     return 0
   fi
-  info "installing backend dependencies (backend/requirements.txt)"
-  "$VPY" -m pip install -r "$req" || die "pip install failed (offline? see output above)"
+  if [[ $use_lock == 1 ]]; then
+    info "installing backend dependencies (backend/requirements.lock, --require-hashes)"
+    "$VPY" -m pip install --require-hashes -r "$lock" \
+      || die "pip install from requirements.lock failed (offline? hash mismatch? see output above; CTD_NO_LOCK=1 uses the loose spec)"
+  else
+    info "installing backend dependencies (backend/requirements.txt)"
+    "$VPY" -m pip install -r "$req" || die "pip install failed (offline? see output above)"
+  fi
   printf '%s' "$want" >"$stamp"
 }
 

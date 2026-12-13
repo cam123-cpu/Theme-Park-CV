@@ -61,7 +61,9 @@ Both shipped configs keep it on, and the audit report flags a run where it was o
 Then open **http://localhost:8000**.
 
 `run_demo` runs `scripts/setup.sh` (or `setup.ps1`) first. That script creates `.venv` (Python 3.11 or
-newer), installs `backend/requirements.txt`, runs `npm install` and `npm run build` in `frontend/` if
+newer), installs the backend dependencies from `backend/requirements.lock` (exact pins + SHA-256
+hashes, `pip --require-hashes`; on Python 3.11, or with `CTD_NO_LOCK=1`, it falls back to the loose
+`backend/requirements.txt` with a warning), runs `npm install` and `npm run build` in `frontend/` if
 the build is missing or stale, and downloads the YOLOX-Nano weights if they are missing (being offline
 is fine). It then serves the API, the WebSocket stream and the built dashboard from one uvicorn
 process on port 8000. On startup the backend automatically starts a simulator run of the `all_clear`
@@ -78,7 +80,8 @@ Useful environment variables: `PORT` (default 8000), `HOST` (bash) / `CTD_HOST` 
 # 1. Python environment (3.11+; developed on 3.13)
 python -m venv .venv
 # Windows:  .venv\Scripts\activate      POSIX:  source .venv/bin/activate
-pip install -r backend/requirements.txt
+pip install --require-hashes -r backend/requirements.lock   # Python 3.12+; exact pins + hashes
+# (Python 3.11, or to float versions: pip install -r backend/requirements.txt, the loose spec)
 
 # 2. Dashboard
 cd frontend
@@ -257,7 +260,7 @@ Code: `backend/app/loose_articles/`. Spec: [ARCHITECTURE §5](docs/ARCHITECTURE.
 - **Operator actions.** These are on the decision panel. **Guest secured item** and **Operator removed
   item** do not clear anything by themselves. They put the track into RECHECK, and fresh frames must
   confirm the action. **False detection…** requires a typed reason, keeps the full evidence and history,
-  and suppresses that track. At most 3 false detections per cycle are accepted on confident HOLDs
+  and suppresses that track. At most 3 false detections per cycle are accepted, on any track
   (the 4th is refused). A suppressed track continues only under the identical tracker id, and every
   suppression is lifted at the next cycle. Every action, accepted or rejected, is audited.
 
@@ -315,7 +318,7 @@ UNKNOWN and not overridable) and it cannot clear a dark station (more than two c
             LOADING → CHECKING → READY → DISPATCHING → CYCLE_RUNNING → UNLOADING
                          ↕ HOLD / FAULT         (operator Confirm required for READY)
                                  ▼
-            RunManager (app/runtime) ──▶ AuditLog: SHA-256 hash chain, SQLite,
+            RunManager (app/runtime) ──▶ AuditLog: keyed HMAC chain, SQLite,
                                  │        evidence snapshots, JSON + HTML export
                                  ▼
             FastAPI REST + WebSocket /ws/stream ──▶ React dashboard (frontend/)
@@ -359,6 +362,13 @@ cd frontend && npm run typecheck && npm test && npm run lint
 # articles, replay, audit export, clean console, stream lost). Needs `npx playwright install chromium`
 # once. Starts its own backend on :8010 unless CTD_BASE_URL points at a running server.
 cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT)
+
+# Verify an exported audit bundle offline (recomputes the keyed chain, signed manifest, config and
+# snapshot hashes and summary counters; ignores the bundle's own chain_verification block).
+# Exit 0 = verified, 1 = failed, 2 = not verifiable (key missing / legacy unkeyed / hashing disabled).
+cd backend && ../.venv/Scripts/python -m app.audit.verify path/to/run-...-audit.json --key ../data/keys/audit.key
+# Anchor log vs database (runs deleted without a tombstone, runs that never ended cleanly):
+curl http://127.0.0.1:8000/api/audit/integrity?deep=true
 
 # Make targets (bash): make test | make eval | make smoke | make lint | make e2e
 # make verify (or scripts/verify_all.sh / verify_all.ps1) runs ruff, pytest, frontend typecheck + test + build,
@@ -413,6 +423,17 @@ The loader also refuses unsafe policies, for example OPEN/PARTIAL/UNKNOWN as res
 no gates, `blocking_postures` without STANDING and LEANING_OUT, unsecured locations listed as
 approved, or thresholds outside safety bounds ([DECISIONS #21](docs/DECISIONS.md)).
 
+**Safety-weakening toggles need an explicit opt-in** ([DECISIONS #22](docs/DECISIONS.md)). A config that
+switches off a check, gate, stabilization, audit integrity or privacy is refused at startup unless
+`CTD_ALLOW_UNSAFE_CONFIG=1` is set: `station_policy.operator_confirmation_required`,
+`require_operator_visual_check` or `require_train_alignment` false; `seat_policy.belt_required` false,
+`empty_seat_restraint_policy: PASS` or SLUMPED missing from `blocking_postures`;
+`loose_articles.platform_objects_block` / `ambiguous_blocks` false or any class action other than HOLD;
+`pass_stable_frames` / `clear_stable_frames` below 3; `fusion.require_all_cameras`, `audit.hash_chain` or
+`privacy.face_blur` false. With the opt-in the config loads, the overrides are logged and listed in
+`LoadedConfig.unsafe_overrides` (`app.config.unsafe_config_flags(cfg)`). The opt-in never relaxes the
+hard bounds above. YAML files (ride configs and scenarios) over 1 MB or using anchors/aliases are refused.
+
 | Key | Purpose (demo value) |
 |---|---|
 | `layout` | `cars` × `rows_per_car` × `seats_per_row` (3 × 2 × 2 = 12 seats, ids `C{car}-R{row}-S{seat}`) |
@@ -420,7 +441,7 @@ approved, or thresholds outside safety bounds ([DECISIONS #21](docs/DECISIONS.md
 | `primary_camera_simulator` / `primary_camera_video` | Which camera each mode evaluates (`sim_overhead` / `platform_cam_1`) |
 | `seat_policy` | `restraint_pass_states` (CLOSED, LOCKED), `belt_required`, `empty_seat_restraint_policy` (PASS / **WARN** / HOLD), `blocking_postures`, `warning_postures` |
 | `loose_articles` | `classes` (per-class HOLD/WARN/ALLOW), `approved_secured_locations`, `platform_objects_block`, `ambiguous_blocks`, `thresholds` (detect 0.25, immediate hold 0.75, escalate 3 frames, clear 8 frames, secured 0.7, association 140 px / ratio 0.8). `ride_intensity` is a label used in explanations; the behaviour comes from `classes` |
-| `station_policy` | `gate_ids`, `require_operator_visual_check`, `operator_confirmation_required` (true; **setting it false lets CLEAR reach READY without a human confirmation**, and the audit report then shows a warning banner), `require_train_alignment` |
+| `station_policy` | `gate_ids`, `require_operator_visual_check`, `operator_confirmation_required` (true; **false lets CLEAR reach READY without a human confirmation**, is refused unless `CTD_ALLOW_UNSAFE_CONFIG=1`, and the audit report then shows a warning banner), `require_train_alignment` |
 | `stability` | `pass_stable_frames` (5), `immediate_hold_min_conf` (0.6) |
 | `confidence` | `pass_min_conf` (0.8; values below 0.5 are refused), `occupancy_min_conf` (0.7), `max_occlusion_fraction` (0.35) |
 | `system_health` | `stale_frame_timeout_ms` (500), `min_fps` (5), `min_lighting_score` (0.45), `max_global_occlusion` (0.4) |
@@ -483,6 +504,26 @@ at about 14 ms per frame on CPU on an idle development machine (see CV_PIPELINE 
 
 Without weights, the app still starts. Simulator mode is unaffected, and video mode reports a
 `model.health` FAULT with setup instructions.
+
+Each download is capped at the pinned size plus a small margin (1 %, at least 64 KiB) and aborted
+early if the server sends or declares more.
+
+> **`CTD_ALLOW_UNVERIFIED_MODELS=1` is a footgun: use it only with model files you produced
+> yourself.** It lets the app load detector/pose files whose size or SHA-256 do not match the pinned
+> table (reported with version `unverified`). Even then, **an ONNX model that uses external data
+> (`data_location=EXTERNAL` / `external_data`, i.e. weights stored in a separate file the model
+> names by path) is always refused**, verified or not, because loading it would make onnxruntime open
+> whatever local path the model file points at. The same check applies to a trained
+> `restraint_classifier.onnx`. Re-export such models with all weights embedded.
+
+**Docker / dependency hardening (pen test):** the image installs Python packages from
+`backend/requirements.lock` with `--require-hashes`, pins both base images by `@sha256` digest, and
+`docker-compose.yml` runs the container with a read-only root filesystem (writable: the `/data`
+volume and a 64 MB `/tmp` tmpfs), `mem_limit: 2g`, `pids_limit: 256`, `cap_drop: [ALL]` and
+`no-new-privileges`. Model weights therefore have to be baked in at build time (`FETCH_MODELS=1`
+or a populated `models/`). Regenerate the lock after changing `requirements.txt` (command in the
+lock file header). Video sources above 4096 px on a side or ~8.8 MP are refused (camera FAILED,
+SYSTEM_HEALTH FAULT) before decoding, see CV_PIPELINE.
 
 ---
 

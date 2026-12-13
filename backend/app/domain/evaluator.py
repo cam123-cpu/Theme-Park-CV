@@ -62,6 +62,28 @@ _HEALTH_KINDS = frozenset({"camera_freshness", "camera_quality", "model_health"}
 OVERRIDE_CONF_FLOOR = 0.2
 
 
+def check_transitions(prev_state: dict[str, tuple[CheckStatus, bool]], checks: list[StationCheck],
+                      obs: FrameObservation, now: float,
+                      ) -> tuple[list[CheckTransition], dict[str, tuple[CheckStatus, bool]]]:
+    """CheckTransitions vs the previous evaluation, keyed on (status, blocks_dispatch).
+
+    A WARN whose ``blocks_dispatch`` flips (advisory WARN <-> verifying WARN) changes the station
+    decision CLEAR <-> PENDING, so it is a transition too (WARN -> WARN, explanation says which).
+    Every decision change therefore carries at least one transition (audit completeness).
+    """
+    out: list[CheckTransition] = []
+    current: dict[str, tuple[CheckStatus, bool]] = {}
+    for c in checks:
+        key = (c.status, c.blocks_dispatch)
+        current[c.check_id] = key
+        prev = prev_state.get(c.check_id)
+        if prev != key:
+            out.append(CheckTransition(check_id=c.check_id, from_status=prev[0] if prev else None,
+                                       to_status=c.status, t=now, frame_id=obs.frame_id,
+                                       explanation=c.explanation, source=c.source, confidence=c.confidence))
+    return out, current
+
+
 class FailSafeArticleEngine:
     """Stand-in used when app.loose_articles is unavailable: never reports PASS."""
 
@@ -167,7 +189,7 @@ class StationEvaluator:
 
     def _reset_temporal(self) -> None:
         self.stabilizer.reset()
-        self._prev_status: dict[str, CheckStatus] = {}
+        self._prev_status: dict[str, tuple[CheckStatus, bool]] = {}
         self._overrides: dict[str, _Override] = {}
         self._overrides_granted = 0  # accepted this cycle (capped by MAX_OVERRIDES_PER_CYCLE)
         self._latch: tuple[int, str | None, float | None] | None = None  # (frame_id, track, conf)
@@ -370,16 +392,7 @@ class StationEvaluator:
         return [c for _, c in indexed]
 
     def _transitions(self, checks: list[StationCheck], obs: FrameObservation, now: float) -> list[CheckTransition]:
-        out: list[CheckTransition] = []
-        current: dict[str, CheckStatus] = {}
-        for c in checks:
-            current[c.check_id] = c.status
-            prev = self._prev_status.get(c.check_id)
-            if prev != c.status:
-                out.append(CheckTransition(check_id=c.check_id, from_status=prev, to_status=c.status, t=now,
-                                           frame_id=obs.frame_id, explanation=c.explanation, source=c.source,
-                                           confidence=c.confidence))
-        self._prev_status = current
+        out, self._prev_status = check_transitions(self._prev_status, checks, obs, now)
         return out
 
     def _seat_views(self, checks: list[StationCheck], obs: FrameObservation,
@@ -463,6 +476,16 @@ class StationEvaluator:
         return OperatorActionResult(accepted=True, action=action,
                                     message=f"Override accepted for {target}: shown as operator-confirmed "
                                             "until next cycle")
+
+    def revoke_override(self, check_id: str) -> bool:
+        """Undo an override granted by the last OVERRIDE (multi-camera all-or-nothing rollback).
+
+        Removes it and gives back its slot in the per-cycle cap. Returns False if none.
+        """
+        if self._overrides.pop(check_id, None) is None:
+            return False
+        self._overrides_granted = max(0, self._overrides_granted - 1)
+        return True
 
     @staticmethod
     def _confidence_collapsed(conf: float | None, granted: float | None) -> bool:

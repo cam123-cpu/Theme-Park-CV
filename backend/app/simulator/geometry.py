@@ -210,3 +210,31 @@ def article_rect(
         return clamp_rect_into(_box(base_x + jx2, EXIT_Y + jy2, size), zone, 4.0)
     # No seat and an in-seat location: park it on the platform floor.
     return _box(base_x, PLATFORM_Y, size)
+
+
+# --------------------------------------------------------------------------
+# Camera transforms (multi-camera simulator)
+# --------------------------------------------------------------------------
+
+Affine = list[list[float]]  # 2x3, station plane -> camera pixels
+IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+
+
+def affine_point(t: Affine | None, x: float, y: float) -> tuple[float, float]:
+    if t is None:
+        return x, y
+    return (t[0][0] * x + t[0][1] * y + t[0][2], t[1][0] * x + t[1][1] * y + t[1][2])
+
+
+def affine_rect(t: Affine | None, r: Rect) -> Rect:
+    """Axis-aligned bounds of a station-plane rectangle seen through ``t``."""
+    if t is None:
+        return r
+    pts = [affine_point(t, x, y) for x in (r[0], r[2]) for y in (r[1], r[3])]
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def affine_poly(t: Affine | None, poly: Polygon) -> Polygon:
+    return [affine_point(t, x, y) for x, y in poly]

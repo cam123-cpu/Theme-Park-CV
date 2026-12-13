@@ -2,19 +2,54 @@
 
 Default file: ``data/ctd.sqlite3`` under the repo root; override with ``CTD_DB_PATH``
 (``:memory:`` is supported for tests). One connection guarded by a lock; WAL for files.
+
+Audit integrity (ARCHITECTURE §9): the audit key and the append-only anchor log live outside
+this database (``app.audit.keys``: ``<db dir>/keys/`` by default). ``insert_run`` anchors a
+signed run-start record, ``update_run`` on an ended run writes the signed manifest (stored in
+``runs.manifest_json`` and appended to the anchor log), and deleting a run (retention) first
+appends a signed tombstone.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import sqlite3
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from app.audit.keys import (
+    AnchorLog,
+    AuditKey,
+    default_anchor_path,
+    default_key_path,
+    load_or_create_key,
+    read_key,
+)
+from app.audit.manifest import (
+    config_json_text,
+    config_sha256,
+    manifest_record,
+    run_started_record,
+    tombstone_record,
+    unsafe_flags,
+)
 from app.config.loader import REPO_ROOT
 from app.domain.models import AuditEvent, RunSummary
+
+log = logging.getLogger(__name__)
+SNAPSHOT_HASH_CACHE = 512
+
+
+def _loads_or_none(text: Any) -> Any:
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -60,6 +95,10 @@ class Database:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self.key_path = default_key_path(self.path)
+        self.anchor_log = AnchorLog(default_anchor_path(self.path))
+        self._key: AuditKey | None = None
+        self._snap_hashes: OrderedDict[str, tuple[str, str | None]] = OrderedDict()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -74,11 +113,37 @@ class Database:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN last_seq INTEGER")
             if "last_hash" not in cols:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN last_hash TEXT")
+            # Signed run manifest (written once, when the run ends).
+            if "manifest_json" not in cols:
+                self._conn.execute("ALTER TABLE runs ADD COLUMN manifest_json TEXT")
             self._conn.commit()
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    # -- audit key / anchor log ---------------------------------------------
+    def audit_key(self) -> AuditKey:
+        """The audit key for *writing* (created on first use)."""
+        with self._lock:
+            if self._key is None:
+                self._key = load_or_create_key(self.key_path)
+            return self._key
+
+    def verification_key(self) -> AuditKey | None:
+        """The audit key for *verifying*: never created; ``None`` when the key file is missing."""
+        if self.key_path is None:
+            return self._key  # in-memory database: the ephemeral key, if one was ever made
+        return read_key(self.key_path)
+
+    def _anchor(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            signed = self.audit_key().sign(record)
+            self.anchor_log.append(signed)
+            return signed
+        except Exception:
+            log.exception("could not append %s to the audit anchor log", record.get("kind"))
+            return None
 
     # -- runs ---------------------------------------------------------------
     def insert_run(self, summary: RunSummary, config: dict[str, Any]) -> None:
@@ -95,11 +160,13 @@ class Database:
                     summary.ended_at,
                     summary.config_hash,
                     summary.source_version,
-                    json.dumps(config, sort_keys=True),
+                    config_json_text(config),
                     summary.model_dump_json(),
                 ),
             )
             self._conn.commit()
+        hash_chain = bool(((config or {}).get("audit") or {}).get("hash_chain", True))
+        self._anchor(run_started_record(summary.run_id, summary.started_at, config_sha256(config), hash_chain))
 
     def update_run(self, summary: RunSummary) -> None:
         with self._lock:
@@ -114,6 +181,63 @@ class Database:
                 ),
             )
             self._conn.commit()
+        if summary.ended_at is not None:
+            self._write_manifest(summary)
+
+    def _write_manifest(self, summary: RunSummary) -> None:
+        """Sign and anchor the run manifest once, when the run has ended."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT manifest_json, config_json, last_seq, last_hash FROM runs WHERE run_id=?",
+                (summary.run_id,),
+            ).fetchone()
+            if row is None or row["manifest_json"]:
+                return
+            stored = self.count_events(summary.run_id)
+            last_seq, last_hash = row["last_seq"], row["last_hash"]
+            if last_seq is None:
+                tail = self._conn.execute(
+                    "SELECT seq, json FROM events WHERE run_id=? ORDER BY seq DESC LIMIT 1", (summary.run_id,)
+                ).fetchone()
+                if tail is not None:
+                    last_seq, last_hash = tail["seq"], json.loads(tail["json"]).get("hash")
+            record = manifest_record(
+                summary.model_dump(mode="json"),
+                last_seq=last_seq,
+                last_hash=last_hash,
+                event_count=summary.events,
+                stored_event_count=stored,
+                config_sha=hashlib.sha256(str(row["config_json"]).encode("utf-8")).hexdigest(),
+                snapshots=self.snapshot_digests(summary.run_id),
+                unsafe_config_flags=unsafe_flags(_loads_or_none(row["config_json"])),
+            )
+            signed = self._anchor(record)
+            if signed is not None:
+                self._conn.execute(
+                    "UPDATE runs SET manifest_json=? WHERE run_id=?", (json.dumps(signed), summary.run_id)
+                )
+                self._conn.commit()
+
+    def get_manifest(self, run_id: str) -> str | None:
+        """The stored manifest JSON text (parse it strictly: ``app.audit.events.loads_strict``)."""
+        with self._lock:
+            row = self._conn.execute("SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return row["manifest_json"] if row else None
+
+    def get_config_json_text(self, run_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT config_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return row["config_json"] if row else None
+
+    def get_summary_json_text(self, run_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT summary_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return row["summary_json"] if row else None
+
+    def list_run_ids(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT run_id FROM runs ORDER BY started_at, run_id").fetchall()
+        return [r["run_id"] for r in rows]
 
     def update_run_tail(self, run_id: str, last_seq: int, last_hash: str) -> None:
         """Record the newest appended event (never moves backwards)."""
@@ -148,8 +272,21 @@ class Database:
             ).fetchall()
         return [RunSummary.model_validate_json(r["summary_json"]) for r in rows]
 
-    def delete_run(self, run_id: str) -> None:
+    def delete_run(self, run_id: str, reason: str = "deleted") -> None:
+        """Delete a run; a signed tombstone is appended to the anchor log first."""
         with self._lock:
+            row = self._conn.execute(
+                "SELECT last_seq, last_hash, summary_json FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if row is not None:
+                try:
+                    holds = json.loads(row["summary_json"]).get("holds")
+                except (TypeError, ValueError):
+                    holds = None
+                self._anchor(tombstone_record(
+                    run_id, reason=reason, last_seq=row["last_seq"], last_hash=row["last_hash"],
+                    event_count=self.count_events(run_id), holds=holds,
+                ))
             for table in ("events", "snapshots", "runs"):
                 self._conn.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
             self._conn.commit()
@@ -164,7 +301,7 @@ class Database:
             ids = [r["run_id"] for r in rows]
             doomed = [rid for rid in ids[keep:] if rid != protect]
             for rid in doomed:
-                self.delete_run(rid)
+                self.delete_run(rid, reason="retention")
         return doomed
 
     # -- events -------------------------------------------------------------
@@ -173,6 +310,11 @@ class Database:
             self._conn.execute(
                 "INSERT INTO events (run_id, seq, timestamp, event_type, json) VALUES (?,?,?,?,?)",
                 (event.run_id, event.seq, event.timestamp, event.event_type.value, event.model_dump_json()),
+            )
+            # Tail anchor on every stored event, in the same transaction (never moves backwards).
+            self._conn.execute(
+                "UPDATE runs SET last_seq=?, last_hash=? WHERE run_id=? AND (last_seq IS NULL OR last_seq<?)",
+                (event.seq, event.hash, event.run_id, event.seq),
             )
             self._conn.commit()
 
@@ -201,6 +343,14 @@ class Database:
             ).fetchall()
         return [json.loads(r["json"]) for r in rows]
 
+    def get_event_rows(self, run_id: str) -> list[dict[str, Any]]:
+        """Raw stored rows (column values + unparsed JSON text) for verification."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT seq, timestamp, event_type, json FROM events WHERE run_id=? ORDER BY seq", (run_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def count_events(self, run_id: str) -> int:
         with self._lock:
             row = self._conn.execute("SELECT COUNT(*) AS n FROM events WHERE run_id=?", (run_id,)).fetchone()
@@ -222,7 +372,15 @@ class Database:
         snapshot_json: str,
         jpeg: bytes | None = None,
     ) -> None:
+        digest = (
+            hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest(),
+            hashlib.sha256(jpeg).hexdigest() if jpeg is not None else None,
+        )
         with self._lock:
+            self._snap_hashes[snapshot_id] = digest
+            self._snap_hashes.move_to_end(snapshot_id)
+            while len(self._snap_hashes) > SNAPSHOT_HASH_CACHE:
+                self._snap_hashes.popitem(last=False)
             self._conn.execute(
                 "INSERT OR REPLACE INTO snapshots (snapshot_id, run_id, frame_id, created_at, json, jpeg)"
                 " VALUES (?,?,?,?,?,?)",
@@ -260,3 +418,77 @@ class Database:
             }
             for r in rows
         ]
+
+    def snapshot_hashes(self, snapshot_id: str) -> tuple[str, str | None] | None:
+        """(sha256 of the snapshot JSON, sha256 of the JPEG or None) for a stored snapshot."""
+        with self._lock:
+            cached = self._snap_hashes.get(snapshot_id)
+            if cached is not None:
+                return cached
+            row = self._conn.execute(
+                "SELECT json, jpeg FROM snapshots WHERE snapshot_id=?", (snapshot_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return (
+            hashlib.sha256(str(row["json"]).encode("utf-8")).hexdigest(),
+            hashlib.sha256(bytes(row["jpeg"])).hexdigest() if row["jpeg"] is not None else None,
+        )
+
+    def snapshot_digests(self, run_id: str) -> list[dict[str, Any]]:
+        """Recomputed content hashes of every stored snapshot of a run."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT snapshot_id, json, jpeg FROM snapshots WHERE run_id=? ORDER BY snapshot_id", (run_id,)
+            ).fetchall()
+        return [
+            {
+                "snapshot_id": r["snapshot_id"],
+                "sha256": hashlib.sha256(str(r["json"]).encode("utf-8")).hexdigest(),
+                "jpeg_sha256": hashlib.sha256(bytes(r["jpeg"])).hexdigest() if r["jpeg"] is not None else None,
+            }
+            for r in rows
+        ]
+
+    def delete_snapshots(self, run_id: str, snapshot_ids: list[str]) -> int:
+        """Delete snapshot rows (callers must first record the removal in the audit chain)."""
+        if not snapshot_ids:
+            return 0
+        with self._lock:
+            n = 0
+            for sid in snapshot_ids:
+                n += self._conn.execute(
+                    "DELETE FROM snapshots WHERE run_id=? AND snapshot_id=?", (run_id, sid)
+                ).rowcount
+                self._snap_hashes.pop(sid, None)
+            self._conn.commit()
+        return n
+
+    def snapshot_count(self, run_id: str) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS n FROM snapshots WHERE run_id=?", (run_id,)).fetchone()
+        return int(row["n"])
+
+    def get_snapshot_citations(self, run_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
+        """Events (seq > after_seq) that cite a snapshot: seq, event_type, snapshot_id, data."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT seq, json FROM events WHERE run_id=? AND seq>? AND json LIKE '%\"snapshot_id\":\"%'"
+                " ORDER BY seq",
+                (run_id, after_seq),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                ev = json.loads(r["json"])
+            except ValueError:
+                continue
+            if ev.get("snapshot_id"):
+                out.append({"seq": r["seq"], "event_type": ev.get("event_type"),
+                            "snapshot_id": ev["snapshot_id"], "data": ev.get("data") or {}})
+        return out
+
+    def max_event_seq(self, run_id: str) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT MAX(seq) AS m FROM events WHERE run_id=?", (run_id,)).fetchone()
+        return int(row["m"] or 0)

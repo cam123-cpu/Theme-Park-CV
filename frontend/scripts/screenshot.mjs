@@ -44,11 +44,13 @@ if (live) {
   await page.waitForTimeout(300);
   await shot("mock-hold_phone-drawer");
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   await page.locator(".tl-row-btn").first().click();
   await page.waitForSelector("[data-testid=replay-banner]");
   await page.waitForTimeout(300);
   await shot("mock-replay");
   await page.locator(".replay-banner .btn-exit").click();
+  await page.getByRole("button", { name: "Close details" }).click();
   await page.locator(".override-area .btn-override").click();
   await page.locator(".modal textarea").fill("Belt checked by hand");
   await page.waitForTimeout(200);

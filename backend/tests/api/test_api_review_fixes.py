@@ -103,6 +103,8 @@ def test_h1_canonical_json_is_ascii_and_survives_surrogates():
                     source_version="v", data={"k\ud801": "v\udc00", "arrow": "→"})
     body = ev.model_dump(mode="json")
     body.pop("hash")
+    for k in ("key_id", "snapshot_sha256", "jpeg_sha256"):  # legacy format: null integrity fields omitted
+        assert body.pop(k) is None
     expected = hashlib.sha256((GENESIS_HASH + json.dumps(
         body, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)).encode()).hexdigest()
     assert ev.hash == expected
@@ -497,7 +499,8 @@ def test_l2_events_tail_returns_newest(tmp_path):
 def test_l3_websocket_origin_check(tmp_path):
     from starlette.websockets import WebSocketDisconnect
 
-    with _client(tmp_path, autostart=True) as c:
+    # "testserver" is the TestClient Host; same-origin needs the host name to be allowed (L3).
+    with _client(tmp_path, autostart=True, allowed_hosts=["testserver"]) as c:
         with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("/ws/stream", headers={"origin": "http://evil.example"}) as ws:
                 ws.receive_json()
@@ -564,7 +567,8 @@ def test_compute_hash_rejects_nan_directly():
         compute_hash(GENESIS_HASH, {"x": float("nan")})
 
 
-def test_ws_origin_allows_loopback_dev_ports_but_not_remote():
+def test_ws_origin_same_origin_or_configured_only():
+    """Pen test L3: other loopback ports are no longer trusted (see test_hardening_pentest.py)."""
     from types import SimpleNamespace
 
     from app.api.ws import origin_allowed
@@ -572,7 +576,9 @@ def test_ws_origin_allows_loopback_dev_ports_but_not_remote():
     def ws(origin, host="127.0.0.1:8000"):
         return SimpleNamespace(headers={"origin": origin, "host": host})
 
-    assert origin_allowed(ws("http://localhost:5190"), [])
-    assert origin_allowed(ws("http://127.0.0.1:5180"), [])
+    assert not origin_allowed(ws("http://localhost:5190"), [])
+    assert not origin_allowed(ws("http://127.0.0.1:5180"), [])
+    assert origin_allowed(ws("http://127.0.0.1:8000"), [])
+    assert origin_allowed(ws("http://localhost:5190"), ["http://localhost:5190"])
     assert not origin_allowed(ws("http://evil.example"), [])
     assert not origin_allowed(ws("http://localhost:5190", host="192.168.1.5:8000"), [])

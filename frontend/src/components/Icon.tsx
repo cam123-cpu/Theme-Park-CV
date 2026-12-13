@@ -49,12 +49,17 @@ export interface IconProps {
   className?: string;
   title?: string;
   strokeWidth?: number;
+  /** Position when nested inside another SVG. */
+  x?: number;
+  y?: number;
 }
 
-export function Icon({ name, size = 16, className, title, strokeWidth = 2.2 }: IconProps) {
+export function Icon({ name, size = 16, className, title, strokeWidth = 2.2, x, y }: IconProps) {
   return (
     <svg
       className={`icon ${className ?? ""}`}
+      x={x}
+      y={y}
       width={size}
       height={size}
       viewBox="0 0 24 24"

@@ -62,11 +62,8 @@ export function StationChecks() {
   const worst = tally[0]?.status ?? "NOT_APPLICABLE";
   const seatTone = snapshot && snapshot.seats.length ? CHECK_STATUS_META[worst].tone : "muted";
   return (
-    <section className={`panel station-checks ${away ? "is-away" : ""}`} aria-labelledby="stchk-h">
-      <header className="panel-head">
-        <h2 id="stchk-h">Station checks</h2>
-        {away && <span className="away-tag">Train away</span>}
-      </header>
+    <section className={`station-checks ${away ? "is-away" : ""}`} aria-label="Station checks">
+      {away && <p className="away-note">Train away — results are paused until the train returns.</p>}
       <ul className="stchk-list">
         {snapshot && snapshot.seats.length > 0 && (
           <li>
@@ -111,6 +108,11 @@ export function StationChecks() {
                   <Icon name={KIND_ICON[c.kind] ?? "shield"} size={13} />
                 </span>
                 <span className="stchk-name">{stationCheckLabel(c)}</span>
+                {c.views && c.views.length > 0 && (
+                  <span className="stchk-views muted tnum" title={c.views.map((v) => `${v.camera_id}: ${v.status}`).join(", ")}>
+                    {c.views.length} cam
+                  </span>
+                )}
                 <SourceChip source={c.source} />
                 <span className={`stchk-status tone-${meta.tone}`}>
                   <Icon name={meta.icon} size={12} />

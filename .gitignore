@@ -16,3 +16,7 @@ eval/reports/*.json
 eval/reports/*.html
 !eval/reports/README.md
 .env
+# Audit key and anchor log (never commit; see docs/ARCHITECTURE.md §9)
+keys/
+audit.key
+audit-anchors.jsonl

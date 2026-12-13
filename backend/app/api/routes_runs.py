@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
@@ -19,7 +21,7 @@ from app.domain.models import (
     RunSummary,
     StationSnapshot,
 )
-from app.runtime.actions import TEXT_LIMITS, text_problem
+from app.runtime.actions import TEXT_LIMITS, text_problem, visible_length
 from app.runtime.errors import RuntimeApiError
 from app.runtime.run_manager import RunRequest
 
@@ -29,11 +31,17 @@ router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
 def ensure_finite(value: Any, depth: int = 0) -> Any:
-    """Reject NaN/Infinity anywhere in a request value (H2) and absurd nesting."""
+    """Reject NaN/Infinity anywhere in a request value (H2), integers too large to be a finite
+    float (M1: ``float(10**400)`` raises OverflowError downstream) and absurd nesting."""
     if depth > 20:
         raise ValueError("value is nested too deeply")
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("non-finite numbers (NaN/Infinity) are not allowed")
+    if isinstance(value, int) and not isinstance(value, bool):
+        try:
+            float(value)
+        except OverflowError as e:
+            raise ValueError("integer is too large to be a finite number") from e
     if isinstance(value, str) and text_problem("value", value):
         raise ValueError(text_problem("value", value))
     if isinstance(value, dict):
@@ -82,6 +90,8 @@ class OperatorActionIn(BaseModel):
         problem = text_problem(info.field_name, v)
         if problem:
             raise ValueError(problem)
+        if info.field_name == "operator_id" and visible_length(v) == 0:
+            raise ValueError("operator_id must contain visible characters")
         return v
 
 
@@ -187,24 +197,50 @@ async def snapshot(run_id: str, snapshot_id: str, ctx: Ctx) -> Response:
     return Response(content=data, media_type="application/json")
 
 
-@router.get("/{run_id}/export.json")
-async def export_json(run_id: str, ctx: Ctx) -> JSONResponse:
+RESPONSE_CACHE_ENTRIES = 8
+
+
+def _cached_render(ctx: AppContext, kind: str, run_id: str, render: Callable[[dict[str, Any]], bytes]) -> bytes:
+    """Build export/report bytes; ended runs are immutable, so their output is cached (L2)."""
     summary = _require_run(ctx, run_id)
-    export = build_export(ctx.db, run_id, summary, _live(ctx, run_id))
+    live = _live(ctx, run_id)
+    cacheable = live is None and summary.ended_at is not None
+    if ctx.response_cache is None:
+        ctx.response_cache = OrderedDict()
+    cache: OrderedDict[tuple[str, str, float | None], bytes] = ctx.response_cache
+    key = (kind, run_id, summary.ended_at)
+    if cacheable and key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    export = build_export(ctx.db, run_id, summary, live)
     if export is None:
         raise _run_not_found(run_id)
-    return JSONResponse(
-        export, headers={"Content-Disposition": f'attachment; filename="{run_id}-audit.json"'}
+    body = render(export)
+    if cacheable:
+        cache[key] = body
+        while len(cache) > RESPONSE_CACHE_ENTRIES:
+            cache.popitem(last=False)
+    return body
+
+
+def _json_bytes(export: dict[str, Any]) -> bytes:
+    return JSONResponse(export).body
+
+
+@router.get("/{run_id}/export.json")
+async def export_json(run_id: str, ctx: Ctx) -> Response:
+    body = _cached_render(ctx, "export", run_id, _json_bytes)
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{run_id}-audit.json"'},
     )
 
 
 @router.get("/{run_id}/report.html", response_class=HTMLResponse)
 async def report_html(run_id: str, ctx: Ctx) -> HTMLResponse:
-    summary = _require_run(ctx, run_id)
-    export = build_export(ctx.db, run_id, summary, _live(ctx, run_id))
-    if export is None:
-        raise _run_not_found(run_id)
-    return HTMLResponse(render_html_report(export))
+    body = _cached_render(ctx, "report", run_id, lambda e: render_html_report(e).encode("utf-8"))
+    return HTMLResponse(body)
 
 
 @router.get("/{run_id}/verify")

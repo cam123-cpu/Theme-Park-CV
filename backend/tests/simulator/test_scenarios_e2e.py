@@ -18,8 +18,9 @@ from app.domain.models import (
     OperatorActionType,
     RunMode,
 )
+from app.fusion import MultiCameraEvaluator
 from app.simulator import SimulatorSource, load_scenarios
-from app.simulator.scenarios import SCENARIO_DIR
+from app.simulator.scenarios import MULTI_CAMERA_SCENARIOS, SCENARIO_DIR
 
 evaluator_mod = pytest.importorskip("app.domain.evaluator")
 try:
@@ -62,17 +63,21 @@ def _execute_operator_action(src, ev, event: dict[str, Any], result: EvaluationR
         assert ctl["ok"], ctl
 
 
-def run_scenario(ride_config, scenarios, sid: str):
+def run_scenario(ride_config, scenarios, sid: str, multi: bool = False):
     sc = scenarios[sid]
     src = SimulatorSource(ride_config, sid, scenarios=scenarios)
-    ev = StationEvaluator(ride_config, "sim_overhead", RunMode.SIMULATOR)
+    if multi:  # the runtime's evaluator for the demo config (multi-camera fusion)
+        ev = MultiCameraEvaluator(ride_config, ride_config.simulator_camera_ids(), RunMode.SIMULATOR)
+    else:
+        ev = StationEvaluator(ride_config, "sim_overhead", RunMode.SIMULATOR)
     pending = sorted(sc.checkpoints, key=lambda c: c["t"])
     seen: list[tuple[dict[str, Any], EvaluationResult]] = []
     result = None
     for _ in range(int(round(sc.duration_s / src.DT))):
         frame = src.step()
         now = src.sim_time
-        result = ev.evaluate(frame.observation, now)
+        result = (ev.evaluate(frame.observation, now, frame.extra_observations) if multi
+                  else ev.evaluate(frame.observation, now))
         for event in frame.events:
             if event["kind"] == "operator_action":
                 _execute_operator_action(src, ev, event, result, now)
@@ -87,9 +92,12 @@ def all_scenarios():
     return load_scenarios()
 
 
+@pytest.mark.parametrize("multi", [False, True], ids=["single", "fused"])
 @pytest.mark.parametrize("sid", SCENARIO_IDS)
-def test_scenario_reaches_expected_decision(ride_config, all_scenarios, sid):
-    sc, result, seen = run_scenario(ride_config, all_scenarios, sid)
+def test_scenario_reaches_expected_decision(ride_config, all_scenarios, sid, multi):
+    if not multi and sid in MULTI_CAMERA_SCENARIOS:
+        pytest.skip("multi-camera scenario: decided by several angles")
+    sc, result, seen = run_scenario(ride_config, all_scenarios, sid, multi)
     for cp, res in seen:
         assert res.decision.value == cp["decision"], f"{sid} checkpoint t={cp['t']}: {blocking_ids(res)}"
         assert set(cp.get("blocking_checks", [])) <= blocking_ids(res)

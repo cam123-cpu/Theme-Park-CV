@@ -79,13 +79,23 @@ FAULT_COMMAND_ACTIONS = frozenset(
         "camera_freeze",
         "camera_fail",
         "camera_restore",
+        # multi-camera simulator (per-camera effects; ARCHITECTURE §11)
+        "glare",
+        "view_disagreement",
+        "operator_stand",
+        "operator_return",
     }
 )
 FAULT_COMMAND_TYPES = ("inject", "command")
 
 
 def text_problem(field: str, value: str | None) -> str | None:
-    """Why a free-text field is unacceptable (length, control characters, lone surrogates)."""
+    """Why a free-text field is unacceptable (length, control/format characters, lone surrogates).
+
+    Unicode format characters (category Cf: bidi overrides/isolates U+202A-202E and
+    U+2066-2069, zero-width U+200B-200F, U+061C, U+FEFF, ...) are refused because they can
+    make an audit record display differently from what was stored ("Trojan Source").
+    """
     if value is None:
         return None
     limit = TEXT_LIMITS.get(field)
@@ -97,7 +107,19 @@ def text_problem(field: str, value: str | None) -> str | None:
             return f"{field} contains an invalid (surrogate) character"
         if cat == "Cc" and not (field == "reason" and ch in "\n\t"):
             return f"{field} contains a control character"
+        if cat == "Cf":
+            return f"{field} contains an invisible formatting character (U+{ord(ch):04X})"
     return None
+
+
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Cn", "Co", "Mn", "Me", "Zs", "Zl", "Zp"})
+
+
+def visible_length(value: str | None) -> int:
+    """Characters that actually show: no whitespace, control/format/unassigned or combining marks."""
+    if not value:
+        return 0
+    return sum(1 for ch in value if not ch.isspace() and unicodedata.category(ch) not in _INVISIBLE_CATEGORIES)
 
 
 def validate_fault_command(command: dict[str, Any]) -> dict[str, Any]:
@@ -143,18 +165,18 @@ def validate_action(action: OperatorAction) -> None:
         if problem:
             raise RuntimeApiError(422, "INVALID_TEXT", problem, {"field": field})
     reason = (action.reason or "").strip()
-    if action.action_type in REASON_REQUIRED and not reason:
+    if action.action_type in REASON_REQUIRED and visible_length(reason) == 0:
         raise RuntimeApiError(
             422,
             "REASON_REQUIRED",
             f"{action.action_type.value} requires a typed reason.",
             {"field": "reason"},
         )
-    if action.action_type == OperatorActionType.OVERRIDE and len(reason) < OVERRIDE_MIN_REASON:
+    if action.action_type == OperatorActionType.OVERRIDE and visible_length(reason) < OVERRIDE_MIN_REASON:
         raise RuntimeApiError(
             422,
             "REASON_TOO_SHORT",
-            f"OVERRIDE requires a reason of at least {OVERRIDE_MIN_REASON} characters.",
+            f"OVERRIDE requires a reason of at least {OVERRIDE_MIN_REASON} visible (non-whitespace) characters.",
             {"field": "reason", "min_length": OVERRIDE_MIN_REASON},
         )
     if action.action_type in TARGET_REQUIRED and not action.target_id:
@@ -220,13 +242,33 @@ def proceed_refusal(run: Run) -> str | None:
     return None
 
 
+def operator_attribution(action: OperatorAction, origin: str) -> str:
+    """How the actor is named in audit summaries (pen test B).
+
+    The API has no authentication, so an operator id sent by a client is only a claim:
+    it is recorded as client-asserted, never as authoritative attribution.
+    """
+    if origin == "operator":
+        return f"operator id {action.operator_id!r}, client-asserted, unauthenticated"
+    return f"operator id {action.operator_id!r}, {origin}"
+
+
+def _attribution_data(origin: str) -> dict[str, Any]:
+    return {"operator_id_asserted": origin == "operator", "operator_authenticated": False}
+
+
 def _audit_rejected(run: Run, action: OperatorAction, message: str, now: float, origin: str) -> None:
     run.record(
         AuditEventType.OPERATOR_ACTION_REJECTED,
-        f"{action.action_type.value} rejected: {message}",
+        f"{action.action_type.value} ({operator_attribution(action, origin)}) rejected: {message}",
         now,
         source=EvidenceSource.OPERATOR_CONFIRMED,
-        data={"action": action.model_dump(mode="json"), "origin": origin, "message": message},
+        data={
+            "action": action.model_dump(mode="json"),
+            "origin": origin,
+            "message": message,
+            **_attribution_data(origin),
+        },
     )
 
 
@@ -315,17 +357,16 @@ def _record_accepted(
         "message": result.message,
         "confirmed_before": confirmed_before,
         "confirmed_after": bool(run.sm.operator_confirmed),
+        **_attribution_data(origin),
     }
     if action.action_type == OperatorActionType.OVERRIDE:
         data["override"] = True
     summary = f"{action.action_type.value}"
     if action.target_id:
         summary += f" on {action.target_id}"
-    summary += f" by {action.operator_id}"
+    summary += f" ({operator_attribution(action, origin)})"
     if action.reason:
         summary += f' — reason: "{action.reason}"'
-    if origin != "operator":
-        summary += f" [{origin}]"
     run.record(
         AuditEventType.OPERATOR_ACTION,
         summary,
@@ -419,6 +460,18 @@ def inject_fault(
             {"command": cmd, "reply": reply},
         )
     name = label or preset_id or str(cmd.get("type", "custom"))
+    preset_meta = next((p for p in (presets or []) if p.get("id") == preset_id), None) if preset_id else None
+    if preset_meta is not None and preset_meta.get("category") == "recovery":
+        # Recovery presets (operator re-check, move item to bin ...) restore or resolve something;
+        # they are demo controls, not faults, and must not be audited as FAULT_INJECTED.
+        run.record(
+            AuditEventType.CYCLE_EVENT,
+            f"Recovery action (demo control): {name}" + (f" — {reply['message']}" if reply.get("message") else ""),
+            now,
+            data={"kind": "recovery", "preset_id": preset_id, "command": cmd, "reply": reply, "label": name},
+        )
+        run.refresh_snapshot(now)
+        return reply
     run.injected_faults.append(preset_id or name)
     run.record(
         AuditEventType.FAULT_INJECTED,

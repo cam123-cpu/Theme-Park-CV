@@ -203,6 +203,7 @@ def build_snapshot(
         paused=paused,
         speed=speed,
         last_event_seq=last_event_seq,
+        camera_ids=([obs.camera_id, *getattr(frame, "extra_observations", {}).keys()] if obs is not None else []),
     )
 
 

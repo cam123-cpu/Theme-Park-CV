@@ -32,6 +32,8 @@ def test_first_event_uses_genesis_and_spec_formula():
     assert ev.prev_hash == GENESIS_HASH == "0" * 64
     body = ev.model_dump(mode="json")
     body.pop("hash")
+    for k in ("key_id", "snapshot_sha256", "jpeg_sha256"):  # legacy format: null integrity fields omitted
+        assert body.pop(k) is None
     expected = hashlib.sha256(
         (GENESIS_HASH + json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)).encode()
     ).hexdigest()
@@ -96,7 +98,10 @@ def _stored_run(db, n_events: int = 6) -> RunSummary:
     summary = RunSummary(run_id="run-test", mode=RunMode.SIMULATOR, scenario_id="all_clear", started_at=100.0,
                          config_hash="cfghash", source_version="v1")
     db.insert_run(summary, {"config_version": "demo-1", "policy_version": "p1"})
-    log = AuditLog("run-test", "cfghash", listeners=[db.append_event])
+    # The evidence snapshot is stored before the event citing it, so its hashes are bound.
+    db.insert_snapshot("snap-1", "run-test", 3, 101.0, '{"x":1}', b"\xff\xd8jpeg")
+    log = AuditLog("run-test", "cfghash", listeners=[db.append_event], key=db.audit_key(),
+                   snapshot_hashes=db.snapshot_hashes)
     log.append(AuditEventType.RUN_STARTED, "Run started", timestamp=100.0, source=SYS, source_version="v1")
     log.append(AuditEventType.DECISION_CHANGED, "Decision CLEAR → HOLD: Gate G1 open", timestamp=101.0,
                source=EvidenceSource.SIMULATED_GROUND_TRUTH, source_version="v1",
@@ -109,7 +114,6 @@ def _stored_run(db, n_events: int = 6) -> RunSummary:
     log.append(AuditEventType.ARTICLE_TRANSITION, "Article trk-1: — → HOLD — phone in hand", timestamp=103.0,
                source=EvidenceSource.MODEL_INFERENCE, source_version="v1", data={"confidence": 0.8})
     log.append(AuditEventType.SYSTEM_HEALTH, "Camera OK", timestamp=104.0, source=SYS, source_version="v1")
-    db.insert_snapshot("snap-1", "run-test", 3, 101.0, '{"x":1}', b"\xff\xd8jpeg")
     return summary
 
 

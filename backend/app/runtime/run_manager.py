@@ -6,11 +6,14 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.config.loader import LoadedConfig
+from app.audit.manifest import config_sha256
+from app.audit.retention import thin_snapshots
+from app.config.loader import LoadedConfig, unsafe_config_flags
 from app.domain.models import (
     AuditEventType,
     OperatorAction,
@@ -42,7 +45,20 @@ class RunRequest(BaseModel):
     scenario_id: str | None = Field(default=None, max_length=200)
     video_source: str | None = Field(default=None, max_length=300)
     speed: float | None = Field(default=None, ge=0.25, le=4.0)
-    seed: int | None = None
+    seed: int | None = Field(default=None, ge=-(2**63), le=2**63 - 1)  # M1: no unbounded ints
+
+
+def public_path(path: str | Path | None) -> str | None:
+    """L1: a path safe to show clients: repo-relative (posix) when inside the repo, else the name."""
+    if path is None:
+        return None
+    from app.config.loader import REPO_ROOT
+
+    p = Path(path)
+    try:
+        return p.resolve().relative_to(Path(REPO_ROOT).resolve()).as_posix()
+    except (ValueError, OSError):
+        return p.name
 
 
 class RunManager:
@@ -184,12 +200,15 @@ class RunManager:
         now: float,
     ) -> None:
         cfg = self.loaded.config
+        unsafe = unsafe_config_flags(cfg)
         run.record(
             AuditEventType.RUN_STARTED,
             f"Run started in {req.mode.value} mode"
-            + (f" (scenario {scenario_id})" if scenario_id else f" (source {video_source})"),
+            + (f" (scenario {scenario_id})" if scenario_id else f" (source {video_source})")
+            + (" — UNSAFE CONFIG: " + ", ".join(unsafe) if unsafe else ""),
             now,
             data={
+                "unsafe_config": unsafe,
                 "mode": req.mode.value,
                 "scenario_id": scenario_id,
                 "video_source": video_source,
@@ -207,9 +226,11 @@ class RunManager:
                 "config_version": cfg.config_version,
                 "config_hash": self.loaded.config_hash,
                 "policy_version": cfg.policy_version,
-                "path": str(self.loaded.path),
+                "path": public_path(self.loaded.path),
                 "hash_chain": cfg.audit.hash_chain,
+                "config_json_sha256": config_sha256(cfg.model_dump(mode="json")),  # binds runs.config_json
                 "operator_confirmation_required": cfg.station_policy.operator_confirmation_required,
+                "unsafe_config": unsafe,
             },
         )
         if scenario_id:
@@ -287,6 +308,7 @@ class RunManager:
                 run.refresh_snapshot(run.clock.now())
             return
         run.safe_tick(run.clock.now())
+        thin_snapshots(run)  # bounded evidence storage; pruning is recorded in the chain
 
     # ---------------------------------------------------------------- queries
     def current_snapshot(self) -> StationSnapshot:
@@ -344,8 +366,10 @@ class RunManager:
             clock.pause()
         elif action == "speed":
             try:
+                if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                    raise TypeError("speed must be a number")
                 clock.set_speed(validate_speed(float(value)))
-            except (TypeError, ValueError) as e:
+            except (TypeError, ValueError, ArithmeticError) as e:  # M1: float(10**400) -> OverflowError
                 raise RuntimeApiError(422, "INVALID_SPEED", "speed must be a number between 0.25 and 4", {"value": value}) from e
         elif action == "reset":
             self._reset(run, run.scenario_id)

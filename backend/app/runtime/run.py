@@ -10,7 +10,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
-from app.audit.events import AuditLog, verify_chain
+from app.audit.events import AuditLog
 from app.domain.interfaces import Evaluator, FrameSource, SourceFrame, StateMachine
 from app.domain.models import (
     AuditEvent,
@@ -98,6 +98,7 @@ class Run:
         self.dispatches = 0
         self.holds = 0
         self._health_key: tuple[Any, ...] | None = None
+        self._extra_health_keys: dict[str, tuple[Any, ...]] = {}
         self._snap_counter = 0
         self.eval_error: str | None = None
         # Fail-safe runtime faults (key -> message). While any is set the station is held in
@@ -119,6 +120,7 @@ class Run:
             config_hash,
             listeners=[self._persist_event, self._publish_event],
             hash_chain=config.audit.hash_chain,
+            key=db.audit_key(), snapshot_hashes=db.snapshot_hashes,  # keyed chain + evidence hashes
         )
 
     # ------------------------------------------------------------------ basics
@@ -254,7 +256,7 @@ class Run:
             chain_valid=(
                 None
                 if self.ended_at is None or not self.audit.hash_chain
-                else verify_chain(self.audit.events)[0]
+                else self.audit.verify()
             ),
         )
 
@@ -505,7 +507,13 @@ class Run:
         if self.runtime_faults:
             return self._runtime_fault_result(now, "; ".join(self.runtime_faults.values()))
         try:
-            result = self.evaluator.evaluate(obs, now)
+            extra = self.last_frame.extra_observations if self.last_frame is not None else None
+            if extra and getattr(self.evaluator, "multi_camera", False):
+                # Multi-camera branch: the other cameras' observations of this tick (a re-used
+                # frame re-evaluates their last observations with the new now -> stale -> FAULT).
+                result = self.evaluator.evaluate(obs, now, extra_observations=extra)  # type: ignore[call-arg]
+            else:
+                result = self.evaluator.evaluate(obs, now)
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             first = self.eval_error is None
@@ -544,6 +552,21 @@ class Run:
     def _audit_health(self, now: float) -> None:
         if self.last_frame is None:
             return
+        # Multi-camera branch: the other simulated cameras' health changes are audited too.
+        for cid, other in (getattr(self.last_frame, "extra_observations", None) or {}).items():
+            oh = other.health
+            okey = (oh.status, oh.model_available, oh.error)
+            prev = self._extra_health_keys.get(cid)
+            if okey != prev:
+                self._extra_health_keys[cid] = okey
+                self.record(
+                    AuditEventType.SYSTEM_HEALTH,
+                    ("Initial health: " if prev is None else "Health changed: ")
+                    + f"Camera {cid} {oh.status.value}" + (f" — {oh.error}" if oh.error else ""),
+                    now,
+                    data={"camera_id": cid, "status": oh.status.value, "model_available": oh.model_available,
+                          "fps": oh.fps, "error": oh.error},
+                )
         h = self.last_frame.observation.health
         key = (h.status, h.model_available, h.error)
         if key == self._health_key:

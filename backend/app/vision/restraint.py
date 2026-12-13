@@ -29,6 +29,7 @@ import numpy as np
 
 from app.domain.models import RestraintState
 
+from .onnx_guard import load_checked_onnx
 from .paths import models_dir
 
 log = logging.getLogger(__name__)
@@ -96,7 +97,8 @@ class OnnxRestraintClassifier:
         import onnxruntime as ort
 
         self.model_path = Path(model_path)
-        self._session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
+        # Refused if the model uses external data (onnx_guard); load the checked bytes.
+        self._session = ort.InferenceSession(load_checked_onnx(self.model_path), providers=["CPUExecutionProvider"])
         self._input = self._session.get_inputs()[0].name
         self.min_confidence = min_confidence
         self.name = f"onnx:{self.model_path.name}"
