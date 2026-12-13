@@ -18,7 +18,15 @@ import type {
   StationSnapshot,
 } from "../lib/contracts";
 import type { HighlightSet } from "../lib/highlight";
-import { ARTICLE_STATUS_META, CHECK_STATUS_META, humanize, type Tone } from "../lib/status";
+import { parseSeatId } from "../lib/contracts";
+import {
+  ARTICLE_STATUS_META,
+  CHECK_STATUS_META,
+  articleClassLabel,
+  articleWhere,
+  isInTransit,
+  type Tone,
+} from "../lib/status";
 import type { Selection } from "../lib/store";
 
 const pts = (p: Polygon) => p.map(([x, y]) => `${x},${y}`).join(" ");
@@ -54,7 +62,13 @@ function Patterns() {
       <pattern id="pat-pass" width="10" height="10" patternUnits="userSpaceOnUse">
         <rect width="10" height="10" fill="var(--ok)" opacity="0.16" />
       </pattern>
-      <pattern id="pat-warn" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <pattern
+        id="pat-warn"
+        width="12"
+        height="12"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(45)"
+      >
         <rect width="12" height="12" fill="var(--warn)" opacity="0.1" />
         <rect width="4" height="12" fill="var(--warn)" opacity="0.35" />
       </pattern>
@@ -66,11 +80,23 @@ function Patterns() {
         <rect width="10" height="10" fill="var(--muted)" opacity="0.12" />
         <circle cx="5" cy="5" r="1.6" fill="var(--muted-fg)" opacity="0.8" />
       </pattern>
-      <pattern id="pat-fault" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+      <pattern
+        id="pat-fault"
+        width="16"
+        height="16"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(-45)"
+      >
         <rect width="16" height="16" fill="var(--crit)" opacity="0.18" />
         <rect width="8" height="16" fill="#000" opacity="0.35" />
       </pattern>
-      <pattern id="pat-restricted" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <pattern
+        id="pat-restricted"
+        width="18"
+        height="18"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(45)"
+      >
         <rect width="18" height="18" fill="#2a1416" />
         <rect width="6" height="18" fill="#7a2a2e" opacity="0.8" />
       </pattern>
@@ -78,7 +104,13 @@ function Patterns() {
         <rect width="8" height="8" fill="#22272e" />
         <path d="M0 8L8 0" stroke="#4a525d" strokeWidth="1.2" />
       </pattern>
-      <pattern id="pat-frozen" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
+      <pattern
+        id="pat-frozen"
+        width="24"
+        height="24"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(-30)"
+      >
         <rect width="24" height="24" fill="#8fb3e0" opacity="0.08" />
         <rect width="3" height="24" fill="#8fb3e0" opacity="0.18" />
       </pattern>
@@ -96,7 +128,11 @@ function Zone({ z, hl, tone }: { z: SceneZone; hl: boolean; tone: Tone | null })
   if (z.zone_type === "RESTRICTED") fill = "url(#pat-restricted)";
   return (
     <g className={`zone zone-${z.zone_type}`} data-zone={z.zone_id}>
-      <polygon points={pts(z.polygon)} fill={fill} className={tone ? `zone-outline tone-stroke-${tone}` : "zone-outline"} />
+      <polygon
+        points={pts(z.polygon)}
+        fill={fill}
+        className={tone ? `zone-outline tone-stroke-${tone}` : "zone-outline"}
+      />
       {z.zone_type === "STORAGE_BIN" &&
         Array.from({ length: Math.floor((b.x2 - b.x1) / 106) }, (_, i) => (
           <rect
@@ -109,7 +145,9 @@ function Zone({ z, hl, tone }: { z: SceneZone; hl: boolean; tone: Tone | null })
             className="bin"
           />
         ))}
-      {z.zone_type === "PLATFORM" && <rect x={b.x1} y={b.y1} width={b.x2 - b.x1} height={5} fill="#a68a1d" opacity="0.7" />}
+      {z.zone_type === "PLATFORM" && (
+        <rect x={b.x1} y={b.y1} width={b.x2 - b.x1} height={5} fill="#a68a1d" opacity="0.7" />
+      )}
       {z.zone_type === "RESTRICTED" ? (
         <text
           className="zone-label zone-label-restricted"
@@ -123,7 +161,11 @@ function Zone({ z, hl, tone }: { z: SceneZone; hl: boolean; tone: Tone | null })
           OPERATOR
         </text>
       ) : z.zone_type !== "TRAIN" ? (
-        <text className="zone-label" x={b.x1 + 12} y={z.zone_type === "PLATFORM" || z.zone_type === "EXIT_PATH" ? b.y2 - 10 : b.y1 + 22}>
+        <text
+          className="zone-label"
+          x={b.x1 + 12}
+          y={z.zone_type === "PLATFORM" || z.zone_type === "EXIT_PATH" ? b.y2 - 10 : b.y1 + 22}
+        >
           {z.zone_type === "STORAGE_BIN" ? "" : label}
         </text>
       ) : null}
@@ -157,7 +199,7 @@ function Gate({
     <g
       className={`gate gate-${g.state} tone-${tone}`}
       role="button"
-      tabIndex={0}
+      tabIndex={-1}
       aria-label={`Gate ${g.gate_id}: ${g.state}${status ? `, check ${status}` : ""}`}
       onClick={onSelect}
       onKeyDown={onActivate(onSelect)}
@@ -203,7 +245,12 @@ function Gate({
 
 function Rider({ r, poly, offset }: { r: SceneRider; poly: Polygon; offset: number }) {
   const sb = bounds(poly);
-  const b: BBox = r.bbox ?? { x1: sb.x1 + 28 + offset, y1: sb.y1 + 8, x2: sb.x1 + 102 + offset, y2: sb.y2 - 8 };
+  const b: BBox = r.bbox ?? {
+    x1: sb.x1 + 28 + offset,
+    y1: sb.y1 + 8,
+    x2: sb.x1 + 102 + offset,
+    y2: sb.y2 - 8,
+  };
   const cx = (b.x1 + b.x2) / 2 - 6;
   const cy = (b.y1 + b.y2) / 2;
   const color = PALETTE[r.palette % PALETTE.length];
@@ -346,7 +393,10 @@ function ArticleGlyph({ a }: { a: SceneArticle }) {
       shape = (
         <>
           <rect x={cx - w / 2 + 2} y={cy - h / 2 + 6} width={w - 4} height={h - 8} rx={3} />
-          <path d={`M${cx - w / 5} ${cy - h / 2 + 6}v-3a${w / 5} ${w / 5} 0 0 1 ${(2 * w) / 5} 0v3`} className="glyph-inner" />
+          <path
+            d={`M${cx - w / 5} ${cy - h / 2 + 6}v-3a${w / 5} ${w / 5} 0 0 1 ${(2 * w) / 5} 0v3`}
+            className="glyph-inner"
+          />
         </>
       );
       break;
@@ -362,42 +412,105 @@ function ArticleGlyph({ a }: { a: SceneArticle }) {
       );
       break;
     default:
-      shape = <path d={`M${cx} ${cy - h / 2}L${cx + w / 2} ${cy}L${cx} ${cy + h / 2}L${cx - w / 2} ${cy}Z`} />;
+      shape = (
+        <path d={`M${cx} ${cy - h / 2}L${cx + w / 2} ${cy}L${cx} ${cy + h / 2}L${cx - w / 2} ${cy}Z`} />
+      );
   }
   return <g className={`article-glyph ${a.secured ? "secured" : "unsecured"}`}>{shape}</g>;
+}
+
+/** Which seat row (1 = exit side, 2 = platform side) an article sits in, if any. */
+function articleSeatRow(t: LooseArticleTrack, seatPolys: Record<string, Polygon>): 1 | 2 | null {
+  const b = t.bbox!;
+  const cx = (b.x1 + b.x2) / 2;
+  const cy = (b.y1 + b.y2) / 2;
+  let seat = t.seat_id;
+  if (!seat) {
+    for (const [id, p] of Object.entries(seatPolys)) {
+      const sb = bounds(p);
+      if (cy >= sb.y1 && cy <= sb.y2 && cx >= sb.x1 - 200 && cx <= sb.x2 + 200) {
+        seat = id;
+        break;
+      }
+    }
+  }
+  const parsed = seat ? parseSeatId(seat) : null;
+  if (!parsed) return null;
+  return parsed[2] === 1 ? 1 : 2;
 }
 
 function ArticleBox({
   t,
   hl,
+  pulse,
+  seatPolys,
   onSelect,
 }: {
   t: LooseArticleTrack;
   hl: boolean;
+  pulse: boolean;
+  seatPolys: Record<string, Polygon>;
   onSelect: () => void;
 }) {
   if (!t.bbox) return null;
   const meta = ARTICLE_STATUS_META[t.status];
   const b = t.bbox;
-  const label = `${t.article_class.replace("_", " ")} ${t.confidence.toFixed(2)}`;
-  const lw = Math.max(70, label.length * 7.4 + 12);
-  const above = b.y1 > 140;
-  const ly = above ? b.y1 - 20 : b.y2 + 4;
+  const transit = isInTransit(t);
+  const label = `${articleClassLabel(t.article_class)}${transit ? " · in transit" : ""} ${t.confidence.toFixed(2)}`;
+  const fs = 19;
+  const lh = 25;
+  const lw = Math.max(70, label.length * fs * 0.56 + 14);
+  // Labels sit outside the train (exit platform above row 1, load platform below row 2)
+  // so they never cover seat ids or riders; a leader line joins label and box.
+  const row = articleSeatRow(t, seatPolys);
+  let ly: number;
+  if (row === 1) ly = 224;
+  else if (row === 2) ly = 524;
+  else ly = b.y1 > 140 ? b.y1 - lh - 12 : b.y2 + 12;
+  const lx = Math.max(92, b.x1 - 3);
+  const cx = (b.x1 + b.x2) / 2;
+  const leader = row !== null;
   return (
     <g
-      className={`article-box tone-${meta.tone} status-${t.status}`}
+      className={`article-box tone-${meta.tone} status-${t.status} ${transit ? "is-transit" : ""}`}
       role="button"
-      tabIndex={0}
-      aria-label={`Article ${t.track_id}: ${t.article_class} ${humanize(t.location)}, ${meta.label}, confidence ${t.confidence.toFixed(2)}`}
+      tabIndex={-1}
+      aria-label={`Article ${t.track_id}: ${articleClassLabel(t.article_class)} ${articleWhere(t)}, ${meta.label}, confidence ${t.confidence.toFixed(2)}`}
       onClick={onSelect}
       onKeyDown={onActivate(onSelect)}
     >
       <rect x={b.x1 - 3} y={b.y1 - 3} width={b.x2 - b.x1 + 6} height={b.y2 - b.y1 + 6} className="abox" />
-      <rect x={b.x1 - 3} y={ly} width={lw} height={17} className="abox-tag" />
-      <text x={b.x1 + 3} y={ly + 12.5} className="abox-text">
+      {leader && (
+        <line
+          x1={cx}
+          y1={row === 1 ? ly + lh : ly}
+          x2={cx}
+          y2={row === 1 ? b.y1 - 3 : b.y2 + 3}
+          className="abox-leader"
+        />
+      )}
+      <rect x={lx} y={ly} width={lw} height={lh} rx={2} className="abox-tag" />
+      <text x={lx + 7} y={ly + lh - 6} className="abox-text" style={{ fontSize: fs }}>
         {label}
       </text>
-      {hl && <rect x={b.x1 - 8} y={b.y1 - 8} width={b.x2 - b.x1 + 16} height={b.y2 - b.y1 + 16} className="hl-ring" />}
+      {hl && (
+        <rect
+          x={b.x1 - 8}
+          y={b.y1 - 8}
+          width={b.x2 - b.x1 + 16}
+          height={b.y2 - b.y1 + 16}
+          className="hl-ring"
+        />
+      )}
+      {pulse && (
+        <rect
+          x={b.x1 - 12}
+          y={b.y1 - 12}
+          width={b.x2 - b.x1 + 24}
+          height={b.y2 - b.y1 + 24}
+          className="pulse-ring"
+        />
+      )}
     </g>
   );
 }
@@ -411,7 +524,7 @@ function Person({ p, hl, onSelect }: { p: ScenePerson; hl: boolean; onSelect: ()
     <g
       className={`person role-${p.role}`}
       role="button"
-      tabIndex={0}
+      tabIndex={-1}
       aria-label={`${p.role} ${p.track_id}${p.gesture === "VISUAL_CHECK" ? ", visual check gesture" : ""}`}
       onClick={onSelect}
       onKeyDown={onActivate(onSelect)}
@@ -437,10 +550,12 @@ function Person({ p, hl, onSelect }: { p: ScenePerson; hl: boolean; onSelect: ()
 export interface SimSceneProps {
   snapshot: StationSnapshot;
   highlight: HighlightSet;
+  /** Elements to pulse briefly after a new HOLD (presentation only). */
+  pulse?: HighlightSet | null;
   onSelect(sel: Selection): void;
 }
 
-export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
+export function SimScene({ snapshot, highlight, pulse, onSelect }: SimSceneProps) {
   const scene = snapshot.scene!;
   const seatById = new Map(snapshot.seats.map((s) => [s.seat_id, s]));
   const checkById = new Map(snapshot.checks.map((c) => [c.check_id, c]));
@@ -452,8 +567,12 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
     }
     return null;
   };
-  const carIds = [...new Set(Object.keys(scene.seat_polygons).map((id) => Number(id.slice(1).split("-")[0])))].sort();
-  const seatBounds = Object.fromEntries(Object.entries(scene.seat_polygons).map(([id, p]) => [id, bounds(p)]));
+  const carIds = [
+    ...new Set(Object.keys(scene.seat_polygons).map((id) => Number(id.slice(1).split("-")[0]))),
+  ].sort();
+  const seatBounds = Object.fromEntries(
+    Object.entries(scene.seat_polygons).map(([id, p]) => [id, bounds(p)]),
+  );
   const cars = carIds.map((c) => {
     const bs = Object.entries(seatBounds)
       .filter(([id]) => id.startsWith(`C${c}-`))
@@ -494,14 +613,23 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
           {cars.map((c, i) => (
             <g key={c.car}>
               {i > 0 && (
-                <rect x={cars[i - 1].x2} y={(c.y1 + c.y2) / 2 - 5} width={c.x1 - cars[i - 1].x2} height={10} className="coupler" />
+                <rect
+                  x={cars[i - 1].x2}
+                  y={(c.y1 + c.y2) / 2 - 5}
+                  width={c.x1 - cars[i - 1].x2}
+                  height={10}
+                  className="coupler"
+                />
               )}
               <rect x={c.x1} y={c.y1} width={c.x2 - c.x1} height={c.y2 - c.y1} rx={14} className="car-body" />
               <text x={c.x1 + 14} y={c.y1 - 6} className="car-label">
                 CAR {c.car}
               </text>
               {i === cars.length - 1 && (
-                <path d={`M${c.x2} ${c.y1 + 20}l18 ${(c.y2 - c.y1) / 2 - 20}l-18 ${(c.y2 - c.y1) / 2 - 20}`} className="car-nose" />
+                <path
+                  d={`M${c.x2} ${c.y1 + 20}l18 ${(c.y2 - c.y1) / 2 - 20}l-18 ${(c.y2 - c.y1) / 2 - 20}`}
+                  className="car-nose"
+                />
               )}
             </g>
           ))}
@@ -521,7 +649,15 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
           })}
           {highlight.train &&
             cars.map((c) => (
-              <rect key={c.car} x={c.x1 - 5} y={c.y1 - 5} width={c.x2 - c.x1 + 10} height={c.y2 - c.y1 + 10} rx={16} className="hl-ring" />
+              <rect
+                key={c.car}
+                x={c.x1 - 5}
+                y={c.y1 - 5}
+                width={c.x2 - c.x1 + 10}
+                height={c.y2 - c.y1 + 10}
+                rx={16}
+                className="hl-ring"
+              />
             ))}
         </g>
       )}
@@ -537,7 +673,7 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
             key={id}
             className={`seat-region tone-${meta.tone}`}
             role="button"
-            tabIndex={0}
+            tabIndex={-1}
             aria-label={`Seat ${id}: ${meta.label}${s ? ` — ${s.summary}` : ""}`}
             onClick={select}
             onKeyDown={onActivate(select)}
@@ -575,8 +711,45 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
         );
       })}
       {Object.entries(scene.seat_polygons).map(([id, p]) =>
-        highlight.seats.has(id) ? <polygon key={id} points={pts(p)} className="hl-ring" pointerEvents="none" /> : null,
+        highlight.seats.has(id) ? (
+          <polygon key={id} points={pts(p)} className="hl-ring" pointerEvents="none" />
+        ) : null,
       )}
+      {pulse &&
+        Object.entries(scene.seat_polygons).map(([id, p]) => {
+          if (!pulse.seats.has(id)) return null;
+          const b = bounds(p);
+          return (
+            <rect
+              key={`pulse-${id}`}
+              x={b.x1 - 9}
+              y={b.y1 - 9}
+              width={b.x2 - b.x1 + 18}
+              height={b.y2 - b.y1 + 18}
+              rx={8}
+              className="pulse-ring"
+              data-testid={`scene-pulse-${id}`}
+              pointerEvents="none"
+            />
+          );
+        })}
+      {pulse &&
+        scene.gates.map((g) => {
+          if (!pulse.gates.has(g.gate_id)) return null;
+          const b = bounds(g.polygon);
+          return (
+            <rect
+              key={`pulse-${g.gate_id}`}
+              x={b.x1 - 12}
+              y={b.y1 - 12}
+              width={b.x2 - b.x1 + 24}
+              height={b.y2 - b.y1 + 24}
+              rx={6}
+              className="pulse-ring"
+              pointerEvents="none"
+            />
+          );
+        })}
 
       {/* gates */}
       {scene.gates.map((g) => (
@@ -618,6 +791,8 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
             key={t.track_id}
             t={t}
             hl={highlight.articles.has(t.track_id)}
+            pulse={!!pulse?.articles.has(t.track_id)}
+            seatPolys={scene.seat_polygons}
             onSelect={() => onSelect({ kind: "article", id: t.track_id })}
           />
         ))}
@@ -660,7 +835,14 @@ export function SimScene({ snapshot, highlight, onSelect }: SimSceneProps) {
       )}
 
       {highlight.camera && (
-        <rect x={92} y={100} width={scene.width - 96} height={scene.height - 104} className="hl-ring" pointerEvents="none" />
+        <rect
+          x={92}
+          y={100}
+          width={scene.width - 96}
+          height={scene.height - 104}
+          className="hl-ring"
+          pointerEvents="none"
+        />
       )}
     </svg>
   );

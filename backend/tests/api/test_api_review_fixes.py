@@ -562,3 +562,17 @@ def test_export_limitations_follow_config(loaded_config, db):
 def test_compute_hash_rejects_nan_directly():
     with pytest.raises(ValueError):
         compute_hash(GENESIS_HASH, {"x": float("nan")})
+
+
+def test_ws_origin_allows_loopback_dev_ports_but_not_remote():
+    from types import SimpleNamespace
+
+    from app.api.ws import origin_allowed
+
+    def ws(origin, host="127.0.0.1:8000"):
+        return SimpleNamespace(headers={"origin": origin, "host": host})
+
+    assert origin_allowed(ws("http://localhost:5190"), [])
+    assert origin_allowed(ws("http://127.0.0.1:5180"), [])
+    assert not origin_allowed(ws("http://evil.example"), [])
+    assert not origin_allowed(ws("http://localhost:5190", host="192.168.1.5:8000"), [])

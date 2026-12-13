@@ -10,9 +10,11 @@ function res(status: number, body: unknown) {
 
 describe("HttpApi", () => {
   it("raises ApiError with the backend's structured error message", async () => {
-    const f = vi.fn().mockResolvedValue(
-      res(409, { error: { code: "ACTION_REJECTED", message: "No active run", detail: null } }),
-    );
+    const f = vi
+      .fn()
+      .mockResolvedValue(
+        res(409, { error: { code: "ACTION_REJECTED", message: "No active run", detail: null } }),
+      );
     const api = new HttpApi("", f);
     const err = (await api.control("play").catch((e) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
@@ -32,7 +34,11 @@ describe("HttpApi", () => {
   it("posts operator actions with the contract body", async () => {
     const f = vi.fn().mockResolvedValue(res(200, { accepted: true, message: "ok", action: {} }));
     const api = new HttpApi("", f);
-    const r = await api.operatorAction({ action_type: "OVERRIDE", target_id: "seat.C1-R1-S1.belt", reason: "checked by hand" });
+    const r = await api.operatorAction({
+      action_type: "OVERRIDE",
+      target_id: "seat.C1-R1-S1.belt",
+      reason: "checked by hand",
+    });
     expect(r.accepted).toBe(true);
     const [url, init] = f.mock.calls[0];
     expect(url).toBe("/api/runs/current/operator-actions");
@@ -57,12 +63,31 @@ describe("normalisers", () => {
       category: "baseline",
       expected: { decision: "CLEAR", notes: "n" },
     });
-    expect(s).toMatchObject({ scenario_id: "baseline_all_clear", expected_decision: "CLEAR", expected_notes: "n" });
+    expect(s).toMatchObject({
+      scenario_id: "baseline_all_clear",
+      expected_decision: "CLEAR",
+      expected_notes: "n",
+    });
   });
 
   it("normalises the verify response {ok, event_count, first_bad_seq}", () => {
-    expect(normaliseVerify({ ok: true, event_count: 41, first_bad_seq: null })).toMatchObject({ valid: true, events: 41 });
+    expect(normaliseVerify({ ok: true, event_count: 41, first_bad_seq: null })).toMatchObject({
+      valid: true,
+      events: 41,
+    });
     expect(normaliseVerify({ ok: false, event_count: 41, first_bad_seq: 7 }).message).toMatch(/7/);
+    const disabled = normaliseVerify({
+      ok: null,
+      status: "disabled",
+      problems: ["Hash chaining is disabled"],
+      gaps: [],
+      expected_last_seq: 12,
+    });
+    expect(disabled).toMatchObject({ valid: null, status: "disabled", expectedLastSeq: 12 });
+    expect(disabled.message).toMatch(/disabled/);
+    expect(
+      normaliseVerify({ ok: false, status: "failed", problems: ["Missing seqs: [3]"], gaps: [3] }),
+    ).toMatchObject({ valid: false, gaps: [3] });
   });
 
   it("normalises the config envelope", () => {

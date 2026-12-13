@@ -10,6 +10,8 @@
  *   override operator override (purple)
  */
 import type {
+  ArticleClass,
+  ArticleLocation,
   ArticleTrackStatus,
   AuditEventType,
   CameraStatus,
@@ -17,6 +19,7 @@ import type {
   DispatchDecision,
   EvidenceSource,
   GateState,
+  LooseArticleTrack,
   SecuredState,
   StationState,
 } from "./contracts";
@@ -82,7 +85,10 @@ export const CHECK_STATUS_META: Record<CheckStatus, StatusMeta> = {
 };
 
 /** A WARN that is blocking and verifying is shown as "VERIFYING" (amber). */
-export function checkMeta(status: CheckStatus, opts?: { verifying?: boolean; override?: boolean }): StatusMeta {
+export function checkMeta(
+  status: CheckStatus,
+  opts?: { verifying?: boolean; override?: boolean },
+): StatusMeta {
   if (opts?.override && status === "PASS") {
     return { label: "OVERRIDDEN", icon: "user", tone: "override", pattern: "stripe" };
   }
@@ -102,8 +108,20 @@ export const STATION_STATE_META: Record<StationState, StateMeta> = {
   LOADING: { label: "LOADING", headline: "LOADING", icon: "load", tone: "info", pattern: "none" },
   CHECKING: { label: "CHECKING", headline: "CHECKING", icon: "hourglass", tone: "warn", pattern: "stripe" },
   READY: { label: "READY", headline: "READY", icon: "check", tone: "ok", pattern: "solid" },
-  DISPATCHING: { label: "DISPATCHING", headline: "DISPATCHING", icon: "arrow", tone: "info", pattern: "none" },
-  CYCLE_RUNNING: { label: "CYCLE RUNNING", headline: "CYCLE RUNNING", icon: "cycle", tone: "info", pattern: "none" },
+  DISPATCHING: {
+    label: "DISPATCHING",
+    headline: "DISPATCHING",
+    icon: "arrow",
+    tone: "info",
+    pattern: "none",
+  },
+  CYCLE_RUNNING: {
+    label: "CYCLE RUNNING",
+    headline: "ON CIRCUIT",
+    icon: "cycle",
+    tone: "info",
+    pattern: "none",
+  },
   UNLOADING: { label: "UNLOADING", headline: "UNLOADING", icon: "unload", tone: "info", pattern: "none" },
   HOLD: { label: "HOLD", headline: "HOLD", icon: "stop", tone: "crit", pattern: "hatch" },
   FAULT: { label: "FAULT", headline: "FAULT", icon: "bolt", tone: "fault", pattern: "fault" },
@@ -244,6 +262,142 @@ export function humanize(value: string | null | undefined): string {
   return value.replace(/_/g, " ");
 }
 
-export function isOverridden(check: { source: EvidenceSource; evidence: { note: string | null } | null }): boolean {
-  return check.source === "OPERATOR_CONFIRMED" && !!check.evidence?.note && /override/i.test(check.evidence.note);
+export function isOverridden(check: {
+  source: EvidenceSource;
+  evidence: { note: string | null } | null;
+}): boolean {
+  return (
+    check.source === "OPERATOR_CONFIRMED" && !!check.evidence?.note && /override/i.test(check.evidence.note)
+  );
 }
+
+// ---------------------------------------------------------------- presenter-friendly wording
+
+/** Station states during which the train is away / not being verified. */
+export const TRAIN_AWAY_STATES: readonly StationState[] = ["DISPATCHING", "CYCLE_RUNNING", "UNLOADING"];
+
+export function isTrainAway(state: StationState | null | undefined): boolean {
+  return !!state && TRAIN_AWAY_STATES.includes(state);
+}
+
+/** Simulator scene phases (SceneRender.phase) in plain words. */
+export const SIM_PHASE_LABEL: Record<string, string> = {
+  BOARDING: "Boarding",
+  GATES_CLOSING: "Gates closing",
+  OPERATOR_CHECK: "Operator check",
+  READY_WAIT: "Train in station",
+  DISPATCHED: "Train on circuit",
+  RETURNING: "Train returning",
+  UNLOADING: "Unloading",
+};
+
+export function simPhaseLabel(phase: string | null | undefined): string {
+  if (!phase) return "—";
+  return SIM_PHASE_LABEL[phase] ?? sentenceCase(phase);
+}
+
+function sentenceCase(v: string): string {
+  const s = v.replace(/_/g, " ").toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Known snake_case identifiers that can leak into backend titles/explanations. */
+const TERM_LABEL: Record<string, string> = {
+  platform_objects: "platform objects",
+  storage_bins: "storage bins",
+  storage_bin: "storage bin",
+  load_platform: "load platform",
+  exit_platform: "exit platform",
+  restricted_zone: "restricted zone",
+  train_alignment: "train alignment",
+  camera_freshness: "camera freshness",
+  camera_quality: "camera quality",
+  model_health: "model health",
+  loose_article: "loose article",
+  visual_check: "visual check",
+  operator_station: "operator station",
+};
+
+/**
+ * Replaces raw snake_case identifiers (e.g. "platform_objects") in free text with
+ * words, and drops a trailing " — <subject>" that only repeats the label.
+ */
+export function humanizeText(text: string | null | undefined): string {
+  if (!text) return "";
+  let out = text.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (m) => TERM_LABEL[m] ?? m.replace(/_/g, " "));
+  const parts = out.split(" — ");
+  if (parts.length === 2 && parts[0].toLowerCase().startsWith(parts[1].toLowerCase())) out = parts[0];
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+export const ARTICLE_LOCATION_LABEL: Record<ArticleLocation, string> = {
+  HAND: "in hand",
+  LAP: "on lap",
+  FEET: "at feet",
+  HEAD: "on head",
+  OPEN_BAG: "in open bag",
+  OPEN_POCKET: "in open pocket",
+  HANGING: "hanging",
+  STORAGE_BIN: "in storage bin",
+  ZIPPERED_POUCH: "in zipped pouch",
+  LOCKER: "in locker",
+  PLATFORM: "on platform",
+  RESTRICTED_ZONE: "in restricted zone",
+  EXIT_PATH: "on exit path",
+  SEAT_UNSPECIFIED: "at seat",
+  UNKNOWN: "location unknown",
+};
+
+/** Locations that only make sense while the item is with a rider at a seat. */
+const SEAT_LOCATIONS: ReadonlySet<ArticleLocation> = new Set([
+  "HAND",
+  "LAP",
+  "FEET",
+  "HEAD",
+  "OPEN_BAG",
+  "OPEN_POCKET",
+  "HANGING",
+  "SEAT_UNSPECIFIED",
+]);
+
+/**
+ * Presentation-only: a track that is between places (seat association dropped while
+ * its location is still a seat-type location, or a RECHECK with no zone yet).
+ */
+export function isInTransit(
+  t: Pick<LooseArticleTrack, "seat_id" | "location" | "status" | "zone_type">,
+): boolean {
+  if (t.seat_id === null && SEAT_LOCATIONS.has(t.location)) return true;
+  return t.status === "RECHECK" && t.zone_type === null && t.seat_id === null;
+}
+
+/** "in hand", "in transit", "in storage bin"… */
+export function articleWhere(
+  t: Pick<LooseArticleTrack, "seat_id" | "location" | "status" | "zone_type">,
+): string {
+  return isInTransit(t) ? "in transit" : ARTICLE_LOCATION_LABEL[t.location];
+}
+
+export function articleClassLabel(c: ArticleClass): string {
+  return c === "UNKNOWN_HANDHELD" ? "handheld item" : c.replace(/_/g, " ").toLowerCase();
+}
+
+/** Short secured-state words for seat cards. */
+export const SECURED_SHORT: Record<SecuredState, string> = {
+  UNSECURED: "loose",
+  SECURED: "secured",
+  OPERATOR_REMOVED: "removed",
+  NOT_PRESENT: "gone",
+  AMBIGUOUS: "unclear",
+};
+
+/** Short station-check labels that fit the narrow panel. */
+export const CHECK_KIND_SHORT: Record<string, string> = {
+  restricted_zone: "Restricted zone",
+  platform_objects: "Platform objects",
+  train_alignment: "Train alignment",
+  operator: "Op. visual check",
+  camera_freshness: "Cam freshness",
+  camera_quality: "Cam quality",
+  model_health: "Model health",
+};

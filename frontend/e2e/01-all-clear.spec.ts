@@ -34,17 +34,25 @@ test("all-clear flow: verify → confirm → READY → dispatch → full cycle",
   await dash.dispatch.click();
   await expect(dash.headline).toHaveText("DISPATCHING", { timeout: 3_000 });
   await expect(dash.dispatch).toBeDisabled();
-  await expect(dash.headline).toHaveText("CYCLE RUNNING", { timeout: 5_000 });
+  await expect(dash.headline).toHaveText("ON CIRCUIT", { timeout: 5_000 }); // CYCLE_RUNNING (raw state shown below)
+  await expect(dash.page.getByTestId("state-raw")).toHaveText("State CYCLE_RUNNING");
   await expect(dash.headline).toHaveText("UNLOADING", { timeout: 8_000 });
   await expect(dash.headline).toHaveText("LOADING", { timeout: 8_000 });
 
   // The audit log recorded the dispatch and every phase transition.
   const events = await backend.events(ready.run_id);
-  const actions = events.filter((e) => e.event_type === "OPERATOR_ACTION").map((e) => e.summary).join("\n");
+  const actions = events
+    .filter((e) => e.event_type === "OPERATOR_ACTION")
+    .map((e) => e.summary)
+    .join("\n");
   expect(actions).toMatch(/CONFIRM_CLEAR/);
   expect(actions).toMatch(/DISPATCH/);
-  const states = events.filter((e) => e.event_type === "STATE_TRANSITION").map((e) => e.summary).join("\n");
-  for (const s of ["READY", "DISPATCHING", "CYCLE_RUNNING", "UNLOADING", "LOADING"]) expect(states).toContain(s);
+  const states = events
+    .filter((e) => e.event_type === "STATE_TRANSITION")
+    .map((e) => e.summary)
+    .join("\n");
+  for (const s of ["READY", "DISPATCHING", "CYCLE_RUNNING", "UNLOADING", "LOADING"])
+    expect(states).toContain(s);
   // Confirmation was used up by the dispatch.
   expect((await backend.current()).operator_confirmed).toBe(false);
 });

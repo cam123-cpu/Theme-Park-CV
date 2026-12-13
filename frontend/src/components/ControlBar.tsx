@@ -5,6 +5,7 @@ import { useApp, useAppState } from "../lib/AppContext";
 import { DECISION_META, humanize } from "../lib/status";
 import { Icon } from "./Icon";
 import { Popover } from "./Popover";
+import { beginSwitch, noteSnapshot, resolveSwitch, useSwitching } from "./switching";
 
 const SPEEDS = [0.5, 1, 2, 4];
 
@@ -20,6 +21,7 @@ function groupBy<T>(items: T[], key: (t: T) => string): [string, T[]][] {
 
 function ScenarioPicker({ scenarios, current }: { scenarios: ScenarioSummary[]; current: string | null }) {
   const { api, run } = useApp();
+  const runId = useAppState((s) => s.runId);
   const currentTitle = scenarios.find((s) => s.scenario_id === current)?.title ?? current ?? "No scenario";
   return (
     <Popover
@@ -47,9 +49,11 @@ function ScenarioPicker({ scenarios, current }: { scenarios: ScenarioSummary[]; 
                     className={`scn-item ${s.scenario_id === current ? "is-current" : ""}`}
                     onClick={async () => {
                       close();
-                      await run(`Start scenario ${s.title}`, () =>
+                      beginSwitch("scenario", s.title, runId);
+                      const ok = await run(`Start scenario ${s.title}`, () =>
                         api.startRun({ mode: "SIMULATOR", scenario_id: s.scenario_id }),
                       );
+                      resolveSwitch(ok);
                     }}
                   >
                     <span className="scn-title">
@@ -161,7 +165,7 @@ function LooseDemo({ faults, disabledReason }: { faults: FaultPreset[]; disabled
       disabled={!!disabledReason}
       title={disabledReason ?? undefined}
     >
-      {() => (
+      {(close) => (
         <div className="demo-steps">
           <div className="pop-h">QUICK SEQUENCE (IN ORDER)</div>
           {LOOSE_DEMO_STEPS.map((s) => {
@@ -172,15 +176,24 @@ function LooseDemo({ faults, disabledReason }: { faults: FaultPreset[]; disabled
                 type="button"
                 className="btn demo-step"
                 disabled={missing.length > 0}
-                title={missing.length ? `Backend does not offer preset(s): ${missing.join(", ")}` : s.presetIds.join(" + ")}
-                onClick={() =>
+                title={
+                  missing.length
+                    ? `Backend does not offer preset(s): ${missing.join(", ")}`
+                    : s.presetIds.join(" + ")
+                }
+                onClick={() => {
+                  close();
                   void run(s.label, async () => {
                     for (const id of s.presetIds) await api.injectFault({ preset_id: id });
-                  })
-                }
+                  });
+                }}
               >
                 {s.label}
-                <span className="muted demo-src">{missing.length ? "unavailable" : `${s.presetIds.length} preset${s.presetIds.length > 1 ? "s" : ""}`}</span>
+                <span className="muted demo-src">
+                  {missing.length
+                    ? "unavailable"
+                    : `${s.presetIds.length} preset${s.presetIds.length > 1 ? "s" : ""}`}
+                </span>
               </button>
             );
           })}
@@ -230,7 +243,15 @@ function VideoMode({ inVideo, lastScenario }: { inVideo: boolean; lastScenario: 
     run(`Start video ${source}`, () => api.startRun({ mode: "VIDEO", video_source: source }));
 
   return (
-    <Popover label={<><Icon name="video" size={14} /> Video mode</>} width={400} align="right">
+    <Popover
+      label={
+        <>
+          <Icon name="video" size={14} /> Video mode
+        </>
+      }
+      width={400}
+      align="right"
+    >
       {(close) => (
         <VideoModeBody
           onOpen={load}
@@ -308,7 +329,12 @@ function VideoModeBody(p: {
       <div className="pop-h">SAMPLE CLIP</div>
       <div className="row">
         {v && v.samples.length > 0 ? (
-          <select className="select" aria-label="Sample clip" value={p.sample} onChange={(e) => p.setSample(e.target.value)}>
+          <select
+            className="select"
+            aria-label="Sample clip"
+            value={p.sample}
+            onChange={(e) => p.setSample(e.target.value)}
+          >
             {v.samples.map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -397,8 +423,19 @@ function ExportArea({ runId }: { runId: string | null }) {
       <Icon name="chain" size={13} /> CHAIN VERIFIED{verify.events != null ? ` · ${verify.events}` : ""}
     </span>
   ) : verify?.valid === false ? (
-    <span className="chain-badge chain-bad" title={verify.message}>
-      <Icon name="chain" size={13} /> CHAIN BROKEN
+    <span className="chain-badge chain-bad" title={verify.message || verify.problems.join(" ")}>
+      <Icon name="chain" size={13} /> CHAIN {verify.gaps.length > 0 ? "INCOMPLETE" : "BROKEN"}
+    </span>
+  ) : verify && verify.status === "disabled" ? (
+    <span
+      className="chain-badge chain-unk"
+      title={verify.message || "Hash chaining is disabled in this configuration"}
+    >
+      <Icon name="chain" size={13} /> CHAIN NOT VERIFIED (disabled)
+    </span>
+  ) : verify ? (
+    <span className="chain-badge chain-unk" title={verify.message || "Chain not verified"}>
+      <Icon name="chain" size={13} /> CHAIN NOT VERIFIED
     </span>
   ) : (
     <span className="chain-badge chain-unk">
@@ -436,9 +473,13 @@ export function ControlBar() {
   const live = useAppState((s) => s.live);
   const runId = useAppState((s) => s.runId);
   const [lastScenario, setLastScenario] = useState<string | null>(null);
+  const switching = useSwitching();
   useEffect(() => {
     if (live?.scenario_id) setLastScenario(live.scenario_id);
   }, [live?.scenario_id]);
+  useEffect(() => {
+    if (live) noteSnapshot(live.run_id);
+  }, [live]);
 
   const noRun = !live ? "No active run" : null;
   const isSim = live?.mode === "SIMULATOR";
@@ -480,7 +521,10 @@ export function ControlBar() {
           type="button"
           className="btn"
           disabled={!!noRun}
-          onClick={() => void run("Reset", () => api.control("reset"))}
+          onClick={async () => {
+            beginSwitch("reset", "Reset", runId);
+            resolveSwitch(await run("Reset", () => api.control("reset")));
+          }}
           aria-label="Reset scenario"
         >
           <Icon name="reset" size={14} /> Reset
@@ -501,8 +545,19 @@ export function ControlBar() {
       <LooseDemo faults={catalog.faults} disabledReason={simOnly} />
       <VideoMode inVideo={live?.mode === "VIDEO"} lastScenario={lastScenario} />
       <div className="cb-spacer" />
+      {switching && (
+        <span className="cb-switching" role="status" aria-live="polite">
+          <Icon name="hourglass" size={13} />{" "}
+          {switching.kind === "reset" ? "Resetting…" : "Switching scenario…"}
+        </span>
+      )}
       {catalog.backendUp === false && !api.isMock && (
-        <button type="button" className="btn btn-sm btn-warn" onClick={reloadCatalog} title={catalog.error ?? undefined}>
+        <button
+          type="button"
+          className="btn btn-sm btn-warn"
+          onClick={reloadCatalog}
+          title={catalog.error ?? undefined}
+        >
           Backend offline — retry
         </button>
       )}

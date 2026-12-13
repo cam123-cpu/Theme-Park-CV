@@ -1,4 +1,11 @@
-import type { SeatView, StationCheck, StationSnapshot } from "./contracts";
+import type {
+  AuditEvent,
+  CheckStatus,
+  SeatView,
+  StabilityInfo,
+  StationCheck,
+  StationSnapshot,
+} from "./contracts";
 import { parseSeatId } from "./contracts";
 
 const pad = (n: number, w = 2) => String(Math.floor(n)).padStart(w, "0");
@@ -104,5 +111,64 @@ export function stationPanelChecks(snap: StationSnapshot): StationCheck[] {
   };
   return snap.checks
     .filter((c) => c.scope !== "SEAT")
-    .sort((a, b) => order(a) - order(b) || a.check_id.localeCompare(b.check_id, undefined, { numeric: true }));
+    .sort(
+      (a, b) => order(a) - order(b) || a.check_id.localeCompare(b.check_id, undefined, { numeric: true }),
+    );
+}
+
+// ---------------------------------------------------------------- evidence / stability
+
+export interface CheckEvidenceLink {
+  snapshotId: string;
+  eventSeq: number;
+  frameId: number | null;
+  toStatus: string | null;
+  /** True when it comes from the most recent audit event about the check. */
+  latest: boolean;
+}
+
+/**
+ * The stored evidence snapshot for a check: the snapshot of the latest CHECK_TRANSITION
+ * audit event about it (falls back to the most recent earlier one that stored a snapshot).
+ */
+export function evidenceForCheck(events: AuditEvent[], checkId: string): CheckEvidenceLink | null {
+  let latestSeen = false;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.event_type !== "CHECK_TRANSITION" || e.data?.check_id !== checkId) continue;
+    const isLatest = !latestSeen;
+    latestSeen = true;
+    if (e.snapshot_id) {
+      const to = e.data?.to_status;
+      return {
+        snapshotId: e.snapshot_id,
+        eventSeq: e.seq,
+        frameId: e.frame_id,
+        toStatus: typeof to === "string" ? to : null,
+        latest: isLatest,
+      };
+    }
+  }
+  return null;
+}
+
+/** "5/5 stable", "3/5 verifying" — consecutive count clamped to the requirement. */
+export function stabilityText(st: StabilityInfo | null | undefined): string {
+  if (!st || !st.required) return "—";
+  const k = Math.min(st.consecutive_pass, st.required);
+  const base = `${k}/${st.required} ${st.verifying ? "verifying" : "stable"}`;
+  return st.consecutive_pass > st.required ? `${base} (${st.consecutive_pass} frames)` : base;
+}
+
+export interface SeatTally {
+  status: CheckStatus;
+  n: number;
+}
+
+/** Seat status counts (most severe first) from the backend SeatView statuses. */
+export function seatTally(seats: SeatView[]): SeatTally[] {
+  const order: CheckStatus[] = ["FAULT", "HOLD", "UNKNOWN", "WARN", "PASS", "NOT_APPLICABLE"];
+  return order
+    .map((status) => ({ status, n: seats.filter((s) => s.status === status).length }))
+    .filter((t) => t.n > 0);
 }

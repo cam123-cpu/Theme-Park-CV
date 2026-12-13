@@ -209,6 +209,6 @@ describe("Stream banner and dashboard", () => {
     });
     expect(document.querySelector(".wordmark")?.textContent).toBe("ClearToDispatch");
     expect(screen.getByRole("group", { name: "Simulated overhead station view" })).toBeInTheDocument();
-    expect(screen.getByText(/SIMULATED — station-sim\/1.0.0 — SIMULATED_GROUND_TRUTH/)).toBeInTheDocument();
+    expect(screen.getByText(/SIMULATED GROUND TRUTH · station-sim\/1.0.0/)).toBeInTheDocument();
   });
 });

@@ -56,9 +56,15 @@ export interface FaultPreset {
 }
 
 export interface VerifyResult {
+  /** true = chain verified, false = broken/incomplete, null = not verified (e.g. chaining disabled). */
   valid: boolean | null;
   events: number | null;
   message: string;
+  /** Backend status: "ok" | "failed" | "disabled" (or "unknown" when absent). */
+  status: string;
+  problems: string[];
+  gaps: number[];
+  expectedLastSeq: number | null;
 }
 
 export interface VisionStatus {
@@ -137,7 +143,9 @@ function extractMessage(detail: unknown, fallback: string): string {
     if (Array.isArray(d)) {
       // FastAPI validation errors
       return d
-        .map((e) => (isObj(e) ? `${Array.isArray(e.loc) ? e.loc.join(".") : ""} ${str(e.msg)}`.trim() : str(e)))
+        .map((e) =>
+          isObj(e) ? `${Array.isArray(e.loc) ? e.loc.join(".") : ""} ${str(e.msg)}`.trim() : str(e),
+        )
         .join("; ");
     }
     if (isObj(d)) return extractMessage(d, fallback);
@@ -191,14 +199,41 @@ export function normaliseFault(raw: unknown): FaultPreset | null {
 }
 
 export function normaliseVerify(raw: unknown): VerifyResult {
-  if (!isObj(raw)) return { valid: null, events: null, message: "No verification data" };
-  const v = raw.valid ?? raw.chain_valid ?? raw.ok;
+  if (!isObj(raw))
+    return {
+      valid: null,
+      events: null,
+      message: "No verification data",
+      status: "unknown",
+      problems: [],
+      gaps: [],
+      expectedLastSeq: null,
+    };
+  const v = raw.ok !== undefined ? raw.ok : (raw.valid ?? raw.chain_valid);
   const n = raw.events ?? raw.checked ?? raw.event_count ?? raw.count;
   const bad = raw.first_bad_seq;
+  const problems = Array.isArray(raw.problems) ? raw.problems.map((p) => str(p)) : [];
+  const gaps = Array.isArray(raw.gaps) ? raw.gaps.filter((g): g is number => typeof g === "number") : [];
+  const valid = typeof v === "boolean" ? v : null;
+  const status =
+    typeof raw.status === "string"
+      ? raw.status
+      : valid === true
+        ? "ok"
+        : valid === false
+          ? "failed"
+          : "unknown";
   return {
-    valid: typeof v === "boolean" ? v : null,
+    valid,
     events: typeof n === "number" ? n : null,
-    message: str(raw.message ?? raw.detail ?? raw.error, "") || (bad != null ? `First bad event seq ${bad}` : ""),
+    message:
+      str(raw.message ?? raw.detail ?? raw.error, "") ||
+      problems.join(" ") ||
+      (bad != null ? `First bad event seq ${bad}` : ""),
+    status,
+    problems,
+    gaps,
+    expectedLastSeq: typeof raw.expected_last_seq === "number" ? raw.expected_last_seq : null,
   };
 }
 
@@ -211,7 +246,11 @@ export function normaliseVision(raw: unknown): VisionStatus {
     model_version: str(r.model_version, ""),
     pose_available: r.pose_available === true,
     error: r.error == null ? null : str(r.error),
-    setup_instructions: Array.isArray(instr) ? instr.map((x) => str(x)).join("\n") : instr == null ? null : str(instr),
+    setup_instructions: Array.isArray(instr)
+      ? instr.map((x) => str(x)).join("\n")
+      : instr == null
+        ? null
+        : str(instr),
     samples: listFrom(r.samples ?? r.sample_videos ?? r.available_samples).map((s) =>
       isObj(s) ? str(s.source ?? s.name ?? s.id) : str(s),
     ),
@@ -270,7 +309,12 @@ export class HttpApi implements Api {
       }
     }
     if (!res.ok) {
-      throw new ApiError(extractMessage(parsed, res.statusText || "Request failed"), res.status, path, parsed);
+      throw new ApiError(
+        extractMessage(parsed, res.statusText || "Request failed"),
+        res.status,
+        path,
+        parsed,
+      );
     }
     return parsed as T;
   }
@@ -305,7 +349,11 @@ export class HttpApi implements Api {
     return this.request<StationSnapshot>("GET", "/api/runs/current");
   }
   control(action: ControlAction, value?: unknown) {
-    return this.request("POST", "/api/runs/current/control", value === undefined ? { action } : { action, value });
+    return this.request(
+      "POST",
+      "/api/runs/current/control",
+      value === undefined ? { action } : { action, value },
+    );
   }
   injectFault(body: { preset_id: string } | { command: Record<string, unknown> }) {
     return this.request("POST", "/api/runs/current/faults", body);
@@ -348,7 +396,8 @@ export class HttpApi implements Api {
     fd.append("file", file);
     const r = await this.request<Json>("POST", "/api/video/upload", fd, 120_000);
     const src = str(r?.video_source ?? r?.source ?? r?.path);
-    if (!src) throw new ApiError("Upload response did not include a video source", 200, "/api/video/upload", r);
+    if (!src)
+      throw new ApiError("Upload response did not include a video source", 200, "/api/video/upload", r);
     return { video_source: src };
   }
   async visionStatus() {

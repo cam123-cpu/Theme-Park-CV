@@ -39,7 +39,11 @@ export function Timeline() {
             type="button"
             className="btn btn-xs"
             onClick={() => setNewestFirst((v) => !v)}
-            aria-label={newestFirst ? "Order: newest first. Switch to chronological" : "Order: chronological. Switch to newest first"}
+            aria-label={
+              newestFirst
+                ? "Order: newest first. Switch to chronological"
+                : "Order: chronological. Switch to newest first"
+            }
           >
             {newestFirst ? "Newest first" : "Chronological"}
           </button>
@@ -97,13 +101,16 @@ export function Timeline() {
                 <button
                   type="button"
                   className="tl-row tl-row-btn"
+                  title={`${e.summary} — click to replay the evidence snapshot`}
                   onClick={() => open(e)}
                   aria-label={`Replay evidence for event ${e.seq}: ${e.summary}`}
                 >
                   {content}
                 </button>
               ) : (
-                <div className="tl-row">{content}</div>
+                <div className="tl-row" title={e.summary}>
+                  {content}
+                </div>
               )}
             </li>
           );

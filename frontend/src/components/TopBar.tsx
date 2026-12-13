@@ -18,6 +18,16 @@ function Clock() {
   );
 }
 
+function skipTo(id: string) {
+  return (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    e.preventDefault();
+    el.focus();
+    el.scrollIntoView?.({ block: "nearest" });
+  };
+}
+
 export function TopBar() {
   const { catalog, api } = useApp();
   const live = useAppState((s) => s.live);
@@ -31,6 +41,14 @@ export function TopBar() {
 
   return (
     <header className="topbar" role="banner">
+      <nav className="skip-links" aria-label="Skip links">
+        <a href="#decision" className="skip-link" onClick={skipTo("decision")}>
+          Skip to decision
+        </a>
+        <a href="#seats" className="skip-link" onClick={skipTo("seats")}>
+          Skip to seats
+        </a>
+      </nav>
       <div className="tb-brand">
         <span className="wordmark">
           Clear<span>To</span>Dispatch
@@ -39,7 +57,9 @@ export function TopBar() {
       </div>
       <div className="tb-ride">
         <div className="tb-ride-name">{cfg?.ride_name ?? "Ride"}</div>
-        <div className="tb-station">{cfg?.station_name ?? (catalog.backendUp === false ? "Backend offline" : "—")}</div>
+        <div className="tb-station">
+          {cfg?.station_name ?? (catalog.backendUp === false ? "Backend offline" : "—")}
+        </div>
       </div>
       <div className="tb-group">
         {snap && (
@@ -52,14 +72,16 @@ export function TopBar() {
         {snap && <Pill meta={CAMERA_STATUS_META[snap.health.camera_status]} size="sm" />}
         {snap && (
           <span className="tb-metrics tnum" aria-label="Camera rate and latency">
+            {snap.health.camera_status !== "STALE" && snap.health.camera_status !== "FAILED" && (
+              <span>
+                Camera <b>{snap.health.fps.toFixed(0)}</b> fps
+              </span>
+            )}
             <span>
-              <b>{snap.health.fps.toFixed(1)}</b> fps
+              frame <b>{formatMs(snap.health.frame_age_ms)}</b> old
             </span>
-            <span>
-              <b>{formatMs(snap.health.inference_latency_ms)}</b> inf
-            </span>
-            <span>
-              <b>{formatMs(snap.health.frame_age_ms)}</b> age
+            <span className="tb-metric-proc">
+              processing <b>{formatMs(snap.health.processing_ms)}</b>
             </span>
           </span>
         )}

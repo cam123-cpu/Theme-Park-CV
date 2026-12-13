@@ -169,7 +169,7 @@ export class MockBackend implements Api {
     return s;
   }
   async verify(): Promise<VerifyResult> {
-    return { valid: true, events: this.log.length, message: "Mock chain" };
+    return { valid: true, events: this.log.length, message: "Mock chain", status: "ok", problems: [], gaps: [], expectedLastSeq: null };
   }
   async uploadVideo(): Promise<{ video_source: string }> {
     throw new ApiError("Upload is unavailable in mock mode", 409, "/api/video/upload");

@@ -29,7 +29,7 @@ const CASES: FaultCase[] = [
     state: "HOLD",
     decision: "HOLD",
     reasonStatus: "HOLD",
-    reasonTitle: "Person in restricted zone — dispatch_envelope",
+    reasonTitle: "Person in restricted zone — dispatch envelope", // UI humanizes raw ids
     checkId: "station.restricted_zone",
   },
   {
@@ -38,7 +38,7 @@ const CASES: FaultCase[] = [
     state: "FAULT",
     decision: "FAULT",
     reasonStatus: "FAULT",
-    reasonTitle: /Camera fault — sim_overhead/,
+    reasonTitle: /Camera fault — sim overhead/, // UI humanizes raw ids
     checkId: "camera.sim_overhead.freshness",
   },
   {

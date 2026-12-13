@@ -30,7 +30,17 @@ def origin_allowed(websocket: WebSocket, allowed: list[str]) -> bool:
         return True
     host = websocket.headers.get("host")
     parsed = urlsplit(origin)
-    return bool(host) and parsed.scheme in ("http", "https") and parsed.netloc == host
+    if not host or parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.netloc == host:
+        return True
+    # Local dev: a loopback page (e.g. Vite on any port, which proxies without rewriting
+    # Origin) may connect to a loopback-bound server. Remote origins are still refused.
+    server_host = urlsplit(f"//{host}").hostname
+    return parsed.hostname in _LOOPBACK and server_host in _LOOPBACK
+
+
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
 @router.websocket("/ws/stream")
