@@ -40,7 +40,7 @@ HEARTBEAT_PERIOD_S = 1.0
 
 
 class RunRequest(BaseModel):
-    model_config = ConfigDict(allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode: RunMode = RunMode.SIMULATOR
     scenario_id: str | None = Field(default=None, max_length=200)
     video_source: str | None = Field(default=None, max_length=300)
@@ -248,7 +248,7 @@ class RunManager:
             return  # source construction will report the real problem
         if scenario_id not in known:
             raise RuntimeApiError(
-                404, "SCENARIO_NOT_FOUND", f"Unknown scenario {scenario_id!r}", {"available": known}
+                404, "SCENARIO_NOT_FOUND", f"Unknown scenario {act.short_repr(scenario_id)}", {"available": known}
             )
 
     def stop_run(self, reason: str = "stopped") -> RunSummary | None:
@@ -370,7 +370,9 @@ class RunManager:
                     raise TypeError("speed must be a number")
                 clock.set_speed(validate_speed(float(value)))
             except (TypeError, ValueError, ArithmeticError) as e:  # M1: float(10**400) -> OverflowError
-                raise RuntimeApiError(422, "INVALID_SPEED", "speed must be a number between 0.25 and 4", {"value": value}) from e
+                raise RuntimeApiError(
+                    422, "INVALID_SPEED", "speed must be a number between 0.25 and 4", {"value": act.short_repr(value)}
+                ) from e
         elif action == "reset":
             self._reset(run, run.scenario_id)
         elif action == "load_scenario":
@@ -382,7 +384,7 @@ class RunManager:
             self._reset(run, value)
         else:
             raise RuntimeApiError(
-                422, "UNKNOWN_CONTROL", f"Unknown control action {action!r}", {"allowed": list(CONTROL_ACTIONS)}
+                422, "UNKNOWN_CONTROL", f"Unknown control action {act.short_repr(action)}", {"allowed": list(CONTROL_ACTIONS)}
             )
         return run.refresh_snapshot(clock.now())
 

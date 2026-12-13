@@ -212,10 +212,15 @@ def render_html_report(export: dict[str, Any]) -> str:
             f'<p class="bad">NOT VERIFIED — {escape(str(chain.get("message") or "unverifiable (key missing)"))}. '
             f'{chain["event_count"]} events; the audit key is needed to check them.</p>'
         )
-    elif status == "legacy_unkeyed" and chain["ok"]:
+    elif status == "legacy_unkeyed":
         chain_html = (
-            f'<p class="warn">LEGACY UNKEYED — {chain["event_count"]} events, chain internally consistent, '
-            "but it is not keyed: anyone with database write access could have recomputed it.</p>"
+            f'<p class="warn">LEGACY UNKEYED — NOT VERIFIED — {chain["event_count"]} events, chain internally '
+            "consistent, but it is not keyed: anyone with database write access could have recomputed it.</p>"
+        )
+    elif status == "unverified_tail":
+        chain_html = (
+            f'<p class="warn">NOT FULLY VERIFIED — {escape(str(chain.get("message") or ""))} '
+            f'({chain["event_count"]} events)</p>'
         )
     elif chain["ok"]:
         chain_html = (

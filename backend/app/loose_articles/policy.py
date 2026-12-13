@@ -17,11 +17,19 @@ Secured state
     SEAT_UNSPECIFIED / UNKNOWN                               -> AMBIGUOUS
     an ambiguous seat association is always AMBIGUOUS unless a stronger
     UNSECURED location was observed (the article is loose either way).
-    STORAGE_BIN / LOCKER claimed while the bbox centre is inside a seat polygon or
-    a rider box and not inside a storage-bin zone -> AMBIGUOUS (contradictory
-    claim; a ZIPPERED_POUCH worn by the rider is legitimately in the seat).
+    A container claim is trusted only where that container can be (D2, fuzz finding: an
+    item carried out of a pouch / bin kept its old claim while its bbox crossed the
+    platform):
+      STORAGE_BIN / LOCKER claimed while the bbox centre is not inside a storage-bin
+      zone (seat, rider, platform, anywhere) -> AMBIGUOUS (contradictory claim);
+      ZIPPERED_POUCH claimed while the bbox centre is not inside the seat polygon or the
+      rider box of the (single) associated seat -> AMBIGUOUS (a pouch is worn by the
+      rider / fixed to the seat; one on the platform or between seats is not verified).
     A zone-derived STORAGE_BIN while the bbox centre is inside any rider box
     -> AMBIGUOUS as well (L3).
+    A SECURED claim whose bbox centre has moved more than a small tolerance since it was
+    first seen secured (``moved_px``, tracked by the engine) -> AMBIGUOUS: the item is
+    in transit, so it must be re-verified at rest (RECHECK) before it counts as secured.
     A malformed confidence (NaN / inf / outside 0..1) -> AMBIGUOUS, blocking
     (``assess_invalid_confidence``).
 
@@ -116,6 +124,7 @@ R_OCCLUSION = "R-LA-OCCLUSION-01"
 R_PLATFORM_PASS = "R-LA-PLATFORM-PASS-01"
 R_CONTRADICTORY = "R-LA-CONTRADICT-01"
 R_INVALID_CONF = "R-LA-INVALID-CONF-01"
+R_MOVED = "R-LA-MOVED-01"
 
 # Containers that cannot be inside a seat / on a rider (a zippered pouch can: worn by the rider).
 FIXED_CONTAINER_LOCATIONS = frozenset({ArticleLocation.STORAGE_BIN, ArticleLocation.LOCKER})
@@ -161,19 +170,42 @@ def derive_location(
     return ArticleLocation.UNKNOWN, 0.0, "none"
 
 
-def contradictory_container_claim(assoc: Association, location: ArticleLocation, loc_src: str) -> bool:
-    """An observed STORAGE_BIN / LOCKER claim whose bbox centre is geometrically in a seat
-    polygon or a rider box, and not inside a storage-bin zone polygon; or (L3) a
-    zone-derived STORAGE_BIN whose bbox centre is inside a rider box (the object is on the
-    rider, who happens to overlap the bin zone)."""
+def _pouch_on_associated_seat(assoc: Association) -> bool:
+    """The bbox centre is inside the seat polygon or the rider box of the one associated seat."""
+    if assoc.seat_id is None or assoc.ambiguous:
+        return False
+    return any(s.seat_id == assoc.seat_id and (s.centre_in or s.centre_in_rider) for s in assoc.scores)
+
+
+def container_contradiction(assoc: Association, location: ArticleLocation, loc_src: str) -> str | None:
+    """Why a container claim cannot be trusted geometrically (None if it can).
+
+    * observed STORAGE_BIN / LOCKER whose bbox centre is not inside a storage-bin zone;
+    * observed ZIPPERED_POUCH whose bbox centre is not inside the seat polygon / rider box of
+      the single associated seat;
+    * (L3) zone-derived STORAGE_BIN whose bbox centre is inside a rider box (the object is on
+      the rider, who happens to overlap the bin zone).
+    """
     if loc_src == "zone" and location == ArticleLocation.STORAGE_BIN and assoc.inside_rider_bbox:
-        return True
-    return (
-        loc_src == "observed"
-        and location in FIXED_CONTAINER_LOCATIONS
-        and (assoc.inside_seat_polygon or assoc.inside_rider_bbox)
-        and assoc.zone_type != ZoneType.STORAGE_BIN
-    )
+        return "on a rider"
+    if loc_src != "observed":
+        return None
+    if location in FIXED_CONTAINER_LOCATIONS and assoc.zone_type != ZoneType.STORAGE_BIN:
+        if assoc.inside_seat_polygon:
+            return "inside seat " + (assoc.seat_id or _fmt_seats(assoc) or "polygon") + ", not in a storage-bin zone"
+        if assoc.inside_rider_bbox:
+            return "on a rider, not in a storage-bin zone"
+        return "outside every storage-bin zone"
+    if location == ArticleLocation.ZIPPERED_POUCH and not _pouch_on_associated_seat(assoc):
+        if assoc.ambiguous:
+            return None  # already AMBIGUOUS (association), reported as such
+        return "not inside the seat or on the rider it belongs to"
+    return None
+
+
+def contradictory_container_claim(assoc: Association, location: ArticleLocation, loc_src: str) -> bool:
+    """True when the container claim is geometrically implausible (``container_contradiction``)."""
+    return container_contradiction(assoc, location, loc_src) is not None
 
 
 def secured_state(
@@ -220,12 +252,21 @@ def _clear_actions(location: ArticleLocation, state: SecuredState, assoc: Associ
     return []
 
 
-def assess(obj: ArticleObservation, assoc: Association, policy: LooseArticlePolicy) -> Assessment:
-    """Frame-local verdict for one associated observation."""
+def assess(
+    obj: ArticleObservation, assoc: Association, policy: LooseArticlePolicy, moved_px: float | None = None
+) -> Assessment:
+    """Frame-local verdict for one associated observation.
+
+    ``moved_px``: set by the engine when a track assessed SECURED has moved more than the
+    tolerance since it was first seen secured; the claim is then not trusted (AMBIGUOUS)."""
     t = policy.thresholds
     location, loc_conf, loc_src = derive_location(obj, assoc, policy)
-    contradictory = contradictory_container_claim(assoc, location, loc_src)
+    contradiction = container_contradiction(assoc, location, loc_src)
+    contradictory = contradiction is not None
     state = secured_state(obj, assoc, location, loc_conf, policy, contradictory)
+    moved = moved_px is not None and state == SecuredState.SECURED
+    if moved:
+        state = SecuredState.AMBIGUOUS
     action, configured = class_action(obj.article_class, policy)
     name = display_name(obj.article_class)
     plural = plural_name(obj.article_class)
@@ -332,11 +373,20 @@ def assess(obj: ArticleObservation, assoc: Association, policy: LooseArticlePoli
     if assoc.method == "empty_seat":
         seat_desc = f"empty seat {assoc.seat_id}"
 
+    if moved:
+        text = (
+            f"Moving {name} at {seat_desc}: reported {where} (confidence {min(conf, loc_conf):.2f}) but it "
+            f"moved {moved_px:.0f} px since it was seen secured — in transit, must be re-verified at rest; "
+            f"{policy_phrase}"
+        )
+        blocking = action == "HOLD" and policy.ambiguous_blocks
+        rule = R_UNMAPPED if not configured else (R_WARN if action == "WARN" else R_MOVED)
+        return make(True, blocking, rule, Severity.WARNING, text)
+
     if state == SecuredState.AMBIGUOUS and contradictory:
-        geo = "inside seat " + (assoc.seat_id or _fmt_seats(assoc)) if assoc.inside_seat_polygon else "on a rider"
         text = (
             f"Contradictory location for {name} at {seat_desc}: reported {where} (confidence "
-            f"{min(conf, loc_conf):.2f}) but it is geometrically {geo}, not in an approved storage zone — "
+            f"{min(conf, loc_conf):.2f}) but it is geometrically {contradiction} — "
             f"cannot confirm it is secured; {policy_phrase}"
         )
         blocking = action == "HOLD" and policy.ambiguous_blocks

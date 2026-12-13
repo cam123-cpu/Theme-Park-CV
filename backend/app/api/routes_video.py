@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import unquote_to_bytes
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
@@ -24,6 +26,7 @@ except ImportError:  # python-multipart < 0.0.13
     )
 
 from app.domain.models import RunMode
+from app.runtime.actions import text_problem
 from app.runtime.errors import RuntimeApiError
 
 from .deps import ALLOWED_VIDEO_EXTENSIONS, AppContext, Ctx
@@ -42,6 +45,48 @@ def _safe_name(name: str) -> str:
 
 # Multipart framing (boundaries, part headers) allowed on top of the file size limit.
 MULTIPART_OVERHEAD = 16 * 1024
+MAX_PART_HEADER_BYTES = 8 * 1024  # one part's header block
+
+
+def _decode_header_text(raw: bytes) -> str:
+    """Browsers send multipart header values as raw UTF-8 (WHATWG); fall back to Latin-1."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
+def _ext_value(raw: bytes) -> str | None:
+    """RFC 5987/8187 ``charset'lang'pct-encoded`` (``filename*=UTF-8''%E2%82%AC.mp4``)."""
+    charset, sep, rest = raw.partition(b"'")
+    _lang, sep2, encoded = rest.partition(b"'")
+    if not sep or not sep2:
+        return None
+    try:
+        return unquote_to_bytes(encoded).decode(charset.decode("ascii").strip() or "utf-8")
+    except (LookupError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def content_disposition(raw: bytes) -> tuple[str, str | None]:
+    """(field name, file name or None) from a part's raw Content-Disposition bytes.
+
+    ``parse_options_header`` is given bytes (it maps them 1:1 through Latin-1), so non-Latin-1
+    names no longer crash it; the value is then decoded as UTF-8. ``filename*`` (RFC 6266
+    extended syntax, ignored by python-multipart) wins over ``filename`` when present.
+    """
+    _disp, params = parse_options_header(raw)
+    name = _decode_header_text(params.get(b"name", b""))
+    plain = params.get(b"filename")
+    filename = _decode_header_text(plain) if plain is not None else None
+    m = re.search(rb"""(?i)(?:^|;)\s*filename\*\s*=\s*("?)([^";]*)\1""", raw)
+    if m:
+        ext = _ext_value(m.group(2).strip())
+        if ext is not None:
+            filename = ext
+    if filename is not None:  # IE-style full paths -> base name
+        filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    return name, filename
 UPLOAD_OPENAPI = {
     "requestBody": {
         "required": True,
@@ -85,8 +130,20 @@ def _writing(ctx: AppContext) -> set[str]:
     return ctx.extra.setdefault("uploads_writing", set())  # type: ignore[return-value]
 
 
+def _canonical(path: Path) -> str:
+    """Comparable on-disk identity (case-insensitive filesystems, ``./`` and symlinks)."""
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path.absolute()
+    return os.path.normcase(str(resolved))
+
+
 def uploads_in_use(ctx: AppContext) -> set[str]:
-    """Upload file names the active run is reading (never pruned)."""
+    """Canonical paths (see ``_canonical``) of uploads the active run is reading (never pruned).
+
+    Compared by on-disk identity, not by the spelling in ``upload:<name>``: on Windows/macOS
+    ``upload:CLIP.MP4`` opens ``clip.mp4``, which must still count as in use."""
     run = ctx.manager.run
     if run is None:
         return set()
@@ -94,7 +151,8 @@ def uploads_in_use(ctx: AppContext) -> set[str]:
     extra = getattr(run, "video_sources", None)
     if isinstance(extra, (list, tuple, set, dict)):
         sources.extend(extra.values() if isinstance(extra, dict) else extra)
-    return {s.split(":", 1)[1] for s in sources if isinstance(s, str) and s.startswith("upload:")}
+    names = {s.split(":", 1)[1] for s in sources if isinstance(s, str) and s.startswith("upload:")}
+    return {_canonical(ctx.upload_dir / name) for name in names if name}
 
 
 def _stored_uploads(upload_dir: Path) -> list[tuple[Path, int, float]]:
@@ -132,7 +190,7 @@ def reserve_upload(ctx: AppContext, token: str, incoming: int) -> list[str]:
     count = len(files) + len(reserved)
     protected = uploads_in_use(ctx)
     pruned: list[str] = []
-    candidates = [f for f in files if f[0].name not in protected]
+    candidates = [f for f in files if _canonical(f[0]) not in protected]
 
     def over() -> bool:
         return bool((max_files and count + 1 > max_files) or (quota and total + incoming > quota))
@@ -171,38 +229,49 @@ class _UploadSink:
         self.dest: Path | None = None
         self.original = ""
         self._out: Any = None
-        self._headers: dict[str, str] = {}
+        self._headers: dict[str, bytes] = {}
         self._field = b""
         self._value = b""
         self._in_file = False
+        self._header_bytes = 0
         self.parts_seen = 0
 
     # python-multipart callbacks
     def on_part_begin(self) -> None:
         self._headers = {}
         self._in_file = False
+        self._header_bytes = 0
+
+    def _count_header(self, n: int) -> None:
+        self._header_bytes += n
+        if self._header_bytes > MAX_PART_HEADER_BYTES:
+            raise RuntimeApiError(400, "BAD_MULTIPART", "Multipart part headers are too large.")
 
     def on_header_field(self, data: bytes, start: int, end: int) -> None:
+        self._count_header(end - start)
         self._field += data[start:end]
 
     def on_header_value(self, data: bytes, start: int, end: int) -> None:
+        self._count_header(end - start)
         self._value += data[start:end]
 
     def on_header_end(self) -> None:
-        self._headers[self._field.decode("latin-1").lower()] = self._value.decode("utf-8", "replace")
+        # Raw bytes: decoded per header by whoever interprets it (see content_disposition).
+        self._headers[self._field.decode("latin-1").lower()] = self._value
         self._field = b""
         self._value = b""
 
     def on_headers_finished(self) -> None:
         self.parts_seen += 1
-        disp, params = parse_options_header(self._headers.get("content-disposition", ""))
-        name = params.get(b"name", b"").decode("utf-8", "replace")
-        filename = params.get(b"filename")
+        name, filename = content_disposition(self._headers.get("content-disposition", b""))
         if name != "file" or filename is None:
             return  # ignore other fields
         if self.dest is not None:
             raise RuntimeApiError(422, "MULTIPLE_FILES", "Upload exactly one file field named 'file'.")
-        self.original = filename.decode("utf-8", "replace")
+        problem = text_problem("filename", filename)
+        if problem:
+            raise RuntimeApiError(422, "INVALID_FILENAME", problem)
+        self.original = filename
         ext = Path(self.original).suffix.lower()
         if ext not in ALLOWED_VIDEO_EXTENSIONS:
             raise RuntimeApiError(
@@ -285,12 +354,28 @@ async def upload(request: Request, ctx: Ctx) -> dict[str, Any]:
             writing.discard(name)
 
 
+def _guarded(fn: Callable[..., None]) -> Callable[..., None]:
+    """Parser callback wrapper: an unexpected decoding/parsing error in a callback is the
+    client's malformed body (400 BAD_MULTIPART), not a server error. API errors and disk
+    errors (OSError) pass through unchanged."""
+
+    def call(*args: Any) -> None:
+        try:
+            fn(*args)
+        except (RuntimeApiError, OSError):
+            raise
+        except Exception as e:
+            raise RuntimeApiError(400, "BAD_MULTIPART", f"Malformed multipart body ({type(e).__name__}).") from e
+
+    return call
+
+
 async def _receive_upload(
     request: Request, ctx: AppContext, max_bytes: int, boundary: bytes, on_create: Callable[[str], None]
 ) -> dict[str, Any]:
     sink = _UploadSink(ctx.upload_dir, max_bytes, on_create)
     callbacks = {
-        name: getattr(sink, name)
+        name: _guarded(getattr(sink, name))
         for name in (
             "on_part_begin",
             "on_part_data",
@@ -337,7 +422,7 @@ async def _receive_upload(
 @router.get("/stream.mjpg")
 async def stream(
     ctx: Ctx,
-    max_frames: Annotated[int | None, Query(ge=1, description="stop after N frames (testing)")] = None,
+    max_frames: Annotated[int | None, Query(ge=1, le=1_000_000, description="stop after N frames (testing)")] = None,
 ) -> StreamingResponse:
     run = ctx.manager.run
     if run is None or run.mode != RunMode.VIDEO:

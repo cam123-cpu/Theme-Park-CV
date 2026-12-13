@@ -33,24 +33,70 @@ class UnsafeYamlError(ValueError):
 # No shipped file comes near 1 MB or uses anchors/aliases, so aliases are refused outright:
 # that removes "billion laughs" style alias expansion, and a config stays readable as written.
 MAX_YAML_BYTES = 1_000_000
+# Round 2: bounds checked in the (linear, non-recursive) event pass, before the recursive
+# composer/constructor runs - deep nesting would otherwise end in RecursionError.
+MAX_YAML_DEPTH = 64
+MAX_YAML_EVENTS = 500_000
+
+
+class _StrictSafeLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate mapping keys (the last one would silently win, e.g.
+    a second ``hash_chain:`` flipping a safety toggle) and merge keys (``<<``)."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise UnsafeYamlError(
+                    f"line {key_node.start_mark.line + 1}: YAML merge keys ('<<') are not allowed (refused)"
+                )
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                duplicate = key in seen
+                seen.add(key)
+            except TypeError:  # unhashable key: SafeConstructor rejects it below
+                continue
+            if duplicate:
+                raise UnsafeYamlError(f"line {key_node.start_mark.line + 1}: duplicate mapping key {key!r} (refused)")
+        return super().construct_mapping(node, deep=deep)
 
 
 def safe_yaml_load(path: str | Path, *, max_bytes: int = MAX_YAML_BYTES) -> Any:
-    """``yaml.safe_load`` with a file-size cap and a ban on anchors/aliases.
+    """``yaml.safe_load`` with a file-size cap, a nesting/event cap, a ban on anchors/aliases,
+    merge keys and duplicate keys.
 
-    Raises :class:`UnsafeYamlError` (a ``ValueError``) for a refused file and lets
-    ``yaml.YAMLError`` through for malformed YAML."""
+    Raises :class:`UnsafeYamlError` (a ``ValueError``) for a refused file - including inputs
+    that would exhaust the parser (RecursionError) or exceed Python's int-digit limit - and
+    lets ``yaml.YAMLError`` / ``UnicodeDecodeError`` through for malformed YAML."""
     p = Path(path)
     with p.open("rb") as fh:
         data = fh.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise UnsafeYamlError(f"{p.name}: YAML file exceeds {max_bytes} bytes (refused)")
     text = data.decode("utf-8")
-    # Event stream is linear in the input: aliases are reported, never expanded.
-    for event in yaml.parse(text, Loader=yaml.SafeLoader):
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise UnsafeYamlError(f"{p.name}: YAML anchors/aliases are not allowed (refused)")
-    return yaml.safe_load(text)
+    try:
+        # Event stream is linear in the input: aliases are reported, never expanded.
+        depth = 0
+        for count, event in enumerate(yaml.parse(text, Loader=yaml.SafeLoader)):
+            if count > MAX_YAML_EVENTS:
+                raise UnsafeYamlError(f"{p.name}: YAML file has more than {MAX_YAML_EVENTS} nodes (refused)")
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+                raise UnsafeYamlError(f"{p.name}: YAML anchors/aliases are not allowed (refused)")
+            if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                depth += 1
+                if depth > MAX_YAML_DEPTH:
+                    raise UnsafeYamlError(f"{p.name}: YAML nesting deeper than {MAX_YAML_DEPTH} (refused)")
+            elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                depth -= 1
+        return yaml.load(text, Loader=_StrictSafeLoader)  # noqa: S506 - SafeLoader subclass
+    except UnsafeYamlError as e:
+        if str(e).startswith(f"{p.name}:"):
+            raise
+        raise UnsafeYamlError(f"{p.name}: {e}") from e
+    except RecursionError as e:
+        raise UnsafeYamlError(f"{p.name}: YAML structure is too deeply nested (refused)") from e
+    except ValueError as e:  # e.g. an integer beyond sys.get_int_max_str_digits()
+        raise UnsafeYamlError(f"{p.name}: YAML value refused ({e})") from e
 
 
 # Pen-test: toggles that switch off a safety check, gate, stabilization, audit integrity or
@@ -226,6 +272,8 @@ def load_ride_config(path: str | Path | None = None) -> LoadedConfig:
         raise ConfigError(f"ride config {p} refused: {e}") from e
     except (yaml.YAMLError, UnicodeDecodeError) as e:
         raise ConfigError(f"ride config {p} is not valid YAML: {e}") from e
+    except (RecursionError, ValueError) as e:  # never a raw traceback for a hostile file
+        raise ConfigError(f"ride config {p} refused: {type(e).__name__}: {e}") from e
     if not isinstance(raw, dict):
         raise ConfigError(f"ride config {p} must be a mapping")
     try:

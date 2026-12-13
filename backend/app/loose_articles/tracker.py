@@ -60,6 +60,7 @@ class TrackState:
     hold_reason: str = ""  # last explanation while HOLD (kept during RECHECK)
     blocking_capable: bool = False  # last assessment would block (class HOLD, policy flags)
     false_at: float = 0.0  # when FALSE_DETECTION_CONFIRMED was applied
+    secured_anchor: tuple[float, float] | None = None  # bbox centre when first seen SECURED (D2)
 
     @property
     def track_id(self) -> str:

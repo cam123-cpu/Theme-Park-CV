@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.runtime.errors import RuntimeApiError
 
 from .deps import LOOPBACK_HOSTS, get_ctx_conn
+from .security import normalize_hosts, origin_allowed_for
 
 router = APIRouter(tags=["stream"])
 log = logging.getLogger(__name__)
@@ -34,19 +34,8 @@ def origin_allowed(websocket: WebSocket, allowed: list[str], allowed_hosts: list
     * A missing Origin is allowed: browsers always send one on WebSocket handshakes, so this
       only admits non-browser clients (CLI tools, tests), which can set any header anyway.
     """
-    origin = websocket.headers.get("origin")
-    if origin is None:
-        return True
-    if origin in allowed or "*" in allowed:
-        return True
-    host = websocket.headers.get("host")
-    parsed = urlsplit(origin)
-    if not host or parsed.scheme not in ("http", "https"):
-        return False
-    if parsed.netloc.lower() != host.lower():
-        return False
-    hosts = {h.lower().strip("[]") for h in (allowed_hosts if allowed_hosts is not None else LOOPBACK_HOSTS)}
-    return (parsed.hostname or "").lower() in hosts
+    hosts = normalize_hosts(allowed_hosts if allowed_hosts is not None else LOOPBACK_HOSTS)
+    return origin_allowed_for(websocket.headers.get("origin"), websocket.headers.get("host"), allowed, hosts)
 
 
 @router.websocket("/ws/stream")
@@ -61,11 +50,27 @@ async def stream(websocket: WebSocket) -> None:
         log.warning("rejected websocket: %d concurrent connections (limit)", ctx.ws_active)
         await websocket.close(code=1013)  # try again later
         return
-    ctx.ws_active += 1  # counted before the first await so concurrent handshakes cannot overshoot
+    peer = str(((getattr(websocket, "scope", None) or {}).get("client") or ("unknown", 0))[0])
+    if ctx.ws_per_ip.get(peer, 0) >= ctx.ws_max_per_ip:
+        log.warning("rejected websocket: %d concurrent connections from one address (limit)", ctx.ws_max_per_ip)
+        await websocket.close(code=1013)
+        return
+    # Counted before the first await so concurrent handshakes cannot overshoot.
+    ctx.ws_active += 1
+    ctx.ws_per_ip[peer] = ctx.ws_per_ip.get(peer, 0) + 1
+
+    def release() -> None:
+        ctx.ws_active -= 1
+        left = ctx.ws_per_ip.get(peer, 1) - 1
+        if left > 0:
+            ctx.ws_per_ip[peer] = left
+        else:
+            ctx.ws_per_ip.pop(peer, None)
+
     try:
         await websocket.accept()
     except BaseException:
-        ctx.ws_active -= 1
+        release()
         raise
     queue = manager.hub.register()
 
@@ -124,4 +129,4 @@ async def stream(websocket: WebSocket) -> None:
         pass
     finally:
         manager.hub.unregister(queue)
-        ctx.ws_active -= 1
+        release()

@@ -655,3 +655,43 @@ def test_reset_forgets_tracks(run):
     run.engine.reset()
     assert run.engine.tracks() == []
     assert run.engine.drain_transitions() == []
+
+
+# ----------------------------------------------------------------- D2: container claims in transit
+
+
+def phone_claimed(loc, cx, cy, cid="phone1"):
+    return art(cid, ArticleClass.PHONE, box_at(cx, cy), conf=0.92, loc=loc, cconf=0.9)
+
+
+@pytest.mark.parametrize("loc", [L.ZIPPERED_POUCH, L.STORAGE_BIN, L.LOCKER])
+def test_container_claim_over_platform_is_not_secured(run, loc):
+    """D2 (fuzz strict-transit): an item carried across the platform while the detector still
+    reports its old container must not be trusted as secured."""
+    run.step([phone_claimed(loc, 555, 560)])  # load platform, outside the bin zone and every seat
+    tr = run.track()
+    assert tr.secured_state == SecuredState.AMBIGUOUS
+    assert tr.status == S.HOLD and tr.blocks_dispatch
+    assert "Unattributed" in tr.explanation or "geometrically" in tr.explanation
+
+
+def test_pouch_claim_must_be_on_the_associated_seat(run):
+    run.step([phone_claimed(L.ZIPPERED_POUCH, 555, 415)])  # inside the seat polygon / on the rider
+    assert run.track().secured_state == SecuredState.SECURED
+    assert run.track().status == S.CLEARED
+
+
+def test_secured_item_that_moves_is_rechecked_at_rest(run, ride_config):
+    n = ride_config.loose_articles.thresholds.clear_stable_frames
+    run.step([phone_claimed(L.ZIPPERED_POUCH, 555, 415)])
+    run.step([phone_claimed(L.ZIPPERED_POUCH, 558, 417)])  # detector jitter: still secured
+    assert run.track().status == S.CLEARED
+    run.step([phone_claimed(L.ZIPPERED_POUCH, 590, 420)])  # moved > tolerance, still in the seat
+    tr = run.track()
+    assert tr.secured_state == SecuredState.AMBIGUOUS and tr.status == S.HOLD
+    assert tr.policy_rule == "R-LA-MOVED-01" and "in transit" in tr.explanation
+    run.step([phone_claimed(L.ZIPPERED_POUCH, 590, 420)], n=n - 1)  # at rest again: verifying
+    assert run.track().status == S.RECHECK
+    assert run.seat(SEAT).blocks_dispatch
+    run.step([phone_claimed(L.ZIPPERED_POUCH, 590, 420)])
+    assert run.track().status == S.CLEARED and run.track().secured_state == SecuredState.SECURED

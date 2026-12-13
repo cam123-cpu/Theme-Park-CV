@@ -61,6 +61,7 @@ from app.domain.models import (
 )
 from app.domain.ranking import rank_blocking, seat_summary
 from app.domain.stability import CheckStabilizer
+from app.loose_articles.engine import MAX_FALSE_DETECTIONS_PER_CYCLE
 
 from .rules import ARTICLE_KINDS, FAULT_HEALTH_KINDS, HEALTH_KINDS, POSITIVE_ROLES, claim, covers, role_of
 
@@ -109,6 +110,7 @@ class MultiCameraEvaluator:
         self._last_obs: dict[str, FrameObservation] = {}
         self._last_result: EvaluationResult | None = None
         self._overrides_granted = 0
+        self._false_detection_objects: set[str] = set()
         self.last_camera_results: dict[str, EvaluationResult | None] = {}
         self.dropped: list[str] = []
 
@@ -121,6 +123,7 @@ class MultiCameraEvaluator:
         for ev in self.evaluators.values():
             ev.reset_cycle()
         self._overrides_granted = 0
+        self._false_detection_objects = set()
 
     @property
     def last_result(self) -> EvaluationResult | None:
@@ -336,10 +339,16 @@ class MultiCameraEvaluator:
         if art_pending:
             e = art_pending[0]
             return done(e[1], e[0], None, explanation=f"{e[0]}: {e[1].explanation}")
-        if positives and kind not in ARTICLE_KINDS:
+        # An occupancy reading that is still verifying a *different* value (its per-camera streak
+        # restarted on the claim change, DECISIONS #32) still contradicts the stable positives:
+        # a newly OCCUPIED reading must not be outvoted by stable EMPTY angles while it verifies.
+        occ_verifying = [e for e in act if e[2] == "verifying"] if kind == "occupancy" else []
+        if (positives or occ_verifying) and kind not in ARTICLE_KINDS:
             claims = {}
             for e in positives:
                 claims.setdefault(claim(e[2], e[1], frames.get(e[0])), e)
+            for e in occ_verifying:
+                claims.setdefault(claim("pass", e[1], frames.get(e[0])), e)
             if len(claims) > 1:
                 (ca, a), (cb, b) = list(claims.items())[:2]
                 status = CheckStatus.HOLD if cfg.fusion.disagreement_holds else CheckStatus.UNKNOWN
@@ -360,7 +369,8 @@ class MultiCameraEvaluator:
             if not stabilize:
                 return done(c, best[0], None, explanation=expl)
             stab = self.stabilizer.apply(c.model_copy(update={"raw_status": CheckStatus.PASS,
-                                                              "status": CheckStatus.PASS}), stab_key, any_usable)
+                                                              "status": CheckStatus.PASS}), stab_key, any_usable,
+                                         pol.stability_claim(c, frames.get(best[0])))
             if stab.status == CheckStatus.PASS:
                 return c.model_copy(update={"views": views, "explanation": expl, "raw_status": CheckStatus.PASS}), \
                     best[0]
@@ -387,7 +397,8 @@ class MultiCameraEvaluator:
             c = best[1]
             if stabilize:
                 stab = self.stabilizer.apply(c.model_copy(update={"raw_status": CheckStatus.PASS,
-                                                                  "status": CheckStatus.PASS}), stab_key, any_usable)
+                                                                  "status": CheckStatus.PASS}), stab_key, any_usable,
+                                             pol.stability_claim(c, frames.get(best[0])))
                 k = min(stab.stability.consecutive_pass, c.stability.consecutive_pass)
                 stability = StabilityInfo(consecutive_pass=k, required=c.stability.required, verifying=True)
             else:
@@ -538,7 +549,22 @@ class MultiCameraEvaluator:
             split = self._split_track(match.track_id)
             assert split is not None
         cid, tid = split
+        fd_key: str | None = None
+        if action.action_type == OperatorActionType.FALSE_DETECTION_CONFIRMED:
+            # Station-wide FD budget (DECISIONS #27): each camera engine caps its own dismissals,
+            # but the station cap counts physical objects across all angles. Dismissing the same
+            # object (simulator source id) on several angles costs one slot; without a source id
+            # every camera track is its own object (conservative).
+            fd_key = self._physical_key(cid, tid)
+            if (fd_key not in self._false_detection_objects
+                    and len(self._false_detection_objects) >= MAX_FALSE_DETECTIONS_PER_CYCLE):
+                return self._reject(action, f"False-detection refused: station-wide limit of "
+                                            f"{MAX_FALSE_DETECTIONS_PER_CYCLE} false-detection confirmations per "
+                                            f"load cycle reached (across all cameras) — resolve {cid}:{tid} with "
+                                            "guest secured / operator removed")
         res = self.evaluators[cid].apply_operator_action(action.model_copy(update={"target_id": tid}), now)
+        if res.accepted and fd_key is not None:
+            self._false_detection_objects.add(fd_key)
         if res.accepted and action.action_type in _RESOLUTIONS and self._last_result is not None:
             # The same physical object seen by the other cameras goes to RECHECK too (still
             # blocking until each camera confirms it). False detections are per camera only.
@@ -553,6 +579,15 @@ class MultiCameraEvaluator:
         # targeted so feedback and audit match the track ids shown in the result.
         message = _prefix_track(res.message, tid, f"{cid}:{tid}")
         return res.model_copy(update={"action": action, "message": message})
+
+    def _physical_key(self, cid: str, tid: str) -> str:
+        """The physical object behind camera track ``cid:tid`` (source object id, else the track)."""
+        prefixed = f"{cid}:{tid}"
+        last = self._last_result
+        mine = next((a for a in (last.articles if last else []) if a.track_id == prefixed), None)
+        if mine is not None and mine.source_object_id:
+            return f"object:{mine.source_object_id}"
+        return f"track:{prefixed}"
 
     def _override(self, action: OperatorAction, now: float) -> OperatorActionResult:
         target = action.target_id

@@ -133,7 +133,7 @@ def start_server(port: int, tmp: Path, log_path: Path) -> subprocess.Popen:
     )
     cmd = [
         sys.executable, "-m", "uvicorn", "app.main:app",
-        "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning",
+        "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning", "--no-proxy-headers",
     ]
     log = open(log_path, "wb")  # noqa: SIM115 - closed by caller via proc
     kwargs: dict[str, Any] = {}

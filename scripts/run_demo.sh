@@ -8,9 +8,10 @@
 # models if missing - offline is fine), then starts uvicorn serving the API, the
 # WebSocket stream and the built dashboard. Ctrl+C stops it.
 #
-# Env: PORT (8000), CTD_HOST (127.0.0.1; use 0.0.0.0 to expose on the LAN),
+# Env: PORT (8000), CTD_HOST (127.0.0.1; the API has no authentication - 0.0.0.0 also needs the
+#      LAN host name in CTD_ALLOWED_HOSTS, and an authenticating proxy, see README "Security notes"),
 #      CTD_SKIP_FRONTEND=1, CTD_SKIP_MODELS=1, CTD_SKIP_SETUP=1, plus the backend's
-#      CTD_DB_PATH, CTD_AUTOSTART, CTD_RIDE_CONFIG, CTD_UPLOAD_DIR.
+#      CTD_DB_PATH, CTD_AUTOSTART, CTD_RIDE_CONFIG, CTD_UPLOAD_DIR, CTD_ALLOWED_HOSTS.
 # Extra arguments are passed to setup.sh (e.g. --no-models, --force-build).
 # Simulated interlock only. Not a certified safety system.
 set -euo pipefail
@@ -41,4 +42,5 @@ printf '   API docs: http://%s:%s/docs   (Ctrl+C to stop)\n' "$URL_HOST" "$PORT"
 printf '   Decision-support prototype. Simulated interlock. Not a certified safety system.\n\n'
 
 cd "$BACKEND_DIR"
-exec "$VPY" -m uvicorn app.main:app --host "$HOST" --port "$PORT"
+# --no-proxy-headers: never trust X-Forwarded-For (it would let a client pick its own rate-limit key).
+exec "$VPY" -m uvicorn app.main:app --host "$HOST" --port "$PORT" --no-proxy-headers

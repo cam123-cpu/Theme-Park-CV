@@ -8,7 +8,9 @@ Legacy format (read-only, labelled "legacy unkeyed"): ``hash = sha256(prev_hash 
 canonical_json(body))`` for events without ``key_id``. Verification also accepts the older
 ``ensure_ascii=False`` encoding for legacy events only.
 
-``prev_hash = "0" * 64`` for the first event of a run. Canonical JSON is Python's
+The first keyed event of a run links to ``prev_hash = HMAC(key, "genesis|" + run_id)`` (binds
+the chain to its run); legacy chains start at ``prev_hash = "0" * 64``. Every event must carry
+the ``run_id`` of the run being verified. Canonical JSON is Python's
 ``json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)`` over
 the event in JSON mode (enums as their string values). The optional integrity fields
 ``key_id``, ``snapshot_sha256`` and ``jpeg_sha256`` are left out of the body when ``None`` so
@@ -42,7 +44,7 @@ GENESIS_HASH = "0" * 64
 OPTIONAL_FIELDS = ("key_id", "snapshot_sha256", "jpeg_sha256")
 KEYED_ALGORITHM = (
     "HMAC-SHA256(key, prev_hash + canonical_json(event_without_hash)); key_id = sha256(key)[:16 hex]; "
-    "genesis prev_hash = 64 x '0'"
+    "genesis prev_hash = HMAC-SHA256(key, 'genesis|' + run_id)"
 )
 LEGACY_ALGORITHM = "legacy unkeyed: sha256(prev_hash + canonical_json(event_without_hash)), genesis prev_hash = 64 x '0'"
 DEFAULT_MAX_IN_MEMORY = 10_000
@@ -169,14 +171,28 @@ class ChainCheck:
         return not self.problems
 
 
+def _int_seq(ev: Mapping[str, Any]) -> int | None:
+    seq = ev.get("seq")
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+
+
 def check_chain(
-    events: Iterable[AuditEvent | Mapping[str, Any]], key: AuditKey | None | Any = _USE_KEYRING
+    events: Iterable[AuditEvent | Mapping[str, Any]],
+    key: AuditKey | None | Any = _USE_KEYRING,
+    run_id: str | None = None,
 ) -> ChainCheck:
-    """Check links, seq continuity, timestamps and hashes/MACs. Never consults run config."""
+    """Check links, seq continuity, timestamps, run_id and hashes/MACs. Never consults run config.
+
+    ``run_id``: the run being verified (default: the first event's run_id). Every event must
+    carry it, and a keyed chain must start at ``key.genesis(run_id)``.
+    """
     evs = [_event_dict(e) for e in events]
     res = ChainCheck()
     if not evs:
         return res
+    if run_id is None:
+        first = evs[0].get("run_id")
+        run_id = first if isinstance(first, str) else None
     key_ids = {e.get("key_id") for e in evs}
     hashed = [bool(e.get("hash")) for e in evs]
     if key_ids == {None}:
@@ -195,15 +211,29 @@ def check_chain(
         else:
             res.key_status = "ok"
     if res.fmt == "mixed":
-        res.bad(int(evs[0].get("seq", -1)), "Mixed chain formats (keyed/unkeyed/unhashed events in one run).")
-    prev_hash = GENESIS_HASH
+        res.bad(_int_seq(evs[0]), "Mixed chain formats (keyed/unkeyed/unhashed events in one run).")
+    foreign = next((e for e in evs if e.get("run_id") != run_id), None)
+    if foreign is not None:
+        res.bad(_int_seq(foreign), f"Event seq {foreign.get('seq')!r} belongs to run {foreign.get('run_id')!r}, "
+                                   f"not {run_id!r} (events moved between runs).")
+    if res.fmt == "keyed":
+        if res.macs_checked and isinstance(run_id, str):
+            prev_hash = key.genesis(run_id)  # type: ignore[union-attr]
+        else:
+            prev_hash = str(evs[0].get("prev_hash"))  # cannot recompute without the key / run id
+    else:
+        prev_hash = GENESIS_HASH
     prev_seq: int | None = None
     prev_ts: float | None = None
     for ev in evs:
-        try:
-            seq = int(ev.get("seq", -1))
-        except (TypeError, ValueError):
-            seq = -1
+        seq_or_none = _int_seq(ev)
+        if seq_or_none is None:
+            res.bad(None, f"Event has a non-integer seq ({ev.get('seq')!r}).")
+            break
+        seq = seq_or_none
+        if prev_seq is None and seq != 1:
+            res.bad(seq, f"Chain starts at seq {seq}, not 1 (events missing from the start).")
+            break
         if prev_seq is not None and seq != prev_seq + 1:
             res.bad(seq, f"Hash chain broken at seq {seq} (sequence jumps from {prev_seq}).")
             break
@@ -216,7 +246,11 @@ def check_chain(
             break
         if res.fmt != "disabled":
             if ev.get("prev_hash") != prev_hash:
-                res.bad(seq, f"Hash chain broken at seq {seq} (prev_hash does not link).")
+                if prev_seq is None and res.fmt == "keyed" and ev.get("prev_hash") == GENESIS_HASH:
+                    res.bad(seq, "Keyed chain starts at the unbound all-zero genesis instead of "
+                                 "HMAC(key, 'genesis|' + run_id) (rewritten, or written before genesis binding).")
+                else:
+                    res.bad(seq, f"Hash chain broken at seq {seq} (prev_hash does not link).")
                 break
             if res.fmt == "keyed":
                 if res.macs_checked and not _keyed_matches(key, prev_hash, ev):  # type: ignore[arg-type]
@@ -232,7 +266,9 @@ def check_chain(
 
 
 def verify_chain(
-    events: Iterable[AuditEvent | Mapping[str, Any]], key: AuditKey | None | Any = _USE_KEYRING
+    events: Iterable[AuditEvent | Mapping[str, Any]],
+    key: AuditKey | None | Any = _USE_KEYRING,
+    run_id: str | None = None,
 ) -> tuple[bool, int | None]:
     """Verify an ordered event list. Returns (ok, first_bad_seq).
 
@@ -240,13 +276,13 @@ def verify_chain(
     chain whose key is unavailable is never reported ok.
     """
     evs = [_event_dict(e) for e in events]
-    res = check_chain(evs, key)
+    res = check_chain(evs, key, run_id)
     if res.problems:
         return False, res.first_bad_seq
     if res.fmt == "keyed" and not res.macs_checked:
-        return False, int(evs[0].get("seq", -1))
+        return False, _int_seq(evs[0])
     if res.fmt == "disabled":
-        return False, int(evs[0].get("seq", -1))
+        return False, _int_seq(evs[0])
     return True, None
 
 
@@ -297,10 +333,11 @@ class AuditLog:
         self._events: deque[AuditEvent] = deque(maxlen=max(1, max_in_memory))
         self._count = 0
         self._last_seq = 0
-        self._last_hash = GENESIS_HASH
+        genesis = key.genesis(run_id) if (key is not None and hash_chain) else GENESIS_HASH
+        self._last_hash = genesis
         self._last_ts: float | None = None
         # prev_hash of the oldest retained event (window start for ``verify``).
-        self._window_prev_hash = GENESIS_HASH
+        self._window_prev_hash = genesis
         self._listeners: list[AuditListener] = list(listeners)
 
     @property

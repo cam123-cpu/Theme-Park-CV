@@ -38,7 +38,7 @@ def _random_command(rng: random.Random) -> dict:
          "params": {"seat": seat, "camera": cam, "fraction": rng.choice([0.2, 0.5, 0.8])}},
         {"type": "command", "action": "clear_occlusion", "params": {"seat": seat, "camera": cam}},
         {"type": "command", "action": "view_disagreement",
-         "params": {"seat": seat, "camera": cam, "restraint": rng.choice(["OPEN", "PARTIAL", "LOCKED", "UNKNOWN"])}},
+         "params": {"seat": seat, "camera": cam, "restraint": rng.choice(["OPEN", "PARTIAL", "UNKNOWN"])}},
         {"type": "command", "action": "operator_stand", "params": {"seat": seat}},
         {"type": "command", "action": "operator_return", "params": {}},
         {"type": "inject", "preset_id": rng.choice(CAMERA_PRESETS)},

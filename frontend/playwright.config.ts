@@ -46,7 +46,7 @@ export default defineConfig({
   webServer: external
     ? undefined
     : {
-        command: `"${python}" -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`,
+        command: `"${python}" -m uvicorn app.main:app --host 127.0.0.1 --port ${port} --no-proxy-headers`,
         cwd: path.join(repoRoot, "backend"),
         url: `${baseURL}/api/health`,
         reuseExistingServer: false,

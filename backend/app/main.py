@@ -3,7 +3,11 @@
 Decision-support prototype. Simulated interlock. Not a certified safety system.
 
 The API has no authentication: bind it to localhost (the default for uvicorn and the
-docker-compose port mapping) and do not expose it on a network.
+docker-compose port mapping) and do not expose it on a network. Run uvicorn with
+``--no-proxy-headers`` (the scripts do) so a client cannot spoof its address for the rate
+limiter with X-Forwarded-For::
+
+    uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 """
 
 from __future__ import annotations
@@ -30,8 +34,15 @@ from app.api.deps import (
     WS_MAX_CLIENTS,
     AppContext,
 )
-from app.api.errors import install_error_handlers
-from app.api.security import RateLimitMiddleware, SecurityHeadersMiddleware, default_rules
+from app.api.errors import CatchAllMiddleware, install_error_handlers
+from app.api.security import (
+    MAX_JSON_BODY_BYTES,
+    HostGuardMiddleware,
+    RateLimitMiddleware,
+    RequestGuardMiddleware,
+    SecurityHeadersMiddleware,
+    default_rules,
+)
 from app.config.loader import REPO_ROOT, load_ride_config
 from app.runtime.errors import RuntimeApiError
 from app.runtime.factories import RunFactory, VideoSourcePolicy
@@ -54,8 +65,10 @@ class AppSettings:
     allow_webcam: bool | None = None  # None -> env CTD_ALLOW_WEBCAM (default off; L4)
     # None -> env CTD_CORS_ORIGINS (comma-separated), default the Vite dev server on :5173.
     cors_origins: list[str] | None = None
-    # Extra host names (beyond loopback) a same-origin WebSocket may use; env CTD_ALLOWED_HOSTS.
+    # Extra Host names (beyond localhost/127.0.0.1/[::1]) the server answers on, HTTP and
+    # WebSocket (DNS-rebinding guard); env CTD_ALLOWED_HOSTS (comma-separated).
     allowed_hosts: list[str] | None = None
+    max_body_bytes: int = MAX_JSON_BODY_BYTES  # every route except the streamed upload
     upload_quota_bytes: int | None = None  # None -> env CTD_UPLOAD_QUOTA_MB (default 1024)
     upload_max_files: int | None = None  # None -> env CTD_UPLOAD_MAX_FILES (default 20)
     ws_max_clients: int = WS_MAX_CLIENTS
@@ -148,10 +161,20 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.ctx = ctx
-    # Middleware: the last added is outermost. Security headers wrap everything (429s and
-    # CORS preflights included); CORS headers are added to 429s so the dashboard can read them.
+    # Middleware: the last added is outermost. Resulting order (outermost first):
+    #   SecurityHeaders -> HostGuard -> CORS -> RequestGuard -> RateLimit -> CatchAll -> routes
+    # Security headers wrap everything (421s, 429s, CORS preflights and 500s included); CORS
+    # headers reach 429s/413s/500s so the dashboard can read them; cross-site writes are refused
+    # before the rate limiter, so a hostile page cannot spend the dashboard's tokens.
+    app.add_middleware(CatchAllMiddleware)  # type: ignore[arg-type]
     if rate_limit:
         app.add_middleware(RateLimitMiddleware, rules=default_rules(**s.rate_limits))  # type: ignore[arg-type]
+    app.add_middleware(
+        RequestGuardMiddleware,  # type: ignore[arg-type]
+        cors_origins=cors_origins,
+        allowed_hosts=ctx.allowed_hosts,
+        max_body=s.max_body_bytes,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -159,6 +182,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(HostGuardMiddleware, allowed_hosts=ctx.allowed_hosts)  # type: ignore[arg-type]
     app.add_middleware(SecurityHeadersMiddleware)  # type: ignore[arg-type]
     install_error_handlers(app)
     app.include_router(routes_meta.router)
@@ -176,7 +200,7 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
         return
     root = dist.resolve()
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(full_path: str) -> Any:
         if full_path.startswith(("api/", "ws/")):
             raise RuntimeApiError(404, "NOT_FOUND", f"No route for /{full_path}")

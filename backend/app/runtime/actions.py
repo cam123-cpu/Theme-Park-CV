@@ -55,6 +55,8 @@ PAUSED_REFUSAL = "Paused — resume to dispatch"
 
 # Free-text limits for operator input (H1).
 TEXT_LIMITS = {"operator_id": 64, "target_id": 200, "reason": 500}
+# Other free-text fields checked with text_problem (not operator-action fields).
+OTHER_TEXT_LIMITS = {"filename": 255}
 
 # Fault endpoint vocabulary (M4): simulator world changes only. Operator actions, scenario
 # loads, article resolution and fault clearing have their own audited endpoints.
@@ -98,7 +100,7 @@ def text_problem(field: str, value: str | None) -> str | None:
     """
     if value is None:
         return None
-    limit = TEXT_LIMITS.get(field)
+    limit = TEXT_LIMITS.get(field, OTHER_TEXT_LIMITS.get(field))
     if limit is not None and len(value) > limit:
         return f"{field} must be at most {limit} characters"
     for ch in value:
@@ -122,6 +124,19 @@ def visible_length(value: str | None) -> int:
     return sum(1 for ch in value if not ch.isspace() and unicodedata.category(ch) not in _INVISIBLE_CATEGORIES)
 
 
+def short_repr(value: Any, limit: int = 100) -> str:
+    """A bounded echo of a client value for error messages/details (never the payload back)."""
+    try:
+        text = repr(value)
+    except Exception:  # e.g. ValueError for an int beyond sys.get_int_max_str_digits()
+        text = f"<{type(value).__name__}>"
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _short_keys(keys: set[Any]) -> list[str]:
+    return [short_repr(k, 60) for k in sorted(keys, key=str)[:20]]
+
+
 def validate_fault_command(command: dict[str, Any]) -> dict[str, Any]:
     """Allow only ``inject`` (preset) and ``command`` (fault vocabulary) control commands."""
     ctype = command.get("type")
@@ -129,7 +144,7 @@ def validate_fault_command(command: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeApiError(
             422,
             "FAULT_COMMAND_NOT_ALLOWED",
-            f"Fault command type {ctype!r} is not allowed here; use the dedicated endpoint "
+            f"Fault command type {short_repr(ctype)} is not allowed here; use the dedicated endpoint "
             "(operator actions, run control, DELETE /api/runs/current/faults).",
             {"allowed_types": list(FAULT_COMMAND_TYPES)},
         )
@@ -137,7 +152,8 @@ def validate_fault_command(command: dict[str, Any]) -> dict[str, Any]:
         extra = set(command) - {"type", "preset_id"}
         if extra or not isinstance(command.get("preset_id"), str):
             raise RuntimeApiError(
-                422, "FAULT_COMMAND_INVALID", "inject takes only a string preset_id", {"unexpected": sorted(extra)}
+                422, "FAULT_COMMAND_INVALID", "inject takes only a string preset_id",
+                {"unexpected": _short_keys(extra)},
             )
         return {"type": "inject", "preset_id": command["preset_id"]}
     extra = set(command) - {"type", "action", "params"}
@@ -146,13 +162,13 @@ def validate_fault_command(command: dict[str, Any]) -> dict[str, Any]:
     if extra or not isinstance(params, dict):
         raise RuntimeApiError(
             422, "FAULT_COMMAND_INVALID", "command takes action and params (object) only",
-            {"unexpected": sorted(extra)},
+            {"unexpected": _short_keys(extra)},
         )
     if action not in FAULT_COMMAND_ACTIONS:
         raise RuntimeApiError(
             422,
             "FAULT_COMMAND_NOT_ALLOWED",
-            f"Fault action {action!r} is not in the fault vocabulary.",
+            f"Fault action {short_repr(action)} is not in the fault vocabulary.",
             {"allowed_actions": sorted(FAULT_COMMAND_ACTIONS)},
         )
     return {"type": "command", "action": action, "params": dict(params)}
@@ -441,7 +457,7 @@ def inject_fault(
                 raise RuntimeApiError(
                     404,
                     "FAULT_PRESET_NOT_FOUND",
-                    f"Unknown fault preset {preset_id!r}",
+                    f"Unknown fault preset {short_repr(preset_id)}",
                     {"available": [p.get("id") for p in presets]},
                 )
             label = str(preset.get("label") or preset_id)

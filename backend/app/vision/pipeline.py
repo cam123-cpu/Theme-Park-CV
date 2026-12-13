@@ -644,7 +644,7 @@ class VideoSource:
                 restraint_conf=r_conf,
                 belt=BeltState.NOT_VISIBLE,
                 belt_conf=0.0,
-                occluded=calib_mismatch or occ_frac > self.config.confidence.max_occlusion_fraction,
+                occluded=calib_mismatch or occ_frac >= self.config.confidence.max_occlusion_fraction,
                 occlusion_fraction=round(occ_frac, 3),
                 source=MI,
             )

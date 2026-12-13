@@ -12,6 +12,8 @@
 * Frames that are not usable (``checks.frame_unusable_reason``) reset the streak.
 * There is no "previously PASS" shortcut at start-up: the first PASS of a run
   also has to earn its streak (fail-safe).
+* A PASS that changes what it claims (``claim``, e.g. occupancy OCCUPIED -> EMPTY) restarts
+  the streak: the new reading earns its own N stable frames (DECISIONS #32).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ class _Track:
     consecutive_pass: int = 0
     last_frame_id: Hashable | None = None
     last_raw: CheckStatus | None = None
+    last_claim: Hashable | None = None
 
 
 class CheckStabilizer:
@@ -46,23 +49,31 @@ class CheckStabilizer:
         t = self._tracks.get(check_id)
         return t.consecutive_pass if t else 0
 
-    def apply(self, check: StationCheck, frame_id: Hashable, usable: bool = True) -> StationCheck:
+    def apply(self, check: StationCheck, frame_id: Hashable, usable: bool = True,
+              claim: Hashable | None = None) -> StationCheck:
         """Return the stabilised output for a raw check (``check.status`` is the raw status).
 
         ``usable=False`` (C1: stale / failed / dark / occluded / wrong-camera / model-down
         frame) resets the streak: a PASS read from a frame the evaluator itself rejects is
         not evidence, and the streak must be re-earned on usable frames.
+
+        ``claim`` is the value the PASS asserts (``policies.stability_claim``); a PASS whose
+        claim differs from the previous PASS restarts the streak (F4: PASS:OCCUPIED ->
+        PASS:EMPTY is a new reading, not a continuation).
         """
         raw = check.raw_status
         t = self._tracks.setdefault(check.check_id, _Track())
         new_frame = t.last_frame_id != frame_id
         if raw == CheckStatus.PASS and usable:
+            if t.last_raw == CheckStatus.PASS and claim != t.last_claim:
+                t.consecutive_pass = 0
             if new_frame:
                 t.consecutive_pass += 1
         else:
             t.consecutive_pass = 0
         t.last_frame_id = frame_id
         t.last_raw = raw
+        t.last_claim = claim
 
         n = self.required
         if raw != CheckStatus.PASS:

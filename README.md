@@ -94,7 +94,7 @@ python scripts/download_models.py
 
 # 4. Run
 cd backend
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
 Open http://localhost:8000. API docs are at http://localhost:8000/docs. If `frontend/dist` is
@@ -153,7 +153,7 @@ inference contributes and how it fails safe, not to clear a train. See
 
 ## Scenarios
 
-The 28 scenarios live in `config/scenarios/*.yaml`. Times are seconds after the start of a boarding
+The 33 scenarios live in `config/scenarios/*.yaml`. Times are seconds after the start of a boarding
 cycle. Every scenario starts as a normal boarding: riders board, lap bars lock seat by seat, gates
 close at about 6.1 s, the operator gives the visual-check gesture and the station reaches CLEAR at
 about 6.5 s. Scenario timeline events start at t ≥ 10.5 s (initial conditions such as an occluded
@@ -344,7 +344,7 @@ UNKNOWN and not overridable) and it cannot clear a dark station (more than two c
 # Backend unit, integration and scenario tests (domain, loose articles, simulator, API, vision)
 cd backend && ../.venv/Scripts/python -m pytest -q        # POSIX: ../.venv/bin/python -m pytest -q
 
-# All 28 scenarios end to end against the real evaluator
+# All 33 scenarios end to end against the real evaluator
 cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e2e.py -q
 
 # Simulator evaluation harness: every scenario x 3 seeds, a sweep of all 20 fault presets from READY,
@@ -365,10 +365,14 @@ cd frontend && npm run e2e          # or: make e2e (reuses a server already on $
 
 # Verify an exported audit bundle offline (recomputes the keyed chain, signed manifest, config and
 # snapshot hashes and summary counters; ignores the bundle's own chain_verification block).
-# Exit 0 = verified, 1 = failed, 2 = not verifiable (key missing / legacy unkeyed / hashing disabled).
+# Exit 0 = verified (keyed chain + MAC-valid run-start record + MAC-valid manifest matching the end of the
+# chain), 1 = tampered (incl. key_id mismatch), 2 = not verifiable (key missing or different, no manifest
+# because the run crashed or the manifest was stripped, no run-start record, legacy unkeyed, hashing
+# disabled), 3 = malformed input (unreadable, > 200 MB, too deeply nested, wrong field types).
 cd backend && ../.venv/Scripts/python -m app.audit.verify path/to/run-...-audit.json --key ../data/keys/audit.key
-# Anchor log vs database (runs deleted without a tombstone, runs that never ended cleanly):
-curl http://127.0.0.1:8000/api/audit/integrity?deep=true
+# Anchor log vs database (runs deleted without a tombstone, runs that never ended cleanly, forged or
+# truncated anchor lines, runs the current key cannot verify); deep mode is paginated (limit/offset):
+curl "http://127.0.0.1:8000/api/audit/integrity?deep=true&limit=50&offset=0"
 
 # Make targets (bash): make test | make eval | make smoke | make lint | make e2e
 # make verify (or scripts/verify_all.sh / verify_all.ps1) runs ruff, pytest, frontend typecheck + test + build,
@@ -376,10 +380,13 @@ curl http://127.0.0.1:8000/api/audit/integrity?deep=true
 
 ```
 
-Current totals (2026-12-13, commit `eb3e9e7`): backend pytest **1019 passed** (domain 226,
-loose_articles 158, simulator 191, api 110, vision 102, adversarial 232); frontend vitest **71
-passed** in 8 files; eval harness **28/28 scenarios, 84/84 runs, 0 false-clear frames, 0 unsafe
-dispatchable frames**. The Playwright e2e suite was not re-run for this count.
+Current totals (2026-12-13, after the overnight hardening round): backend pytest **1476 passed,
+5 skipped** (domain 229, loose_articles 169, simulator 261, api 199, vision 127, adversarial 232,
+fusion 65, audit 113, config 51, fuzz 35); frontend vitest **75 passed**; Playwright e2e **14/14**;
+smoke test **15/15**; eval harness **33/33 scenarios, 99/99 runs, 0 false-clear frames, 0 unsafe
+dispatchable frames** (3-camera fusion). Randomized fuzzing: 4,000 generated cases, 1.30M
+evaluations, 2,022 accepted dispatches, 0 safety-invariant violations (`eval/run_fuzz.py`,
+see [docs/EVALUATION.md](docs/EVALUATION.md) §6).
 
 Evaluation results come from **simulated ground truth only**. They measure the decision logic, not
 real-world vision accuracy. See [docs/EVALUATION.md](docs/EVALUATION.md).
@@ -412,6 +419,22 @@ Every critical and high finding was fixed and has a regression test (for example
 limitations. Design calls that came out of the reviews are recorded in
 [docs/DECISIONS.md](docs/DECISIONS.md) (#9, #11, #17 to #21). None of this is independent
 validation in the functional-safety sense.
+
+A later hardening round added two rounds of penetration-style review against frozen snapshots of
+the code: API/web, safety bypass, audit tamper-evidence, supply chain and hostile media, then a
+second round against the hardened code covering fusion, audit cryptography and the new API defences.
+Findings and fixes are recorded in [docs/DECISIONS.md](docs/DECISIONS.md) #22 to #32. Highlights:
+
+- Keyed audit chain, signed run manifests, an anchor log and an offline verifier (#23, #30).
+- A Host allow-list, cross-origin write refusal, body caps and rate limits (#31).
+- A decompression-bomb guard on video input (#24).
+- Refusal of unsafe configs (#22).
+- A station-wide false-detection budget across cameras (#27).
+- Two fuzzer-found defects fixed: transitions not audited when only `blocks_dispatch` changes, and
+  items in transit trusted as secured (#29).
+
+Regression tests are in `tests/api/test_hardening_*.py`, `tests/audit/`, `tests/config/`,
+`tests/fusion/test_review_round2.py` and `tests/fuzz/`.
 
 ---
 
@@ -468,6 +491,28 @@ only two seats, so most scenarios and fault presets, which name seats such as C2
 Other environment variables: `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
 `CTD_UPLOAD_DIR` (default `data/uploads`), `CTD_MODELS_DIR`, `CTD_SAMPLE_DATA_DIR`, and
 `CTD_BACKEND` (Vite dev proxy target).
+
+### Security notes (local demo, no authentication)
+
+The API has **no authentication** by design: run it on loopback only (the scripts and the
+docker-compose port mapping do). Because any web page you visit can still try to reach
+`localhost`, the server limits what such a page can do ([DECISIONS #31](docs/DECISIONS.md)):
+
+- **Host allow-list (DNS rebinding).** HTTP and WebSocket requests must be addressed to `localhost`,
+  `127.0.0.1` or `[::1]` (any port); anything else gets `421 HOST_NOT_ALLOWED`. To open the dashboard
+  under another name (e.g. a LAN host name behind your own authenticating proxy), list it in
+  `CTD_ALLOWED_HOSTS` (comma-separated).
+- **No cross-site writes.** POST/PUT/PATCH/DELETE (uploads included) with a foreign `Origin` or
+  `Sec-Fetch-Site: cross-site` get `403 CROSS_ORIGIN_REFUSED`. Allowed origins: the page's own origin
+  on an allowed host, plus `CTD_CORS_ORIGINS` (default the Vite dev server on :5173). JSON endpoints
+  require `Content-Type: application/json` (`415 JSON_REQUIRED`).
+- **Limits.** Request bodies are capped at 64 KiB (`413 REQUEST_TOO_LARGE`), except the streamed
+  video upload (200 MB, plus the upload quota). Per-client rate limits cover writes, exports/reports,
+  `/verify` and `/api/audit/integrity` (`deep=true` about once per 10 s); `CTD_RATE_LIMIT=0` turns
+  them off. At most 16 WebSocket clients, 8 per address.
+- **Run uvicorn with `--no-proxy-headers`** (all scripts and the Dockerfile do). Otherwise uvicorn
+  trusts `X-Forwarded-For` from loopback peers, and a client could pick its own rate-limit identity.
+  Requests that carry forwarding headers anyway share one rate-limit bucket.
 
 ---
 

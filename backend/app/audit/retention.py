@@ -5,7 +5,9 @@ any operator action are always kept. Other ("routine") snapshots beyond
 ``MAX_ROUTINE_SNAPSHOTS_PER_RUN`` are pruned oldest first. Pruning never silently drops a
 hash-bound row: a chained SYSTEM_HEALTH event listing each pruned snapshot's id and content
 hashes (``data.snapshot_prune``) is appended *before* the rows are deleted, so the verifier
-accepts those citations as deliberately removed and still detects any other deletion.
+accepts those citations as deliberately removed and still detects any other deletion. The
+verifier honours a prune record only on a SYSTEM_HEALTH event, only for snapshots cited
+before it, and never for HOLD/FAULT/operator-cited evidence.
 """
 
 from __future__ import annotations
@@ -17,13 +19,13 @@ from typing import Any
 
 from app.domain.models import AuditEventType, EvidenceSource
 
-from .verification import SNAPSHOT_PRUNE_KEY
+from .verification import PROTECTED_STATES, SNAPSHOT_PRUNE_KEY, protects
 
 log = logging.getLogger(__name__)
 
 MAX_ROUTINE_SNAPSHOTS_PER_RUN = 500
 CHECK_EVERY_TICKS = 50
-PROTECTED_STATES = ("HOLD", "FAULT")
+__all__ = ["MAX_ROUTINE_SNAPSHOTS_PER_RUN", "PROTECTED_STATES", "thin_snapshots"]
 
 
 @dataclass
@@ -37,13 +39,8 @@ _STATE: weakref.WeakKeyDictionary[Any, _State] = weakref.WeakKeyDictionary()
 
 
 def _protects(citation: dict[str, Any]) -> bool:
-    t = citation.get("event_type")
-    d = citation.get("data") or {}
-    if t in ("OPERATOR_ACTION", "OPERATOR_ACTION_REJECTED"):
-        return True
-    if t in ("STATE_TRANSITION", "DECISION_CHANGED") and d.get("to") in PROTECTED_STATES:
-        return True
-    return t == "CHECK_TRANSITION" and d.get("to_status") in PROTECTED_STATES
+    """Same rule the verifier enforces (``verification.protects``)."""
+    return protects(citation.get("event_type"), citation.get("data"))
 
 
 def thin_snapshots(run: Any, cap: int = MAX_ROUTINE_SNAPSHOTS_PER_RUN, force: bool = False) -> list[str]:

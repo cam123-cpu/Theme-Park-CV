@@ -272,7 +272,8 @@ class StationEvaluator:
                 self._latch = (obs.frame_id, seen.track_id, seen.gesture_conf)
         latch = self._latch
         raw = compute_station_checks(ctx, latch is not None, *(latch if latch else (None, None, None)))
-        checks = [self.stabilizer.apply(c, self._stab_key, usable or c.kind in _HEALTH_KINDS) for c in raw]
+        checks = [self.stabilizer.apply(c, self._stab_key, usable or c.kind in _HEALTH_KINDS,
+                                        pol.stability_claim(c, obs)) for c in raw]
 
         article_checks, tracks, art_transitions, pending_tracks = self._article_checks(ctx, new_frame)
         checks.extend(article_checks)

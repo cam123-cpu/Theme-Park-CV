@@ -26,6 +26,8 @@ Algorithm (per *fresh* frame; ARCHITECTURE §5)
                                -> PENDING_WARNING (non-blocking, refuses DISPATCH)
         non-blocking violation (class WARN, or demoted by policy flags):
                             PENDING_WARNING, never escalates, not in blocking_pending()
+        (a SECURED item whose bbox moved > secured_move_tolerance since it was first seen
+        secured is re-assessed AMBIGUOUS: in transit, D2)
         no violation (SECURED, ALLOWED, operator station ...):
             HOLD / RECHECK  -> RECHECK, +1 stable frame if the operator requirement
                                (if any) is met, else the counter resets; after
@@ -89,6 +91,7 @@ from app.domain.policies import CheckContext
 
 from . import policy as P
 from .association import Association, associate
+from .geometry import distance
 from .policy import Assessment, assess, assess_invalid_confidence
 from .taxonomy import display_name
 from .tracker import TrackState, TrackStore
@@ -112,6 +115,17 @@ _ACTION_PHRASE = {
     OperatorActionType.OPERATOR_REMOVED_ITEM: "operator removed the item",
     OperatorActionType.FALSE_DETECTION_CONFIRMED: "false detection",
 }
+
+# D2: a secured item whose bbox centre moves more than this (px, or this fraction of its
+# larger side, whichever is larger) since it was first seen secured is "in transit".
+SECURED_MOVE_TOLERANCE_PX = 12.0
+SECURED_MOVE_TOLERANCE_FRAC = 0.25
+
+
+def secured_move_tolerance(o: ArticleObservation) -> float:
+    b = o.bbox
+    return max(SECURED_MOVE_TOLERANCE_PX, SECURED_MOVE_TOLERANCE_FRAC * max(b.x2 - b.x1, b.y2 - b.y1))
+
 
 Triple = tuple[SecuredState | None, ArticleLocation | None, ArticleTrackStatus | None]
 
@@ -196,11 +210,11 @@ class LooseArticleEngineImpl:
         for o, st in zip(observations, matches, strict=True):
             assoc = associate(o, self.camera, seat_obs, self.t)
             a = assess(o, assoc, self.policy) if _valid_obs(o) else assess_invalid_confidence(o, assoc, self.policy)
+            new = st is None
             if st is None:
                 st = self._create(o, now)
-                self._observe(st, o, assoc, a, obs.frame_id, now, new=True)
-            else:
-                self._observe(st, o, assoc, a, obs.frame_id, now, new=False)
+            a = self._guard_secured_motion(st, o, assoc, a)
+            self._observe(st, o, assoc, a, obs.frame_id, now, new=new)
 
         for st in list(self.store.active.values()):
             if not st.seen_this_frame:
@@ -342,6 +356,31 @@ class LooseArticleEngineImpl:
         )
 
     # ------------------------------------------------------------------ tracking
+
+    def _guard_secured_motion(
+        self, st: TrackState, o: ArticleObservation, assoc: Association, a: Assessment
+    ) -> Assessment:
+        """D2: a SECURED claim is only trusted for an item at rest.
+
+        The bbox centre at which the track was first assessed SECURED is its anchor. If a
+        later SECURED assessment is more than ``secured_move_tolerance`` away, the item is in
+        transit (being carried out of / into a container while the detector still reports
+        the container): it is re-assessed AMBIGUOUS (blocking for HOLD classes) and
+        re-anchored, so it must be seen at rest again, through RECHECK, before it clears.
+        """
+        if a.secured_state != SecuredState.SECURED or not _valid_obs(o):
+            st.secured_anchor = None
+            return a
+        centre = (o.bbox.cx, o.bbox.cy)
+        anchor = st.secured_anchor
+        if anchor is None:
+            st.secured_anchor = centre
+            return a
+        moved = distance(centre, anchor)
+        if moved <= secured_move_tolerance(o):
+            return a
+        st.secured_anchor = centre
+        return assess(o, assoc, self.policy, moved_px=moved)
 
     def _create(self, o: ArticleObservation, now: float) -> TrackState:
         conf = o.confidence if _valid_obs(o) else 0.0
@@ -899,10 +938,11 @@ class LooseArticleEngineImpl:
         elif (
             seat is not None
             and seat.occluded
-            and seat.occlusion_fraction > self.config.confidence.max_occlusion_fraction
+            and dpol.occlusion_at_limit(seat.occlusion_fraction, self.config.confidence.max_occlusion_fraction)
         ):
+            # >= the limit: same boundary as seat_occlusion_reason and the simulator (DECISIONS #32).
             note = (
-                f"Seat {sid} view occluded ({seat.occlusion_fraction:.0%} > "
+                f"Seat {sid} view occluded ({seat.occlusion_fraction:.0%} >= "
                 f"{self.config.confidence.max_occlusion_fraction:.0%}) — loose articles cannot be verified"
             )
         return self._summarise(

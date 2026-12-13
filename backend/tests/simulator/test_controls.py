@@ -173,12 +173,46 @@ def test_resolve_article_unknown_rejected(make_source):
     {"type": "command", "action": "set_restraint", "params": {"seat": "C9-R9-S9", "state": "OPEN"}},
     {"type": "command", "action": "set_restraint", "params": {"seat": "C1-R1-S1"}},
     {"type": "load_scenario", "scenario_id": "nope"},
+    # make_article input errors are ActionErrors (rejected cleanly, never escape step())
+    {"type": "command", "action": "add_article",
+     "params": {"object_id": "x1", "class": "PHONE", "location": "LAP", "seat": "C9-R9-S9"}},
+    {"type": "command", "action": "add_article",
+     "params": {"object_id": "x2", "class": "PHONE", "location": "LAP", "seat": "C1-R1-S1", "between": "C9-R9-S9"}},
+    {"type": "command", "action": "add_article",
+     "params": {"object_id": "x3", "class": "PHONE", "location": "LAP", "seat": "C1-R1-S1", "between": "C1-R1-S1"}},
+    {"type": "command", "action": "add_article",
+     "params": {"object_id": "x4", "class": "PHONE", "location": "LAP", "seat": "C1-R1-S1", "x": "left"}},
 ])
 def test_bad_controls_return_not_ok(make_source, command):
     src = make_source()
     src.step()
     res = src.apply_control(command, 0)
     assert res["ok"] is False and res["message"]
+    src.step()  # the world is still usable
+
+
+def test_belt_not_applicable_on_occupied_seat_is_a_clearable_fault(make_source):
+    src = make_source()
+    run_until(src, 10.0)
+    cmd = {"type": "command", "action": "set_belt", "params": {"seat": "C1-R1-S1", "state": "NOT_APPLICABLE"}}
+    res = src.apply_control(cmd, 0)
+    assert res["ok"] and "seat:C1-R1-S1:belt" in src.world.faults and src.active_faults
+    assert src.apply_control({"type": "clear_faults"}, 0)["ok"]
+    f = src.step()
+    assert src.active_faults == []
+    assert next(s for s in f.observation.seats if s.seat_id == "C1-R1-S1").belt == BeltState.BUCKLED
+
+
+def test_guest_move_reports_item_in_hand_during_transit(make_source):
+    src = make_source("secured_zippered_pouch_pass")
+    run_until(src, 10.0)
+    art = next(iter(src.world.articles.values()))
+    cmd = {"type": "command", "action": "move_article", "params": {"object_id": art.object_id, "to": "STORAGE_BIN"}}
+    assert src.apply_control(cmd, 0)["ok"]
+    mid = src.step().observation.articles
+    assert [a.observed_location.value for a in mid] == ["HAND"]  # not the pouch it is leaving
+    f = run_until(src, 11.0)
+    assert [a.observed_location.value for a in f.observation.articles] == ["STORAGE_BIN"]
 
 
 def test_command_vocabulary_returns_fault_id(make_source):

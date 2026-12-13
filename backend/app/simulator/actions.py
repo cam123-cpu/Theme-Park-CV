@@ -30,7 +30,8 @@ camera_freeze               {camera?}
 camera_fail                 {camera?}
 camera_restore              {camera?}   (no camera: every camera)
 glare                       {camera, value: 0..1}   (that camera's lighting x (1 - value))
-view_disagreement           {seat, camera, restraint}   (that camera mis-reads the lap bar)
+view_disagreement           {seat, camera, restraint}   (that camera mis-reads the lap bar;
+                            restraint OPEN/PARTIAL/UNKNOWN only - see DECISIONS #25)
 operator_stand              {seat? | x, y}   (operator walks there and stays; seat: in
                             front of that seat's column on the load platform)
 operator_return             {}
@@ -62,7 +63,7 @@ from app.domain.models import (
     RestraintState,
 )
 
-from .entities import APPROVED_LOCATIONS, Article, Person, Rider
+from .entities import APPROVED_LOCATIONS, ActionError, Article, Person, Rider
 from .geometry import rect_center
 from .world import World
 
@@ -94,10 +95,6 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "operator_action": ("action_type",),
 }
 KNOWN_ACTIONS = frozenset(ACTION_PARAMS)
-
-
-class ActionError(ValueError):
-    pass
 
 
 def validate_action(action: str, params: dict[str, Any]) -> None:
@@ -135,6 +132,8 @@ def validate_action(action: str, params: dict[str, Any]) -> None:
             raise ValueError(f"action {action!r}: invalid {key}={params[key]!r}") from exc
     if action == "drop_article" and params["to"] not in ("PLATFORM", "RESTRICTED_ZONE"):
         raise ValueError("drop_article.to must be PLATFORM or RESTRICTED_ZONE")
+    if action == "view_disagreement" and RestraintState(params["restraint"]) not in MISREAD_STATES:
+        raise ValueError(_MISREAD_MSG.format(params["restraint"]))
 
 
 def describe(action: str, params: dict[str, Any]) -> str:
@@ -205,7 +204,9 @@ def _set_belt(world: World, p: dict[str, Any], label: str) -> str:
     r = _rider(world, p)
     r.belt = BeltState(p["state"])
     r.auto.discard("belt")
-    ok = r.belt in (BeltState.BUCKLED, BeltState.NOT_APPLICABLE)
+    # NOT_APPLICABLE is only "no fault" on an empty seat; on an occupied seat it is a belt
+    # fault like any other, so clear_faults can restore it (fuzz recovery_incomplete).
+    ok = r.belt == BeltState.BUCKLED or (r.belt == BeltState.NOT_APPLICABLE and not r.occupied)
     _set_fault(world, f"seat:{r.seat_id}:belt", label, not ok)
     return f"{r.seat_id} belt -> {r.belt}"
 
@@ -406,12 +407,22 @@ def _glare(world: World, p: dict[str, Any], label: str) -> str:
     return f"glare on camera {cid} -> {st.glare:.2f}"
 
 
+# A misread may only push a camera towards a hazard (DECISIONS #25): a confident misread in the
+# SAFE direction (LOCKED/CLOSED over an open bar) is undetectable by design (one confident angle
+# plus blocked others verifies), so the simulator does not offer it as a demo control.
+MISREAD_STATES = frozenset({RestraintState.OPEN, RestraintState.PARTIAL, RestraintState.UNKNOWN})
+_MISREAD_MSG = ("view_disagreement restraint {!s} refused: only OPEN, PARTIAL or UNKNOWN (hazard direction) can be "
+                "injected - a confident safe-direction misread is a documented limitation (DECISIONS #25)")
+
+
 def _view_disagreement(world: World, p: dict[str, Any], label: str) -> str:
     r = _rider(world, p)
     cid = _camera(world, p)
     if cid is None:
         raise ActionError("view_disagreement needs a camera")
     state = RestraintState(p["restraint"])
+    if state not in MISREAD_STATES:
+        raise ActionError(_MISREAD_MSG.format(state.value))
     world.cam_state(cid).misreads[r.seat_id] = state
     _set_fault(world, f"view:{cid}:misread:{r.seat_id}", label, True)
     return f"camera {cid} reads {r.seat_id} restraint as {state}"

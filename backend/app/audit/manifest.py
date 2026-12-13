@@ -1,7 +1,9 @@
-"""Signed anchor records: run start, run manifest (at RUN_ENDED) and retention tombstone.
+"""Signed anchor records: run start, periodic checkpoint, run manifest (at RUN_ENDED) and
+retention tombstone.
 
-All three are HMAC-signed with the audit key (``AuditKey.sign``) and appended to the anchor
-log; the manifest is also stored in ``runs.manifest_json`` and included in exports.
+All are HMAC-signed with the audit key and appended to the chained anchor log
+(``AnchorLog.append_signed`` adds ``v``, ``seq``, ``prev_mac``, ``key_id`` and ``mac``); the
+manifest is also stored in ``runs.manifest_json`` and included in exports.
 """
 
 from __future__ import annotations
@@ -79,6 +81,19 @@ def run_started_record(
         "started_at": started_at,
         "config_sha256": config_sha,
         "hash_chain": bool(hash_chain),
+        "written_at": time.time(),
+    }
+
+
+def checkpoint_record(run_id: str, *, last_seq: int, last_hash: str) -> dict[str, Any]:
+    """Pins (last_seq, last_hash) of a running chain: bounds undetectable truncation of a run
+    that never writes a manifest (crash) to the events after the newest checkpoint."""
+    return {
+        "v": ANCHOR_VERSION,
+        "kind": "checkpoint",
+        "run_id": run_id,
+        "last_seq": last_seq,
+        "last_hash": last_hash,
         "written_at": time.time(),
     }
 

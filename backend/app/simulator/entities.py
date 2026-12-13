@@ -15,6 +15,10 @@ from app.domain.models import (
 
 from .geometry import Rect
 
+
+class ActionError(ValueError):
+    """Invalid simulator action / control input: rejected cleanly (never escapes step())."""
+
 DT = 0.1
 LOCK_T0 = 1.0
 LOCK_STEP = 0.4

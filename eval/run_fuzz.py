@@ -45,15 +45,14 @@ _W: dict = {}
 # Triage notes for known failure signatures (inv, hazard type) -> classification text. Filled in
 # after triage; unknown signatures are reported as "untriaged".
 TRIAGE: dict[tuple[str, str], str] = {
-    ("I4", ""): ("REAL DEFECT (low, audit): StationEvaluator._transitions keys CheckTransition on status only "
-                 "(backend/app/domain/evaluator.py:378); a check that stays WARN while blocks_dispatch flips "
-                 "(advisory ARMS_RAISED WARN <-> verifying WARN) changes the decision CLEAR<->PENDING with no "
-                 "check transition"),
-    ("I1", "article_transit"): ("FINDING (only with --strict-transit; low): during a guest move the simulator "
-                                "keeps reporting the previous location; the loose-article engine trusts a "
-                                "STORAGE_BIN/LOCKER/ZIPPERED_POUCH claim whose bbox centre lies over the platform "
-                                "(policy.contradictory_container_claim only checks seat polygon / rider box)"),
-    ("I2", "article_transit"): "FINDING (only with --strict-transit; low): see I1 article_transit",
+    ("I4", ""): ("FIXED (DECISIONS #29, D1): CheckTransitions were keyed on status only; a WARN whose "
+                 "blocks_dispatch flipped changed the decision CLEAR<->PENDING silently. "
+                 "domain/evaluator.py::check_transitions now keys on (status, blocks_dispatch); "
+                 "a new I4 is a regression"),
+    ("I1", "article_transit"): ("FIXED (DECISIONS #29, D2): container claims are trusted only inside the "
+                                "container's zone / associated seat and only at rest; the simulator reports "
+                                "a moving item in HAND. A new transit I1 is a regression"),
+    ("I2", "article_transit"): "FIXED (DECISIONS #29, D2): see I1 article_transit",
 }
 
 
@@ -144,14 +143,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-shrink", type=int, default=12)
     ap.add_argument("--det-sample", type=float, default=0.1, help="fraction re-run for I5 in a fresh pool")
     ap.add_argument("--strict-transit", action="store_true",
-                    help="K=1 for articles in transit (documents the transit-window finding)")
+                    help="K=1 for articles in transit (the default since DECISIONS #29; kept for compatibility)")
+    ap.add_argument("--lenient-transit", action="store_true",
+                    help="old transit allowance K=10 (caught by the frame after arrival)")
     ap.add_argument("--replay", type=Path)
     ap.add_argument("--trace", action="store_true")
     ap.add_argument("--show-case", type=int)
     args = ap.parse_args(argv)
 
-    if args.strict_transit:
-        os.environ["FUZZ_STRICT_TRANSIT"] = "1"
+    if args.strict_transit and args.lenient_transit:
+        ap.error("--strict-transit and --lenient-transit are mutually exclusive")
+    if args.lenient_transit:
+        os.environ["FUZZ_LENIENT_TRANSIT"] = "1"
+    else:
+        os.environ.pop("FUZZ_LENIENT_TRANSIT", None)
     if args.replay:
         return replay(args.replay, args.trace)
     if args.show_case is not None:
@@ -314,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         "safety_failures": sum(1 for r in results if any(v["inv"] in SAFETY_INVARIANTS
                                                          for v in r["result"]["violations"])),
         "liveness": dict(live), "recovery_residual_hazard_types": dict(residual),
-        "strict_transit": bool(args.strict_transit), "determinism_checked": len(det_jobs),
+        "strict_transit": not args.lenient_transit, "determinism_checked": len(det_jobs),
         "source_fingerprint_start": fp_start, "source_fingerprint_end": fp_end,
         "code_changed_during_run": code_changed,
         "i5_inconclusive_cases": sum(1 for r in results if r["result"].get("i5_inconclusive")),

@@ -10,6 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.runtime.errors import RuntimeApiError
 
@@ -38,7 +39,9 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}.get(exc.status_code, f"HTTP_{exc.status_code}")
+        code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 413: "REQUEST_TOO_LARGE"}.get(
+            exc.status_code, f"HTTP_{exc.status_code}"
+        )
         return JSONResponse(error_body(code, str(exc.detail)), status_code=exc.status_code)
 
     @app.exception_handler(Exception)
@@ -47,3 +50,38 @@ def install_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             error_body("INTERNAL_ERROR", "Internal server error", type(exc).__name__), status_code=500
         )
+
+
+class CatchAllMiddleware:
+    """Innermost middleware: turns an unhandled exception into the structured 500 *inside* the
+    middleware stack, so the response still gets security headers and CORS headers.
+
+    Starlette's own catch-all (``ServerErrorMiddleware``) sits outside every user middleware,
+    so its 500 would bypass them. The exception is re-raised after the response is sent so
+    Starlette still logs it (via the ``Exception`` handler) and test clients still see it.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception as exc:
+            if not started:
+                response = JSONResponse(
+                    error_body("INTERNAL_ERROR", "Internal server error", type(exc).__name__), status_code=500
+                )
+                await response(scope, receive, send)
+            raise

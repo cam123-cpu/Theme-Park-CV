@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Request
 from starlette.requests import HTTPConnection
 
+from app.api.security import LOOPBACK_HOSTS as LOOPBACK_HOSTS  # re-export
 from app.config.loader import LoadedConfig
 from app.runtime.run_manager import RunManager
 from app.storage.db import Database
@@ -19,7 +20,7 @@ ALLOWED_VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".webm")
 UPLOAD_QUOTA_BYTES = 1024 * 1024 * 1024  # total upload-dir budget (CTD_UPLOAD_QUOTA_MB)
 UPLOAD_MAX_FILES = 20  # CTD_UPLOAD_MAX_FILES
 WS_MAX_CLIENTS = 16
-LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+WS_MAX_PER_IP = 8  # per peer address, within WS_MAX_CLIENTS
 
 
 @dataclass
@@ -34,9 +35,11 @@ class AppContext:
     upload_quota_bytes: int = UPLOAD_QUOTA_BYTES
     upload_max_files: int = UPLOAD_MAX_FILES
     ws_max_clients: int = WS_MAX_CLIENTS
-    # Host names a same-origin WebSocket may arrive on (DNS-rebinding guard, CTD_ALLOWED_HOSTS).
+    ws_max_per_ip: int = WS_MAX_PER_IP
+    # Host names the server answers on, HTTP and WebSocket (DNS-rebinding guard, CTD_ALLOWED_HOSTS).
     allowed_hosts: list[str] = field(default_factory=lambda: list(LOOPBACK_HOSTS))
     ws_active: int = 0
+    ws_per_ip: dict[str, int] = field(default_factory=dict)
     uploads_reserved: dict[str, int] = field(default_factory=dict)  # in-progress name -> bytes
     response_cache: Any = None  # routes_runs: report/export cache for ended runs
 

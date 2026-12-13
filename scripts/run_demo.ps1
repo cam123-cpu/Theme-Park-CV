@@ -6,7 +6,8 @@
   missing - offline is fine), then starts uvicorn serving the API, WebSocket stream and the
   built dashboard on http://localhost:8000. Ctrl+C stops it.
   Env: PORT, CTD_HOST, CTD_SKIP_SETUP=1, CTD_SKIP_FRONTEND=1, CTD_SKIP_MODELS=1, plus the backend's
-  CTD_DB_PATH, CTD_AUTOSTART, CTD_RIDE_CONFIG, CTD_UPLOAD_DIR.
+  CTD_DB_PATH, CTD_AUTOSTART, CTD_RIDE_CONFIG, CTD_UPLOAD_DIR, CTD_ALLOWED_HOSTS (the server answers
+  only Host names localhost/127.0.0.1/[::1] plus this list; see README "Security notes").
   Simulated interlock only. Not a certified safety system.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1
@@ -49,6 +50,7 @@ Write-Host ''
 
 Push-Location -LiteralPath $BackendDir
 try {
-    & $py -m uvicorn app.main:app --host $HostAddress --port $Port
+    # --no-proxy-headers: never trust X-Forwarded-For (it would let a client pick its own rate-limit key).
+    & $py -m uvicorn app.main:app --host $HostAddress --port $Port --no-proxy-headers
     exit $LASTEXITCODE
 } finally { Pop-Location }

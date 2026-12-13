@@ -74,11 +74,16 @@ WEBCAM_RE = re.compile(r"^[0-9]$")  # L4: device index 0-9
 VIDEO_SOURCE_FORMS = ["sample:<name>", "upload:<filename>", "webcam:<index>"]
 
 
+_TRUE_FLAGS = ("1", "true", "yes", "on")
+
+
 def _env_flag(name: str, default: bool) -> bool:
+    """Opt-in flags (e.g. CTD_ALLOW_WEBCAM): only an explicit 1/true/yes/on enables; a typo
+    or any other value means off, never "on by accident"."""
     raw = os.environ.get(name)
-    if raw is None:
+    if raw is None or not raw.strip():
         return default
-    return raw.strip().lower() not in ("0", "false", "no", "off", "")
+    return raw.strip().lower() in _TRUE_FLAGS
 
 
 def _default_upload_dir() -> Path:

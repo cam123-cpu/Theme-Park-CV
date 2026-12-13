@@ -9,13 +9,14 @@ persons, gates, train, health), so the same seed gives the same stream.
   (L=0.3 -> 0.76), times ``1 - 0.5*global_occlusion``. Restraint, belt, posture,
   gate and gesture confidences are ``b*f``; occupancy is ``b*(0.5 + 0.5f)``.
   So at L=0.3 restraint conf ~0.73 < pass_min_conf 0.8 -> domain UNKNOWN.
-* seat occlusion fraction ``o``: ``o >= 0.35`` -> occluded, restraint UNKNOWN
+* seat occlusion fraction ``o``: ``o >= max_occlusion_fraction`` (config, 0.35) -> occluded, restraint UNKNOWN
   (conf 0.3), belt NOT_VISIBLE (0.3), posture UNKNOWN (0.3), occupancy conf
   ``b*(1 - 0.5o)``. Smaller ``o`` only scales confidences by ``1 - 0.5o``.
-* articles: confidence ``(0.9 +- 0.03)*f``; occluded (flag or seat ``o>=0.35``)
+* articles: confidence ``(0.9 +- 0.03)*f``; occluded (flag or seat ``o >= max_occlusion_fraction``)
   -> confidence x0.6, containment 0.45 and in-seat locations reported as
   SEAT_UNSPECIFIED. Otherwise ``observed_location`` = true location with
-  ``containment_conf = 0.9*f``.
+  ``containment_conf = 0.9*f``; while a guest moves / drops the item (0.8 s animation) it is
+  reported in HAND, not the location it is leaving.
 * train away (dispatch cycle) -> seats EMPTY with ``detail.train_absent``.
 
 Multi-camera (ARCHITECTURE §11). Every simulated camera is a :class:`View`: the primary
@@ -87,7 +88,6 @@ SIM = EvidenceSource.SIMULATED_GROUND_TRUTH
 SOURCE_VERSION = "station-sim/1.0.0"
 MODEL_NAME = "station-sim"
 MODEL_VERSION = "1.0.0"
-HEAVY_OCCLUSION = 0.35
 REAR_OCCLUSION = 0.2
 REAR_BLOCK_OCCLUSION = 0.5
 PERSON_OCCLUSION = 0.7
@@ -185,6 +185,13 @@ def view_occlusion(world: World, view: View, sid: str, blockers: list[tuple[floa
     return occ
 
 
+def heavy_occlusion(world: World) -> float:
+    """Seat occlusion at which a camera loses the seat (restraint/belt/posture UNKNOWN, in-seat
+    articles hidden): the evaluator's ``max_occlusion_fraction``, so both sides agree that a
+    view occluded at exactly the limit is not seen (DECISIONS #32)."""
+    return world.config.confidence.max_occlusion_fraction
+
+
 def _b(rng: random.Random) -> float:
     return 0.96 + rng.uniform(-0.02, 0.02)
 
@@ -210,7 +217,7 @@ def seat_observations(world: World, rng: random.Random, f: float, view: View | N
             continue
         seat_rect = world.seat_rects[sid]
         occ = max(r.occlusion, view_occlusion(world, view, sid, blockers))
-        heavy = occ >= HEAVY_OCCLUSION
+        heavy = occ >= heavy_occlusion(world)
         k = 1.0 - 0.5 * occ
         misread = view.state.misreads.get(sid)
         detail: dict[str, object] = {"sim_phase": world.phase}
@@ -261,13 +268,16 @@ def article_observations(world: World, rng: random.Random, f: float, frame_id: i
             continue
         in_seat = art.location in IN_SEAT_LOCATIONS
         if (in_seat and not art.moving and art.home_seat in world.riders
-                and view_occlusion(world, view, art.home_seat, blockers) >= HEAVY_OCCLUSION):
+                and view_occlusion(world, view, art.home_seat, blockers) >= heavy_occlusion(world)):
             continue  # hidden from this camera's angle (it cannot see the item at all)
         noise = rng.uniform(-0.03, 0.03)
         seat_occ = world.riders[art.home_seat].occlusion if art.home_seat in world.riders else 0.0
-        occluded = art.occluded or (in_seat and seat_occ >= HEAVY_OCCLUSION)
+        occluded = art.occluded or (in_seat and seat_occ >= heavy_occlusion(world))
         conf = (0.9 + noise) * f * (0.6 if occluded else 1.0)
-        location = art.location
+        # A guest moving the item (move/drop animation) is holding it: report it in hand, never
+        # the container it is leaving (D2). An operator removal keeps the old location (that
+        # track is already in operator RECHECK and the oracle does not count it as transit).
+        location = ArticleLocation.HAND if art.moving and not art.removing else art.location
         if occluded:
             containment = 0.45
             if in_seat:

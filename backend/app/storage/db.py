@@ -5,9 +5,12 @@ Default file: ``data/ctd.sqlite3`` under the repo root; override with ``CTD_DB_P
 
 Audit integrity (ARCHITECTURE §9): the audit key and the append-only anchor log live outside
 this database (``app.audit.keys``: ``<db dir>/keys/`` by default). ``insert_run`` anchors a
-signed run-start record, ``update_run`` on an ended run writes the signed manifest (stored in
-``runs.manifest_json`` and appended to the anchor log), and deleting a run (retention) first
-appends a signed tombstone.
+signed run-start record, ``append_event`` anchors a signed checkpoint (last_seq, last_hash)
+every ``CHECKPOINT_EVERY_EVENTS`` keyed events or ``CHECKPOINT_INTERVAL_S`` seconds,
+``update_run`` on an ended run writes the signed manifest (appended to the anchor log, and a
+copy stored in ``runs.manifest_json``), and deleting a run (retention) first appends a signed
+tombstone. ``audit_meta`` records the newest anchor-log seq this database appended, so
+removing lines from the end of the anchor log is detectable.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -25,12 +29,14 @@ from typing import Any
 from app.audit.keys import (
     AnchorLog,
     AuditKey,
+    AuditKeyError,
     default_anchor_path,
     default_key_path,
     load_or_create_key,
     read_key,
 )
 from app.audit.manifest import (
+    checkpoint_record,
     config_json_text,
     config_sha256,
     manifest_record,
@@ -43,6 +49,14 @@ from app.domain.models import AuditEvent, RunSummary
 
 log = logging.getLogger(__name__)
 SNAPSHOT_HASH_CACHE = 512
+CHECKPOINT_EVERY_EVENTS = 100
+CHECKPOINT_INTERVAL_S = 5.0
+KEY_RECOVERY_HELP = (
+    "Recovery: restore the original key file from a backup (see docs/SAFETY_AND_LIMITATIONS.md, "
+    "'Audit key lost or replaced'). Only if the key is truly lost: set CTD_AUDIT_ALLOW_NEW_KEY=1 to "
+    "start a new key era (existing keyed runs stay unverifiable) and list the old key_id in "
+    "CTD_AUDIT_RETIRED_KEYS."
+)
 
 
 def _loads_or_none(text: Any) -> Any:
@@ -81,6 +95,10 @@ CREATE TABLE IF NOT EXISTS snapshots (
     jpeg BLOB
 );
 CREATE INDEX IF NOT EXISTS idx_snapshots_run ON snapshots(run_id);
+CREATE TABLE IF NOT EXISTS audit_meta (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+);
 """
 
 
@@ -98,6 +116,10 @@ class Database:
         self.key_path = default_key_path(self.path)
         self.anchor_log = AnchorLog(default_anchor_path(self.path))
         self._key: AuditKey | None = None
+        self._manifested: set[str] = set()
+        # Newest (seq, hash) appended per run, and checkpoint bookkeeping (count, monotonic time).
+        self._tails: dict[str, tuple[int, str]] = {}
+        self._cp_state: dict[str, tuple[int, float]] = {}
         self._snap_hashes: OrderedDict[str, tuple[str, str | None]] = OrderedDict()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -124,10 +146,29 @@ class Database:
 
     # -- audit key / anchor log ---------------------------------------------
     def audit_key(self) -> AuditKey:
-        """The audit key for *writing* (created on first use)."""
+        """The audit key for *writing*.
+
+        Created on first use, but never silently replaced: if the key file is missing while
+        this database holds keyed runs or the anchor log holds records, ``AuditKeyError`` is
+        raised (``KEY_RECOVERY_HELP``) unless ``CTD_AUDIT_ALLOW_NEW_KEY=1``.
+        """
         with self._lock:
             if self._key is None:
-                self._key = load_or_create_key(self.key_path)
+                path = self.key_path
+                if path is not None and not path.exists() and os.environ.get("CTD_AUDIT_ALLOW_NEW_KEY") != "1":
+                    reasons = []
+                    if self.has_keyed_runs():
+                        reasons.append("the database holds keyed runs")
+                    if self.anchor_log.exists() and self.anchor_log.lines():
+                        reasons.append("the anchor log holds signed records")
+                    if self.anchor_head() > 0:
+                        reasons.append("this database has written anchor records")
+                    if reasons:
+                        raise AuditKeyError(
+                            f"Audit key file {path} is missing but {' and '.join(reasons)}: refusing to create a "
+                            f"new key (that would make every existing run unverifiable). {KEY_RECOVERY_HELP}"
+                        )
+                self._key = load_or_create_key(path)
             return self._key
 
     def verification_key(self) -> AuditKey | None:
@@ -137,13 +178,87 @@ class Database:
         return read_key(self.key_path)
 
     def _anchor(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        """Sign, chain and append an anchor record; remember the new head seq in ``audit_meta``."""
         try:
-            signed = self.audit_key().sign(record)
-            self.anchor_log.append(signed)
-            return signed
+            signed = self.anchor_log.append_signed(self.audit_key(), record)
         except Exception:
             log.exception("could not append %s to the audit anchor log", record.get("kind"))
             return None
+        try:
+            with self._lock:
+                self._conn.execute(
+                    "INSERT INTO audit_meta (k, v) VALUES ('anchor_head', ?) ON CONFLICT(k) DO UPDATE SET v="
+                    "CASE WHEN CAST(v AS INTEGER) < CAST(excluded.v AS INTEGER) THEN excluded.v ELSE v END",
+                    (str(signed["seq"]),),
+                )
+                self._conn.commit()
+        except Exception:
+            log.exception("could not record the anchor head")
+        return signed
+
+    def anchor_head(self) -> int:
+        """The newest anchor-log seq this database appended (0 if none)."""
+        with self._lock:
+            row = self._conn.execute("SELECT v FROM audit_meta WHERE k='anchor_head'").fetchone()
+        try:
+            return int(row["v"]) if row else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def has_keyed_runs(self) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM runs r JOIN events e ON e.run_id = r.run_id AND e.seq = 1"
+                " WHERE e.json LIKE '%\"key_id\":\"%' LIMIT 1"
+            ).fetchone()
+        return row is not None
+
+    def keyed_era_start(self) -> float | None:
+        """``started_at`` of the earliest run whose chain is keyed (None: no keyed runs)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MIN(r.started_at) AS t FROM runs r JOIN events e ON e.run_id = r.run_id AND e.seq = 1"
+                " WHERE e.json LIKE '%\"key_id\":\"%'"
+            ).fetchone()
+        return float(row["t"]) if row and row["t"] is not None else None
+
+    def run_chain_kinds(self) -> dict[str, tuple[str | None, bool]]:
+        """run_id -> (key_id of its first event, first event hashed) for every stored chain."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT e.run_id AS run_id, e.json AS json FROM runs r JOIN events e ON e.run_id = r.run_id AND e.seq = 1"
+            ).fetchall()
+        out: dict[str, tuple[str | None, bool]] = {}
+        for r in rows:
+            ev = _loads_or_none(r["json"])
+            if isinstance(ev, dict):
+                kid = ev.get("key_id")
+                out[r["run_id"]] = (kid if isinstance(kid, str) else None, bool(ev.get("hash")))
+            else:
+                out[r["run_id"]] = (None, False)
+        return out
+
+    def anchor_required(self) -> bool:
+        """The anchor log must exist: a key file exists, keyed runs exist, or anchors were written."""
+        if self.anchor_log.path is None:
+            return False
+        key_exists = self.key_path is not None and self.key_path.exists()
+        return key_exists or self.anchor_head() > 0 or self.has_keyed_runs()
+
+    def _note_event(self, run_id: str, seq: int, digest: str, key_id: str | None) -> None:
+        """Track the run tail; anchor a signed checkpoint every N keyed events or T seconds."""
+        prev = self._tails.get(run_id)
+        if prev is None or seq > prev[0]:
+            self._tails[run_id] = (seq, digest)
+        if not key_id or not digest:
+            return
+        now = time.monotonic()
+        count, since = self._cp_state.get(run_id, (0, now))
+        count += 1
+        if count >= CHECKPOINT_EVERY_EVENTS or now - since >= CHECKPOINT_INTERVAL_S:
+            if self._anchor(checkpoint_record(run_id, last_seq=seq, last_hash=digest)) is not None:
+                count, since = 0, now
+        self._cp_state[run_id] = (count, since)
 
     # -- runs ---------------------------------------------------------------
     def insert_run(self, summary: RunSummary, config: dict[str, Any]) -> None:
@@ -184,17 +299,36 @@ class Database:
         if summary.ended_at is not None:
             self._write_manifest(summary)
 
+    def _manifest_anchored(self, run_id: str) -> bool:
+        """A MAC-valid manifest for this run is already in the anchor log (never trusts the DB)."""
+        from app.audit.anchors import build_index
+
+        try:
+            idx = build_index(self.anchor_log.lines(), self.audit_key())
+        except Exception:
+            log.exception("could not read the anchor log")
+            return False
+        return idx.run(run_id).manifest is not None
+
     def _write_manifest(self, summary: RunSummary) -> None:
-        """Sign and anchor the run manifest once, when the run has ended."""
+        """Sign and anchor the run manifest once, when the run has ended.
+
+        "Once" is decided by this process and the anchor log, never by ``runs.manifest_json``
+        (a database-only attacker could pre-fill that column to suppress the manifest).
+        """
         with self._lock:
+            if summary.run_id in self._manifested or self._manifest_anchored(summary.run_id):
+                self._manifested.add(summary.run_id)
+                return
             row = self._conn.execute(
-                "SELECT manifest_json, config_json, last_seq, last_hash FROM runs WHERE run_id=?",
+                "SELECT config_json, last_seq, last_hash FROM runs WHERE run_id=?",
                 (summary.run_id,),
             ).fetchone()
-            if row is None or row["manifest_json"]:
+            if row is None:
                 return
             stored = self.count_events(summary.run_id)
-            last_seq, last_hash = row["last_seq"], row["last_hash"]
+            tail = self._tails.get(summary.run_id)
+            last_seq, last_hash = (tail if tail is not None else (row["last_seq"], row["last_hash"]))
             if last_seq is None:
                 tail = self._conn.execute(
                     "SELECT seq, json FROM events WHERE run_id=? ORDER BY seq DESC LIMIT 1", (summary.run_id,)
@@ -213,6 +347,7 @@ class Database:
             )
             signed = self._anchor(record)
             if signed is not None:
+                self._manifested.add(summary.run_id)
                 self._conn.execute(
                     "UPDATE runs SET manifest_json=? WHERE run_id=?", (json.dumps(signed), summary.run_id)
                 )
@@ -239,9 +374,17 @@ class Database:
             rows = self._conn.execute("SELECT run_id FROM runs ORDER BY started_at, run_id").fetchall()
         return [r["run_id"] for r in rows]
 
+    def run_start_times(self) -> dict[str, float]:
+        with self._lock:
+            rows = self._conn.execute("SELECT run_id, started_at FROM runs").fetchall()
+        return {r["run_id"]: float(r["started_at"]) for r in rows}
+
     def update_run_tail(self, run_id: str, last_seq: int, last_hash: str) -> None:
         """Record the newest appended event (never moves backwards)."""
         with self._lock:
+            prev = self._tails.get(run_id)
+            if prev is None or last_seq > prev[0]:
+                self._tails[run_id] = (last_seq, last_hash)
             self._conn.execute(
                 "UPDATE runs SET last_seq=?, last_hash=? WHERE run_id=? AND (last_seq IS NULL OR last_seq<=?)",
                 (last_seq, last_hash, run_id, last_seq),
@@ -317,6 +460,7 @@ class Database:
                 (event.seq, event.hash, event.run_id, event.seq),
             )
             self._conn.commit()
+            self._note_event(event.run_id, event.seq, event.hash, event.key_id)
 
     def get_events_tail(self, run_id: str, count: int) -> list[AuditEvent]:
         """The newest ``count`` events, ascending by seq."""

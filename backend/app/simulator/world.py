@@ -67,6 +67,7 @@ from .entities import (
     TRAIN_ACCEL,
     TRAIN_OFFSCREEN,
     WALK_S,
+    ActionError,
     Article,
     CameraState,
     Operator,
@@ -179,26 +180,33 @@ class World:
         self.unloading_start = None
 
     def make_article(self, spec: dict[str, Any]) -> Article:
+        """Build an article from a spec. Bad input raises ActionError (a ValueError), so an
+        ``add_article`` control is rejected cleanly instead of escaping ``step()``."""
         seat = spec.get("seat")
         if seat is not None and seat not in self.seat_rects:
-            raise ValueError(f"unknown seat {seat!r} for article {spec.get('object_id')!r}")
-        return Article(
-            object_id=str(spec["object_id"]),
-            cls=ArticleClass(spec["class"]),
-            location=ArticleLocation(spec["location"]),
-            owner=seat,
-            home_seat=seat,
-            occluded=bool(spec.get("occluded", False)),
-            anchor_x=float(spec["x"]) if spec.get("x") is not None else None,
-            between_seat=self._between(spec),
-        )
+            raise ActionError(f"unknown seat {seat!r} for article {spec.get('object_id')!r}")
+        try:
+            return Article(
+                object_id=str(spec["object_id"]),
+                cls=ArticleClass(spec["class"]),
+                location=ArticleLocation(spec["location"]),
+                owner=seat,
+                home_seat=seat,
+                occluded=bool(spec.get("occluded", False)),
+                anchor_x=float(spec["x"]) if spec.get("x") is not None else None,
+                between_seat=self._between(spec),
+            )
+        except ActionError:
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ActionError(f"invalid article spec {spec.get('object_id')!r}: {exc}") from exc
 
     def _between(self, spec: dict[str, Any]) -> str | None:
         other = spec.get("between")
         if other is None:
             return None
         if spec.get("seat") is None or other not in self.seat_rects or other == spec.get("seat"):
-            raise ValueError(f"invalid 'between' seat {other!r} for article {spec.get('object_id')!r}")
+            raise ActionError(f"invalid 'between' seat {other!r} for article {spec.get('object_id')!r}")
         return str(other)
 
     # ------------------------------------------------------------- properties

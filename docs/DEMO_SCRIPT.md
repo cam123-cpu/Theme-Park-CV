@@ -350,7 +350,7 @@ interlock.
 **Q: Can it ever show CLEAR when a hazard is present?**
 A: In the simulator, the harness counts frames where a ground-truth hazard is present while the
 station is CLEAR or READY, and frames where dispatch would have been possible. On the current run
-(28 scenarios × 3 seeds plus the 20-preset sweep) both are zero; see EVALUATION.md §5. By design, a
+(33 scenarios × 3 seeds plus the 20-preset sweep) both are zero; see EVALUATION.md §5. By design, a
 pending low-confidence article can coexist with a CLEAR decision for a couple of frames, but it keeps
 the state out of READY and refuses Confirm and Dispatch. On real video we have no such measurement.
 

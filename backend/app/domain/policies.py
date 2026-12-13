@@ -132,6 +132,18 @@ def observation_key(obs: FrameObservation) -> tuple:
     return (obs.frame_id, repr(obs.timestamp), repr(obs.health.frame_timestamp), arts)
 
 
+def stability_claim(check: StationCheck, obs: FrameObservation | None) -> str | None:
+    """What a PASS on ``check`` asserts, for the stabilizer (a changed claim restarts the streak).
+
+    Occupancy: the seat's reported occupancy (OCCUPIED / EMPTY), so a seat that empties
+    re-earns its PASS instead of inheriting the occupied seat's streak. Other checks: None.
+    """
+    if check.kind != "occupancy" or obs is None or not check.subject_id:
+        return None
+    so = next((s for s in obs.seats if s.seat_id == check.subject_id), None)
+    return so.occupancy.value if so is not None else None
+
+
 def capture_time(obs: FrameObservation) -> float | None:
     """The frame's capture time if it is a finite number, else None (never "fresh")."""
     ts = obs.health.frame_timestamp
@@ -188,13 +200,23 @@ def hold_claim(conf: float | None, cfg: RideConfig) -> CheckStatus:
     return CheckStatus.HOLD if conf_meets(conf, cfg.stability.immediate_hold_min_conf) else CheckStatus.UNKNOWN
 
 
+def occlusion_at_limit(frac: float | None, limit: float) -> bool:
+    """Seat view too occluded to verify: ``frac >= limit`` (and > 0); None/NaN counts (fail-safe)."""
+    if frac is None:
+        return True
+    v = float(frac)
+    return math.isnan(v) or (v >= limit and v > 0.0)
+
+
 def seat_occlusion_reason(seat: SeatObservation, cfg: RideConfig) -> str | None:
     """Plain-English reason the seat view is too occluded to verify, or None."""
     limit = cfg.confidence.max_occlusion_fraction
     frac = seat.occlusion_fraction
     if not valid_conf(frac):
         return f"occlusion of {seat.seat_id} unknown: invalid occlusion fraction ({frac!r})"
-    if exceeds(frac, limit):
+    if occlusion_at_limit(frac, limit):
+        # >= (not >): the simulator hides in-seat articles at exactly the limit, and an
+        # article hidden at the threshold must never count as "seen absent" (DECISIONS #32).
         return f"view of {seat.seat_id} is {pct(frac)} blocked (limit {pct(limit)})"
     if seat.occluded and not meets(frac, 1e-9):
         # Occluded flag without a measured fraction: the extent is unknown.

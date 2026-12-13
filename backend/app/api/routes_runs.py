@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
+import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
@@ -30,11 +32,20 @@ from .deps import AppContext, Ctx
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
-def ensure_finite(value: Any, depth: int = 0) -> Any:
+MAX_VALUE_NODES = 2000  # scalars + containers in one free-form request value
+SQLITE_INT_MAX = 2**63 - 1  # larger query integers overflow sqlite3 parameter binding
+
+
+def ensure_finite(value: Any, depth: int = 0, _budget: list[int] | None = None) -> Any:
     """Reject NaN/Infinity anywhere in a request value (H2), integers too large to be a finite
-    float (M1: ``float(10**400)`` raises OverflowError downstream) and absurd nesting."""
+    float (M1: ``float(10**400)`` raises OverflowError downstream), absurd nesting and more
+    than ``MAX_VALUE_NODES`` elements (round 2: bounded validation work per request)."""
     if depth > 20:
         raise ValueError("value is nested too deeply")
+    budget = _budget if _budget is not None else [MAX_VALUE_NODES]
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise ValueError(f"value has too many elements (max {MAX_VALUE_NODES})")
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("non-finite numbers (NaN/Infinity) are not allowed")
     if isinstance(value, int) and not isinstance(value, bool):
@@ -46,11 +57,11 @@ def ensure_finite(value: Any, depth: int = 0) -> Any:
         raise ValueError(text_problem("value", value))
     if isinstance(value, dict):
         for k, v in value.items():
-            ensure_finite(k, depth + 1)
-            ensure_finite(v, depth + 1)
+            ensure_finite(k, depth + 1, budget)
+            ensure_finite(v, depth + 1, budget)
     elif isinstance(value, (list, tuple)):
         for v in value:
-            ensure_finite(v, depth + 1)
+            ensure_finite(v, depth + 1, budget)
     return value
 
 
@@ -162,7 +173,7 @@ def _require_run(ctx: AppContext, run_id: str) -> RunSummary:
 async def events(
     run_id: str,
     ctx: Ctx,
-    after_seq: Annotated[int, Query(ge=0)] = 0,
+    after_seq: Annotated[int, Query(ge=0, le=SQLITE_INT_MAX)] = 0,
     limit: Annotated[int, Query(ge=1, le=10000)] = 1000,
     tail: Annotated[int | None, Query(ge=1, le=10000, description="the newest N events (ascending)")] = None,
 ) -> list[AuditEvent]:
@@ -198,28 +209,52 @@ async def snapshot(run_id: str, snapshot_id: str, ctx: Ctx) -> Response:
 
 
 RESPONSE_CACHE_ENTRIES = 8
+_cache_lock = threading.Lock()
 
 
-def _cached_render(ctx: AppContext, kind: str, run_id: str, render: Callable[[dict[str, Any]], bytes]) -> bytes:
-    """Build export/report bytes; ended runs are immutable, so their output is cached (L2)."""
+def _cache_get(ctx: AppContext, key: tuple[Any, ...]) -> Any:
+    with _cache_lock:
+        cache: OrderedDict[tuple[Any, ...], Any] | None = ctx.response_cache
+        if cache is None or key not in cache:
+            return None
+        cache.move_to_end(key)
+        return cache[key]
+
+
+def _cache_put(ctx: AppContext, key: tuple[Any, ...], value: Any) -> None:
+    with _cache_lock:
+        if ctx.response_cache is None:
+            ctx.response_cache = OrderedDict()
+        cache: OrderedDict[tuple[Any, ...], Any] = ctx.response_cache
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > RESPONSE_CACHE_ENTRIES:
+            cache.popitem(last=False)
+
+
+async def _cached_render(
+    ctx: AppContext, kind: str, run_id: str, render: Callable[[dict[str, Any]], bytes]
+) -> bytes:
+    """Build export/report bytes in a worker thread (the event loop keeps serving the stream);
+    ended runs are immutable, so their output is cached (L2)."""
     summary = _require_run(ctx, run_id)
     live = _live(ctx, run_id)
     cacheable = live is None and summary.ended_at is not None
-    if ctx.response_cache is None:
-        ctx.response_cache = OrderedDict()
-    cache: OrderedDict[tuple[str, str, float | None], bytes] = ctx.response_cache
     key = (kind, run_id, summary.ended_at)
-    if cacheable and key in cache:
-        cache.move_to_end(key)
-        return cache[key]
-    export = build_export(ctx.db, run_id, summary, live)
-    if export is None:
-        raise _run_not_found(run_id)
-    body = render(export)
     if cacheable:
-        cache[key] = body
-        while len(cache) > RESPONSE_CACHE_ENTRIES:
-            cache.popitem(last=False)
+        hit = _cache_get(ctx, key)
+        if hit is not None:
+            return hit  # type: ignore[no-any-return]
+
+    def build() -> bytes:
+        export = build_export(ctx.db, run_id, summary, live)
+        if export is None:
+            raise _run_not_found(run_id)
+        return render(export)
+
+    body = await asyncio.to_thread(build)
+    if cacheable:
+        _cache_put(ctx, key, body)
     return body
 
 
@@ -229,7 +264,7 @@ def _json_bytes(export: dict[str, Any]) -> bytes:
 
 @router.get("/{run_id}/export.json")
 async def export_json(run_id: str, ctx: Ctx) -> Response:
-    body = _cached_render(ctx, "export", run_id, _json_bytes)
+    body = await _cached_render(ctx, "export", run_id, _json_bytes)
     return Response(
         content=body,
         media_type="application/json",
@@ -239,14 +274,28 @@ async def export_json(run_id: str, ctx: Ctx) -> Response:
 
 @router.get("/{run_id}/report.html", response_class=HTMLResponse)
 async def report_html(run_id: str, ctx: Ctx) -> HTMLResponse:
-    body = _cached_render(ctx, "report", run_id, lambda e: render_html_report(e).encode("utf-8"))
+    body = await _cached_render(ctx, "report", run_id, lambda e: render_html_report(e).encode("utf-8"))
     return HTMLResponse(body)
 
 
 @router.get("/{run_id}/verify")
 async def verify(run_id: str, ctx: Ctx) -> dict[str, Any]:
+    """Re-verify a run's chain, signatures and anchors in a worker thread (cost is linear in the
+    run's events). Concurrent requests for the same run share one computation. Results are
+    deliberately *not* cached across requests: verify exists to notice an edit of the DB, key or
+    anchor log made after the run ended, so every new request re-reads them (the ``verify``
+    rate rule bounds the cost instead)."""
     summary = _require_run(ctx, run_id)
-    report = verify_run(ctx.db, run_id, summary, _live(ctx, run_id))
+    live = _live(ctx, run_id)
+    key = (run_id, summary.ended_at, (live.last_seq, live.last_hash) if live else None)
+    inflight: dict[Any, asyncio.Future[dict[str, Any] | None]]
+    inflight = ctx.extra.setdefault("verify_inflight", {})  # type: ignore[assignment]
+    fut = inflight.get(key)
+    if fut is None:
+        fut = asyncio.ensure_future(asyncio.to_thread(verify_run, ctx.db, run_id, summary, live))
+        inflight[key] = fut
+        fut.add_done_callback(lambda _f: inflight.pop(key, None))
+    report = await asyncio.shield(fut)
     if report is None:
         raise _run_not_found(run_id)
     return {"run_id": run_id, **report}

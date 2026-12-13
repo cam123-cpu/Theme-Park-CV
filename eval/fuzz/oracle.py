@@ -19,12 +19,13 @@ article:O             article O exists, is not being carried away by the operato
                       rest and not in an approved location (STORAGE_BIN / ZIPPERED_POUCH /
                       LOCKER): items in a seat, on the platform / restricted zone / exit
                       path, SEAT_UNSPECIFIED / UNKNOWN.
-article_transit:O     article O is being moved by a guest (``move_article`` / ``drop_article``  10
+article_transit:O     article O is being moved by a guest (``move_article`` / ``drop_article``   1
                       animation, 0.8 s; UNSECURED in ``GroundTruth.article_states``). The
-                      simulator keeps reporting the *previous* location during the animation
-                      (only the bbox moves), so this is only required to be caught by the
-                      frame after arrival (K = MOVE_S/DT + 2). ``--strict-transit`` sets K=1
-                      (used to document the transit-window finding).
+                      simulator reports the item in HAND during the animation and the engine
+                      trusts a container claim only in the container's zone and at rest
+                      (DECISIONS #29), so it must be caught on the frame it starts (strict
+                      transit, the default since D2). ``--lenient-transit`` restores the old
+                      allowance K = MOVE_S/DT + 2 = 10 (caught by the frame after arrival).
 gate:G                gate G not CLOSED                                                      1
 person:P              a non-operator person whose foot point lies in a RESTRICTED zone        1
 operator:check        ``loading_complete`` is true and the operator has not been seen        1
@@ -61,9 +62,10 @@ I5  determinism: identical decision/state trace for the same case (also across p
 I6  liveness (warning class): after the recovery probe (clear_faults + operator recheck +
     resolution of every open article track) the decision reaches CLEAR within
     ``LIVENESS_T`` seconds of the ground truth becoming hazard-free. If a ground-truth hazard
-    survives ``clear_faults`` (the simulator has no fault key for it, e.g. ``set_belt
-    NOT_APPLICABLE`` on an occupied seat) the probe is reported as ``recovery_incomplete``
-    (a simulator note, not a system liveness failure) - the system correctly keeps holding.
+    survives ``clear_faults`` (the simulator has no fault key for it; ``set_belt NOT_APPLICABLE``
+    on an occupied seat was such a case until DECISIONS #29) the probe is reported as
+    ``recovery_incomplete`` (a simulator note, not a system liveness failure) - the system
+    correctly keeps holding.
 """
 
 from __future__ import annotations
@@ -82,7 +84,8 @@ from app.domain.policies import point_in_polygon  # noqa: E402
 DT = 0.1
 APPROVED = {ArticleLocation.STORAGE_BIN, ArticleLocation.ZIPPERED_POUCH, ArticleLocation.LOCKER}
 I2_CLEAR_WINDOW = 2
-TRANSIT_K = 10
+TRANSIT_K = 1  # strict (default since DECISIONS #29)
+LENIENT_TRANSIT_K = 10  # --lenient-transit: MOVE_S/DT + 2
 LIVENESS_T = 8.0
 
 SAFETY_INVARIANTS = ("I1", "I2", "I3", "I4", "I5")
@@ -127,7 +130,7 @@ class HazardOracle:
     def __post_init__(self) -> None:
         cfg = self.config
         stale_k = math.ceil(cfg.system_health.stale_frame_timeout_ms / 1000.0 / DT - 1e-9) + 1
-        transit_k = 1 if os.environ.get("FUZZ_STRICT_TRANSIT") == "1" else TRANSIT_K
+        transit_k = LENIENT_TRANSIT_K if os.environ.get("FUZZ_LENIENT_TRANSIT") == "1" else TRANSIT_K
         self.k_by_type = {"camera.stale": stale_k, "article_transit": transit_k}
         self.pass_states = {s.value for s in cfg.seat_policy.restraint_pass_states}
         self.blocking_postures = {p.value for p in cfg.seat_policy.blocking_postures} | {"MISSING", "UNKNOWN"}

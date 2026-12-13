@@ -126,9 +126,11 @@ def test_export_json_structure(db):
         assert key in export
     assert export["disclaimer"] == DISCLAIMER
     assert export["config"]["config_version"] == "demo-1"
-    assert export["chain_verification"]["ok"] is True
+    # The run never ended (no signed manifest): intact chain, but never reported "ok" (DECISIONS #30).
+    assert export["chain_verification"]["status"] == "unverified_tail"
+    assert export["chain_verification"]["ok"] is None and not export["chain_verification"]["problems"]
     assert export["chain_verification"]["event_count"] == 5
-    assert export["run"]["chain_valid"] is True
+    assert export["run"]["chain_valid"] is None
     assert export["snapshots"][0]["jpeg_url"].endswith("snap-1.jpg")
     json.dumps(export)  # serialisable
 

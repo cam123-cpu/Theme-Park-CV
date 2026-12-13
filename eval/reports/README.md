@@ -9,7 +9,7 @@
 From the repo root (Python from the project venv):
 
 ```bash
-# full simulator evaluation: 28 scenarios x 3 seeds + 20-preset sweep + CV latency bench
+# full simulator evaluation: 33 scenarios x 3 seeds + 20-preset sweep + CV latency bench
 .venv/Scripts/python eval/run_eval.py
 
 # options

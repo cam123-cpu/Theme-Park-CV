@@ -114,7 +114,7 @@ Counts of `(check kind, status)` over every frame, to spot checks that are never
 ## 3. How to run
 
 ```bash
-# Full run: 28 scenarios x 3 seeds, 20-preset sweep, CV bench
+# Full run: 33 scenarios x 3 seeds, 20-preset sweep, CV bench
 .venv/Scripts/python eval/run_eval.py            # POSIX: .venv/bin/python eval/run_eval.py
 
 # Options
@@ -210,25 +210,26 @@ produced by `.venv/Scripts/python eval/run_eval.py --seeds 3`.
 
 | Field | Value |
 |---|---|
-| Generated at (`generated_at`) | 2026-12-13T03:15:15 |
-| Commit | `eb3e9e7` (clean working tree) |
-| Config hash (`config_hash`) / policy (`policy_version`) | `b886ec8d915e11cc` / `policy-1.0.0` (`config/rides/demo_coaster.yaml`) |
+| Generated at (`generated_at`) | 2026-12-13T15:30:48 |
+| Commit | `1b3c70f` plus uncommitted working-tree changes (multi-camera fusion and review fixes, including fusion review round 2, DECISIONS #32) |
+| Config hash (`config_hash`) / policy (`policy_version`) | `ba7c05d8820e4a1c` / `policy-1.0.0` (`config/rides/demo_coaster.yaml`) |
 | Seeds per scenario (`seeds`) | 3 |
-| Machine | Windows 11, CPU-only (8 logical CPUs, no GPU), Python 3.13. **Numbers are machine-dependent**; the CV bench ran while other processes were using the CPU |
+| Machine | Windows 11, CPU-only (8 logical CPUs, no GPU), Python 3.13. **Numbers are machine-dependent** |
+| Evaluator | Multi-camera fusion (`MultiCameraEvaluator`, the 3 simulated cameras of the demo config), the same evaluator the runtime uses |
 | Overall result (`ok`) | `true` (exit code 0) |
 
 **Totals** (`totals`)
 
 | Metric | Value |
 |---|---|
-| Scenarios passed / total | 28 / 28 |
-| Runs passed / total | 84 / 84 |
+| Scenarios passed / total | 33 / 33 |
+| Runs passed / total | 99 / 99 |
 | False-clear frames (target 0) | **0** |
 | False-clear frames, strict / pending-refused / within budget | 6 / 6 / 0 |
 | Unsafe dispatchable frames (target 0) | **0** |
 | False holds | 0 |
 | Preset-sweep false-clear frames (target 0) | **0** |
-| Frames evaluated | 13,530 |
+| Frames evaluated | 15,990 |
 
 The 6 strict frames are all in `ambiguous_object_occluded` (2 per seed): the partly hidden item is a
 pending warning for 2 frames before it escalates to HOLD. The decision is CLEAR on those frames, but
@@ -238,22 +239,24 @@ the pending warning refuses CONFIRM and DISPATCH, so nothing is dispatchable.
 
 | Metric | p50 | p95 | max | n |
 |---|---|---|---|---|
-| Fault → HOLD, scenarios (s) | 0.0 | 0.2 | 0.6 | 69 runs |
+| Fault → HOLD, scenarios (s) | 0.0 | 0.6 | 0.9 | 78 runs |
 | Fault → HOLD, preset sweep (frames) | 0 | | 5 | 18 hazard presets |
 | Clearance → CLEAR (s) | 0.75 | 0.8 | 0.8 | 6 runs |
-| `processing_ms` (evaluator self-report) | 2.30 | 3.88 | 48.1 | 13,530 frames |
-| `wall_ms` (around `evaluate()`) | 2.42 | 4.18 | 48.4 | 13,530 frames |
-| CV bench: YOLOX-Nano on synthetic 640×360 frames (ms) | 33.2 | 38.0 | 43.0 | 50 |
-| CV bench: full pipeline, offline on the synthetic clip (ms) | 42.3 | 47.3 | 48.8 | 48 |
-| CV bench: live `VideoSource` achieved fps / cap | 9.8 / 10.0 | | | 50 frames |
+| `processing_ms` (evaluator self-report) | 13.30 | 21.43 | 276.9 | 15,990 frames |
+| `wall_ms` (around `evaluate()`) | 13.53 | 21.97 | 277.7 | 15,990 frames |
+| CV bench: YOLOX-Nano on synthetic 640×360 frames (ms) | 13.2 | 15.9 | 16.0 | 50 |
+| CV bench: full pipeline, offline on the synthetic clip (ms) | 15.5 | 19.3 | 19.6 | 48 |
+| CV bench: live `VideoSource` achieved fps / cap | 9.83 / 10.0 | | | 50 frames |
 
-Notes: scenario fault → HOLD of 0.6 s is `person_in_restricted_zone` (the guest's walk-in time; the
-HOLD arrives on the frame the foot point enters the zone) and 0.2 s is the pending-then-escalate
-`ambiguous_object_occluded`. In the preset sweep every hazard preset holds on the first frame (0
+Notes: scenario fault → HOLD of 0.9 s is `operator_blocks_platform_view` (the operator's walk to the
+platform camera; the HOLD arrives on the frame the last covering view of the seat is lost), 0.6 s is
+`person_in_restricted_zone` (the guest's walk-in time; the HOLD arrives on the frame the foot point
+enters the zone) and 0.2 s is the pending-then-escalate `ambiguous_object_occluded`. In the preset sweep every hazard preset holds on the first frame (0
 frames) except `person_in_restricted_zone` (5 frames, the same walk-in). `operator_skip_check`
 (deferred to the next cycle by design) and `operator_recheck` (recovery, no hazard) end CLEAR.
-The CV detector figure is higher than the ~14 ms in [CV_PIPELINE.md §5](CV_PIPELINE.md) because the
-machine was loaded; the bench did not exercise pose (`pose_invocations: 0`).
+The CV detector figure matches the ~14 ms in [CV_PIPELINE.md §5](CV_PIPELINE.md); the bench did not
+exercise pose (`pose_invocations: 0`). `processing_ms` covers three per-camera evaluations plus
+fusion on every frame, so it is several times the single-camera figure.
 
 **Loose articles** (`loose_articles`)
 
@@ -279,9 +282,9 @@ report is not committed). Every scenario reached its expected decision on all 3 
 
 **Notes**
 
-- Expected extra blocking checks: `low_light_uncertain` (56 extra blocking ids) and `camera_stale`
-  (57) make most checks UNKNOWN or "Verifying 0/N" behind the camera fault, because dark and stale
-  frames are not usable temporal evidence; this includes `operator.visual_check`. `occluded_seat`
+- Expected extra blocking checks: `low_light_uncertain` (71 extra blocking ids) makes most checks
+  UNKNOWN or "Verifying 0/N" behind the camera fault, because dark frames are not usable temporal
+  evidence; this includes `operator.visual_check` and the two oblique cameras' quality checks. `occluded_seat`
   adds the belt, posture and loose-article checks of the occluded seat.
 - `ambiguous_seat_association` (new) places a phone exactly on the boundary between two occupied
   seats; all 3 seeds HOLD both candidate seats from the first frame, which is where the 153
@@ -291,7 +294,7 @@ report is not committed). Every scenario reached its expected decision on all 3 
 
 ### Known gaps in the harness
 
-- The harness evaluates the simulator camera only. Video-mode behaviour is covered by
+- The harness evaluates the simulated cameras only. Video-mode behaviour is covered by
   `backend/tests/vision`, the "video cannot be overridden to CLEAR" domain test and the CV bench
   (latency only).
 - The harness never issues OVERRIDE or FALSE_DETECTION_CONFIRMED except where a scenario scripts an
@@ -307,3 +310,43 @@ report is not committed). Every scenario reached its expected decision on all 3 
 The adversarial reviews performed on this code base (QA adversarial suite, two safety red-team
 rounds, CV, code/security, UX and claims reviews) and how their findings were handled are summarised
 in the [README](../README.md#review-process).
+
+## 6. Randomized fuzzing
+
+`eval/run_fuzz.py` generates random cases (a base scenario plus random simulator faults, article
+moves, operator actions, speed changes and frame gaps; `eval/fuzz/generator.py`), runs each through
+the real `SimulatorSource` → `StationEvaluator` → `StationStateMachine` loop and checks the invariants
+in `eval/fuzz/oracle.py` against a ground-truth hazard oracle the system never sees: I1 never READY
+with a mature hazard, I2 no accepted DISPATCH with a hazard present or just gone, I3 no exception,
+I4 every decision change carries a CheckTransition, I5 determinism across processes, I6 liveness
+after a recovery probe (warning class). Distinct failures are shrunk to scenario-YAML repros
+(`eval/reports/fuzz_repros/`, replay with `--replay <file> --trace`).
+
+```bash
+.venv/Scripts/python eval/run_fuzz.py --n 4000 --seed 1          # main campaign
+.venv/Scripts/python eval/run_fuzz.py --replay eval/reports/fuzz_repros/<file>.yaml --trace
+```
+
+**Result** (4,000 cases, seed 1, simulator ground truth only): **0 I1 / I2 / I3 / I5 failures** over
+1.30 M evaluations (1,209,472 frames) with 2,022 accepted dispatches and 194,373 READY frames;
+determinism re-checked on 415 cases in a fresh process pool. It found two defects, both fixed
+(DECISIONS #29):
+
+- **D1 (audit completeness, I4, 5 cases).** CheckTransitions were keyed on status only, so a WARN
+  whose `blocks_dispatch` flipped (advisory ARMS_RAISED WARN ↔ verifying WARN) changed the decision
+  CLEAR ↔ PENDING with no transition. Transitions now key on (status, `blocks_dispatch`) in both the
+  single- and multi-camera evaluators.
+- **D2 (article in transit trusted as secured, I1/I2 with `--strict-transit`).** While a guest moved an
+  item out of a pouch or bin, the observation kept claiming the old container as the box crossed the
+  platform, and the engine kept it SECURED for up to 0.8 s, so READY (12 / 800 cases) and DISPATCH
+  (3 / 800) were possible in that window. The engine now trusts a container claim only inside the
+  container's zone (bin/locker) or on the associated seat/rider (pouch) and only at rest (a secured
+  item that moves is rechecked); the simulator reports a moving item in HAND. After the fix,
+  `--n 400 --seed 7 --strict-transit` gives 0 failures on every invariant (130,231 evaluations,
+  202 dispatches), and strict transit (K = 1 for an article in transit) is now the fuzzer default
+  (`--lenient-transit` restores the old allowance of K = 10).
+
+The same pass removed the simulator's `recovery_incomplete` liveness notes (`set_belt
+NOT_APPLICABLE` on an occupied seat now registers a fault key that `clear_faults` undoes) and made a
+bad `add_article` spec a cleanly rejected control. Like the rest of this section, the fuzzer measures
+decision logic on synthetic scenes, not vision accuracy.

@@ -13,6 +13,14 @@ from app.storage.db import Database  # noqa: E402
 from tests.api.fakes import FakeFactory  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _testclient_host(monkeypatch):
+    """Starlette's TestClient sends ``Host: testserver``. Production only answers loopback host
+    names (DNS-rebinding guard), so API tests opt that name in explicitly, the same way a
+    deployment would (CTD_ALLOWED_HOSTS). Tests passing ``AppSettings.allowed_hosts`` override it."""
+    monkeypatch.setenv("CTD_ALLOWED_HOSTS", "testserver")
+
+
 @pytest.fixture
 def db():
     d = Database(":memory:")
