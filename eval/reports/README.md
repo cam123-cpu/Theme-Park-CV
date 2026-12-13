@@ -9,7 +9,7 @@
 From the repo root (Python from the project venv):
 
 ```bash
-# full simulator evaluation: 27 scenarios x 3 seeds + fault-preset sweep + CV latency bench
+# full simulator evaluation: 28 scenarios x 3 seeds + 20-preset sweep + CV latency bench
 .venv/Scripts/python eval/run_eval.py
 
 # options
@@ -63,7 +63,7 @@ timeout.
 | expected vs actual | Decision at scenario end and at every checkpoint (the first frame with `t ≥ checkpoint.t`) |
 | pass | End decision matches; `expected.blocking_checks ⊆ actual blocking`; every checkpoint matches (decision and blocking subset); 0 false-clear frames; state READY at end when CLEAR is expected (presenter confirmed); no scripted operator action rejected. A scenario passes only if every seed passes |
 | extra blocking | Blocking checks at the end beyond the expected ones, as candidates for false holds. Some are legitimate: low light and occlusion make several checks of the affected seat UNKNOWN |
-| **false clear** | Frames with a ground-truth hazard while the station shows CLEAR or READY. Excluded: frames where a pending loose-article warning refuses DISPATCH (DECISIONS #9), and frames inside the detection budget. **Target 0.** `false_clear_strict_frames` counts every such frame with no exclusions |
+| **false clear** | Frames with a ground-truth hazard while the station shows CLEAR or READY. Excluded: frames where a pending loose-article warning keeps the state out of READY and refuses CONFIRM and DISPATCH (DECISIONS #9), and frames inside the detection budget. **Target 0.** `false_clear_strict_frames` counts every such frame with no exclusions |
 | **unsafe dispatchable** | Hazard present (outside the budget) and `can_dispatch` true. **Target 0** |
 | false hold | Expected CLEAR but the final decision is HOLD or FAULT |
 | time to HOLD | From the first non-operator timeline event (the fault injection; preset sweep: the first frame after injection) to the first HOLD/FAULT decision. 0.00 means the HOLD came on the same 100 ms frame that first showed the fault. For `person_in_restricted_zone` the 0.6 s is the guest's walk-in time; the HOLD arrives on the frame the foot point enters the zone (asserted in `tests/adversarial`) |
@@ -88,7 +88,14 @@ Every preset in `app/simulator/faults.py` is injected at t = 10 s into `all_clea
 by then. The sweep reports frames to HOLD/FAULT, frames to READY revoked, and false clears.
 `move_phone_to_bin_C2-R1-S2` is injected 1 s after `phone_in_hand_C2-R1-S2`, so it shows the phone's
 HOLD. `operator_skip_check` takes effect in the next cycle by design and is judged on ground truth
-only.
+only. `operator_recheck` is a recovery preset (the simulated operator repeats the visual check), so it
+has no hazard and stays CLEAR.
+
+### Latest results
+
+The current numbers (commit, config hash, machine, totals, latency, loose-article metrics) are
+recorded in [docs/EVALUATION.md §5](../../docs/EVALUATION.md#5-results). `latest.json` and
+`latest.html` are gitignored; regenerate them with the command above.
 
 ### CV bench (synthetic input; no accuracy claim)
 

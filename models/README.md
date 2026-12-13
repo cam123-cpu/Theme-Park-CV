@@ -15,6 +15,15 @@ python scripts/download_models.py --check  # verify what is present (size + SHA-
 | `pose_landmarker_lite.task` | 5,777,746 | `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a` | [MediaPipe](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) | Apache-2.0 (Google) | optional rider keypoints for posture |
 | `restraint_classifier.onnx` | - | - | **does not exist** | - | optional; a 4-class restraint crop classifier you train yourself (see `docs/DATA_LABELING_GUIDE.md`, IO spec in `backend/app/vision/restraint.py`). Without it restraint is always UNKNOWN |
 
+The app verifies size + SHA-256 against the pinned table in `backend/app/vision/model_table.py` before
+using a file; an unverified file is treated as missing (the next verified model is tried).
+`CTD_ALLOW_UNVERIFIED_MODELS=1` overrides this, and the model is then reported with version `unverified`.
+`download_models.py --allow-unpinned` keeps a file whose hash does not match, but the app still refuses it
+without that variable.
+
+Pose (optional) also needs the MediaPipe package, which `setup.sh` / `setup.ps1` do not install:
+`pip install --no-deps mediapipe && pip install absl-py flatbuffers matplotlib sounddevice`.
+
 Offline / missing weights: the app still starts. Video mode reports `model.health` FAULT with
 setup instructions; simulator mode is unaffected. `CTD_MODELS_DIR` overrides this directory.
 Manual install: copy the file here; `--check` verifies it.

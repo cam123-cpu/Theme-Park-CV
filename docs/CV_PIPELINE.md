@@ -1,8 +1,10 @@
 # Computer-vision pipeline (video mode)
 
 Video mode uses real models on real frames and labels its output `MODEL_INFERENCE`. It is **decision
-support only**: it never dispatches anything, and by design it will normally hold the station
-(DECISIONS #12), because several required checks have no trained model and are reported UNKNOWN.
+support only**: it never dispatches anything, and by design it **cannot reach a dispatchable CLEAR**
+(DECISIONS #12): restraint, belt, gates, train alignment and the operator gesture have no model, are
+reported UNKNOWN on every frame, and the evaluator refuses to override unobserved values or the
+operator's visual check.
 
 Code: `backend/app/vision/`. Entry points: `VideoSource(config, camera_id, source, loop=True)` (a
 `FrameSource`) and `vision_status()`.
@@ -128,8 +130,8 @@ neither hips nor shoulders visible, posture is UNKNOWN, confidence 0.0,
 * **Gates**: none observed (the domain marks them UNKNOWN).
 * **Train**: **not observed by this camera**: `present=False, aligned=False, confidence=0.0` (the contract has no
   detail field, so the HUD states "train: not observed by this camera (UNKNOWN)"). The domain reports
-  `station.train_alignment` UNKNOWN ("not detected? confidence 0.00 too low to confirm"), which blocks dispatch.
-  The pipeline never asserts the train is present.
+  `station.train_alignment` UNKNOWN ("Train alignment not observed by this camera — cannot verify"), which
+  blocks dispatch and cannot be overridden. The pipeline never asserts the train is present.
 * **Geometry**: all bboxes/keypoints in observations are in the camera config's pixel space (e.g. 1280×720 for
   `platform_cam_1`), regardless of the actual or downscaled frame size. The annotated JPEG is in frame space.
 * **loading_complete**: false until `apply_control({"type":"begin_checks"})` (or
@@ -203,6 +205,18 @@ nothing and explains why; `--allow-unpinned` keeps the file anyway, but the app 
 | MediaPipe keypoints | lighting and occlusion scores | gates, train alignment, operator gesture |
 | fps, latency, dropped frames, stale/failed detection | head-region face obscuring | |
 
+**Evidence-source badge.** Every check derived from a video frame carries `MODEL_INFERENCE`, including the
+placeholder / unobserved ones in the right-hand column above. For those the check is UNKNOWN, its explanation
+reads "... not observed by this camera — cannot verify" (for example "Restraint on C1-R1-S1 not observed by
+this camera — cannot verify (no trained restraint model)") and `evidence.note = "not observed"`. The badge
+identifies the evidence pipeline; it does not mean a model verified the value.
+
+**Overrides in video mode.** An operator override is refused for every unobserved value (placeholder
+restraint, `belt_model == "none"`, no gate observation, train confidence 0, confidence 0.0) and always for
+`operator.visual_check`. It may be accepted for a degraded-but-real reading, such as a seat's EMPTY-at-0.6
+occupancy or a posture capped at 0.6, up to 2 per cycle. The station still holds
+(`backend/tests/domain/test_safety_fixes.py::test_webcam_bench_video_no_override_sequence_reaches_clear`).
+
 ## 4. Offline behaviour
 * No weights → `UnavailableDetector`: no detections, `health.model_available=false`, error text with
   `python scripts/download_models.py`. The domain raises `model.health` FAULT. Seats are reported with
@@ -236,7 +250,8 @@ The pipeline processes at most 10 fps (`PipelineSettings.max_process_fps`) and o
 10 Hz loop on this CPU.
 
 ## 6. Limitations (read before demoing)
-* **No restraint model** ⇒ video mode holds on every occupied seat's restraint check. This is intentional.
+* **No restraint model** ⇒ video mode holds on every seat's restraint check, and it cannot be overridden. This is
+  intentional.
 * **Missed person ⇒ seat unverifiable.** A rider the detector misses (occluded, unusual viewpoint, low light)
   yields EMPTY at confidence 0.6, below `occupancy_min_conf` 0.7, so the seat is UNKNOWN and holds dispatch.
   Video mode therefore can never positively clear an empty seat. The synthetic clip shows this (drawn

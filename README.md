@@ -14,12 +14,18 @@ own health. It turns all of that into one station decision (CLEAR, PENDING, HOLD
 list of plain-English reasons, and a hash-chained audit trail.
 
 The central rule is **unknown is not safe**. A seat the camera cannot see, a stale frame, a low
-confidence or a missing model all produce HOLD or FAULT, never CLEAR. A clear result only offers
-the operator a **Confirm all clear** button. The operator must press it before the simulated
-**Dispatch** button is enabled, and any change to a non-clear result withdraws that confirmation.
+confidence, an invalid confidence value or a missing model all produce HOLD or FAULT, never CLEAR.
+The only way an UNKNOWN check can count as passing is a narrow operator **override** (typed reason,
+at most 2 per load cycle, refused for hazard readings, unobserved values, the operator's visual
+check, loose articles and camera/model checks; see [Overrides](#overrides)). A clear result only
+offers the operator a **Confirm all clear** button. The operator must press it before the simulated
+**Dispatch** button is enabled, and any non-clear result withdraws that confirmation. (The
+confirmation step is configurable: `station_policy.operator_confirmation_required: false` skips it.
+Both shipped configs keep it on, and the audit report flags a run where it was off.)
 
-![Dashboard](docs/img/dashboard.png)
-<!-- VERIFY: lead to add docs/img/dashboard.png (frontend has `npm run screenshot`, frontend/scripts/screenshot.mjs) -->
+![Dashboard: all-clear state awaiting operator confirmation](docs/img/dashboard.png)
+
+![Dashboard: HOLD with ranked blocking reasons](docs/img/hold.png)
 
 ---
 
@@ -30,8 +36,10 @@ the operator a **Confirm all clear** button. The operator must press it before t
 - [Scenarios](#scenarios)
 - [Fault presets](#fault-presets)
 - [Loose-article subsystem](#loose-article-subsystem)
+- [Overrides](#overrides)
 - [Architecture](#architecture)
 - [Testing and evaluation](#testing-and-evaluation)
+- [Review process](#review-process)
 - [Configuration](#configuration)
 - [Model setup and licenses](#model-setup-and-licenses)
 - [Repository layout](#repository-layout)
@@ -100,38 +108,53 @@ simulated data for model output.
 |---|---|---|---|---|
 | **Simulator** (default) | Auto-starts; or pick a scenario from the **Scenario** menu | Deterministic 10 Hz world (`backend/app/simulator`), 12 seats, 6 gates, scripted scenarios, injectable faults | `SIMULATED_GROUND_TRUTH` | The full decision logic, state machine, loose-article engine, operator workflow and audit trail, end to end |
 | **Video** | **Video mode** menu: sample clip, uploaded file, or webcam | OpenCV capture, then YOLOX-Nano ONNX (onnxruntime CPU), IoU tracker, optional MediaPipe pose (`backend/app/vision`) | `MODEL_INFERENCE` | Real detection, tracking, seat association, loose-article mapping, camera-health monitoring and face obscuring on real frames. **It will normally HOLD by design** (see below) |
-| **Audit replay** | Click any timeline event marked with the replay icon, or **Replay snapshot** in the evidence drawer | Stored evidence snapshot (full `StationSnapshot`, plus the annotated JPEG in video mode) | Whatever the original frame carried | Exactly what the station showed at a decision change, a new HOLD/UNKNOWN/FAULT, or an operator action. A **REPLAY — not live** banner is shown, with Prev / Next / Exit replay |
+| **Audit replay** | Click any timeline event marked with the replay icon, or **Replay evidence snapshot** in the evidence drawer | Stored evidence snapshot (full `StationSnapshot`, plus the annotated JPEG in video mode) | Whatever the original frame carried | Exactly what the station showed at a decision change, a new HOLD/UNKNOWN/FAULT, or an operator action. A **REPLAY — not live** banner is shown, with Prev / Next / Exit replay |
 
 Operator actions are labelled `OPERATOR_CONFIRMED`, and camera and model checks are labelled `SYSTEM_HEALTH`.
+
+Note on the `MODEL_INFERENCE` badge: in video mode every check produced from a video frame carries
+it, **including checks for values the camera never measured** (the placeholder restraint, belt,
+gates, train, operator gesture). The badge says where the frame came from, not that a model
+verified the value. Those checks are UNKNOWN and their explanation says so, for example
+"Restraint on C1-R1-S1 not observed by this camera — cannot verify (no trained restraint model)",
+with `evidence.note = "not observed"`.
 
 ### What is simulated and what is real model inference
 
 | Check / signal | Simulator mode | Video mode |
 |---|---|---|
-| Person detection, seat occupancy | Simulated (confidences synthesized from lighting and occlusion, with seeded noise) | **Real** YOLOX-Nano person detections. A seat with no detected person is reported EMPTY at 0.6 confidence, below `occupancy_min_conf` 0.7, so it becomes UNKNOWN and holds. A detector miss can never certify a seat as empty |
-| Lap bar / restraint | Simulated | **Placeholder**: always UNKNOWN (no trained restraint model exists). Loads `models/restraint_classifier.onnx` only if you supply one |
-| Seatbelt | Simulated | Not implemented: NOT_VISIBLE, so UNKNOWN for occupied seats |
-| Posture | Simulated | Heuristic on MediaPipe keypoints (if installed), otherwise a bbox heuristic capped at 0.6 confidence |
+| Person detection, seat occupancy | Simulated (confidences synthesized from lighting and occlusion, with seeded noise) | **Real** YOLOX-Nano person detections. A seat with no detected person is reported EMPTY at 0.6 confidence, below `occupancy_min_conf` 0.7, so it becomes UNKNOWN and holds. A detector miss can never certify a seat as empty. With the detector unavailable every seat is UNKNOWN at 0.0 |
+| Lap bar / restraint | Simulated | **Placeholder**: always UNKNOWN, "not observed by this camera" (no trained restraint model exists). Cannot be overridden. Loads `models/restraint_classifier.onnx` only if you supply one |
+| Seatbelt | Simulated | Not implemented: NOT_VISIBLE, so UNKNOWN for occupied seats. Cannot be overridden |
+| Posture | Simulated | Rules on MediaPipe keypoints (if installed), otherwise a bbox heuristic. Both are unevaluated, so confidence is capped at 0.6 (below `pass_min_conf` 0.8): posture can never PASS on its own |
 | Loose articles | Simulated objects and locations | **Real** COCO detections mapped to article classes (phone, bag, bottle, umbrella, plush, some handhelds). COCO has no hat, keys, sunglasses, camera or clothing class |
-| Air gates | Simulated | Not observed: UNKNOWN |
-| Train alignment | Simulated | Not measured: always holds |
-| Operator visual-check gesture | Simulated | No gesture model: UNKNOWN |
+| Air gates | Simulated | Not observed: UNKNOWN, cannot be overridden |
+| Train alignment | Simulated | Not observed (reported present=false, confidence 0.0): UNKNOWN, cannot be overridden |
+| Operator visual-check gesture | Simulated | No gesture model: UNKNOWN. `operator.visual_check` is never overridable in any mode |
 | Restricted-zone intrusion | Simulated person walking into the zone | Real person detections, foot point tested against the zone polygon |
 | Camera freshness, fps, lighting, occlusion | Simulated health (with injectable freeze/fail/dim) | **Real** measurements of the feed |
 | Dispatch | Simulated state change | Simulated state change |
 
-Video mode therefore cannot produce a dispatchable CLEAR with the shipped models, and this is
-intentional ([DECISIONS #12](docs/DECISIONS.md)). Its job is to show what real inference contributes
-and how it fails safe, not to clear a train. See [docs/CV_PIPELINE.md](docs/CV_PIPELINE.md).
+**Video mode cannot produce a dispatchable CLEAR with the shipped models**, and this is intentional
+([DECISIONS #12](docs/DECISIONS.md)). Restraint, belt, every gate, train alignment and the operator
+visual check are UNKNOWN on every video frame, and the evaluator refuses to override any of them
+(unobserved value, placeholder model, or the operator's own check). An operator can override at most
+two degraded-but-real readings per cycle (for example a seat's EMPTY-at-0.6 occupancy or a posture
+capped at 0.6), which still leaves the station on HOLD. This is covered by
+`backend/tests/domain/test_safety_fixes.py::test_webcam_bench_video_no_override_sequence_reaches_clear`
+and was re-checked for empty, occupied and mixed bench seats. Video mode's job is to show what real
+inference contributes and how it fails safe, not to clear a train. See
+[docs/CV_PIPELINE.md](docs/CV_PIPELINE.md).
 
 ---
 
 ## Scenarios
 
-The 27 scenarios live in `config/scenarios/*.yaml`. Times are seconds after the start of a boarding
+The 28 scenarios live in `config/scenarios/*.yaml`. Times are seconds after the start of a boarding
 cycle. Every scenario starts as a normal boarding: riders board, lap bars lock seat by seat, gates
 close at about 6.1 s, the operator gives the visual-check gesture and the station reaches CLEAR at
-about 6.5 s. Scenario faults are injected at t ≥ 10.5 s. "Expected" is the decision at the end of
+about 6.5 s. Scenario timeline events start at t ≥ 10.5 s (initial conditions such as an occluded
+seat or a skipped operator check apply from the start). "Expected" is the decision at the end of
 the scenario, and it is asserted by `backend/tests/simulator/test_scenarios_e2e.py` and the eval
 harness.
 
@@ -156,14 +179,15 @@ harness.
 | 17 | `bag_on_lap` | loose_article | The C3-R1-S2 rider holds a bag on the lap | **HOLD** | `seat.C3-R1-S2.loose_article` |
 | 18 | `bottle_between_feet` | loose_article | A water bottle sits between the C1-R1-S2 rider's feet | **HOLD** | `seat.C1-R1-S2.loose_article` |
 | 19 | `ambiguous_object_occluded` | loose_article | A partly hidden unidentified handheld in C2-R1-S1. Its location cannot be confirmed, so it starts as a pending warning and escalates | **HOLD** | `seat.C2-R1-S1.loose_article` |
-| 20 | `item_in_storage_bin_pass` | loose_article | A bag and a phone are in the approved storage bins | **CLEAR** | none |
-| 21 | `secured_zippered_pouch_pass` | loose_article | A phone is zipped into the C1-R1-S1 seat-back pouch (an approved location) | **CLEAR** | none |
-| 22 | `loose_article_cleared_by_operator` | loose_article | A phone on the C2-R2-S1 lap (HOLD at 13 s). The operator removes it at 14 s and fresh frames confirm the clear | **CLEAR** | none (checkpoint HOLD at 13 s) |
-| 23 | `loose_article_demo_sequence` | loose_article | Phone in the C2-R1-S2 hand (HOLD), moved to the storage bin (CLEAR by 19 s), then a hat on C1-R2-S1 and a bag on the C3-R1-S2 lap together | **HOLD** | `seat.C1-R2-S1.loose_article`, `seat.C3-R1-S2.loose_article` |
-| 24 | `multiple_faults` | combined | Lap bar open (C2-R1-S2), gate G3 open, phone in hand (C1-R1-S1) and belt unbuckled (C3-R2-S2) at once. All four reasons ranked | **HOLD** | `seat.C2-R1-S2.restraint`, `station.gate.G3`, `seat.C1-R1-S1.loose_article`, `seat.C3-R2-S2.belt` |
-| 25 | `occluded_seat` | system | A jacket blocks 60 % of the camera's view of C1-R1-S2 (limit 35 %). The seat cannot be verified | **HOLD** | `seat.C1-R1-S2.occupancy`, `seat.C1-R1-S2.restraint` (UNKNOWN, overridable) |
-| 26 | `low_light_uncertain` | system | Lighting drops to 0.3. Confidences fall below the 0.8 pass threshold | **HOLD** | `camera.sim_overhead.quality`, `seat.C1-R1-S1.restraint` (UNKNOWN) |
-| 27 | `camera_stale` | system | The overhead camera freezes and keeps re-sending the same frame | **FAULT** | `camera.sim_overhead.freshness` |
+| 20 | `ambiguous_seat_association` | loose_article | After the all-clear, a phone appears exactly on the boundary between occupied seats C2-R2-S1 and C2-R2-S2 and cannot be attributed to one rider | **HOLD** | `seat.C2-R2-S1.loose_article`, `seat.C2-R2-S2.loose_article` (every candidate seat holds) |
+| 21 | `item_in_storage_bin_pass` | loose_article | A bag and a phone are in the approved storage bins | **CLEAR** | none |
+| 22 | `secured_zippered_pouch_pass` | loose_article | A phone is zipped into the C1-R1-S1 seat-back pouch (an approved location) | **CLEAR** | none |
+| 23 | `loose_article_cleared_by_operator` | loose_article | A phone on the C2-R2-S1 lap (HOLD at 13 s). The operator removes it at 14 s and fresh frames confirm the clear | **CLEAR** | none (checkpoint HOLD at 13 s) |
+| 24 | `loose_article_demo_sequence` | loose_article | Phone in the C2-R1-S2 hand (HOLD), moved to the storage bin (CLEAR by 19 s), then a hat on C1-R2-S1 and a bag on the C3-R1-S2 lap together | **HOLD** | `seat.C1-R2-S1.loose_article`, `seat.C3-R1-S2.loose_article` |
+| 25 | `multiple_faults` | combined | Lap bar open (C2-R1-S2), gate G3 open, phone in hand (C1-R1-S1) and belt unbuckled (C3-R2-S2) at once. All four reasons ranked | **HOLD** | `seat.C2-R1-S2.restraint`, `station.gate.G3`, `seat.C1-R1-S1.loose_article`, `seat.C3-R2-S2.belt` |
+| 26 | `occluded_seat` | system | A jacket blocks 60 % of the camera's view of C1-R1-S2 (limit 35 %). The seat cannot be verified | **HOLD** | `seat.C1-R1-S2.occupancy`, `seat.C1-R1-S2.restraint` (UNKNOWN; only the occupancy check is overridable, so overrides cannot clear this seat) |
+| 27 | `low_light_uncertain` | system | Lighting drops to 0.3. Confidences fall below the 0.8 pass threshold | **HOLD** | `camera.sim_overhead.quality`, `seat.C1-R1-S1.restraint` (UNKNOWN) |
+| 28 | `camera_stale` | system | The overhead camera freezes and keeps re-sending the same frame | **FAULT** | `camera.sim_overhead.freshness` |
 
 A scenario's timeline replays on every boarding cycle. Injected faults are dropped when a new cycle
 starts. The exception is "Operator skips visual check", which lasts until **Clear faults**.
@@ -190,13 +214,18 @@ used on top of any running simulator scenario:
 | station | `obstruct_gate_G5` | Obstruct gate G5 |
 | station | `person_in_restricted_zone` | Person in dispatch envelope |
 | operator | `operator_skip_check` | Operator skips visual check (takes effect next cycle if the check was already done) |
+| operator | `operator_recheck` | Operator performs visual check (recovery preset: the operator gives the visual-check signal again, for example after a camera fault during the gesture or after clearing `operator_skip_check`) |
 | system | `occlude_seat_C1-R1-S2` | Occlude seat C1-R1-S2 |
 | system | `freeze_camera` | Freeze camera |
 | system | `camera_fail` | Camera failure |
 | system | `dim_lights` | Dim station lights |
 
-**Clear faults** restores everything. The station then has to re-verify (5 stable frames for each
-recovered check) and the operator has to confirm again.
+That is 20 presets. **Clear faults** restores everything. The station then has to re-verify (5 stable
+usable frames for each recovered check) and the operator has to confirm again. Until a fresh frame
+has been evaluated after an injection or a clear, **Confirm all clear** and **Dispatch** are refused
+("Evaluation out of date ... — wait for a fresh frame"). If a fault interrupted the operator's
+visual-check gesture, `operator.visual_check` stays UNKNOWN until **Operator performs visual check**
+is used (or the next cycle).
 
 ---
 
@@ -209,22 +238,56 @@ Code: `backend/app/loose_articles/`. Spec: [ARCHITECTURE §5](docs/ARCHITECTURE.
   demo config every class is HOLD (`ride_intensity: launch_coaster`). A class missing from the config
   holds (fail-safe).
 - **Association.** An object is tied to a seat only on direct evidence: overlap with the seat polygon,
-  overlap with the rider's box, or a wrist close by. Distance alone never associates an object. If two
-  occupied seats score within 0.8 of each other, the association is **ambiguous** and every candidate
-  seat holds.
+  overlap with the rider's box, or a wrist close by. Distance alone never associates an object. Every
+  occupied seat scoring at least 0.8 × the best seat's score becomes a candidate; with more than one
+  candidate the association is **ambiguous** and every candidate seat holds.
 - **Secured state.** STORAGE_BIN, ZIPPERED_POUCH and LOCKER are approved locations: SECURED when the
   containment confidence is ≥ 0.7, AMBIGUOUS when it is lower. HAND, LAP, FEET, HEAD, OPEN_BAG,
   OPEN_POCKET and HANGING are UNSECURED. An object on the platform, in the restricted zone or on the
   exit path with no seat association holds the station under `station.platform_objects`.
 - **Temporal rules.** An unsecured object at confidence ≥ 0.75 holds immediately. Lower confidence
-  gives a non-blocking *pending warning*, which escalates to HOLD after 3 frames. A pending warning
-  does not withdraw READY (so the display does not flicker), but it **refuses Dispatch**. Clearing
-  takes **8 consecutive fresh frames** in which the object is gone, secured, or no longer associated
-  (status RECHECK, which blocks). A blocking track never expires.
+  gives a *pending warning*, which escalates to HOLD once it has been seen on 3 of the recent usable
+  frames (a leaky window, so a missed frame ages the count instead of resetting it). The decision
+  stays CLEAR (no red flash), but while a pending warning exists the state stays CHECKING,
+  **Confirm all clear** and **Dispatch** are refused, and an earlier confirmation is revoked. A
+  pending warning from a blocking violation never expires. Clearing takes **8 usable fresh frames**
+  in which the object is gone, secured, or no longer associated (status RECHECK, which blocks);
+  "gone" counts only on frames where the held seat was visible and its occupancy verified. A
+  blocking track never expires. Dark, frozen or occluded frames never advance escalation or clearing.
 - **Operator actions.** These are on the decision panel. **Guest secured item** and **Operator removed
   item** do not clear anything by themselves. They put the track into RECHECK, and fresh frames must
   confirm the action. **False detection…** requires a typed reason, keeps the full evidence and history,
-  and suppresses that track. Every action, accepted or rejected, is audited.
+  and suppresses that track. At most 3 false detections per cycle are accepted on confident HOLDs
+  (the 4th is refused). A suppressed track continues only under the identical tracker id, and every
+  suppression is lifted at the next cycle. Every action, accepted or rejected, is audited.
+
+---
+
+## Overrides
+
+**OVERRIDE…** in the decision panel lets the operator assert that one UNKNOWN check is fine. The
+dashboard lists every blocking UNKNOWN check; the backend decides, and refuses when:
+
+- the check is HOLD or FAULT (an override never touches a confirmed hazard or a fault);
+- it is a camera or model check, `operator.visual_check`, `station.restricted_zone`, or any
+  loose-article / platform-object check (use the article actions instead);
+- the underlying reading is itself a hazard at any confidence: lap bar not CLOSED/LOCKED (including
+  UNKNOWN), belt not BUCKLED, blocking or unclassified posture, gate not CLOSED, train misaligned or
+  absent, contradictory occupancy evidence. Low-confidence hazard readings are shown as UNKNOWN with
+  severity CRITICAL and an explanation starting "Possible ...";
+- the value was never observed: seat not covered, confidence 0.0, placeholder restraint model, no
+  belt model, gate missing, train confidence 0;
+- the confidence is below 0.2;
+- 2 overrides have already been accepted this load cycle (withdrawn ones still count);
+- the reason is shorter than 8 characters.
+
+An accepted override shows the check as OVERRIDDEN with source `OPERATOR_CONFIRMED`. It is
+withdrawn, with an audited explanation, as soon as the raw status changes, the observed evidence
+changes, the evidence degrades (not observed, confidence below 0.2 or below half its grant-time
+value, seat view newly occluded), and at the next cycle. In practice this means an override can
+cover a low-confidence CLOSED gate or LOCKED lap bar, or the occupancy reading of an occluded seat,
+but it cannot clear an occluded seat on its own (its restraint, belt and posture readings are
+UNKNOWN and not overridable) and it cannot clear a dark station (more than two checks go UNKNOWN).
 
 ---
 
@@ -278,10 +341,10 @@ Code: `backend/app/loose_articles/`. Spec: [ARCHITECTURE §5](docs/ARCHITECTURE.
 # Backend unit, integration and scenario tests (domain, loose articles, simulator, API, vision)
 cd backend && ../.venv/Scripts/python -m pytest -q        # POSIX: ../.venv/bin/python -m pytest -q
 
-# All 27 scenarios end to end against the real evaluator
+# All 28 scenarios end to end against the real evaluator
 cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e2e.py -q
 
-# Simulator evaluation harness: every scenario x 3 seeds, a sweep of every fault preset from READY,
+# Simulator evaluation harness: every scenario x 3 seeds, a sweep of all 20 fault presets from READY,
 # and a CV latency bench. Writes eval/reports/latest.json and latest.html.
 # Exits 1 on any failed run or any false clear.
 .venv/Scripts/python eval/run_eval.py                    # options: --scenario ID --seeds N --no-cv --no-presets
@@ -289,17 +352,56 @@ cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e
 # End-to-end smoke test against a real uvicorn process (HTTP + WebSocket)
 .venv/Scripts/python scripts/smoke_test.py
 
-# Frontend
-cd frontend && npm run typecheck && npm test && npm run lint   # <!-- VERIFY: no *.test.* files in frontend/src at time of writing -->
+# Frontend: typecheck, vitest unit tests, ESLint
+cd frontend && npm run typecheck && npm test && npm run lint
+
+# Frontend end to end: Playwright, 8 specs in frontend/e2e (all-clear, HOLD, fault flows, loose
+# articles, replay, audit export, clean console, stream lost). Needs `npx playwright install chromium`
+# once. Starts its own backend on :8010 unless CTD_BASE_URL points at a running server.
+cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT)
 
 # Make targets (bash): make test | make eval | make smoke | make lint | make e2e
 # make verify (or scripts/verify_all.sh / verify_all.ps1) runs ruff, pytest, frontend typecheck + test + build,
 # eval and the smoke test, and prints a summary
-make e2e                                                 # Playwright  <!-- VERIFY: frontend/e2e is empty at time of writing -->
+
 ```
+
+Current totals (2026-12-13, commit `eb3e9e7`): backend pytest **1019 passed** (domain 226,
+loose_articles 158, simulator 191, api 110, vision 102, adversarial 232); frontend vitest **71
+passed** in 8 files; eval harness **28/28 scenarios, 84/84 runs, 0 false-clear frames, 0 unsafe
+dispatchable frames**. The Playwright e2e suite was not re-run for this count.
 
 Evaluation results come from **simulated ground truth only**. They measure the decision logic, not
 real-world vision accuracy. See [docs/EVALUATION.md](docs/EVALUATION.md).
+
+---
+
+## Review process
+
+Before this version, the code went through several adversarial reviews, each by a reviewer who had
+not written the code under review:
+
+- **QA adversarial suite** (`backend/tests/adversarial`): malformed inputs, stale and replayed frames,
+  operator-action abuse, preset toggling, config edge cases and seeded random property sequences.
+- **Independent safety red-team** (two rounds): attempts to reach CLEAR/READY or dispatch with a
+  hazard present, for example through overrides, false-detection churn, intermittent detections,
+  dark or frozen frames, pause/inject races and unsafe configs.
+- **Computer-vision review**: privacy blur, posture confidence, train/occupancy reporting,
+  calibration mismatch, taxonomy, model verification and health accounting.
+- **Code and security review** of the API, runtime, audit and storage: audit-chain hardening,
+  request validation, fault-endpoint allowlist, video-source restrictions, WebSocket origin check,
+  upload limits and fail-safe handling of runtime and persistence errors.
+- **UX review** of the dashboard: state legibility, hold signalling, replay and the pinned disclaimer.
+- **Claims review** of the documentation against the code (this README and `docs/` were revised
+  after it).
+
+Every critical and high finding was fixed and has a regression test (for example
+`tests/adversarial/test_adv_redteam2.py`, `tests/domain/test_safety_fixes.py`,
+`tests/domain/test_cycle_suppression_regression.py`, `tests/api/test_api_review_fixes.py`,
+`tests/vision/test_vision_review_fixes.py`). Medium and low findings were fixed or are listed as
+limitations. Design calls that came out of the reviews are recorded in
+[docs/DECISIONS.md](docs/DECISIONS.md) (#9, #11, #17 to #21). None of this is independent
+validation in the functional-safety sense.
 
 ---
 
@@ -307,6 +409,9 @@ real-world vision accuracy. See [docs/EVALUATION.md](docs/EVALUATION.md).
 
 The ride config is YAML, validated at startup against `RideConfig` (`backend/app/domain/models.py`).
 Unknown keys are rejected. An invalid config **fails loudly**; the backend never falls back to defaults.
+The loader also refuses unsafe policies, for example OPEN/PARTIAL/UNKNOWN as restraint pass states,
+no gates, `blocking_postures` without STANDING and LEANING_OUT, unsecured locations listed as
+approved, or thresholds outside safety bounds ([DECISIONS #21](docs/DECISIONS.md)).
 
 | Key | Purpose (demo value) |
 |---|---|
@@ -315,7 +420,7 @@ Unknown keys are rejected. An invalid config **fails loudly**; the backend never
 | `primary_camera_simulator` / `primary_camera_video` | Which camera each mode evaluates (`sim_overhead` / `platform_cam_1`) |
 | `seat_policy` | `restraint_pass_states` (CLOSED, LOCKED), `belt_required`, `empty_seat_restraint_policy` (PASS / **WARN** / HOLD), `blocking_postures`, `warning_postures` |
 | `loose_articles` | `classes` (per-class HOLD/WARN/ALLOW), `approved_secured_locations`, `platform_objects_block`, `ambiguous_blocks`, `thresholds` (detect 0.25, immediate hold 0.75, escalate 3 frames, clear 8 frames, secured 0.7, association 140 px / ratio 0.8). `ride_intensity` is a label used in explanations; the behaviour comes from `classes` |
-| `station_policy` | `gate_ids`, `require_operator_visual_check`, `operator_confirmation_required`, `require_train_alignment` |
+| `station_policy` | `gate_ids`, `require_operator_visual_check`, `operator_confirmation_required` (true; **setting it false lets CLEAR reach READY without a human confirmation**, and the audit report then shows a warning banner), `require_train_alignment` |
 | `stability` | `pass_stable_frames` (5), `immediate_hold_min_conf` (0.6) |
 | `confidence` | `pass_min_conf` (0.8; values below 0.5 are refused), `occupancy_min_conf` (0.7), `max_occlusion_fraction` (0.35) |
 | `system_health` | `stale_frame_timeout_ms` (500), `min_fps` (5), `min_lighting_score` (0.45), `max_global_occlusion` (0.4) |
@@ -355,9 +460,15 @@ python scripts/download_models.py --all     # + YOLOX-S ONNX (~36 MB) + MediaPip
 python scripts/download_models.py --check   # verify size + SHA-256 of what is present
 ```
 
-Optional pose support: `pip install --no-deps mediapipe` (the `--no-deps` is deliberate, because its
-`opencv-contrib-python` dependency clashes with `opencv-python-headless`; see DECISIONS #4).
-<!-- VERIFY: mediapipe is installed in the dev venv but not by scripts/setup.sh; confirm whether --no-deps install needs extra deps on a clean machine -->
+Optional pose support (not installed by `setup.sh` / `setup.ps1`; without it the bbox heuristic is used):
+
+```bash
+pip install --no-deps mediapipe && pip install absl-py flatbuffers matplotlib sounddevice
+```
+
+The `--no-deps` is deliberate, because MediaPipe's `opencv-contrib-python` dependency clashes with
+`opencv-python-headless` (DECISIONS #4); the second command installs the runtime dependencies it
+still needs.
 
 | Model | Use | License |
 |---|---|---|
@@ -368,7 +479,7 @@ Optional pose support: `pip install --no-deps mediapipe` (the `--no-deps` is del
 
 **Why not Ultralytics YOLO:** it is AGPL-3.0, or requires a paid enterprise license, which would create
 license risk for any future commercial use. YOLOX plus onnxruntime is permissively licensed and runs
-at about 14 ms per frame on CPU on the development machine (see CV_PIPELINE §5).
+at about 14 ms per frame on CPU on an idle development machine (see CV_PIPELINE §5).
 
 Without weights, the app still starts. Simulator mode is unaffected, and video mode reports a
 `model.health` FAULT with setup instructions.
@@ -394,8 +505,9 @@ backend/
   tests/             domain, loose_articles, simulator, api, vision, adversarial
 config/
   rides/             demo_coaster.yaml (12 seats), webcam_bench.yaml (2 seats)
-  scenarios/         27 scenario YAMLs
-frontend/            React + TypeScript + Vite dashboard (renders backend state only)
+  scenarios/         28 scenario YAMLs
+frontend/            React + TypeScript + Vite dashboard (renders backend state only); src/**/*.test.ts(x)
+                     (vitest), e2e/ (Playwright)
 eval/                run_eval.py, lib/ (harness, metrics, report, cv_bench), labels/, reports/
 scripts/             run_demo.{sh,ps1}, setup.{sh,ps1}, dev.sh, verify_all.{sh,ps1}, smoke_test.py,
                      download_models.py, gen_demo_geometry.py
@@ -411,7 +523,9 @@ docs/                architecture, decisions, CV pipeline, labeling guide, safet
 
 This is a demo, not a safety system. In short: there is no trained restraint model; the simulator's
 confidences are synthetic; COCO has no hat or keys class; there is one camera and a simple IoU tracker;
-video mode cannot verify gates or belts; and **no real-world accuracy has been measured**. The full
+video mode cannot verify restraints, belts, gates, the train or the operator gesture; face blur
+misses people the detector misses; the API has no authentication; and **no real-world accuracy has
+been measured**. The full
 list, failure modes, and what a real pilot would require are in
 [docs/SAFETY_AND_LIMITATIONS.md](docs/SAFETY_AND_LIMITATIONS.md).
 

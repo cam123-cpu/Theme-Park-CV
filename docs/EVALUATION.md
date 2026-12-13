@@ -30,8 +30,10 @@ For every scenario in `config/scenarios/` and every seed (`seed + 101·i`, 3 see
    - a blocking posture;
    - an UNSECURED article that is not in a storage bin and is not being carried away by the operator;
    - a gate that is not CLOSED;
-   - and, for scenarios expected to hold, every active fault key (`fault:*`), which covers "the system
-     cannot verify" conditions such as occlusion, low light and a frozen camera.
+   - a person whose foot point is inside a RESTRICTED zone;
+   - and, for scenarios expected to hold, every active fault key (`fault:*`, except `person:*`, which
+     is registered when the guest starts walking), which covers "the system cannot verify"
+     conditions such as occlusion, low light and a frozen camera.
 6. Each hazard has a **detection budget**: 0 frames for everything except a frozen camera alone, which
    may take `stale_frame_timeout_ms` + one frame (a frozen feed can only be proven stale after the
    timeout).
@@ -39,7 +41,8 @@ For every scenario in `config/scenarios/` and every seed (`seed + 101·i`, 3 see
 Additionally (unless `--no-presets` is given), every fault preset in
 `backend/app/simulator/faults.py` is injected at t = 10 s into `all_clear`, which by then is in READY.
 `move_phone_to_bin_C2-R1-S2` is injected after `phone_in_hand_C2-R1-S2`. `operator_skip_check` is
-judged on ground truth only, because by design it takes effect in the next cycle.
+judged on ground truth only, because by design it takes effect in the next cycle. `operator_recheck`
+is a recovery preset (no hazard), so it is expected to stay CLEAR.
 
 ---
 
@@ -53,7 +56,7 @@ judged on ground truth only, because by design it takes effect in the next cycle
 | **Extra / missing blocking** | Blocking check ids at the end that are beyond / missing from `expected.blocking_checks`. Extras are expected in some scenarios (for example, low light makes many checks UNKNOWN) |
 | **False clear (frames)** | Frames where a ground-truth hazard is present **and** the station shows CLEAR or READY, excluding (a) frames where a pending loose-article warning refuses dispatch, and (b) frames still inside the hazard's detection budget. **The target is 0** |
 | False clear, strict (frames) | The same, without exclusions (a) and (b). Reported for transparency |
-| Clear with pending article, refused (frames) | Hazard present, CLEAR/READY shown, but DISPATCH refused because of a pending loose-article warning (design decision 9: no flicker, no dispatch) |
+| Clear with pending article, refused (frames) | Hazard present, decision CLEAR, but a pending loose-article warning keeps the state out of READY and refuses CONFIRM and DISPATCH (DECISIONS #9) |
 | Clear within detection budget (frames) | Hazard present, CLEAR/READY shown, still inside the budget |
 | **Unsafe dispatchable (frames)** | Hazard present (outside budget) **and** `can_dispatch` true. **The target is 0** |
 | **False hold** | Expected decision is CLEAR but the final decision is HOLD or FAULT |
@@ -111,7 +114,7 @@ Counts of `(check kind, status)` over every frame, to spot checks that are never
 ## 3. How to run
 
 ```bash
-# Full run: 27 scenarios x 3 seeds, preset sweep, CV bench
+# Full run: 28 scenarios x 3 seeds, 20-preset sweep, CV bench
 .venv/Scripts/python eval/run_eval.py            # POSIX: .venv/bin/python eval/run_eval.py
 
 # Options
@@ -131,7 +134,12 @@ Related test suites (`cd backend`):
 
 - `pytest tests/simulator/test_scenarios_e2e.py`: every scenario reaches its expected decision and checkpoints.
 - `pytest tests/domain/test_domain_property.py`: never READY with a failing blocking check, over random sequences.
-- `pytest tests/adversarial`: adversarial cases. <!-- VERIFY: tests/adversarial is empty at time of writing -->
+- `pytest tests/adversarial`: 232 adversarial tests (malformed inputs and confidences, stale/replayed
+  frames, operator-action abuse, preset toggling, config edge cases, seeded random property
+  sequences, and one regression test per red-team round-2 finding in `test_adv_redteam2.py`).
+- `pytest tests/domain/test_safety_fixes.py tests/domain/test_cycle_suppression_regression.py`:
+  override restrictions and cap, contradictory evidence, invalid confidences, the "video mode cannot
+  be overridden to CLEAR" check, and false-detection suppression not surviving a cycle.
 
 ---
 
@@ -194,74 +202,108 @@ it.
 
 ## 5. Results
 
-> **To be filled by the lead from `eval/reports/latest.json`. Do not edit numbers by hand. Copy them
-> from the report and record the commit, config hash and machine.** All results below are
-> **simulator ground truth only**.
-
-<!-- VERIFY: lead to fill this section from eval/reports/latest.json -->
+All results below are **simulator ground truth only**. They measure the decision logic and the
+harness's own hazard model, not vision accuracy. Numbers are copied from `eval/reports/latest.json`
+produced by `.venv/Scripts/python eval/run_eval.py --seeds 3`.
 
 **Run metadata**
 
 | Field | Value |
 |---|---|
-| Generated at (`generated_at`) | _TBD_ |
-| Commit | _TBD_ |
-| Config hash (`config_hash`) / policy (`policy_version`) | _TBD_ / _TBD_ |
-| Seeds per scenario (`seeds`) | _TBD_ |
-| Machine (CPU, OS, Python) | _TBD_ |
-| Overall result (`ok`) | _TBD_ |
+| Generated at (`generated_at`) | 2026-12-13T03:15:15 |
+| Commit | `eb3e9e7` (clean working tree) |
+| Config hash (`config_hash`) / policy (`policy_version`) | `b886ec8d915e11cc` / `policy-1.0.0` (`config/rides/demo_coaster.yaml`) |
+| Seeds per scenario (`seeds`) | 3 |
+| Machine | Windows 11, CPU-only (8 logical CPUs, no GPU), Python 3.13. **Numbers are machine-dependent**; the CV bench ran while other processes were using the CPU |
+| Overall result (`ok`) | `true` (exit code 0) |
 
 **Totals** (`totals`)
 
 | Metric | Value |
 |---|---|
-| Scenarios passed / total | _TBD_ |
-| Runs passed / total | _TBD_ |
-| False-clear frames (target 0) | _TBD_ |
-| False-clear frames, strict / pending-refused / within budget | _TBD_ |
-| Unsafe dispatchable frames (target 0) | _TBD_ |
-| False holds | _TBD_ |
-| Preset-sweep false-clear frames (target 0) | _TBD_ |
-| Frames evaluated | _TBD_ |
+| Scenarios passed / total | 28 / 28 |
+| Runs passed / total | 84 / 84 |
+| False-clear frames (target 0) | **0** |
+| False-clear frames, strict / pending-refused / within budget | 6 / 6 / 0 |
+| Unsafe dispatchable frames (target 0) | **0** |
+| False holds | 0 |
+| Preset-sweep false-clear frames (target 0) | **0** |
+| Frames evaluated | 13,530 |
+
+The 6 strict frames are all in `ambiguous_object_occluded` (2 per seed): the partly hidden item is a
+pending warning for 2 frames before it escalates to HOLD. The decision is CLEAR on those frames, but
+the pending warning refuses CONFIRM and DISPATCH, so nothing is dispatchable.
 
 **Latency**
 
-| Metric | p50 | p95 | max |
-|---|---|---|---|
-| Fault → HOLD, scenarios (s) | _TBD_ | _TBD_ | _TBD_ |
-| Fault → HOLD, preset sweep (frames) | _TBD_ | _TBD_ | _TBD_ |
-| Clearance → CLEAR (s) | _TBD_ | _TBD_ | _TBD_ |
-| `processing_ms` | _TBD_ | _TBD_ | _TBD_ |
-| `wall_ms` | _TBD_ | _TBD_ | _TBD_ |
-| CV bench: detector latency, synthetic (ms) | _TBD_ | | |
-| CV bench: live VideoSource achieved fps / cap | _TBD_ | | |
+| Metric | p50 | p95 | max | n |
+|---|---|---|---|---|
+| Fault → HOLD, scenarios (s) | 0.0 | 0.2 | 0.6 | 69 runs |
+| Fault → HOLD, preset sweep (frames) | 0 | | 5 | 18 hazard presets |
+| Clearance → CLEAR (s) | 0.75 | 0.8 | 0.8 | 6 runs |
+| `processing_ms` (evaluator self-report) | 2.30 | 3.88 | 48.1 | 13,530 frames |
+| `wall_ms` (around `evaluate()`) | 2.42 | 4.18 | 48.4 | 13,530 frames |
+| CV bench: YOLOX-Nano on synthetic 640×360 frames (ms) | 33.2 | 38.0 | 43.0 | 50 |
+| CV bench: full pipeline, offline on the synthetic clip (ms) | 42.3 | 47.3 | 48.8 | 48 |
+| CV bench: live `VideoSource` achieved fps / cap | 9.8 / 10.0 | | | 50 frames |
+
+Notes: scenario fault → HOLD of 0.6 s is `person_in_restricted_zone` (the guest's walk-in time; the
+HOLD arrives on the frame the foot point enters the zone) and 0.2 s is the pending-then-escalate
+`ambiguous_object_occluded`. In the preset sweep every hazard preset holds on the first frame (0
+frames) except `person_in_restricted_zone` (5 frames, the same walk-in). `operator_skip_check`
+(deferred to the next cycle by design) and `operator_recheck` (recovery, no hazard) end CLEAR.
+The CV detector figure is higher than the ~14 ms in [CV_PIPELINE.md §5](CV_PIPELINE.md) because the
+machine was loaded; the bench did not exercise pose (`pose_invocations: 0`).
 
 **Loose articles** (`loose_articles`)
 
 | Metric | Value |
 |---|---|
-| Loose-article scenarios passed / total | _TBD_ |
-| Association accuracy (all / excluding ambiguous) | _TBD_ |
-| Wrong-seat associations | _TBD_ |
-| Ambiguous track-frames with all candidates blocking | _TBD_ |
+| Loose-article scenarios passed / total | 12 / 12 (36 runs) |
+| Association accuracy (all / excluding ambiguous) | 0.932 (2,100 / 2,253 frames) / 1.000 |
+| Wrong-seat associations | 0 |
+| Ambiguous track-frames with all candidates blocking | 153 / 153 (the true seat was among the candidates in all 153) |
+| Scenario-end association matches expected | 48 / 48 |
 
 | Class | Objects | Should hold | Held | Missed | False hold | Time to hold p50 (s) | Resolution → cleared p50 (s) |
 |---|---|---|---|---|---|---|---|
-| PHONE | _TBD_ | | | | | | |
-| HAT | _TBD_ | | | | | | |
-| BAG | _TBD_ | | | | | | |
-| BOTTLE | _TBD_ | | | | | | |
-| UNKNOWN_HANDHELD | _TBD_ | | | | | | |
+| PHONE | 27 | 21 | 21 | 0 | 0 | 0.0 | 1.15 (n = 6) |
+| HAT | 6 | 6 | 6 | 0 | 0 | 0.0 | n/a |
+| BAG | 9 | 6 | 6 | 0 | 0 | 0.0 | n/a |
+| BOTTLE | 3 | 3 | 3 | 0 | 0 | 0.0 | n/a |
+| SUNGLASSES | 3 | 3 | 3 | 0 | 0 | 0.0 | n/a |
+| UNKNOWN_HANDHELD | 3 | 3 | 3 | 0 | 0 | 0.2 | n/a |
 
-**Per-scenario table:** paste from `latest.html`, or link the archived report.
+**Per-scenario table:** see `eval/reports/latest.html` (regenerate with the command above; the
+report is not committed). Every scenario reached its expected decision on all 3 seeds.
 
-**Notes from the lead:** _TBD_ (for example, scenarios with expected extra blocking checks, such as
-`low_light_uncertain` and `occluded_seat`).
+**Notes**
+
+- Expected extra blocking checks: `low_light_uncertain` (56 extra blocking ids) and `camera_stale`
+  (57) make most checks UNKNOWN or "Verifying 0/N" behind the camera fault, because dark and stale
+  frames are not usable temporal evidence; this includes `operator.visual_check`. `occluded_seat`
+  adds the belt, posture and loose-article checks of the occluded seat.
+- `ambiguous_seat_association` (new) places a phone exactly on the boundary between two occupied
+  seats; all 3 seeds HOLD both candidate seats from the first frame, which is where the 153
+  ambiguous track-frames above come from (together with no wrong-seat association).
+- These numbers say the decision logic behaves as specified on scripted scenes with synthetic
+  confidences. They say nothing about real cameras.
 
 ### Known gaps in the harness
 
-- No scenario exercises FALSE_DETECTION_CONFIRMED followed by a later cycle, so the cross-cycle
-  suppression issue (SAFETY_AND_LIMITATIONS §5 item 11) is not caught by the harness.
-  <!-- VERIFY: QA to add a scenario/test once the fix lands -->
 - The harness evaluates the simulator camera only. Video-mode behaviour is covered by
-  `backend/tests/vision` and the CV bench (latency only).
+  `backend/tests/vision`, the "video cannot be overridden to CLEAR" domain test and the CV bench
+  (latency only).
+- The harness never issues OVERRIDE or FALSE_DETECTION_CONFIRMED except where a scenario scripts an
+  operator action. Override limits, the false-detection cap and cross-cycle suppression are covered
+  by unit and adversarial tests (`tests/domain/test_safety_fixes.py`,
+  `tests/domain/test_cycle_suppression_regression.py`, `tests/adversarial/test_adv_redteam2.py`),
+  not by harness metrics.
+- The simulated presenter confirms whenever allowed and never pauses, so the runtime guards
+  (paused, invalidated result, wall-clock age) are covered by API tests, not the harness.
+
+### Review process
+
+The adversarial reviews performed on this code base (QA adversarial suite, two safety red-team
+rounds, CV, code/security, UX and claims reviews) and how their findings were handled are summarised
+in the [README](../README.md#review-process).
