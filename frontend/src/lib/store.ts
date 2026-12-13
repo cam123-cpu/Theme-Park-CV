@@ -81,6 +81,27 @@ export function mergeEvents(existing: AuditEvent[], incoming: AuditEvent[], cap 
   return merged.length > cap ? merged.slice(merged.length - cap) : merged;
 }
 
+/** Highest seq held, or null when no events are loaded. */
+export function lastEventSeq(events: AuditEvent[]): number | null {
+  return events.length ? events[events.length - 1].seq : null;
+}
+
+/**
+ * The `after_seq` to backfill from when events before `incomingSeq` are
+ * missing (pass an event's seq, or a snapshot's `last_event_seq + 1`), or null
+ * when nothing is missing. Only the newest MAX_EVENTS are kept, so the fetch
+ * never starts further back than that window.
+ */
+export function backfillAfter(events: AuditEvent[], incomingSeq: number, cap = MAX_EVENTS): number | null {
+  const last = lastEventSeq(events);
+  if (last === null) {
+    // Nothing loaded yet: fetch the most recent window, not the oldest events.
+    return incomingSeq > 1 ? Math.max(0, incomingSeq - 1 - cap) : null;
+  }
+  if (incomingSeq <= last + 1) return null;
+  return Math.max(last, incomingSeq - 1 - cap);
+}
+
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "snapshot": {
@@ -172,6 +193,76 @@ export class Store {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
   };
+}
+
+export type FetchEvents = (runId: string, afterSeq: number | undefined) => Promise<AuditEvent[]>;
+
+/**
+ * Keeps the event list gap-free. The stream can miss events (reconnects, a
+ * backlog overflow close), so every live event and snapshot is checked against
+ * what the store holds; a gap triggers `GET /api/runs/{id}/events?after_seq=…`
+ * and the result is merged. At most one fetch is in flight; requests made
+ * meanwhile are coalesced into one follow-up fetch.
+ */
+export class EventBackfill {
+  private inflight = false;
+  private queued: { runId: string; after: number | undefined } | null = null;
+
+  constructor(
+    private readonly store: Store,
+    private readonly fetchEvents: FetchEvents,
+  ) {}
+
+  /** Dispatch a live event; backfill if it skipped ahead of what we hold. */
+  onEvent(e: AuditEvent): void {
+    const st = this.store.getState();
+    const sameRun = st.runId === null || st.runId === e.run_id;
+    const after = sameRun ? backfillAfter(st.events, e.seq) : null;
+    this.store.dispatch({ type: "event", event: e });
+    if (after !== null) this.request(e.run_id, after);
+  }
+
+  /** Dispatch a snapshot; backfill if its last_event_seq is ahead of what we hold. */
+  onSnapshot(s: StationSnapshot): void {
+    this.store.dispatch({ type: "snapshot", snapshot: s });
+    const seq = typeof s.last_event_seq === "number" ? s.last_event_seq : 0;
+    const after = backfillAfter(this.store.getState().events, seq + 1);
+    if (after !== null) this.request(s.run_id, after);
+  }
+
+  /** Stream recovered: fetch anything after the newest held event. */
+  resync(): void {
+    const st = this.store.getState();
+    const last = lastEventSeq(st.events);
+    if (st.runId && last !== null) this.request(st.runId, last);
+  }
+
+  request(runId: string, after: number | undefined): void {
+    if (this.inflight) {
+      const q = this.queued;
+      this.queued =
+        q && q.runId === runId
+          ? { runId, after: q.after === undefined || after === undefined ? undefined : Math.min(q.after, after) }
+          : { runId, after };
+      return;
+    }
+    this.inflight = true;
+    void this.fetchEvents(runId, after)
+      .then((list) => this.store.dispatch({ type: "events", events: list }))
+      .catch(() => {
+        /* events will still arrive over the stream; the next gap check retries */
+      })
+      .finally(() => {
+        this.inflight = false;
+        const q = this.queued;
+        this.queued = null;
+        if (q && q.runId === this.store.getState().runId) this.request(q.runId, q.after);
+      });
+  }
+
+  get busy(): boolean {
+    return this.inflight;
+  }
 }
 
 export const ACTION_LABELS: Record<OperatorActionType, string> = {

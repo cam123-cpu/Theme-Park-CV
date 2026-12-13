@@ -12,7 +12,8 @@ set_restraint               {seat, state: OPEN|PARTIAL|CLOSED|LOCKED|UNKNOWN}
 set_belt                    {seat, state: BUCKLED|UNBUCKLED|NOT_VISIBLE|NOT_APPLICABLE}
 set_posture                 {seat, posture: UPRIGHT|SLUMPED|LEANING_OUT|ARMS_RAISED|STANDING|MISSING}
 set_occupied                {seat, occupied: bool}
-add_article                 {object_id, class, location, seat?, occluded?, x?}
+add_article                 {object_id, class, location, seat?, occluded?, x?, between?}
+                            (between: a second seat id; the article sits on the boundary)
 move_article                {object_id, to: ArticleLocation, zone?}  (animated 0.8 s)
 remove_article              {object_id}
 drop_article                {object_id, to: PLATFORM|RESTRICTED_ZONE} (association lost)

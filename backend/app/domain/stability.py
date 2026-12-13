@@ -5,14 +5,17 @@
 * A raw PASS is only reported as PASS after ``pass_stable_frames`` consecutive
   raw PASS results on *distinct* frames. Until then it is shown as a blocking
   WARN with ``stability.verifying=True`` ("Verifying: k/N stable frames").
-* Re-evaluating the same ``frame_id`` (e.g. a dead source re-evaluated with a
-  later ``now``) never advances the streak.
+* Re-evaluating the same frame (e.g. a dead source re-evaluated with a later
+  ``now``) never advances the streak. The evaluator passes a frame *key*
+  (``policies.observation_key``: frame_id + timestamp + article digest), so a
+  reused frame_id with different content counts as a new frame.
 * There is no "previously PASS" shortcut at start-up: the first PASS of a run
   also has to earn its streak (fail-safe).
 """
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 
 from app.domain.models import CheckStatus, Severity, StabilityInfo, StationCheck
@@ -21,7 +24,7 @@ from app.domain.models import CheckStatus, Severity, StabilityInfo, StationCheck
 @dataclass
 class _Track:
     consecutive_pass: int = 0
-    last_frame_id: int | None = None
+    last_frame_id: Hashable | None = None
     last_raw: CheckStatus | None = None
 
 
@@ -42,7 +45,7 @@ class CheckStabilizer:
         t = self._tracks.get(check_id)
         return t.consecutive_pass if t else 0
 
-    def apply(self, check: StationCheck, frame_id: int) -> StationCheck:
+    def apply(self, check: StationCheck, frame_id: Hashable) -> StationCheck:
         """Return the stabilised output for a raw check (``check.status`` is the raw status)."""
         raw = check.raw_status
         t = self._tracks.setdefault(check.check_id, _Track())

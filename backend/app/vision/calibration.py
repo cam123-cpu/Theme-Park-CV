@@ -4,6 +4,11 @@ actual frame size, plus geometry helpers for seat assignment.
 Calibration polygons are authored for ``CameraConfig.width x height``. Frames
 arriving at another resolution (or downscaled for CPU budget) are handled by
 scaling the polygons, never by assuming the frame matches the config.
+
+x and y are scaled independently. If the frame's aspect ratio differs from the
+config's by more than ``ASPECT_TOLERANCE`` the polygons are distorted, so
+``aspect_mismatch`` is set and the pipeline reports the camera DEGRADED and every
+seat unverifiable (it never silently trusts distorted polygons).
 """
 
 from __future__ import annotations
@@ -16,6 +21,9 @@ import numpy as np
 from app.domain.models import CameraConfig, ZoneType
 
 BoxT = tuple[float, float, float, float]
+
+#: Max allowed |sx/sy - 1| before calibration is considered mismatched (2 %).
+ASPECT_TOLERANCE = 0.02
 
 
 def _scaled(poly, sx: float, sy: float) -> np.ndarray:
@@ -68,6 +76,18 @@ def overlap_fraction(bbox: BoxT, poly: np.ndarray) -> float:
     return float(inter / denom) if denom > 0 else 0.0
 
 
+def seat_overlap_fraction(bbox: BoxT, poly: np.ndarray) -> float:
+    """Intersection / seat-polygon area: how much of the SEAT the box covers.
+
+    Unlike ``overlap_fraction`` (intersection / min area) a small box inside a large seat
+    does not score 1.0. A large box covering the whole seat still scores 1.0, so seat
+    assignment additionally requires an anchor point (bbox bottom-centre) inside the seat.
+    """
+    inter = box_polygon_intersection(bbox, poly)
+    a = polygon_area(poly)
+    return float(min(1.0, inter / a)) if a > 0 else 0.0
+
+
 def fraction_outside(bbox: BoxT, poly: np.ndarray) -> float:
     """Fraction of the bbox area lying outside the polygon."""
     a = box_area(bbox)
@@ -103,6 +123,23 @@ class CameraCalibration:
         ]
         self.gate_polygons: dict[str, np.ndarray] = {g.gate_id: _scaled(g.polygon, self.sx, self.sy) for g in camera.gates}
 
+    @property
+    def aspect_mismatch(self) -> bool:
+        """True when x/y scale factors differ by more than ASPECT_TOLERANCE (polygons distorted)."""
+        return self.sy <= 0 or abs(self.sx / self.sy - 1.0) > ASPECT_TOLERANCE
+
+    def mismatch_message(self, source_size: tuple[int, int] | None = None) -> str:
+        """``calibration resolution mismatch (frame WxH vs config WxH)``; ``source_size`` = the
+        frame as delivered by the source (before any CPU-budget downscale)."""
+        fw, fh = source_size or (self.frame_width, self.frame_height)
+        extra = "" if source_size is None or tuple(source_size) == (self.frame_width, self.frame_height) else (
+            f", processed at {self.frame_width}x{self.frame_height}"
+        )
+        return (
+            f"calibration resolution mismatch (frame {fw}x{fh} vs config {self.camera.width}x{self.camera.height}"
+            f"{extra}; aspect differs by {abs(self.sx / self.sy - 1.0) * 100:.1f}% > {ASPECT_TOLERANCE * 100:.0f}%)"
+        )
+
     def to_camera_coords(self, bbox: BoxT) -> BoxT:
         """Frame pixels -> CameraConfig pixel space (the space ride-config geometry uses)."""
         return (bbox[0] / self.sx, bbox[1] / self.sy, bbox[2] / self.sx, bbox[3] / self.sy)
@@ -114,19 +151,30 @@ class CameraCalibration:
         return [z for z in self.zones if point_in_polygon(pt, z.polygon)]
 
     def assign_seats(
-        self, persons: list[tuple[str, BoxT]], min_overlap: float = 0.35
+        self,
+        persons: list[tuple[str, BoxT]],
+        min_overlap: float = 0.35,
+        anchors: dict[str, tuple[float, float]] | None = None,
     ) -> dict[str, tuple[str, float]]:
         """Greedy one-to-one assignment of person boxes to seats.
 
-        Score = overlap_fraction(person bbox, seat polygon). Pairs are taken in
-        descending score order; each seat and each person is used at most once,
-        and pairs below ``min_overlap`` are never assigned.
+        Score = seat_overlap_fraction(person bbox, seat polygon) = intersection / seat area.
+        A pair is only eligible if the person's anchor point lies inside the seat polygon:
+        ``anchors[pid]`` if given (e.g. hip midpoint), else the bbox bottom-centre. This stops a
+        large person standing in front of the car (whose box covers the seat, but whose feet
+        are on the platform below it) from being taken as the rider.
+        Pairs are taken in descending score order; each seat and each person is used at most
+        once, and pairs below ``min_overlap`` are never assigned.
         Returns {seat_id: (person_id, overlap)}.
         """
+        anchors = anchors or {}
         pairs: list[tuple[float, str, str]] = []
         for pid, box in persons:
+            anchor = anchors.get(pid) or foot_point(box)
             for sid, poly in self.seat_polygons.items():
-                ov = overlap_fraction(box, poly)
+                if not point_in_polygon(anchor, poly):
+                    continue
+                ov = seat_overlap_fraction(box, poly)
                 if ov >= min_overlap:
                     pairs.append((ov, sid, pid))
         pairs.sort(key=lambda t: (-t[0], t[1], t[2]))

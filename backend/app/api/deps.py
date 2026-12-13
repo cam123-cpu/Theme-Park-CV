@@ -25,6 +25,7 @@ class AppContext:
     manager: RunManager
     upload_dir: Path
     max_upload_bytes: int = MAX_UPLOAD_BYTES
+    cors_origins: list[str] = field(default_factory=list)
     extra: dict[str, object] = field(default_factory=dict)
 
 

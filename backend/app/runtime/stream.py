@@ -1,32 +1,92 @@
-"""In-process fan-out of snapshots and audit events to WebSocket clients."""
+"""In-process fan-out of snapshots and audit events to WebSocket clients.
+
+Audit events are never dropped: each client has an unbounded-in-practice FIFO of
+events. Snapshots are coalesced: a client only ever has the newest snapshot pending.
+If a client falls hopelessly behind (``max_backlog`` events queued) it is marked
+``overflowed`` and the WebSocket handler closes it, so the client reconnects and
+backfills from ``GET /api/runs/{id}/events`` instead of silently missing events.
+"""
 
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from typing import Any
 
 
+class StreamClient:
+    def __init__(self, max_backlog: int) -> None:
+        self._items: deque[dict[str, Any]] = deque()
+        self._snapshot_pending = False
+        self._event = asyncio.Event()
+        self._max_backlog = max_backlog
+        self.overflowed = False
+
+    def qsize(self) -> int:
+        return len(self._items)
+
+    def put(self, message: dict[str, Any]) -> None:
+        if self.overflowed:
+            return
+        if message.get("type") == "snapshot":
+            if self._snapshot_pending:
+                # Coalesce: drop the stale pending snapshot, keep ordering relative to events.
+                for i in range(len(self._items) - 1, -1, -1):
+                    if self._items[i].get("type") == "snapshot":
+                        del self._items[i]
+                        break
+            self._snapshot_pending = True
+        elif len(self._items) >= self._max_backlog:
+            self.overflowed = True
+            self._items.clear()
+            self._snapshot_pending = False
+        if not self.overflowed:
+            self._items.append(message)
+        self._event.set()
+
+    async def get(self) -> dict[str, Any]:
+        """Next message; raises ``OverflowError`` once the client has overflowed."""
+        while True:
+            if self.overflowed:
+                raise OverflowError("stream client fell too far behind")
+            if self._items:
+                msg = self._items.popleft()
+                if msg.get("type") == "snapshot":
+                    self._snapshot_pending = False
+                return msg
+            self._event.clear()
+            await self._event.wait()
+
+    def get_nowait(self) -> dict[str, Any]:
+        if not self._items:
+            raise asyncio.QueueEmpty
+        msg = self._items.popleft()
+        if msg.get("type") == "snapshot":
+            self._snapshot_pending = False
+        return msg
+
+
 class StreamHub:
-    def __init__(self, maxsize: int = 64) -> None:
-        self._maxsize = maxsize
-        self._clients: set[asyncio.Queue[dict[str, Any]]] = set()
+    def __init__(self, max_backlog: int = 20000) -> None:
+        self._max_backlog = max_backlog
+        self._clients: set[StreamClient] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def client_count(self) -> int:
         return len(self._clients)
 
-    def register(self) -> asyncio.Queue[dict[str, Any]]:
-        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=self._maxsize)
+    def register(self) -> StreamClient:
+        client = StreamClient(self._max_backlog)
         self._loop = asyncio.get_running_loop()
-        self._clients.add(q)
-        return q
+        self._clients.add(client)
+        return client
 
-    def unregister(self, q: asyncio.Queue[dict[str, Any]]) -> None:
-        self._clients.discard(q)
+    def unregister(self, client: StreamClient) -> None:
+        self._clients.discard(client)
 
     def publish(self, message: dict[str, Any]) -> None:
-        """Non-blocking and thread-safe; a slow client loses its oldest queued message."""
+        """Non-blocking and thread-safe. Events are kept in order; snapshots are coalesced."""
         if not self._clients:
             return
         loop = self._loop
@@ -40,13 +100,5 @@ class StreamHub:
         self._deliver(message)
 
     def _deliver(self, message: dict[str, Any]) -> None:
-        for q in list(self._clients):
-            if q.full():
-                try:
-                    q.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
-            try:
-                q.put_nowait(message)
-            except asyncio.QueueFull:
-                pass
+        for client in list(self._clients):
+            client.put(message)

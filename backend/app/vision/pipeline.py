@@ -6,10 +6,18 @@ Implements ``app.domain.interfaces.FrameSource`` for video mode.
 Honesty rules baked in here (see docs/CV_PIPELINE.md):
 * Restraint comes from the restraint classifier; the default placeholder always
   says UNKNOWN / 0.0. Belt is always NOT_VISIBLE. No gates are observed. The
-  train is reported present=True, aligned=False, confidence 0.0 (not measured).
+  train is NOT observed by this camera: present=False, aligned=False,
+  confidence 0.0 (the domain reports train alignment UNKNOWN -> HOLD).
 * A seat with no calibration polygon is omitted, so the domain marks it UNKNOWN.
-* EMPTY is reported with modest confidence (0.75), and a seat overlapped by a
-  tentative or low-confidence person is UNKNOWN, never EMPTY.
+* EMPTY is reported with confidence 0.6, below occupancy_min_conf, so the domain
+  reports UNKNOWN; the annotation says "UNKNOWN (no person detected 0.60)". A seat
+  overlapped by a tentative or low-confidence person is UNKNOWN, never EMPTY.
+  With the detector unavailable every seat is UNKNOWN / 0.0.
+* Calibration aspect mismatch (> 2 %) -> camera DEGRADED and every seat
+  occluded / UNKNOWN. A seat too small for the occlusion grid -> occlusion 1.0.
+* Privacy: with face_blur on, every live person track (incl. ones not re-detected
+  this frame) and every raw person detection >= 0.1 gets a head-region blur; with
+  no detector the whole frame is pixelated.
 * When no new frame has arrived, ``next_frame`` returns None (the RunManager's
   freshness rule turns a dead feed into FAULT). After ``stale_frame_timeout_ms``
   a health-only observation with status STALE is also emitted, and if the
@@ -54,15 +62,15 @@ from app.domain.models import (
     StationState,
     TrainObservation,
 )
+from app.loose_articles.taxonomy import map_detector_label
 
 from .annotation import AnnotationBox, annotate_jpeg
-from .calibration import CameraCalibration, point_in_polygon
-from .detectors import Detection, Detector, create_detector
+from .calibration import CameraCalibration, overlap_fraction, point_in_polygon
+from .detectors import PERSON_BLUR_MIN_SCORE, Detection, Detector, create_detector
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
-from .taxonomy_map import map_coco_label
-from .tracking import IouTracker, TrackInput
+from .tracking import IouTracker, TrackInput, iou_matrix
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +97,12 @@ class PipelineSettings:
     jpeg_quality: int = 75
     occlusion_block_px: int = 10
     occlusion_std_threshold: float = 2.0
+    # Raw person detections at or above this score are blurred (privacy only; never tracked).
+    blur_person_min_conf: float = PERSON_BLUR_MIN_SCORE
+    # Webcam: consecutive failed reads tolerated before the capture is declared FAILED.
+    webcam_read_retries: int = 30
+    webcam_retry_wait_s: float = 0.05
+    capture_join_timeout_s: float = 3.0
 
 
 def resolve_source(source: str) -> tuple[str, Any]:
@@ -127,9 +141,25 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
 class _Capture(threading.Thread):
     """Background reader that keeps only the most recent frame."""
 
-    def __init__(self, kind: str, target: Any, loop: bool, clock: Callable[[], float]) -> None:
+    def __init__(
+        self,
+        kind: str,
+        target: Any,
+        loop: bool,
+        clock: Callable[[], float],
+        read_retries: int = 30,
+        retry_wait_s: float = 0.05,
+        join_timeout_s: float = 3.0,
+    ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.kind, self.target, self.loop, self.clock = kind, target, loop, clock
+        self.read_retries = max(0, int(read_retries))
+        self.retry_wait_s = retry_wait_s
+        self.join_timeout_s = join_timeout_s
+        self.failed = False  # capture thread gave up (exception or webcam retries exhausted)
+        self.transient_failures = 0  # webcam reads that failed but recovered
+        self._release_lock = threading.Lock()
+        self._released = False
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.frame: np.ndarray | None = None
@@ -149,16 +179,30 @@ class _Capture(threading.Thread):
             return (len(t) - 1) / (t[-1] - t[0])
         return self.nominal_fps
 
+    def _make_capture(self, *args: Any) -> cv2.VideoCapture:  # seam for tests
+        return cv2.VideoCapture(*args)
+
+    def _release(self) -> None:
+        with self._release_lock:
+            if self._released or self._cap is None:
+                return
+            self._released = True
+            cap = self._cap
+        try:
+            cap.release()
+        except Exception as e:  # pragma: no cover - best effort
+            log.warning("capture release failed: %s", e)
+
     def _open(self) -> cv2.VideoCapture | None:
         if self.kind == "webcam":
             api = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
-            cap = cv2.VideoCapture(int(self.target), api)
+            cap = self._make_capture(int(self.target), api)
         else:
             p = Path(self.target)
             if not p.is_file():
                 self.error = f"video file not found: {p}"
                 return None
-            cap = cv2.VideoCapture(str(p))
+            cap = self._make_capture(str(p))
         if not cap.isOpened():
             self.error = f"could not open {self.kind} source {self.target}"
             cap.release()
@@ -166,44 +210,74 @@ class _Capture(threading.Thread):
         return cap
 
     def run(self) -> None:
-        cap = self._open()
+        try:
+            cap = self._open()
+        except Exception as e:
+            log.exception("capture open failed")
+            self.error = f"capture open failed: {type(e).__name__}: {e}"
+            cap = None
         if cap is None:
             self.opened = False
             return
         self._cap = cap
+        try:
+            self._loop(cap)
+        except Exception as e:
+            log.exception("capture thread crashed")
+            self.error = f"capture thread crashed: {type(e).__name__}: {e}"
+            self.failed = True
+        finally:
+            self._release()
+
+    def _read_webcam_with_retry(self, cap: cv2.VideoCapture) -> tuple[bool, np.ndarray | None]:
+        """Webcams drop the odd read (USB hiccup, driver re-sync): retry before giving up."""
+        ok, frame = cap.read()
+        tries = 0
+        while (not ok or frame is None) and tries < self.read_retries and not self.stop_event.is_set():
+            tries += 1
+            self.stop_event.wait(self.retry_wait_s)
+            ok, frame = cap.read()
+        if ok and frame is not None and tries:
+            self.transient_failures += tries
+        return ok, frame
+
+    def _loop(self, cap: cv2.VideoCapture) -> None:
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
         self.nominal_fps = float(fps) if 1.0 <= fps <= 240.0 else (30.0 if self.kind == "webcam" else 25.0)
         self.opened = True
         period = 1.0 / self.nominal_fps
         next_due = self.clock()
-        try:
-            while not self.stop_event.is_set():
+        while not self.stop_event.is_set():
+            if self.kind == "webcam":
+                ok, frame = self._read_webcam_with_retry(cap)
+            else:
                 ok, frame = cap.read()
+            if self.stop_event.is_set():
+                break
+            if not ok or frame is None:
+                if self.kind == "file" and self.loop:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    ok, frame = cap.read()
                 if not ok or frame is None:
-                    if self.kind == "file" and self.loop:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        ok, frame = cap.read()
-                    if not ok or frame is None:
-                        if self.kind == "file":
-                            self.ended = True
-                        else:
-                            self.error = "webcam stopped delivering frames"
-                        break
-                now = self.clock()
-                with self.lock:
-                    self.frame = frame
-                    self.seq += 1
-                    self.frame_wall = now
-                    self._read_times.append(now)
-                if self.kind == "file":  # pace files at their native rate
-                    next_due += period
-                    delay = next_due - self.clock()
-                    if delay > 0:
-                        self.stop_event.wait(delay)
+                    if self.kind == "file":
+                        self.ended = True
                     else:
-                        next_due = self.clock()
-        finally:
-            cap.release()
+                        self.error = f"webcam stopped delivering frames ({self.read_retries + 1} consecutive failed reads)"
+                        self.failed = True
+                    break
+            now = self.clock()
+            with self.lock:
+                self.frame = frame
+                self.seq += 1
+                self.frame_wall = now
+                self._read_times.append(now)
+            if self.kind == "file":  # pace files at their native rate
+                next_due += period
+                delay = next_due - self.clock()
+                if delay > 0:
+                    self.stop_event.wait(delay)
+                else:
+                    next_due = self.clock()
 
     def latest(self) -> tuple[np.ndarray | None, int, float]:
         with self.lock:
@@ -212,7 +286,13 @@ class _Capture(threading.Thread):
     def stop(self) -> None:
         self.stop_event.set()
         if self.is_alive():
-            self.join(timeout=3.0)
+            self.join(timeout=self.join_timeout_s)
+        if self.is_alive():
+            # Thread is stuck (e.g. in a blocking driver read): release the device from this
+            # thread so the camera is not held, and say so.
+            log.warning("capture thread %s did not stop within %.1f s; releasing capture", self.name, self.join_timeout_s)
+            self.error = f"capture thread did not stop within {self.join_timeout_s:.1f} s; capture released by caller"
+            self._release()
 
 
 class VideoSource:
@@ -254,7 +334,10 @@ class VideoSource:
         self._loading_complete = False
         self._frame_id = 0
         self._last_seq = 0
-        self.dropped_frames = 0
+        self._last_seen_seq = 0
+        self.dropped_frames = 0  # LOST: captured frames overwritten before the pipeline ever saw them
+        self.skipped_frames = 0  # BUDGET-SKIPPED: frames seen but not processed (max_process_fps)
+        self._source_size: tuple[int, int] | None = None
         self._processed_walls: deque[float] = deque(maxlen=20)
         self._last_process_wall = -1e9
         self._last_new_frame_wall: float | None = None
@@ -274,7 +357,10 @@ class VideoSource:
             self._source_error: str | None = str(e)
         else:
             self._source_error = None
-            self._capture = _Capture(kind, target, loop, clock)
+            s = self.settings
+            self._capture = _Capture(
+                kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s
+            )
             self._capture.start()
         self.kind = kind
 
@@ -288,6 +374,8 @@ class VideoSource:
         if cap is None or cap.opened is False:
             return self._health_only(now, wall, CameraStatus.FAILED, self._capture_error() or "capture failed")
         frame, seq, frame_wall = cap.latest()
+        if cap.failed and (frame is None or seq == self._last_seq):
+            return self._health_only(now, wall, CameraStatus.FAILED, cap.error or "capture failed")
         if frame is None or seq == self._last_seq:
             if self._last_new_frame_wall is None:
                 if cap.opened is None or wall - self._started_wall < self.settings.open_timeout_s:
@@ -297,10 +385,9 @@ class VideoSource:
                 reason = "source ended (loop disabled)" if cap.ended else (cap.error or "no new frames")
                 return self._health_only(now, wall, CameraStatus.STALE, reason)
             return None
+        self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
             return None  # CPU budget: skip, newer frames keep arriving
-        if self._last_seq and seq > self._last_seq + 1:
-            self.dropped_frames += seq - self._last_seq - 1
         self._last_seq = seq
         self._last_new_frame_wall = wall
         self._last_process_wall = wall
@@ -342,6 +429,21 @@ class VideoSource:
     @property
     def loading_complete(self) -> bool:
         return self._loading_complete
+
+    def _account_seen(self, seq: int) -> None:
+        """Split unprocessed frames into LOST (overwritten in the capture slot before
+        ``next_frame`` ever saw them) and BUDGET-SKIPPED (seen, but superseded by a newer
+        frame before the CPU budget allowed processing). Only LOST goes into
+        ``CameraHealth.dropped_frames``."""
+        prev = self._last_seen_seq
+        if seq <= prev:
+            return
+        if prev:
+            if prev != self._last_seq:
+                self.skipped_frames += 1
+            if seq > prev + 1:
+                self.dropped_frames += seq - prev - 1
+        self._last_seen_seq = seq
 
     def _capture_error(self) -> str | None:
         if self._source_error:
@@ -399,6 +501,7 @@ class VideoSource:
     def _process(self, frame: np.ndarray, frame_ts: float, now: float, wall: float) -> SourceFrame:
         s = self.settings
         h, w = frame.shape[:2]
+        self._source_size = (w, h)
         if w > s.max_width:
             scale = s.max_width / w
             frame = cv2.resize(frame, (s.max_width, int(round(h * scale))), interpolation=cv2.INTER_AREA)
@@ -406,6 +509,8 @@ class VideoSource:
         if self._calib is None or (self._calib.frame_width, self._calib.frame_height) != (w, h):
             self._calib = CameraCalibration(self.camera, w, h)
         calib = self._calib
+        calib_mismatch = calib.aspect_mismatch
+        calib_msg = calib.mismatch_message(self._source_size) if calib_mismatch else None
         self._frame_id += 1
         fid = self._frame_id
         events: list[dict[str, Any]] = []
@@ -426,11 +531,21 @@ class VideoSource:
         persons_in = [
             TrackInput(d.bbox, d.confidence, "person") for d in dets if d.label == "person" and d.confidence >= s.person_min_conf
         ]
+        # Articles are tracked on the MAPPED ArticleClass (single taxonomy: app.loose_articles), with
+        # the raw COCO label as a vote, so cup/bottle flicker on one object still confirms one track.
         objects_in = []
         for d in dets:
-            mapped = map_coco_label(d.label, d.confidence) if d.label != "person" else None
-            if mapped is not None:
-                objects_in.append(TrackInput(d.bbox, d.confidence, d.label, {"article_class": mapped[0], "conf": mapped[1]}))
+            if d.label == "person":
+                continue
+            cls, mapped_conf = map_detector_label(d.label, d.confidence)
+            if cls is not None:
+                objects_in.append(
+                    TrackInput(
+                        d.bbox, d.confidence, cls.value,
+                        {"article_class": cls, "conf": mapped_conf, "raw_label": d.label, "raw_conf": d.confidence},
+                        vote_label=d.label,
+                    )
+                )  # fmt: skip
         self.person_tracker.update(persons_in)
         self.object_tracker.update(objects_in)
         persons_vis = self.person_tracker.visible(confirmed_only=False)
@@ -454,31 +569,47 @@ class VideoSource:
         annot_kps: dict[str, list[Keypoint]] = {}
         posed = 0
         assigned_ids = {pid for pid, _ in assigned.values()}
+        occ_min = self.config.confidence.occupancy_min_conf
         for sid in self.config.seat_ids():
             poly = calib.seat_polygons.get(sid)
             if poly is None:
                 continue  # not covered by this camera: domain marks UNKNOWN
-            occ_frac = self._seat_occlusion(umap, poly, small_scale, block)
+            occ_frac, occ_measurable = self._seat_occlusion(umap, poly, small_scale, block)
             r_state, r_conf = self.restraint.classify(self._crop(frame, poly))
             detail: dict[str, Any] = dict(self.restraint.detail())
             detail["belt_model"] = "none"
+            if not occ_measurable:
+                detail["occlusion"] = "occlusion not measurable (seat smaller than the occlusion grid)"
+            if calib_mismatch:
+                occ_frac = 1.0
+                detail["calibration"] = "calibration mismatch"
             common = dict(
                 seat_id=sid,
                 restraint=r_state,
                 restraint_conf=r_conf,
                 belt=BeltState.NOT_VISIBLE,
                 belt_conf=0.0,
-                occluded=occ_frac > self.config.confidence.max_occlusion_fraction,
+                occluded=calib_mismatch or occ_frac > self.config.confidence.max_occlusion_fraction,
                 occlusion_fraction=round(occ_frac, 3),
                 source=MI,
             )
+            unverifiable = None
+            if calib_mismatch:
+                unverifiable = ("calibration mismatch: seat polygons do not fit this frame", "UNKNOWN (calibration mismatch)")
+            elif not model_ok:
+                unverifiable = ("person detector unavailable", "UNKNOWN (detector unavailable)")
+            if unverifiable is not None:
+                detail["reason"] = unverifiable[0]
+                seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
+                seat_states[sid] = unverifiable[1]
+                continue
             if sid in assigned:
                 pid, overlap = assigned[sid]
                 trk = by_id[pid]
                 if trk.confidence < s.seat_person_min_conf:
                     detail["reason"] = "rider detection below seat confidence threshold"
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
-                    seat_states[sid] = "UNKNOWN"
+                    seat_states[sid] = f"UNKNOWN (low-confidence rider {trk.confidence:.2f})"
                     continue
                 kps: list[Keypoint] = []
                 if self.pose.available and posed < s.max_pose_persons:
@@ -513,24 +644,27 @@ class VideoSource:
                 doubtful = [
                     t for t in persons_vis
                     if (not t.confirmed or t.track_id not in assigned_ids)
-                    and calib_overlap(calib, t.bbox, poly) >= s.seat_min_overlap * 0.5
+                    and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
                 if doubtful:
-                    detail["reason"] = "unconfirmed person overlaps seat"
+                    detail["reason"] = "unconfirmed or non-seated person overlaps seat"
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
-                    seat_states[sid] = "UNKNOWN"
+                    seat_states[sid] = "UNKNOWN (person overlaps seat)"
                 else:
                     detail["empty_reason"] = "no person detected in seat region"
                     seat_obs.append(
                         SeatObservation(
                             occupancy=Occupancy.EMPTY,
-                            occupancy_conf=s.empty_conf if model_ok else 0.0,
+                            occupancy_conf=s.empty_conf,
                             posture=Posture.UNKNOWN,
                             detail=detail,
                             **common,
                         )
                     )
-                    seat_states[sid] = "EMPTY" if model_ok else "UNKNOWN"
+                    # Draw what the domain will conclude: below occupancy_min_conf this is not EMPTY.
+                    seat_states[sid] = (
+                        "EMPTY" if s.empty_conf >= occ_min else f"UNKNOWN (no person detected {s.empty_conf:.2f})"
+                    )
 
         # --- non-seated persons (no operator identification; gesture never inferred)
         persons_obs = [
@@ -558,8 +692,8 @@ class VideoSource:
                     observation_id=f"f{fid}-{t.track_id}",
                     track_hint=t.track_id,
                     article_class=cls,
-                    raw_label=t.label,
-                    raw_confidence=round(t.confidence, 4),
+                    raw_label=t.voted_label,  # confidence-weighted majority raw label of the track
+                    raw_confidence=round(float(t.extra.get("raw_conf", t.confidence)), 4),
                     confidence=round(float(t.extra.get("conf", t.confidence)), 4),
                     bbox=self._bbox(t.bbox),
                     source=MI,
@@ -571,8 +705,9 @@ class VideoSource:
         fps = self._fps()
         status = CameraStatus.OK
         hc = self.config.system_health
-        if light < hc.min_lighting_score or global_occ > hc.max_global_occlusion or fps < hc.min_fps:
+        if light < hc.min_lighting_score or global_occ > hc.max_global_occlusion or fps < hc.min_fps or calib_mismatch:
             status = CameraStatus.DEGRADED
+        notes = list(getattr(self.detector, "notes", None) or [])
         health = CameraHealth(
             camera_id=self.camera_id,
             status=status,
@@ -585,7 +720,7 @@ class VideoSource:
             model_available=model_ok,
             model_name=self.detector.name,
             model_version=self.detector.version,
-            error=model_err,
+            error="; ".join(e for e in (calib_msg, model_err, *notes) if e) or None,
         )
         self.last_health = health
         self._last_frame_timestamp = frame_ts
@@ -601,7 +736,8 @@ class VideoSource:
             articles=articles,
             persons=persons_obs,
             gates=[],
-            train=TrainObservation(present=True, aligned=False, confidence=0.0, source=MI),
+            # The train is not observed by this camera / pipeline: not present-and-unaligned, just unknown.
+            train=TrainObservation(present=False, aligned=False, confidence=0.0, source=MI),
             health=health,
             loading_complete=self._loading_complete,
         )
@@ -614,23 +750,47 @@ class VideoSource:
             )
             for t in persons_vis
         ]  # fmt: skip
-        boxes += [AnnotationBox(t.bbox, t.label, t.confidence, t.track_id, "object") for t in objects_vis]
+        boxes += [AnnotationBox(t.bbox, t.voted_label, t.confidence, t.track_id, "object") for t in objects_vis]
+        face_blur = self.config.privacy.face_blur
+        blur_boxes = self._blur_boxes(dets, annot_kps) if face_blur and model_ok else []
         hud = [
             f"{self.detector.name} {self.detector.version}" + ("" if model_ok else " UNAVAILABLE"),
-            f"infer {self.last_latency_ms:.0f} ms | {fps:.1f} fps | dropped {self.dropped_frames}",
+            f"infer {self.last_latency_ms:.0f} ms | {fps:.1f} fps | lost {self.dropped_frames} | budget-skipped {self.skipped_frames}",
             f"pose: {self.pose.method} | restraint: {self.restraint.name}",
             f"light {light:.2f} | occlusion {global_occ:.2f} | {'CHECKING' if self._loading_complete else 'LOADING'}",
+            "train: not observed by this camera (UNKNOWN)",
         ]
+        if calib_mismatch:
+            hud.append("CALIBRATION MISMATCH - seats unverifiable")
         try:
             jpeg = annotate_jpeg(
                 frame, calib, boxes, seat_states=seat_states, hud_lines=hud,
-                face_blur=self.config.privacy.face_blur, quality=s.jpeg_quality,
+                face_blur=face_blur, quality=s.jpeg_quality,
+                blur_boxes=blur_boxes, full_frame_privacy=face_blur and not model_ok,
             )  # fmt: skip
         except Exception as e:  # pragma: no cover - annotation must never take the pipeline down
             log.warning("annotation failed: %s", e)
             jpeg = None
         self.latest_jpeg = jpeg
         return SourceFrame(observation=obs, annotated_jpeg=jpeg, events=events)
+
+    def _blur_boxes(self, dets: list[Detection], annot_kps: dict[str, list[Keypoint]]) -> list[AnnotationBox]:
+        """Regions to obscure: every LIVE person track (including tracks not re-detected this
+        frame, at their last bbox, up to max_age frames) plus raw person detections down to
+        ``blur_person_min_conf`` that do not duplicate a track. Used for blur only."""
+        live = self.person_tracker.live()
+        out = [
+            AnnotationBox(t.bbox, "person", t.confidence, t.track_id, "person", annot_kps.get(t.track_id, []))
+            for t in live
+        ]
+        raw = [d for d in dets if d.label == "person" and d.confidence >= self.settings.blur_person_min_conf]
+        if raw:
+            trk = np.array([t.bbox for t in live], dtype=np.float32).reshape(-1, 4)
+            ious = iou_matrix(np.array([d.bbox for d in raw], dtype=np.float32), trk)
+            for i, d in enumerate(raw):
+                if ious.shape[1] == 0 or float(ious[i].max()) < 0.5:
+                    out.append(AnnotationBox(d.bbox, "person", d.confidence, None, "person"))
+        return out
 
     def _bbox(self, b: tuple[float, float, float, float]) -> BBox:
         x1, y1, x2, y2 = self._calib.to_camera_coords(b)  # type: ignore[union-attr]
@@ -648,7 +808,8 @@ class VideoSource:
         return frame[y1:y2, x1:x2]
 
     @staticmethod
-    def _seat_occlusion(umap: np.ndarray, poly: np.ndarray, small_scale: float, block: int) -> float:
+    def _seat_occlusion(umap: np.ndarray, poly: np.ndarray, small_scale: float, block: int) -> tuple[float, bool]:
+        """(fraction of near-uniform grid blocks inside the seat, measurable?)."""
         gh, gw = umap.shape
         inside = total = 0
         for gy in range(gh):
@@ -658,10 +819,11 @@ class VideoSource:
                 if point_in_polygon((cx, cy), poly):
                     total += 1
                     inside += int(umap[gy, gx])
-        return inside / total if total else 0.0
+        if not total:
+            return 1.0, False  # no grid block centre inside the seat: fail safe, treat as occluded
+        return inside / total, True
 
 
 def calib_overlap(calib: CameraCalibration, bbox, poly) -> float:
-    from .calibration import overlap_fraction
-
+    """Back-compat helper: overlap_fraction (intersection / min area)."""
     return overlap_fraction(bbox, poly)

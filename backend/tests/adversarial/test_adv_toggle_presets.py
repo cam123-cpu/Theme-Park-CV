@@ -107,6 +107,7 @@ def test_domain_critical_fault_holds_within_one_frame_from_ready(ride_config, na
 NOT_IMMEDIATE = {
     "operator_skip_check": "takes effect next cycle by design",
     "move_phone_to_bin_C2-R1-S2": "resolution preset, not a fault",
+    "operator_recheck": "recovery preset (operator repeats the visual check), not a fault",
     "person_in_restricted_zone": "guest walks in; covered by test_sim_person_walk_in_holds_on_zone_entry",
 }
 IMMEDIATE = [p["id"] for p in FAULT_PRESETS if p["id"] not in NOT_IMMEDIATE]
@@ -153,8 +154,8 @@ def test_sim_preset_from_ready_holds_on_next_frame(ride_config, scenarios, prese
 
 
 def test_sim_person_walk_in_holds_on_zone_entry(ride_config, scenarios):
-    from app.domain.policies import point_in_polygon
     from app.domain.models import ZoneType
+    from app.domain.policies import point_in_polygon
     src, ev, sm = _sim_to_ready(ride_config, scenarios)
     assert src.apply_control({"type": "inject", "preset_id": "person_in_restricted_zone"}, src.sim_time)["ok"]
     zones = [z for z in src.camera.zones if z.zone_type == ZoneType.RESTRICTED]

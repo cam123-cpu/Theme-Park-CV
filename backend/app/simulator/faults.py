@@ -60,6 +60,10 @@ FAULT_PRESETS: list[dict[str, Any]] = [
     _p("operator_skip_check", "Operator skips visual check", "operator",
        "Operator does not perform the visual-check gesture (takes effect next cycle if already done).",
        "operator_skip_check"),
+    _p("operator_recheck", "Operator performs visual check", "operator",
+       "Operator walks the train and gives the visual-check signal again (recovery: e.g. after a camera "
+       "fault during the gesture, or after clear_faults following operator_skip_check).",
+       "operator_check"),
     _p("occlude_seat_C1-R1-S2", "Occlude seat C1-R1-S2", "system",
        "A jacket blocks 60% of the camera view of the seat.", "occlude_seat", seat="C1-R1-S2", fraction=0.6),
     _p("freeze_camera", "Freeze camera", "system",

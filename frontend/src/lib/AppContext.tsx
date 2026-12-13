@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Api, ConfigInfo, FaultPreset, OperatorActionRequest, ScenarioSummary } from "./api";
 import { errorText } from "./api";
 import type { AuditEvent, OperatorActionResult } from "./contracts";
-import { ACTION_LABELS, Store, type AppState, type Selection } from "./store";
+import { ACTION_LABELS, EventBackfill, Store, type AppState, type Selection } from "./store";
 import { StreamClient, wsUrlFromLocation, type StreamHandlers } from "./stream";
 import { MockBackend, MockStream } from "../fixtures/mockBackend";
 
@@ -89,31 +89,17 @@ export function AppProvider({ api, store: injected, connect = true, children }: 
   // ------------------------------------------------------------ stream + event backlog
   useEffect(() => {
     if (!connect) return;
-    let fetchedRun: string | null = null;
     let lastStatus: string | null = null;
-    const backfill = async (runId: string) => {
-      const evs = store.getState().events;
-      const after = evs.length ? evs[evs.length - 1].seq : undefined;
-      try {
-        const list = await api.events(runId, after);
-        store.dispatch({ type: "events", events: list });
-      } catch {
-        /* events will still arrive over the stream */
-      }
-    };
+    // Gap-free event list: initial load fetches the newest window (from the snapshot's
+    // last_event_seq), and any seq gap on the stream is backfilled and merged.
+    const backfill = new EventBackfill(store, (runId, after) => api.events(runId, after));
     const handlers: StreamHandlers = {
-      onSnapshot: (s) => {
-        store.dispatch({ type: "snapshot", snapshot: s });
-        if (s.run_id !== fetchedRun) {
-          fetchedRun = s.run_id;
-          void backfill(s.run_id);
-        }
-      },
-      onEvent: (e: AuditEvent) => store.dispatch({ type: "event", event: e }),
+      onSnapshot: (s) => backfill.onSnapshot(s),
+      onEvent: (e: AuditEvent) => backfill.onEvent(e),
       onStatus: (info) => {
         store.dispatch({ type: "stream", info });
-        if (info.status === "live" && lastStatus !== null && lastStatus !== "live" && fetchedRun) {
-          void backfill(fetchedRun); // recovered: fill any gap
+        if (info.status === "live" && lastStatus !== null && lastStatus !== "live") {
+          backfill.resync(); // recovered: fill any gap
         }
         lastStatus = info.status;
       },

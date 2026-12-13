@@ -1,7 +1,8 @@
 # ClearToDispatch - single container serving API + WebSocket + dashboard on :8000.
 # UNTESTED in the authoring environment (no Docker available there).
 #   docker build -t cleartodispatch .
-#   docker run --rm -p 8000:8000 cleartodispatch      -> http://localhost:8000
+#   docker run --rm -p 127.0.0.1:8000:8000 cleartodispatch      -> http://localhost:8000
+#   (no authentication: publish the port on 127.0.0.1 only)
 # Model weights: models/ is copied if present on the build host (run
 # scripts/download_models.py first) - otherwise simulator mode still works and
 # video mode reports model.health FAULT. Build arg FETCH_MODELS=1 downloads them

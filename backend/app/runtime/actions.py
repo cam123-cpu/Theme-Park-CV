@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
@@ -20,6 +22,8 @@ from .errors import RuntimeApiError
 
 if TYPE_CHECKING:
     from .run import Run
+
+log = logging.getLogger(__name__)
 
 SM_ACTIONS = {
     OperatorActionType.CONFIRM_CLEAR,
@@ -40,10 +44,98 @@ RESOLUTIONS = {
     OperatorActionType.GUEST_SECURED_ITEM: "secured",
     OperatorActionType.OPERATOR_REMOVED_ITEM: "removed",
 }
+# Actions that would let the station proceed; refused while a runtime fault is active.
+PROCEED_ACTIONS = {OperatorActionType.CONFIRM_CLEAR, OperatorActionType.DISPATCH}
+
+# Free-text limits for operator input (H1).
+TEXT_LIMITS = {"operator_id": 64, "target_id": 200, "reason": 500}
+
+# Fault endpoint vocabulary (M4): simulator world changes only. Operator actions, scenario
+# loads, article resolution and fault clearing have their own audited endpoints.
+FAULT_COMMAND_ACTIONS = frozenset(
+    {
+        "set_restraint",
+        "set_belt",
+        "set_posture",
+        "set_occupied",
+        "add_article",
+        "move_article",
+        "remove_article",
+        "drop_article",
+        "set_gate",
+        "person_enter_zone",
+        "person_leave",
+        "operator_skip_check",
+        "set_lighting",
+        "occlude_seat",
+        "clear_occlusion",
+        "occlude_camera",
+        "camera_freeze",
+        "camera_fail",
+        "camera_restore",
+    }
+)
+FAULT_COMMAND_TYPES = ("inject", "command")
+
+
+def text_problem(field: str, value: str | None) -> str | None:
+    """Why a free-text field is unacceptable (length, control characters, lone surrogates)."""
+    if value is None:
+        return None
+    limit = TEXT_LIMITS.get(field)
+    if limit is not None and len(value) > limit:
+        return f"{field} must be at most {limit} characters"
+    for ch in value:
+        cat = unicodedata.category(ch)
+        if cat == "Cs":
+            return f"{field} contains an invalid (surrogate) character"
+        if cat == "Cc" and not (field == "reason" and ch in "\n\t"):
+            return f"{field} contains a control character"
+    return None
+
+
+def validate_fault_command(command: dict[str, Any]) -> dict[str, Any]:
+    """Allow only ``inject`` (preset) and ``command`` (fault vocabulary) control commands."""
+    ctype = command.get("type")
+    if ctype not in FAULT_COMMAND_TYPES:
+        raise RuntimeApiError(
+            422,
+            "FAULT_COMMAND_NOT_ALLOWED",
+            f"Fault command type {ctype!r} is not allowed here; use the dedicated endpoint "
+            "(operator actions, run control, DELETE /api/runs/current/faults).",
+            {"allowed_types": list(FAULT_COMMAND_TYPES)},
+        )
+    if ctype == "inject":
+        extra = set(command) - {"type", "preset_id"}
+        if extra or not isinstance(command.get("preset_id"), str):
+            raise RuntimeApiError(
+                422, "FAULT_COMMAND_INVALID", "inject takes only a string preset_id", {"unexpected": sorted(extra)}
+            )
+        return {"type": "inject", "preset_id": command["preset_id"]}
+    extra = set(command) - {"type", "action", "params"}
+    action = command.get("action")
+    params = command.get("params") or {}
+    if extra or not isinstance(params, dict):
+        raise RuntimeApiError(
+            422, "FAULT_COMMAND_INVALID", "command takes action and params (object) only",
+            {"unexpected": sorted(extra)},
+        )
+    if action not in FAULT_COMMAND_ACTIONS:
+        raise RuntimeApiError(
+            422,
+            "FAULT_COMMAND_NOT_ALLOWED",
+            f"Fault action {action!r} is not in the fault vocabulary.",
+            {"allowed_actions": sorted(FAULT_COMMAND_ACTIONS)},
+        )
+    return {"type": "command", "action": action, "params": dict(params)}
 
 
 def validate_action(action: OperatorAction) -> None:
     """Raise a 422 RuntimeApiError for structurally invalid actions."""
+    for field in TEXT_LIMITS:
+        problem = text_problem(field, getattr(action, field))
+        if problem:
+            raise RuntimeApiError(422, "INVALID_TEXT", problem, {"field": field})
     reason = (action.reason or "").strip()
     if action.action_type in REASON_REQUIRED and not reason:
         raise RuntimeApiError(
@@ -117,10 +209,16 @@ def perform_operator_action(
     try:
         validate_action(action)
     except RuntimeApiError as e:
-        _audit_rejected(run, action, e.message, now, origin)
+        _safe_audit_rejected(run, action, e.message, now, origin)
         run.refresh_snapshot(now)
         raise
     action = _translate_target(run, action)
+    if action.action_type in PROCEED_ACTIONS and run.runtime_faults:
+        message = "Runtime fault active — " + "; ".join(run.runtime_faults.values())
+        result = OperatorActionResult(accepted=False, message=message, action=action)
+        _safe_audit_rejected(run, action, message, now, origin)
+        run.refresh_snapshot(now)
+        return result
     transitions: list[StateTransition] = []
     confirmed_before = bool(run.sm.operator_confirmed)
     if action.action_type in SM_ACTIONS:
@@ -130,12 +228,50 @@ def perform_operator_action(
         result = run.evaluator.apply_operator_action(action, now)
 
     if not result.accepted:
-        _audit_rejected(run, action, result.message, now, origin)
+        _safe_audit_rejected(run, action, result.message, now, origin)
         run.refresh_snapshot(now)
         return result
 
-    run._after_transitions(transitions, now)
-    snapshot_id = run.store_evidence(now)
+    # State has been mutated. If anything below fails, the change must not stand silently:
+    # force the station to FAULT (revoking confirmation) and audit that best-effort.
+    try:
+        _record_accepted(run, action, result, transitions, confirmed_before, now, origin)
+    except Exception as e:
+        msg = f"{type(e).__name__}: {e}"
+        log.exception("operator action %s could not be audited", action.action_type.value)
+        run.force_fault(
+            now,
+            "action",
+            f"Operator action {action.action_type.value} could not be audited ({msg})",
+            extra={"action_type": action.action_type.value, "origin": origin, "error": msg},
+        )
+        raise RuntimeApiError(
+            500,
+            "AUDIT_FAILURE",
+            "The action could not be recorded in the audit log; the station was forced to FAULT.",
+            {"action_type": action.action_type.value},
+        ) from e
+    run.refresh_snapshot(now)
+    return result
+
+
+def _safe_audit_rejected(run: Run, action: OperatorAction, message: str, now: float, origin: str) -> None:
+    try:
+        _audit_rejected(run, action, message, now, origin)
+    except Exception:  # a rejection changed nothing; never let auditing it crash the request
+        log.exception("could not audit rejected operator action")
+
+
+def _record_accepted(
+    run: Run,
+    action: OperatorAction,
+    result: OperatorActionResult,
+    transitions: list[StateTransition],
+    confirmed_before: bool,
+    now: float,
+    origin: str,
+) -> None:
+    snapshot_id = run._safe_store_evidence(now)
     data: dict[str, Any] = {
         "action": action.model_dump(mode="json"),
         "origin": origin,
@@ -162,6 +298,7 @@ def perform_operator_action(
         snapshot_id=snapshot_id,
     )
     run._audit_state_transitions(transitions, now, EvidenceSource.OPERATOR_CONFIRMED, snapshot_id)
+    run._after_transitions(transitions, now)
     if transitions:
         run.source.on_station_state(run.sm.state, now)
 
@@ -179,8 +316,6 @@ def perform_operator_action(
     resolution = RESOLUTIONS.get(action.action_type)
     if resolution and run.mode == RunMode.SIMULATOR:
         _simulator_follow_up(run, action, resolution, now)
-    run.refresh_snapshot(now)
-    return result
 
 
 def _simulator_follow_up(run: Run, action: OperatorAction, resolution: str, now: float) -> None:
@@ -226,7 +361,7 @@ def inject_fault(
             label = str(preset.get("label") or preset_id)
         cmd: dict[str, Any] = {"type": "inject", "preset_id": preset_id}
     else:
-        cmd = dict(command or {})
+        cmd = validate_fault_command(dict(command or {}))
     reply = run.source.apply_control(cmd, now)
     if not reply.get("ok", False):
         raise RuntimeApiError(

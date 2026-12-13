@@ -78,6 +78,7 @@ class Article:
     home_seat: str | None = None  # seat used for zone placement (bin under seat ...)
     occluded: bool = False
     anchor_x: float | None = None
+    between_seat: str | None = None  # placed on the boundary between home_seat and this seat
     move_from: Rect | None = None
     move_to: ArticleLocation | None = None
     move_target_rect: Rect | None = None  # fixed target (removal -> operator)

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.audit.events import verify_chain
-from app.audit.export import build_export
+from app.audit.export import LiveTail, build_export, verify_run
 from app.audit.report import render_html_report
 from app.domain.models import (
     AuditEvent,
@@ -19,6 +19,7 @@ from app.domain.models import (
     RunSummary,
     StationSnapshot,
 )
+from app.runtime.actions import TEXT_LIMITS, text_problem
 from app.runtime.errors import RuntimeApiError
 from app.runtime.run_manager import RunRequest
 
@@ -27,25 +28,61 @@ from .deps import AppContext, Ctx
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
+def ensure_finite(value: Any, depth: int = 0) -> Any:
+    """Reject NaN/Infinity anywhere in a request value (H2) and absurd nesting."""
+    if depth > 20:
+        raise ValueError("value is nested too deeply")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("non-finite numbers (NaN/Infinity) are not allowed")
+    if isinstance(value, str) and text_problem("value", value):
+        raise ValueError(text_problem("value", value))
+    if isinstance(value, dict):
+        for k, v in value.items():
+            ensure_finite(k, depth + 1)
+            ensure_finite(v, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            ensure_finite(v, depth + 1)
+    return value
+
+
 class ControlRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     action: Literal["play", "pause", "reset", "speed", "load_scenario"]
     value: Any = None
 
+    @field_validator("value")
+    @classmethod
+    def _finite(cls, v: Any) -> Any:
+        return ensure_finite(v)
+
 
 class FaultRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    preset_id: str | None = None
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    preset_id: str | None = Field(default=None, max_length=120)
     command: dict[str, Any] | None = None
+
+    @field_validator("command")
+    @classmethod
+    def _finite(cls, v: Any) -> Any:
+        return ensure_finite(v)
 
 
 class OperatorActionIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     action_type: OperatorActionType
-    operator_id: str = "operator-demo"
-    target_id: str | None = None
-    reason: str | None = None
+    operator_id: str = Field(default="operator-demo", min_length=1, max_length=TEXT_LIMITS["operator_id"])
+    target_id: str | None = Field(default=None, max_length=TEXT_LIMITS["target_id"])
+    reason: str | None = Field(default=None, max_length=TEXT_LIMITS["reason"])
     timestamp: float | None = None  # ignored; the server stamps run-clock time
+
+    @field_validator("operator_id", "target_id", "reason")
+    @classmethod
+    def _clean_text(cls, v: str | None, info: Any) -> str | None:
+        problem = text_problem(info.field_name, v)
+        if problem:
+            raise ValueError(problem)
+        return v
 
 
 def _run_not_found(run_id: str) -> RuntimeApiError:
@@ -54,7 +91,7 @@ def _run_not_found(run_id: str) -> RuntimeApiError:
 
 @router.post("", status_code=201, response_model=StationSnapshot)
 async def start_run(req: RunRequest, ctx: Ctx) -> StationSnapshot:
-    return await ctx.manager.call(ctx.manager.start_run, req)
+    return await ctx.manager.start_run_async(req)
 
 
 @router.get("", response_model=list[RunSummary])
@@ -77,18 +114,18 @@ async def stop_current(ctx: Ctx) -> RunSummary:
 
 @router.post("/current/control", response_model=StationSnapshot)
 async def control(req: ControlRequest, ctx: Ctx) -> StationSnapshot:
-    return await ctx.manager.call(ctx.manager.control, req.action, req.value)
+    return await ctx.manager.call_in_thread(ctx.manager.control, req.action, req.value)
 
 
 @router.post("/current/faults")
 async def inject_fault(req: FaultRequest, ctx: Ctx) -> dict[str, Any]:
-    reply = await ctx.manager.call(ctx.manager.inject_fault, req.preset_id, req.command)
+    reply = await ctx.manager.call_in_thread(ctx.manager.inject_fault, req.preset_id, req.command)
     return {"ok": True, "reply": reply}
 
 
 @router.delete("/current/faults")
 async def clear_faults(ctx: Ctx) -> dict[str, Any]:
-    reply = await ctx.manager.call(ctx.manager.clear_faults)
+    reply = await ctx.manager.call_in_thread(ctx.manager.clear_faults)
     return {"ok": True, "reply": reply}
 
 
@@ -101,7 +138,7 @@ async def operator_action(body: OperatorActionIn, ctx: Ctx) -> OperatorActionRes
         reason=body.reason,
         timestamp=0.0,
     )
-    return await ctx.manager.call(ctx.manager.operator_action, action)
+    return await ctx.manager.call_in_thread(ctx.manager.operator_action, action)
 
 
 def _require_run(ctx: AppContext, run_id: str) -> RunSummary:
@@ -117,9 +154,17 @@ async def events(
     ctx: Ctx,
     after_seq: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=10000)] = 1000,
+    tail: Annotated[int | None, Query(ge=1, le=10000, description="the newest N events (ascending)")] = None,
 ) -> list[AuditEvent]:
     _require_run(ctx, run_id)
+    if tail is not None:
+        return ctx.db.get_events_tail(run_id, tail)
     return ctx.db.get_events(run_id, after_seq=after_seq, limit=limit)
+
+
+def _live(ctx: AppContext, run_id: str) -> LiveTail | None:
+    tail = ctx.manager.live_tail(run_id)
+    return LiveTail(*tail) if tail else None
 
 
 @router.get("/{run_id}/snapshots/{snapshot_id}.jpg")
@@ -145,7 +190,7 @@ async def snapshot(run_id: str, snapshot_id: str, ctx: Ctx) -> Response:
 @router.get("/{run_id}/export.json")
 async def export_json(run_id: str, ctx: Ctx) -> JSONResponse:
     summary = _require_run(ctx, run_id)
-    export = build_export(ctx.db, run_id, summary)
+    export = build_export(ctx.db, run_id, summary, _live(ctx, run_id))
     if export is None:
         raise _run_not_found(run_id)
     return JSONResponse(
@@ -156,7 +201,7 @@ async def export_json(run_id: str, ctx: Ctx) -> JSONResponse:
 @router.get("/{run_id}/report.html", response_class=HTMLResponse)
 async def report_html(run_id: str, ctx: Ctx) -> HTMLResponse:
     summary = _require_run(ctx, run_id)
-    export = build_export(ctx.db, run_id, summary)
+    export = build_export(ctx.db, run_id, summary, _live(ctx, run_id))
     if export is None:
         raise _run_not_found(run_id)
     return HTMLResponse(render_html_report(export))
@@ -164,7 +209,8 @@ async def report_html(run_id: str, ctx: Ctx) -> HTMLResponse:
 
 @router.get("/{run_id}/verify")
 async def verify(run_id: str, ctx: Ctx) -> dict[str, Any]:
-    _require_run(ctx, run_id)
-    events = ctx.db.get_event_dicts(run_id)
-    ok, bad = verify_chain(events)
-    return {"run_id": run_id, "ok": ok, "first_bad_seq": bad, "event_count": len(events)}
+    summary = _require_run(ctx, run_id)
+    report = verify_run(ctx.db, run_id, summary, _live(ctx, run_id))
+    if report is None:
+        raise _run_not_found(run_id)
+    return {"run_id": run_id, **report}

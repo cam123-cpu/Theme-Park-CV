@@ -8,9 +8,14 @@ StationEvaluator (loose-article association). The run is offline and determinist
 dropped by real-time pacing, so ``frame_idx`` maps exactly onto decoded frames.
 
 Metrics (per clip and pooled over NON-synthetic clips only):
-  * detection precision / recall at IoU >= --iou per class (PERSON = seated riders + platform persons)
+  * confirmed-track P/R (not raw detector P/R) at IoU >= --iou per class: predictions are the
+    pipeline's per-frame OUTPUT (confirmed person tracks = seated riders + platform persons, and
+    confirmed article tracks), so tentative first-frame tracks and sub-threshold detections are
+    never counted. This measures the pipeline, not the raw YOLOX detector.
   * seat-association accuracy of loose-article tracks vs ``seat_association``
   * restraint confusion matrix (truth x predicted) incl. false-closed count, occupancy confusion
+    (an EMPTY observation below confidence.occupancy_min_conf is counted as UNKNOWN, because that
+    is what the domain concludes from it)
   * station level: missed holds (decision CLEAR while ``should_hold`` is true)
 
 Synthetic clips are scored to exercise the code path, but their numbers are never accuracy claims.
@@ -163,6 +168,18 @@ def _bb(b) -> list[float]:
 
 # ---------------------------------------------------------------- scoring
 
+METRIC_LABEL = "confirmed-track P/R (not raw detector P/R)"
+
+
+def predicted_occupancy(seat, occupancy_min_conf: float) -> str:
+    """Occupancy as the domain will read it: EMPTY below ``occupancy_min_conf`` is UNKNOWN."""
+    if seat is None:
+        return "NO_OBSERVATION"
+    occ = seat.occupancy.value
+    if occ == "EMPTY" and seat.occupancy_conf < occupancy_min_conf:
+        return "UNKNOWN"
+    return occ
+
 
 def score_clip(doc: dict, config, thr: float) -> dict:
     import cv2
@@ -188,6 +205,7 @@ def score_clip(doc: dict, config, thr: float) -> dict:
     restraint = defaultdict(lambda: defaultdict(int))
     occupancy = defaultdict(lambda: defaultdict(int))
     station = {"frames": 0, "should_hold": 0, "missed_holds": 0, "false_holds": 0}
+    occ_min = config.confidence.occupancy_min_conf
     cap = cv2.VideoCapture(str(target))
     idx = -1
     t0 = time.perf_counter()
@@ -246,7 +264,7 @@ def score_clip(doc: dict, config, thr: float) -> dict:
             for s in lab["seats"]:
                 p = pred_seats.get(s["seat_id"])
                 restraint[s["restraint"]][p.restraint.value if p else "NO_OBSERVATION"] += 1
-                occupancy[s["occupancy"]][p.occupancy.value if p else "NO_OBSERVATION"] += 1
+                occupancy[s["occupancy"]][predicted_occupancy(p, occ_min)] += 1
             # ---- station
             if "should_hold" in lab:
                 station["frames"] += 1
@@ -268,6 +286,7 @@ def score_clip(doc: dict, config, thr: float) -> dict:
         "clip_id": doc["clip_id"], "synthetic": doc["synthetic"], "frames_decoded": idx + 1,
         "frames_labelled": len(labels), "iou_threshold": thr, "detector": vs.detector.name,
         "elapsed_s": round(time.perf_counter() - t0, 2),
+        "detection_metric": METRIC_LABEL,
         "detection": per_class,
         "association": {**assoc, "accuracy": (assoc["correct"] / assoc["scored"]) if assoc["scored"] else None},
         "restraint_confusion": {k: dict(v) for k, v in restraint.items()},
@@ -313,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         if "error" in c:
             print(f"   error: {c['error']}")
             continue
+        print(f"   {METRIC_LABEL}:")
         for cls, d in c["detection"].items():
             prec = "-" if d["precision"] is None else f"{d['precision']:.2f}"
             rec = "-" if d["recall"] is None else f"{d['recall']:.2f}"
@@ -330,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                 for k in ("tp", "fp", "fn"):
                     pooled[cls][k] += d[k]
         summary["pooled_detection_real"] = dict(pooled)
+        summary["pooled_detection_metric"] = METRIC_LABEL
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")

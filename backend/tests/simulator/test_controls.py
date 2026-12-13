@@ -23,8 +23,10 @@ REQUIRED_PRESETS = {
     "move_phone_to_bin_C2-R1-S2", "hat_on_C1-R2-S1", "bag_on_lap_C3-R1-S2", "bottle_feet_C1-R1-S2",
     "drop_object_platform", "lean_out_C3-R2-S1", "slump_C2-R2-S1", "open_gate_G3", "obstruct_gate_G5",
     "person_in_restricted_zone", "operator_skip_check", "occlude_seat_C1-R1-S2", "freeze_camera",
-    "camera_fail", "dim_lights",
+    "camera_fail", "dim_lights", "operator_recheck",
 }
+# Presets that resolve a situation rather than create a fault: no active fault afterwards.
+RECOVERY_PRESETS = {"move_phone_to_bin_C2-R1-S2", "operator_recheck"}
 
 
 def _state(src) -> str:
@@ -58,6 +60,9 @@ def test_every_preset_applies_and_changes_world(make_source, preset_id):
     if preset_id == "move_phone_to_bin_C2-R1-S2":
         assert src.apply_control({"type": "inject", "preset_id": "phone_in_hand_C2-R1-S2"}, 0)["ok"]
         src.step()
+    if preset_id == "operator_recheck":  # recovery preset: start from an operator_skip_check situation
+        assert src.apply_control({"type": "inject", "preset_id": "operator_skip_check"}, 0)["ok"]
+        src.step()
     if preset_id == "operator_skip_check":  # check already done this cycle: verify it persists to next
         src = make_source()
         src.step()
@@ -67,7 +72,7 @@ def test_every_preset_applies_and_changes_world(make_source, preset_id):
     assert res["fault_id"] == preset_id
     src.step()
     assert _state(src) != before
-    if preset_id != "move_phone_to_bin_C2-R1-S2":
+    if preset_id not in RECOVERY_PRESETS:
         assert preset_id in src.active_faults
     for _ in range(20):
         src.step()  # keeps running cleanly

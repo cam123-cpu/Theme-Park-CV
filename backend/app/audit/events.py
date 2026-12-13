@@ -2,8 +2,15 @@
 
 ``hash = sha256(prev_hash + canonical_json(event_without_hash))`` with
 ``prev_hash = "0" * 64`` for the first event of a run. Canonical JSON uses
-``sort_keys=True`` and ``separators=(",", ":")`` over the event dict in JSON mode
-(enums as their string values), excluding the ``hash`` key.
+``sort_keys=True``, ``separators=(",", ":")``, ``ensure_ascii=True`` and
+``allow_nan=False`` over the event dict in JSON mode (enums as their string values),
+excluding the ``hash`` key.
+
+Event bodies are sanitized *before* hashing and storing, identically: non-finite
+floats (NaN, +/-Infinity) become ``null`` and lone UTF-16 surrogates in strings are
+replaced, so what is hashed is exactly what is persisted and re-verified.
+Verification also accepts the legacy ``ensure_ascii=False`` encoding so chains
+written before this change still verify.
 """
 
 from __future__ import annotations
@@ -11,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -24,7 +32,32 @@ AuditListener = Callable[[AuditEvent], None]
 
 
 def canonical_json(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def _legacy_canonical_json(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _clean_str(s: str) -> str:
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:  # lone surrogates cannot be stored as UTF-8
+        return s.encode("utf-8", "replace").decode("utf-8")
+
+
+def sanitize(value: Any) -> Any:
+    """Make a JSON-mode value hash/store-stable: non-finite floats -> None, surrogates replaced."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return _clean_str(value)
+    if isinstance(value, dict):
+        return {_clean_str(str(k)): sanitize(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [sanitize(v) for v in value]
+    return value
 
 
 def _event_dict(event: AuditEvent | Mapping[str, Any]) -> dict[str, Any]:
@@ -38,6 +71,18 @@ def compute_hash(prev_hash: str, event_without_hash: Mapping[str, Any]) -> str:
     return hashlib.sha256((prev_hash + canonical_json(body)).encode("utf-8")).hexdigest()
 
 
+def _hash_matches(prev_hash: str, ev: Mapping[str, Any]) -> bool:
+    expected = ev.get("hash")
+    try:
+        if compute_hash(prev_hash, ev) == expected:
+            return True
+        body = {k: v for k, v in ev.items() if k != "hash"}
+        legacy = hashlib.sha256((prev_hash + _legacy_canonical_json(body)).encode("utf-8")).hexdigest()
+        return legacy == expected
+    except (ValueError, TypeError):  # NaN/Infinity or non-JSON content can never match
+        return False
+
+
 def verify_chain(events: Iterable[AuditEvent | Mapping[str, Any]]) -> tuple[bool, int | None]:
     """Verify an ordered event list. Returns (ok, first_bad_seq)."""
     prev_hash = GENESIS_HASH
@@ -49,7 +94,7 @@ def verify_chain(events: Iterable[AuditEvent | Mapping[str, Any]]) -> tuple[bool
             return False, seq
         if ev.get("prev_hash") != prev_hash:
             return False, seq
-        if compute_hash(prev_hash, ev) != ev.get("hash"):
+        if not _hash_matches(prev_hash, ev):
             return False, seq
         prev_hash = str(ev["hash"])
         prev_seq = seq
@@ -58,7 +103,7 @@ def verify_chain(events: Iterable[AuditEvent | Mapping[str, Any]]) -> tuple[bool
 
 def _jsonable(value: Any) -> Any:
     """Round-trip through JSON so stored data hashes identically after reload."""
-    return json.loads(json.dumps(value, default=_default))
+    return sanitize(json.loads(json.dumps(sanitize(value), default=_default)))
 
 
 def _default(o: Any) -> Any:
@@ -134,6 +179,9 @@ class AuditLog:
             "snapshot_id": snapshot_id,
             "prev_hash": prev_hash,
         }
+        body = sanitize(body)
+        if not math.isfinite(body["timestamp"] if body["timestamp"] is not None else math.nan):
+            raise ValueError("audit event timestamp must be finite")
         digest = compute_hash(prev_hash, body) if self.hash_chain else ""
         event = AuditEvent.model_validate({**body, "hash": digest})
         self._events.append(event)

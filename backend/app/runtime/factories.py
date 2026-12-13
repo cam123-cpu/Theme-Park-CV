@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import importlib
 import logging
-from dataclasses import dataclass
+import os
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -66,6 +68,81 @@ class RunFactory(Protocol):
     def simulator_available(self) -> bool: ...
 
 
+SAMPLE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
+UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$")
+WEBCAM_RE = re.compile(r"^[0-9]{1,2}$")
+VIDEO_SOURCE_FORMS = ["sample:<name>", "upload:<filename>", "webcam:<index>"]
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _default_upload_dir() -> Path:
+    from app.config.loader import REPO_ROOT
+
+    return Path(os.environ.get("CTD_UPLOAD_DIR", REPO_ROOT / "data" / "uploads"))
+
+
+@dataclass
+class VideoSourcePolicy:
+    """Which video sources a client may name (M6). Arbitrary server paths are never accepted.
+
+    * ``sample:<name>`` — a clip under ``sample_data/`` (name: ``[A-Za-z0-9_-]+``).
+    * ``upload:<filename>`` — a file previously stored by ``POST /api/video/upload``.
+    * ``webcam:<index>`` — a local camera, only when ``allow_webcam`` (setting / env
+      ``CTD_ALLOW_WEBCAM``; default on because this is a local single-user demo).
+    """
+
+    upload_dir: Path = field(default_factory=_default_upload_dir)
+    allow_webcam: bool = field(default_factory=lambda: _env_flag("CTD_ALLOW_WEBCAM", True))
+
+    def normalize(self, raw: str | None) -> str:
+        """Validate a client-supplied source; returns the canonical form stored in the audit log."""
+        if not raw:
+            raise RuntimeApiError(
+                422,
+                "VIDEO_SOURCE_REQUIRED",
+                "video_source is required for VIDEO runs.",
+                {"allowed_forms": VIDEO_SOURCE_FORMS},
+            )
+        kind, _, value = raw.strip().partition(":")
+        if kind == "sample" and SAMPLE_NAME_RE.match(value):
+            return f"sample:{value}"
+        if kind == "upload" and UPLOAD_NAME_RE.match(value):
+            self.upload_path(value)  # containment check
+            return f"upload:{value}"
+        if kind == "webcam" and WEBCAM_RE.match(value):
+            if not self.allow_webcam:
+                raise RuntimeApiError(
+                    403, "WEBCAM_DISABLED", "Webcam sources are disabled (set CTD_ALLOW_WEBCAM=1 to enable)."
+                )
+            return f"webcam:{int(value)}"
+        raise RuntimeApiError(
+            422,
+            "INVALID_VIDEO_SOURCE",
+            "video_source must be one of sample:<name>, upload:<filename> or webcam:<index>; "
+            "server file paths are not accepted.",
+            {"video_source": raw[:200], "allowed_forms": VIDEO_SOURCE_FORMS},
+        )
+
+    def upload_path(self, filename: str) -> Path:
+        root = self.upload_dir.resolve()
+        path = (root / filename).resolve()
+        if not path.is_relative_to(root) or path == root:
+            raise RuntimeApiError(422, "INVALID_VIDEO_SOURCE", "Upload name escapes the upload directory.")
+        return path
+
+    def factory_argument(self, canonical: str) -> str:
+        """What the source factory opens: uploads become their absolute path, others pass through."""
+        if canonical.startswith("upload:"):
+            return str(self.upload_path(canonical.split(":", 1)[1]))
+        return canonical
+
+
 def camera_for_mode(config: RideConfig, mode: RunMode) -> str:
     return config.primary_camera_simulator if mode == RunMode.SIMULATOR else config.primary_camera_video
 
@@ -102,7 +179,7 @@ class DefaultRunFactory:
             raise RuntimeApiError(
                 422,
                 "VIDEO_SOURCE_REQUIRED",
-                "video_source is required for VIDEO runs (e.g. 'sample:<name>', an uploaded file path, "
+                "video_source is required for VIDEO runs (e.g. 'sample:<name>', 'upload:<filename>' "
                 "or 'webcam:0').",
             )
         resolver = getattr(mod, "resolve_source", None)

@@ -78,7 +78,7 @@ def test_override_on_unknown_is_labelled_and_cancelled_by_real_violation(ride_co
     assert check(r, f"seat.{S}.restraint").status == CheckStatus.UNKNOWN
 
 
-def test_DEFECT_override_must_not_mask_a_new_possible_violation(ride_config):
+def test_FIXED_override_must_not_mask_a_new_possible_violation(ride_config):
     """DEFECT-3 (override outlives the evidence it was granted on).
 
     The operator overrides seat.<S>.restraint while it is UNKNOWN because the lap bar reads LOCKED

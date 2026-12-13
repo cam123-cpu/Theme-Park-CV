@@ -33,7 +33,7 @@ def test_first_event_uses_genesis_and_spec_formula():
     body = ev.model_dump(mode="json")
     body.pop("hash")
     expected = hashlib.sha256(
-        (GENESIS_HASH + json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)).encode()
+        (GENESIS_HASH + json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)).encode()
     ).hexdigest()
     assert ev.hash == expected
 

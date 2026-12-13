@@ -23,60 +23,89 @@ from app.domain.models import (
 )
 
 CHECK_ID = "system.evaluator"
+RUNTIME_CHECK_ID = "system.runtime"
 
 
 def evaluator_fault_result(
     obs: FrameObservation, now: float, error: str, policy_version: str, first: bool
 ) -> EvaluationResult:
-    explanation = f"Station evaluator error — verification unavailable: {error}"
-    action = "Treat the station as unverified. Restart the run; report the error to engineering."
-    check = StationCheck(
+    return runtime_fault_result(
+        camera_id=obs.camera_id,
+        frame_id=obs.frame_id,
+        now=now,
+        policy_version=policy_version,
+        first=first,
         check_id=CHECK_ID,
         name="Evaluator health",
+        title="Evaluator error — verification unavailable",
+        explanation=f"Station evaluator error — verification unavailable: {error}",
+        rule_id="runtime.evaluator_exception",
+    )
+
+
+def runtime_fault_result(
+    *,
+    camera_id: str,
+    frame_id: int | None,
+    now: float,
+    policy_version: str,
+    first: bool,
+    check_id: str = RUNTIME_CHECK_ID,
+    name: str = "Runtime health",
+    title: str = "Runtime error — verification unavailable",
+    explanation: str = "Runtime error — verification unavailable",
+    rule_id: str = "runtime.fault",
+) -> EvaluationResult:
+    """A FAULT result with one synthetic blocking SYSTEM_HEALTH check (fail-safe)."""
+    frame_id = frame_id if frame_id is not None else 0
+    action = "Treat the station as unverified. Restart the run; report the error to engineering."
+    check = StationCheck(
+        check_id=check_id,
+        name=name,
         scope=CheckScope.CAMERA,
         kind="model_health",
-        subject_id=obs.camera_id,
+        subject_id=camera_id,
         status=CheckStatus.FAULT,
         raw_status=CheckStatus.FAULT,
         severity=Severity.CRITICAL,
         confidence=None,
         source=EvidenceSource.SYSTEM_HEALTH,
         timestamp=now,
-        frame_id=obs.frame_id,
+        frame_id=frame_id,
         explanation=explanation,
         recommended_action=action,
         blocks_dispatch=True,
-        rule_id="runtime.evaluator_exception",
+        rule_id=rule_id,
         policy_version=policy_version,
     )
     reason = BlockingReason(
         rank=1,
-        check_id=CHECK_ID,
+        check_id=check_id,
         scope=CheckScope.CAMERA,
-        subject_id=obs.camera_id,
+        subject_id=camera_id,
         status=CheckStatus.FAULT,
         severity=Severity.CRITICAL,
-        title="Evaluator error — verification unavailable",
+        title=title,
         explanation=explanation,
         recommended_action=action,
         source=EvidenceSource.SYSTEM_HEALTH,
-        highlight=HighlightTarget(kind="camera", ids=[obs.camera_id]),
+        highlight=HighlightTarget(kind="camera", ids=[camera_id]),
     )
     transitions = []
     if first:
         transitions.append(
             CheckTransition(
-                check_id=CHECK_ID,
+                check_id=check_id,
                 from_status=None,
                 to_status=CheckStatus.FAULT,
                 t=now,
-                frame_id=obs.frame_id,
+                frame_id=frame_id,
                 explanation=explanation,
                 source=EvidenceSource.SYSTEM_HEALTH,
             )
         )
     return EvaluationResult(
-        frame_id=obs.frame_id,
+        frame_id=frame_id,
         timestamp=now,
         decision=DispatchDecision.FAULT,
         checks=[check],

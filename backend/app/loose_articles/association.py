@@ -81,6 +81,7 @@ class SeatScore:
     distance_px: float
     distance_score: float
     rider_track_id: str | None = None
+    centre_in_rider: bool = False  # bbox centre inside this seat's rider bbox
 
     @property
     def direct_evidence(self) -> bool:
@@ -111,6 +112,7 @@ class Association:
     row: int | None = None
     method: str = "none"  # rider | empty_seat | ambiguous | none
     inside_seat_polygon: bool = False
+    inside_rider_bbox: bool = False  # bbox centre inside some candidate seat's rider bbox
     scores: list[SeatScore] = field(default_factory=list)  # candidates, best first
 
     @property
@@ -158,10 +160,13 @@ def _score_seat(
     keypoint = 0.0
     ref = polygon_centroid(polygon)
     rider_track_id = None
+    centre_in_rider = False
     if occupied and seat_obs is not None:
         rider_track_id = seat_obs.rider_track_id
         if seat_obs.rider_bbox is not None:
             rider_overlap = bbox_overlap_fraction(box, seat_obs.rider_bbox)
+            rb = seat_obs.rider_bbox
+            centre_in_rider = rb.x1 <= centre[0] <= rb.x2 and rb.y1 <= centre[1] <= rb.y2
             ref = (seat_obs.rider_bbox.cx, seat_obs.rider_bbox.cy)
         wrists = [
             k for k in seat_obs.keypoints if k.name in WRIST_NAMES and k.confidence >= KEYPOINT_MIN_CONF
@@ -194,6 +199,7 @@ def _score_seat(
         distance_px=d,
         distance_score=dist_score,
         rider_track_id=rider_track_id,
+        centre_in_rider=centre_in_rider,
     )
 
 
@@ -229,6 +235,7 @@ def associate(
     scores.sort(key=lambda s: (-s.score, s.seat_id))
     assoc.scores = scores
     assoc.inside_seat_polygon = any(s.centre_in for s in scores)
+    assoc.inside_rider_bbox = any(s.centre_in_rider for s in scores)
 
     occupied = [s for s in scores if s.occupied]
     empty_hit = next((s for s in scores if not s.occupied and s.centre_in), None)

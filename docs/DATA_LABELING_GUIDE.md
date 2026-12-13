@@ -20,11 +20,24 @@ UNKNOWN.
 ## 2. Restraint crop labeling
 
 ### 2.1 Crop specification
-* One crop per **seat per sampled frame**, cut from the calibrated seat polygon's bounding box in the
-  original frame (the same crop `VideoSource` passes to the classifier). Use the ride's calibration file and
-  record its `config_version` with each crop.
-* Store crops at native resolution (PNG). The model input is resized (no letterbox) to 128×128 RGB,
-  normalised with ImageNet mean/std (see `backend/app/vision/restraint.py`).
+* One crop per **seat per sampled frame**, cut exactly the way `VideoSource` cuts the classifier input
+  (`pipeline.py` `_process` / `_crop`), so training crops match inference crops:
+  1. **Processed frame, not the original:** if the source frame is wider than 960 px
+     (`PipelineSettings.max_width`) it is first downscaled to exactly 960 px wide, height
+     `round(h × 960 / w)`, with `cv2.INTER_AREA` (aspect kept). Frames ≤ 960 px wide are used unchanged.
+     So a 1920×1080 clip yields crops from a 960×540 frame; a 640×360 clip from the 640×360 frame.
+  2. Scale the seat polygon from the camera config (`width × height`) to that processed frame
+     (x × frame_w / config_w, y × frame_h / config_h).
+  3. Crop = the polygon's axis-aligned bounding box, clipped to the frame, with integer truncation:
+     `x1 = int(max(0, min_x))`, `y1 = int(max(0, min_y))`, `x2 = int(min(w, max_x))`, `y2 = int(min(h, max_y))`,
+     pixels `[y1:y2, x1:x2]` (BGR).
+  Use the ride's calibration file and record its `config_version` (and the source resolution) with each crop.
+  The calibration aspect ratio must match the clip (within 2 %), otherwise the pipeline marks every seat
+  unverifiable and the crop geometry is wrong.
+* Store crops at that processed resolution (PNG), not upscaled. The model input is resized (no letterbox) to 128×128 RGB,
+  normalised with ImageNet mean/std (see `backend/app/vision/restraint.py`). The exported model must output
+  exactly 4 scores in the order (OPEN, PARTIAL, CLOSED, UNKNOWN); the loader runs a dummy inference at load
+  and refuses any other output shape (restraint then stays UNKNOWN).
 * Sample frames during the restraint-check window (after loading, before dispatch), plus loading-phase frames
   so the model sees bars moving. Do not sample consecutive frames densely: at most 2 fps per camera, and
   dedupe near-identical crops.

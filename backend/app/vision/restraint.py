@@ -12,7 +12,10 @@ Expected ONNX IO for ``models/restraint_classifier.onnx``:
          crop = seat-region bounding box resized (no letterbox) to 128x128
   output float32 [1, 4] logits or probabilities, class order
          (OPEN, PARTIAL, CLOSED, UNKNOWN)
-Top-1 below ``min_confidence`` is reported as UNKNOWN.
+Top-1 below ``min_confidence`` is reported as UNKNOWN. The output shape is
+validated at load time with a dummy inference: anything other than exactly 4
+values per crop makes the model unavailable (placeholder, always UNKNOWN), so a
+wrong model can never be silently mapped onto (OPEN, PARTIAL, CLOSED, UNKNOWN).
 """
 
 from __future__ import annotations
@@ -58,10 +61,15 @@ class PlaceholderRestraintClassifier:
     name = "placeholder-unknown"
     trained = False
 
+    def __init__(self, reason: str | None = None) -> None:
+        self.reason = reason
+
     def classify(self, crop_bgr: np.ndarray) -> tuple[RestraintState, float]:
         return RestraintState.UNKNOWN, 0.0
 
     def detail(self) -> dict:
+        if self.reason:
+            return {"restraint_model": "placeholder-unknown", "restraint_model_error": self.reason}
         return {"restraint_model": "placeholder-unknown"}
 
 
@@ -92,6 +100,19 @@ class OnnxRestraintClassifier:
         self._input = self._session.get_inputs()[0].name
         self.min_confidence = min_confidence
         self.name = f"onnx:{self.model_path.name}"
+        self._validate_output()
+
+    def _validate_output(self) -> None:
+        """Dummy inference on a grey crop: the model must produce exactly 4 class scores."""
+        dummy = preprocess_restraint_crop(np.full((CROP_SIZE, CROP_SIZE, 3), 128, np.uint8))
+        out = np.asarray(self._session.run(None, {self._input: dummy})[0])
+        if out.size != len(RESTRAINT_CLASSES):
+            raise ValueError(
+                f"restraint model output has shape {tuple(out.shape)} ({out.size} values); "
+                f"expected {len(RESTRAINT_CLASSES)} classes (OPEN, PARTIAL, CLOSED, UNKNOWN)"
+            )
+        if not np.all(np.isfinite(out)):
+            raise ValueError("restraint model produced non-finite output on a dummy crop")
 
     def classify(self, crop_bgr: np.ndarray) -> tuple[RestraintState, float]:
         if crop_bgr is None or crop_bgr.size == 0:
@@ -115,4 +136,4 @@ def create_restraint_classifier(directory: Path | None = None) -> RestraintClass
         return OnnxRestraintClassifier(path)
     except Exception as e:
         log.warning("restraint classifier %s failed to load (%s); using placeholder", path, e)
-        return PlaceholderRestraintClassifier()
+        return PlaceholderRestraintClassifier(reason=f"{path.name} unavailable: {e}")

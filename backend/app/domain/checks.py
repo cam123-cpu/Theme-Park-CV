@@ -25,6 +25,7 @@ from app.domain.models import (
     RestraintState,
     RideConfig,
     SeatObservation,
+    Severity,
     StationCheck,
     ZoneType,
 )
@@ -32,6 +33,7 @@ from app.domain.policies import CheckContext, foot_point, point_in_polygon
 
 PASS, WARN, HOLD = CheckStatus.PASS, CheckStatus.WARN, CheckStatus.HOLD
 UNKNOWN, NA, FAULT = CheckStatus.UNKNOWN, CheckStatus.NOT_APPLICABLE, CheckStatus.FAULT
+CRITICAL = Severity.CRITICAL  # used for low-confidence *hazard* readings (still UNKNOWN, never overridable)
 
 SEAT_KINDS: tuple[str, ...] = ("occupancy", "restraint", "belt", "posture")
 SEAT_KIND_ORDER: tuple[str, ...] = (*SEAT_KINDS, "loose_article")
@@ -59,7 +61,8 @@ def _seat_evidence(ctx: CheckContext, seat: SeatObservation | None) -> EvidenceR
 
 
 def unverifiable_seat_checks(
-    ctx: CheckContext, seat_id: str, reason: str, action: str, kinds: tuple[str, ...] = SEAT_KINDS
+    ctx: CheckContext, seat_id: str, reason: str, action: str, kinds: tuple[str, ...] = SEAT_KINDS,
+    note: str | None = None,
 ) -> list[StationCheck]:
     """All seat checks UNKNOWN (seat not covered, no observation, conflicting data)."""
     return [
@@ -75,6 +78,7 @@ def unverifiable_seat_checks(
             explanation=f"{KIND_LABEL.get(kind, 'Loose articles')} on {seat_id} not verified: {reason}",
             action=action,
             rule="coverage",
+            evidence=EvidenceRef(frame_id=ctx.obs.frame_id, note=note) if note else None,
         )
         for kind in kinds
     ]
@@ -84,12 +88,14 @@ def seat_checks(ctx: CheckContext, seat_id: str, observations: list[SeatObservat
     """occupancy/restraint/belt/posture checks for one seat."""
     if seat_id not in ctx.camera.seat_regions:
         return unverifiable_seat_checks(
-            ctx, seat_id, f"seat not covered by camera {ctx.camera.camera_id}",
-            f"Check seat {seat_id} in person; it is outside the camera view",
+            ctx, seat_id, f"not observed by this camera — cannot verify (seat not covered by camera "
+            f"{ctx.camera.camera_id})",
+            f"Check seat {seat_id} in person; it is outside the camera view", note=pol.NOT_OBSERVED_NOTE,
         )
     if not observations:
         return unverifiable_seat_checks(
-            ctx, seat_id, "no observation for this seat in the frame", f"Check seat {seat_id} in person",
+            ctx, seat_id, "not observed by this camera — cannot verify (no observation for this seat in the "
+            "frame)", f"Check seat {seat_id} in person", note=pol.NOT_OBSERVED_NOTE,
         )
     if len(observations) > 1 and any(o != observations[0] for o in observations[1:]):
         return unverifiable_seat_checks(
@@ -110,13 +116,26 @@ def seat_checks(ctx: CheckContext, seat_id: str, observations: list[SeatObservat
 
 def _seat_make(
     ctx: CheckContext, seat: SeatObservation, kind: str, status: CheckStatus, conf: float | None,
-    explanation: str, action: str, blocks: bool | None = None,
+    explanation: str, action: str, blocks: bool | None = None, severity: Severity | None = None,
 ) -> StationCheck:
+    evidence = _seat_evidence(ctx, seat)
+    if not pol.valid_conf(conf) and status not in (HOLD, FAULT):
+        # Malformed confidence (NaN, inf, < 0, > 1) on this seat's evidence: unverifiable,
+        # whatever the rule concluded (never PASS / N/A / advisory WARN).
+        status, blocks = UNKNOWN, None
+        explanation = (f"{KIND_LABEL[kind]} on {seat.seat_id} not verified: {pol.invalid_conf_note(conf)}; "
+                       f"was: {explanation}")
+        action = f"Check {KIND_LABEL[kind].lower()} on {seat.seat_id} in person"
+    elif status == UNKNOWN and not pol.seat_value_observed(seat, kind):
+        explanation = (f"{KIND_LABEL[kind]} on {seat.seat_id} not observed by this camera — cannot verify "
+                       f"({pol.not_observed_reason(seat, kind)})")
+        action = f"Check {KIND_LABEL[kind].lower()} on {seat.seat_id} in person"
+        evidence = evidence.model_copy(update={"note": pol.NOT_OBSERVED_NOTE})
     return ctx.make(
         check_id=seat_check_id(seat.seat_id, kind), name=f"{KIND_LABEL[kind]} {seat.seat_id}",
         scope=CheckScope.SEAT, kind=kind, subject_id=seat.seat_id, status=status, confidence=conf,
         source=seat.source, explanation=explanation, action=action, rule=kind,
-        evidence=_seat_evidence(ctx, seat), blocks=blocks,
+        evidence=evidence, blocks=blocks, severity=severity,
     )
 
 
@@ -129,8 +148,16 @@ def _occupancy_check(ctx: CheckContext, seat: SeatObservation) -> StationCheck:
                           f"Clear the camera view of {s} or check the seat in person")
     if seat.occupancy == Occupancy.UNKNOWN:
         return _seat_make(ctx, seat, "occupancy", UNKNOWN, c, f"Occupancy of {s} could not be determined", action)
+    if seat.occupancy == Occupancy.EMPTY:
+        evidence = pol.rider_evidence(seat)
+        if evidence:
+            # Contradictory evidence is unknown, and unknown is never safe: treat the seat as
+            # neither empty nor occupied so every occupancy-dependent check blocks.
+            return _seat_make(ctx, seat, "occupancy", UNKNOWN, c,
+                              f"Occupancy of {s} unknown: contradictory evidence: seat reported empty but rider "
+                              f"evidence present ({', '.join(evidence)})", action)
     word = "occupied" if seat.occupancy == Occupancy.OCCUPIED else "empty"
-    if not pol.meets(c, cfg.confidence.occupancy_min_conf):
+    if not pol.conf_meets(c, cfg.confidence.occupancy_min_conf):
         return _seat_make(ctx, seat, "occupancy", UNKNOWN, c,
                           f"Seat {s} reads {word} but confidence {pol.fmt_conf(c)} is below "
                           f"{pol.fmt_conf(cfg.confidence.occupancy_min_conf)}", action)
@@ -145,7 +172,7 @@ def _restraint_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, e
 
     if empty:
         policy = pol.empty_seat_restraint_status(cfg)
-        if pol.restraint_passes(st, cfg) and pol.meets(c, cfg.confidence.pass_min_conf):
+        if pol.restraint_passes(st, cfg) and pol.conf_meets(c, cfg.confidence.pass_min_conf):
             return _seat_make(ctx, seat, "restraint", PASS, c,
                               f"Empty seat {s}: lap bar {st.value} (confidence {pol.fmt_conf(c)})", "")
         what = f"lap bar {st.value}" if is_open else "lap bar state not verified"
@@ -169,8 +196,8 @@ def _restraint_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, e
             return _seat_make(ctx, seat, "restraint", HOLD, c,
                               f"Lap bar {st.value} on {occ_note} {s} (confidence {pol.fmt_conf(c)})", fix)
         return _seat_make(ctx, seat, "restraint", UNKNOWN, c,
-                          f"Lap bar possibly {st.value} on {s}, but confidence {pol.fmt_conf(c)} is too low "
-                          "to confirm", look)
+                          f"Possible {st.value.lower()} lap bar on {s} (low confidence {pol.fmt_conf(c)}) — "
+                          "treat as unsafe until checked", look, severity=CRITICAL)
     if not occupied:
         return _seat_make(ctx, seat, "restraint", UNKNOWN, c,
                           f"Restraint on {s} cannot be judged: occupancy not confirmed", look)
@@ -204,7 +231,8 @@ def _belt_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, empty:
                               f"Seat belt UNBUCKLED on occupied seat {s} (confidence {pol.fmt_conf(c)})",
                               f"Buckle the seat belt on {s}, then recheck")
         return _seat_make(ctx, seat, "belt", UNKNOWN, c,
-                          f"Seat belt possibly unbuckled on {s}; confidence {pol.fmt_conf(c)} too low", look)
+                          f"Possible unbuckled seat belt on {s} (low confidence {pol.fmt_conf(c)}) — "
+                          "treat as unsafe until checked", look, severity=CRITICAL)
     if st == BeltState.BUCKLED:
         if pol.pass_claim(c, cfg) == PASS:
             return _seat_make(ctx, seat, "belt", PASS, c,
@@ -217,6 +245,12 @@ def _belt_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, empty:
 
 def _posture_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, empty: bool) -> StationCheck:
     s, p, c, cfg = seat.seat_id, seat.posture, seat.posture_conf, ctx.config
+    bad_kps = [k.name for k in seat.keypoints
+               if not (pol.valid_conf(k.confidence) and pol.finite(k.x) and pol.finite(k.y))]
+    if bad_kps:
+        return _seat_make(ctx, seat, "posture", UNKNOWN, c,
+                          f"Posture on {s} not verified: malformed pose keypoints ({', '.join(bad_kps[:3])})",
+                          f"Check the rider's posture on {s}")
     if empty:
         return _seat_make(ctx, seat, "posture", NA, c, f"Seat {s} empty; posture not applicable", "")
     cls = pol.posture_class(p, cfg)
@@ -229,8 +263,8 @@ def _posture_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, emp
                               f"Rider on {s} is {name} (confidence {pol.fmt_conf(c)})",
                               f"Ask the rider on {s} to sit upright with back against the seat, then recheck")
         return _seat_make(ctx, seat, "posture", UNKNOWN, c,
-                          f"Rider on {s} may be {name}; confidence {pol.fmt_conf(c)} too low to confirm",
-                          f"Check the rider's posture on {s}")
+                          f"Possible unsafe posture on {s}: {name} (low confidence {pol.fmt_conf(c)}) — "
+                          "treat as unsafe until checked", f"Check the rider's posture on {s}", severity=CRITICAL)
     look = f"Check the rider's posture on {s}"
     if not occupied:
         return _seat_make(ctx, seat, "posture", UNKNOWN, c,
@@ -257,22 +291,30 @@ def _posture_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, emp
 def gate_check(ctx: CheckContext, gate_id: str) -> StationCheck:
     cfg, obs = ctx.config, ctx.obs
 
-    def mk(status: CheckStatus, conf: float | None, src: EvidenceSource, expl: str, action: str) -> StationCheck:
+    def mk(status: CheckStatus, conf: float | None, src: EvidenceSource, expl: str, action: str,
+           severity: Severity | None = None, note: str | None = None) -> StationCheck:
+        if conf is not None and not pol.valid_conf(conf):
+            expl = f"{expl} — {pol.invalid_conf_note(conf)}"
         return ctx.make(check_id=f"station.gate.{gate_id}", name=f"Gate {gate_id}", scope=CheckScope.STATION,
                         kind="gate", subject_id=gate_id, status=status, confidence=conf, source=src,
-                        explanation=expl, action=action, rule="gate")
+                        explanation=expl, action=action, rule="gate", severity=severity,
+                        evidence=EvidenceRef(frame_id=obs.frame_id, note=note) if note else None)
 
     look = f"Check gate {gate_id} in person and make sure it is closed"
     if gate_id not in {g.gate_id for g in ctx.camera.gates}:
-        return mk(UNKNOWN, None, obs.source, f"Gate {gate_id} not verified: not covered by camera "
-                  f"{ctx.camera.camera_id}", look)
+        return mk(UNKNOWN, None, obs.source, f"Gate {gate_id} not observed by this camera — cannot verify "
+                  f"(not covered by camera {ctx.camera.camera_id})", look, note=pol.NOT_OBSERVED_NOTE)
     found = [g for g in obs.gates if g.gate_id == gate_id]
     if not found:
-        return mk(UNKNOWN, None, obs.source, f"Gate {gate_id} not observed in this frame", look)
+        return mk(UNKNOWN, None, obs.source, f"Gate {gate_id} not observed by this camera — cannot verify "
+                  "(no gate observation in this frame)", look, note=pol.NOT_OBSERVED_NOTE)
     results = []
     for g in found:
         c = g.confidence
-        if g.state == GateState.CLOSED:
+        if pol.valid_conf(c) and c == 0.0:
+            results.append(mk(UNKNOWN, c, g.source, f"Gate {gate_id} not observed by this camera — cannot verify "
+                              "(confidence 0.00)", look, note=pol.NOT_OBSERVED_NOTE))
+        elif g.state == GateState.CLOSED:
             st = pol.pass_claim(c, cfg)
             expl = (f"Gate {gate_id} CLOSED (confidence {pol.fmt_conf(c)})" if st == PASS else
                     f"Gate {gate_id} reads CLOSED but confidence {pol.fmt_conf(c)} is below "
@@ -290,7 +332,8 @@ def gate_check(ctx: CheckContext, gate_id: str) -> StationCheck:
                 results.append(mk(HOLD, c, g.source, f"Gate {gate_id} {verb} (confidence {pol.fmt_conf(c)})", action))
             else:
                 results.append(mk(UNKNOWN, c, g.source,
-                                  f"Gate {gate_id} possibly {verb}; confidence {pol.fmt_conf(c)} too low", look))
+                                  f"Possible gate hazard: gate {gate_id} {verb} (low confidence "
+                                  f"{pol.fmt_conf(c)}) — treat as unsafe until checked", look, severity=CRITICAL))
     return max(results, key=lambda ch: pol.STATUS_RANK[ch.status])
 
 
@@ -309,14 +352,30 @@ def restricted_zone_check(ctx: CheckContext) -> StationCheck:
         return mk(UNKNOWN, None, f"No restricted zone configured for camera {ctx.camera.camera_id}; "
                   "dispatch envelope cannot be verified", "Check the dispatch envelope is clear in person", None)
     intruders: list[tuple[PersonObservation, str]] = []
+    unverifiable: list[tuple[PersonObservation, str]] = []  # (person, why)
     for p in obs.persons:
-        if not pol.meets(p.confidence, min_conf):
+        conf_ok = pol.valid_conf(p.confidence)
+        if conf_ok and not pol.conf_meets(p.confidence, min_conf):
+            continue  # valid low-confidence detection: below the detection floor
+        b = p.bbox
+        if not all(pol.finite(v) for v in (b.x1, b.y1, b.x2, b.y2)):
+            unverifiable.append((p, "malformed bounding box"))
             continue
-        fx, fy = foot_point(p.bbox)
-        for z in zones:
-            if point_in_polygon(fx, fy, z.polygon):
-                intruders.append((p, z.zone_id))
-                break
+        fx, fy = foot_point(b)
+        zone_id = next((z.zone_id for z in zones if point_in_polygon(fx, fy, z.polygon)), None)
+        if zone_id is None:
+            continue
+        if not conf_ok:
+            # A hazard detection whose confidence is malformed is unverifiable, never "no person".
+            unverifiable.append((p, f"in {zone_id} with {pol.invalid_conf_note(p.confidence)}"))
+            continue
+        intruders.append((p, zone_id))
+    if not intruders and unverifiable:
+        names = "; ".join(f"{p.role.value.lower()} {p.track_id} {why}" for p, why in unverifiable)
+        ev = EvidenceRef(frame_id=obs.frame_id, bboxes=[p.bbox for p, _ in unverifiable],
+                         object_ids=[p.track_id for p, _ in unverifiable], note="unverifiable person detection")
+        return mk(UNKNOWN, None, f"Restricted zone not verified: person detection unverifiable ({names})",
+                  "Check the dispatch envelope is clear in person", None, ev)
     if not intruders:
         return mk(PASS, None, "No person detected in restricted zones "
                   f"({', '.join(z.zone_id for z in zones)})", "", None)
@@ -333,13 +392,20 @@ def restricted_zone_check(ctx: CheckContext) -> StationCheck:
 def train_alignment_check(ctx: CheckContext) -> StationCheck:
     cfg, t = ctx.config, ctx.obs.train
 
-    def mk(status: CheckStatus, expl: str, action: str) -> StationCheck:
+    def mk(status: CheckStatus, expl: str, action: str, severity: Severity | None = None,
+           note: str | None = None) -> StationCheck:
+        if status != NA and not pol.valid_conf(t.confidence):
+            expl = f"{expl} — {pol.invalid_conf_note(t.confidence)}"
         return ctx.make(check_id="station.train_alignment", name="Train alignment", scope=CheckScope.STATION,
                         kind="train_alignment", subject_id=None, status=status, confidence=t.confidence,
-                        source=t.source, explanation=expl, action=action, rule="train_alignment")
+                        source=t.source, explanation=expl, action=action, rule="train_alignment",
+                        severity=severity, evidence=EvidenceRef(frame_id=ctx.obs.frame_id, note=note) if note else None)
 
     if not cfg.station_policy.require_train_alignment:
         return mk(NA, "Train alignment check disabled by station policy", "")
+    if pol.valid_conf(t.confidence) and t.confidence == 0.0:
+        return mk(UNKNOWN, "Train alignment not observed by this camera — cannot verify",
+                  "Confirm train position at the station stop", note=pol.NOT_OBSERVED_NOTE)
     c = pol.fmt_conf(t.confidence)
     if t.present and t.aligned:
         if pol.pass_claim(t.confidence, cfg) == PASS:
@@ -350,15 +416,16 @@ def train_alignment_check(ctx: CheckContext) -> StationCheck:
     status = pol.hold_claim(t.confidence, cfg)
     if status == HOLD:
         return mk(HOLD, f"{what} (confidence {c})", "Bring the train to the correct stop position")
-    return mk(UNKNOWN, f"{what}? confidence {c} too low to confirm", "Confirm train position at the station stop")
+    return mk(UNKNOWN, f"Possible train position hazard: {what.lower()} (low confidence {c}) — treat as unsafe "
+              "until checked", "Confirm train position at the station stop", severity=CRITICAL)
 
 
 def operator_gesture_seen(obs: FrameObservation, cfg: RideConfig) -> PersonObservation | None:
     """An OPERATOR person with a confident VISUAL_CHECK gesture in this frame, if any."""
     for p in obs.persons:
         if (p.role == PersonRole.OPERATOR and p.gesture == OperatorGesture.VISUAL_CHECK
-                and pol.meets(p.gesture_conf, cfg.confidence.pass_min_conf)
-                and pol.meets(p.confidence, cfg.loose_articles.thresholds.detect_min_conf)):
+                and pol.conf_meets(p.gesture_conf, cfg.confidence.pass_min_conf)
+                and pol.conf_meets(p.confidence, cfg.loose_articles.thresholds.detect_min_conf)):
             return p
     return None
 
@@ -411,7 +478,7 @@ def camera_freshness_check(ctx: CheckContext) -> StationCheck:
         problems.append(f"last frame is {age:.0f} ms old (limit {sh.stale_frame_timeout_ms:.0f} ms)")
     elif age < -sh.stale_frame_timeout_ms:
         problems.append(f"frame timestamp is {-age:.0f} ms in the future (clock error)")
-    if not pol.meets(h.fps, sh.min_fps):
+    if not (pol.finite(h.fps) and pol.meets(h.fps, sh.min_fps)):
         problems.append(f"frame rate {h.fps:.1f} fps below {sh.min_fps:.1f} fps")
     if problems:
         return _health_make(ctx, cid, "camera_freshness", name, FAULT, f"Camera {cam} FAULT: " + "; ".join(problems),
@@ -424,9 +491,9 @@ def camera_quality_check(ctx: CheckContext) -> StationCheck:
     h, sh, cam = ctx.obs.health, ctx.config.system_health, ctx.obs.camera_id
     cid, name = f"camera.{cam}.quality", f"Camera {cam} image quality"
     problems: list[str] = []
-    if not pol.meets(h.lighting_score, sh.min_lighting_score):
+    if not pol.conf_meets(h.lighting_score, sh.min_lighting_score):
         problems.append(f"lighting {pol.fmt_conf(h.lighting_score)} below {pol.fmt_conf(sh.min_lighting_score)}")
-    if pol.exceeds(h.global_occlusion, sh.max_global_occlusion):
+    if not pol.valid_conf(h.global_occlusion) or pol.exceeds(h.global_occlusion, sh.max_global_occlusion):
         problems.append(f"{pol.pct(h.global_occlusion)} of view blocked (limit {pol.pct(sh.max_global_occlusion)})")
     if problems:
         return _health_make(ctx, cid, "camera_quality", name, UNKNOWN,

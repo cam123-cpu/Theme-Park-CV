@@ -166,26 +166,40 @@ def render_html_report(export: dict[str, Any]) -> str:
         else ""
     )
 
-    if chain["ok"]:
+    if chain.get("status") == "disabled":
+        chain_html = (
+            f'<p class="bad">NOT VERIFIED — hash chaining was disabled in this configuration '
+            f'(audit.hash_chain = false); {chain["event_count"]} events cannot be checked for tampering.</p>'
+        )
+    elif chain["ok"]:
         chain_html = (
             f'<p class="ok">VERIFIED — {chain["event_count"]} events, hash chain intact.</p>'
         )
     else:
         chain_html = (
             f'<p class="bad">FAILED — chain broken at seq {escape(str(chain["first_bad_seq"]))}. '
-            f"Events from this point may have been altered.</p>"
+            f"Events from this point may have been altered or removed.</p>"
         )
+        problems = chain.get("problems") or []
+        if problems:
+            chain_html += "<ul>" + "".join(f"<li>{escape(str(p))}</li>" for p in problems) + "</ul>"
     chain_html += (
         f'<p>Algorithm: {escape(chain["algorithm"])}</p>'
         f'<p>Last hash: <span class="mono">{escape(str(chain.get("last_hash")))}</span></p>'
     )
 
     limitations = "".join(f"<li>{escape(x)}</li>" for x in export.get("limitations", []))
+    confirm_banner = (
+        '<div class="disclaimer"><strong>Operator confirmation was DISABLED in this configuration.</strong> '
+        "A CLEAR decision could reach READY without an operator confirming it.</div>"
+        if export.get("operator_confirmation_required") is False
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{escape(title)}</title>
 <style>{CSS}</style></head><body>
 <h1>{escape(title)}</h1>
-<div class="disclaimer">{escape(DISCLAIMER)}</div>
+<div class="disclaimer">{escape(DISCLAIMER)}</div>{confirm_banner}
 <p>Generated {escape(_fmt_time(export.get('exported_at')))}. Every row shows the evidence source:
 {_src('SIMULATED_GROUND_TRUTH')} simulator, {_src('MODEL_INFERENCE')} camera model,
 {_src('OPERATOR_CONFIRMED')} human operator, {_src('SYSTEM_HEALTH')} system.</p>

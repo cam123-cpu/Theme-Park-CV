@@ -13,6 +13,14 @@ ensure_backend_on_path()
 NOTE = "synthetic input; no accuracy claim"
 
 
+def pose_cost_note(method: str, riders: int) -> str:
+    """Pose only runs on riders assigned to seats: say so when none were, instead of implying
+    the pipeline timing includes pose cost."""
+    if riders == 0:
+        return f"{method} (NOT exercised: no riders assigned to seats, so pose cost is NOT included/measured)"
+    return f"{method} (ran on {riders} rider crops)"
+
+
 def run_cv_bench(config, n_frames: int = 50, live_seconds: float = 8.0) -> dict[str, Any]:
     model = REPO_ROOT / "models" / "yolox_nano.onnx"
     out: dict[str, Any] = {"note": NOTE, "model_path": str(model), "model_present": model.is_file()}
@@ -69,16 +77,19 @@ def run_cv_bench(config, n_frames: int = 50, live_seconds: float = 8.0) -> dict[
     vs = VideoSource(config, cam, "sample:..", loop=False, detector=det)
     try:
         pl, inf = [], []
+        riders = 0
         for i, f in enumerate(frames):
             ts = i / 15.0
             t0 = time.perf_counter()
             sf = vs._process(f, ts, ts, time.monotonic())
             pl.append((time.perf_counter() - t0) * 1000.0)
             inf.append(sf.observation.health.inference_latency_ms)
+            riders += sum(1 for s in sf.observation.seats if s.rider_track_id is not None)
         ps = summary(pl[2:] if len(pl) > 5 else pl)
         out["pipeline_offline_clip"] = {
             "frames": len(frames), "pipeline_ms": ps, "reported_inference_latency_ms": summary(inf),
-            "fps": (1000.0 / ps["mean"]) if ps["mean"] else None, "pose": vs.pose.method,
+            "fps": (1000.0 / ps["mean"]) if ps["mean"] else None, "pose": pose_cost_note(vs.pose.method, riders),
+            "pose_invocations": riders if vs.pose.available else 0,
         }
     finally:
         vs.close()

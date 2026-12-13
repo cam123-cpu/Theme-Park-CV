@@ -17,6 +17,11 @@ Secured state
     SEAT_UNSPECIFIED / UNKNOWN                               -> AMBIGUOUS
     an ambiguous seat association is always AMBIGUOUS unless a stronger
     UNSECURED location was observed (the article is loose either way).
+    STORAGE_BIN / LOCKER claimed while the bbox centre is inside a seat polygon or
+    a rider box and not inside a storage-bin zone -> AMBIGUOUS (contradictory
+    claim; a ZIPPERED_POUCH worn by the rider is legitimately in the seat).
+    A malformed confidence (NaN / inf / outside 0..1) -> AMBIGUOUS, blocking
+    (``assess_invalid_confidence``).
 
 Class policy
     config.loose_articles.classes[cls].action; a class missing from the config
@@ -37,6 +42,7 @@ from app.domain.models import (
     Severity,
     ZoneType,
 )
+from app.domain.policies import valid_conf as _valid_conf
 
 from .association import Association
 from .taxonomy import display_name, plural_name
@@ -106,6 +112,11 @@ R_PASS = "R-LA-PASS-01"
 R_COVERAGE = "R-LA-COVERAGE-01"
 R_OCCLUSION = "R-LA-OCCLUSION-01"
 R_PLATFORM_PASS = "R-LA-PLATFORM-PASS-01"
+R_CONTRADICTORY = "R-LA-CONTRADICT-01"
+R_INVALID_CONF = "R-LA-INVALID-CONF-01"
+
+# Containers that cannot be inside a seat / on a rider (a zippered pouch can: worn by the rider).
+FIXED_CONTAINER_LOCATIONS = frozenset({ArticleLocation.STORAGE_BIN, ArticleLocation.LOCKER})
 
 
 @dataclass
@@ -148,18 +159,30 @@ def derive_location(
     return ArticleLocation.UNKNOWN, 0.0, "none"
 
 
+def contradictory_container_claim(assoc: Association, location: ArticleLocation, loc_src: str) -> bool:
+    """An observed STORAGE_BIN / LOCKER claim whose bbox centre is geometrically in a seat
+    polygon or a rider box, and not inside a storage-bin zone polygon."""
+    return (
+        loc_src == "observed"
+        and location in FIXED_CONTAINER_LOCATIONS
+        and (assoc.inside_seat_polygon or assoc.inside_rider_bbox)
+        and assoc.zone_type != ZoneType.STORAGE_BIN
+    )
+
+
 def secured_state(
     obj: ArticleObservation,
     assoc: Association,
     location: ArticleLocation,
     location_conf: float,
     policy: LooseArticlePolicy,
+    contradictory: bool = False,
 ) -> SecuredState:
     t = policy.thresholds
     approved = set(policy.approved_secured_locations)
     if location in UNSECURED_LOCATIONS or location in STATION_LOCATIONS:
         return SecuredState.UNSECURED
-    if obj.occluded or assoc.ambiguous:
+    if obj.occluded or assoc.ambiguous or contradictory:
         return SecuredState.AMBIGUOUS
     if location in approved:
         if min(location_conf, obj.confidence) >= t.secured_min_conf:
@@ -195,7 +218,8 @@ def assess(obj: ArticleObservation, assoc: Association, policy: LooseArticlePoli
     """Frame-local verdict for one associated observation."""
     t = policy.thresholds
     location, loc_conf, loc_src = derive_location(obj, assoc, policy)
-    state = secured_state(obj, assoc, location, loc_conf, policy)
+    contradictory = contradictory_container_claim(assoc, location, loc_src)
+    state = secured_state(obj, assoc, location, loc_conf, policy, contradictory)
     action, configured = class_action(obj.article_class, policy)
     name = display_name(obj.article_class)
     plural = plural_name(obj.article_class)
@@ -302,6 +326,17 @@ def assess(obj: ArticleObservation, assoc: Association, policy: LooseArticlePoli
     if assoc.method == "empty_seat":
         seat_desc = f"empty seat {assoc.seat_id}"
 
+    if state == SecuredState.AMBIGUOUS and contradictory:
+        geo = "inside seat " + (assoc.seat_id or _fmt_seats(assoc)) if assoc.inside_seat_polygon else "on a rider"
+        text = (
+            f"Contradictory location for {name} at {seat_desc}: reported {where} (confidence "
+            f"{min(conf, loc_conf):.2f}) but it is geometrically {geo}, not in an approved storage zone — "
+            f"cannot confirm it is secured; {policy_phrase}"
+        )
+        blocking = action == "HOLD" and policy.ambiguous_blocks
+        rule = R_UNMAPPED if not configured else (R_WARN if action == "WARN" else R_CONTRADICTORY)
+        return make(True, blocking, rule, Severity.WARNING, text)
+
     if state == SecuredState.AMBIGUOUS:
         why = "occluded" if obj.occluded else where
         if not obj.occluded and location in policy.approved_secured_locations:
@@ -318,3 +353,52 @@ def assess(obj: ArticleObservation, assoc: Association, policy: LooseArticlePoli
     blocking = action == "HOLD"
     rule = R_UNMAPPED if not configured else (R_WARN if action == "WARN" else R_UNSECURED)
     return make(True, blocking, rule, Severity.CRITICAL if blocking else Severity.WARNING, text)
+
+
+def assess_invalid_confidence(
+    obj: ArticleObservation, assoc: Association, policy: LooseArticlePolicy
+) -> Assessment:
+    """Verdict for an observation with a malformed confidence (NaN, inf, outside 0..1).
+
+    The detection cannot be trusted either way, so it is neither dropped ("nothing
+    there") nor believed ("secured"): AMBIGUOUS, a blocking violation whatever the class
+    policy, needing human confirmation. The observed location claim is ignored.
+    """
+    if assoc.zone_type in ZONE_LOCATION:
+        location = ZONE_LOCATION[assoc.zone_type]
+    elif assoc.associated:
+        location = ArticleLocation.SEAT_UNSPECIFIED
+    else:
+        location = ArticleLocation.UNKNOWN
+    action, configured = class_action(obj.article_class, policy)
+    name = display_name(obj.article_class)
+    where_seats = _fmt_seats(assoc) if assoc.associated else (assoc.zone_id or "station")
+    bad = ", ".join(
+        f"{label}={value!r}"
+        for label, value in (
+            ("confidence", obj.confidence),
+            ("raw_confidence", obj.raw_confidence),
+            ("containment_conf", obj.containment_conf),
+        )
+        if not _valid_conf(value)
+    )
+    text = (
+        f"Unverified {name} near {where_seats}: invalid detector confidence ({bad}) — "
+        "detection cannot be trusted or dismissed; HOLD until a person confirms"
+    )
+    return Assessment(
+        location=location,
+        location_conf=0.0,
+        location_source="invalid",
+        secured_state=SecuredState.AMBIGUOUS,
+        class_action=action,
+        class_configured=configured,
+        violation=True,
+        blocking=True,
+        station_object=not assoc.associated,
+        rule_id=R_INVALID_CONF,
+        severity=Severity.CRITICAL,
+        explanation=text,
+        clear_actions=[RECHECK_ACTION, "Confirm visually whether an article is present", *SECURE_ACTIONS],
+        needs_human_confirmation=True,
+    )

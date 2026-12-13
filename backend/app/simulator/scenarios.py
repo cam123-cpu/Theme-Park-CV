@@ -59,7 +59,7 @@ REQUIRED_SCENARIOS: tuple[str, ...] = (
     "low_light_uncertain", "multiple_faults", "loose_hat", "bag_on_lap", "bottle_between_feet",
     "phone_in_hand", "phone_in_open_pocket", "item_in_storage_bin_pass", "secured_zippered_pouch_pass",
     "object_dropped_on_platform", "ambiguous_object_occluded", "loose_article_cleared_by_operator",
-    "loose_article_demo_sequence",
+    "loose_article_demo_sequence", "ambiguous_seat_association",
 )
 
 

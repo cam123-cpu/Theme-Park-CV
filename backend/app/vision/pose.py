@@ -8,7 +8,17 @@
   the domain treats it as UNKNOWN rather than as a verified posture.
 
 The posture rules are geometric heuristics on top of keypoints/boxes, not a
-trained posture classifier. Thresholds are documented in docs/CV_PIPELINE.md.
+trained posture classifier, and they have NOT been evaluated on labelled data.
+Therefore EVERY rule-derived posture confidence (keypoint mode included) is capped
+at ``RULES_CONF_CAP`` = 0.6, below ``confidence.pass_min_conf`` (0.8): an UPRIGHT
+from these rules can never by itself make a posture check PASS. Keypoint-mode
+detail is labelled ``posture_method="mediapipe-keypoints+rules (unevaluated)"``.
+Raise the cap only after the rules are evaluated (docs/EVALUATION.md).
+
+MediaPipe runs with ``num_poses=1`` on a crop, so it can lock onto a neighbour.
+The crop padding is small (5 %) and the keypoints are only used if their hip
+midpoint (or shoulder midpoint when hips are not visible) lies horizontally within
+the seat polygon; otherwise the posture is UNKNOWN. Thresholds: docs/CV_PIPELINE.md.
 """
 
 from __future__ import annotations
@@ -24,6 +34,7 @@ import numpy as np
 from app.domain.models import Keypoint, Posture
 
 from .calibration import BoxT, box_area, box_polygon_intersection, point_in_polygon, polygon_bounds
+from .model_table import BY_FILENAME, allow_unverified, verify_cached
 from .paths import models_dir
 
 log = logging.getLogger(__name__)
@@ -39,6 +50,9 @@ MEDIAPIPE_LANDMARKS: tuple[str, ...] = (
 
 POSE_MODEL_FILE = "pose_landmarker_lite.task"
 HEURISTIC_CONF_CAP = 0.6
+#: Cap for ALL rule-derived posture confidences (keypoints or bbox) until the rules are evaluated.
+RULES_CONF_CAP = 0.6
+KEYPOINT_METHOD_SUFFIX = "-keypoints+rules (unevaluated)"
 KP_MIN_CONF = 0.5
 
 UPPER_BODY = ("nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist")
@@ -76,7 +90,7 @@ class MediaPipePose:
     available = True
     error: str | None = None
 
-    def __init__(self, model_path: str | Path, pad: float = 0.15) -> None:
+    def __init__(self, model_path: str | Path, pad: float = 0.05) -> None:
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions, vision  # optional dependency
 
@@ -123,6 +137,9 @@ def create_pose_estimator(directory: Path | None = None, enable: bool = True) ->
     path = (directory or models_dir()) / POSE_MODEL_FILE
     if not path.is_file():
         return BBoxHeuristicPose(f"{POSE_MODEL_FILE} not found in {path.parent} (python scripts/download_models.py --all)")
+    problem = verify_cached(path, BY_FILENAME[POSE_MODEL_FILE])
+    if problem is not None and not allow_unverified():
+        return BBoxHeuristicPose(f"{POSE_MODEL_FILE} failed verification ({problem}); re-run download_models.py --all")
     try:
         return MediaPipePose(path)
     except ImportError:
@@ -164,8 +181,10 @@ def classify_posture(
     """Return (posture, confidence, detail) for a rider assigned to a seat.
 
     Precedence: STANDING > LEANING_OUT > SLUMPED > ARMS_RAISED > UPRIGHT.
-    Keypoint rules are used when keypoints are present; otherwise bbox rules,
-    with confidence capped at HEURISTIC_CONF_CAP.
+    Keypoint rules are used when keypoints are present; otherwise bbox rules.
+    All confidences are capped at RULES_CONF_CAP (rules unevaluated). Keypoints whose
+    hip (or shoulder) midpoint is not horizontally within the seat polygon are treated
+    as belonging to someone else: posture UNKNOWN, confidence 0.0.
     """
     kps = keypoints or []
     sx1, sy1, sx2, sy2 = polygon_bounds(seat_polygon)
@@ -175,11 +194,22 @@ def classify_posture(
     upper = [k for k in (_kp(kps, n) for n in UPPER_BODY) if k is not None]
 
     if kps and upper:
-        detail = {"posture_method": method}
-        base = float(np.clip(np.mean([k.confidence for k in upper]), 0.0, 0.95))
+        detail: dict = {"posture_method": f"{method}{KEYPOINT_METHOD_SUFFIX}", "posture_rules_evaluated": False}
+        base = float(np.clip(np.mean([k.confidence for k in upper]), 0.0, RULES_CONF_CAP))
         hips = [k for k in (_kp(kps, "left_hip"), _kp(kps, "right_hip")) if k is not None]
         nose = _kp(kps, "nose")
         shoulders = [k for k in (_kp(kps, "left_shoulder"), _kp(kps, "right_shoulder")) if k is not None]
+        anchor_pts = hips or shoulders
+        if not anchor_pts:
+            detail["keypoints_rejected"] = "no hip or shoulder keypoint to anchor the pose to this seat"
+            return Posture.UNKNOWN, 0.0, detail
+        ax = float(np.mean([k.x for k in anchor_pts]))
+        ay = float(np.clip(np.mean([k.y for k in anchor_pts]), sy1, sy2))  # standing rider: hips above seat
+        if not point_in_polygon((ax, ay), seat_polygon):
+            detail["keypoints_rejected"] = (
+                f"{'hip' if hips else 'shoulder'} midpoint outside seat polygon (pose may belong to a neighbour)"
+            )
+            return Posture.UNKNOWN, 0.0, detail
         wrists = [k for k in (_kp(kps, "left_wrist"), _kp(kps, "right_wrist")) if k is not None]
         outside = sum(1 for k in upper if not point_in_polygon((k.x, k.y), seat_polygon)) / len(upper)
         detail["upper_body_outside_frac"] = round(outside, 3)
@@ -202,7 +232,7 @@ def classify_posture(
     area = box_area(bbox)
     out_frac = 1.0 - box_polygon_intersection(bbox, seat_polygon) / area if area > 0 else 0.0
     detail["bbox_outside_frac"] = round(float(out_frac), 3)
-    cap = HEURISTIC_CONF_CAP
+    cap = min(HEURISTIC_CONF_CAP, RULES_CONF_CAP)
     if bh > t.standing_height_ratio * seat_h:
         return Posture.STANDING, min(cap, 0.55), detail
     if out_frac > t.lean_outside_frac:

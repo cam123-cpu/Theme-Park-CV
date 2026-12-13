@@ -90,7 +90,8 @@ def test_pipeline_produces_model_inference_observation(ride_config, test_video, 
         assert art.raw_confidence == pytest.approx(0.8) and art.track_hint == "o1"
         assert art.bbox.x1 == pytest.approx(400)
         assert obs.gates == []
-        assert obs.train.present is True and obs.train.aligned is False and obs.train.confidence == 0.0
+        # L4: the train is not observed by this camera -> not asserted present.
+        assert obs.train.present is False and obs.train.aligned is False and obs.train.confidence == 0.0
         h = obs.health
         assert h.model_available is True and h.model_name == "fake-detector"
         assert h.status in (CameraStatus.OK, CameraStatus.DEGRADED)
@@ -146,8 +147,10 @@ def test_unavailable_detector_reports_model_unavailable(ride_config, test_video)
         h = f.observation.health
         assert h.model_available is False
         assert "download_models.py" in (h.error or "")
-        # without a model an empty seat is not claimed EMPTY with confidence
-        assert all(s.occupancy_conf == 0.0 for s in f.observation.seats)
+        # L5: without a model no seat is claimed EMPTY at all: UNKNOWN / 0.0
+        assert f.observation.seats
+        assert all(s.occupancy == Occupancy.UNKNOWN and s.occupancy_conf == 0.0 for s in f.observation.seats)
+        assert all(s.detail["reason"] == "person detector unavailable" for s in f.observation.seats)
         assert src.source_version.startswith("no-detector/none")
     finally:
         src.close()

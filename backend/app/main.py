@@ -1,6 +1,9 @@
 """ClearToDispatch FastAPI app. Run from backend/: ``uvicorn app.main:app``.
 
 Decision-support prototype. Simulated interlock. Not a certified safety system.
+
+The API has no authentication: bind it to localhost (the default for uvicorn and the
+docker-compose port mapping) and do not expose it on a network.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from app.api.deps import API_VERSION, MAX_UPLOAD_BYTES, AppContext
 from app.api.errors import install_error_handlers
 from app.config.loader import REPO_ROOT, load_ride_config
 from app.runtime.errors import RuntimeApiError
-from app.runtime.factories import RunFactory
+from app.runtime.factories import RunFactory, VideoSourcePolicy
 from app.runtime.run_manager import RunManager, RunRequest
 from app.storage.db import Database, default_db_path
 
@@ -39,6 +42,7 @@ class AppSettings:
     factory: RunFactory | None = None
     frontend_dist: Path | None = None
     max_upload_bytes: int = MAX_UPLOAD_BYTES
+    allow_webcam: bool | None = None  # None -> env CTD_ALLOW_WEBCAM (default on: local demo)
     cors_origins: list[str] = field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )
@@ -52,10 +56,18 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     s = settings or AppSettings()
     loaded = load_ride_config(s.config_path)  # raises ConfigError: fail loudly, never fall back
     db = Database(s.db_path or default_db_path())
-    manager = RunManager(loaded, db, factory=s.factory, loop_enabled=s.loop_enabled)
-    upload_dir = s.upload_dir or Path(os.environ.get("CTD_UPLOAD_DIR", REPO_ROOT / "data" / "uploads"))
+    upload_dir = Path(s.upload_dir or os.environ.get("CTD_UPLOAD_DIR", REPO_ROOT / "data" / "uploads"))
+    policy = VideoSourcePolicy(upload_dir=upload_dir)
+    if s.allow_webcam is not None:
+        policy.allow_webcam = s.allow_webcam
+    manager = RunManager(loaded, db, factory=s.factory, loop_enabled=s.loop_enabled, video_policy=policy)
     ctx = AppContext(
-        loaded=loaded, db=db, manager=manager, upload_dir=Path(upload_dir), max_upload_bytes=s.max_upload_bytes
+        loaded=loaded,
+        db=db,
+        manager=manager,
+        upload_dir=upload_dir,
+        max_upload_bytes=s.max_upload_bytes,
+        cors_origins=list(s.cors_origins),
     )
     autostart = _env_autostart() if s.autostart is None else s.autostart
 

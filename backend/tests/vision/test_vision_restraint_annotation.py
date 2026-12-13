@@ -103,7 +103,10 @@ def test_vision_status_keys_and_missing_weights(tmp_path):
     assert st["error"]
 
 
-def test_vision_status_detects_weights_file(tmp_path):
+def test_vision_status_rejects_corrupt_weights_file(tmp_path):
+    # M5: a present-but-corrupt file is NOT "model available".
     (tmp_path / "yolox_nano.onnx").write_bytes(b"x")
     st = vision_status(tmp_path)
-    assert st["model_name"] == "yolox-nano-onnx" and st["model_version"] == "0.1.1rc0"
+    assert st["model_available"] is False
+    assert st["model_name"] == "no-detector" and st["model_version"] == "none"
+    assert "yolox_nano.onnx failed verification" in st["error"] and "size 1" in st["error"]

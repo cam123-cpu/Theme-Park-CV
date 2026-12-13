@@ -5,8 +5,11 @@
     python scripts/download_models.py --only pose_landmarker_lite.task
     python scripts/download_models.py --check    # verify what is present, download nothing
 
-Every file is checked against a pinned size and full SHA-256. Files already
-present and valid are skipped. Downloads go to a temporary ``.part`` file and are
+Every file is checked against a pinned size and full SHA-256 (table:
+backend/app/vision/model_table.py, shared with the app, which refuses unverified
+weights unless CTD_ALLOW_UNVERIFIED_MODELS=1). All URLs are versioned (the
+MediaPipe model uses its ".../float16/1/..." path, not ".../latest/..."), so a pin
+cannot go stale silently. Files already present and valid are skipped. Downloads go to a temporary ``.part`` file and are
 only moved into place after verification. Offline, the script fails with a
 clear message and exit code 1; the app keeps working (video mode reports
 ``model.health`` FAULT, simulator mode is unaffected).
@@ -17,78 +20,38 @@ Licenses: YOLOX (Megvii) Apache-2.0; MediaPipe Pose Landmarker Apache-2.0.
 from __future__ import annotations
 
 import argparse
-import hashlib
+import importlib.util
 import os
 import sys
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DIR = Path(os.environ.get("CTD_MODELS_DIR", REPO_ROOT / "models"))
 
 
-@dataclass(frozen=True)
-class ModelSpec:
-    filename: str
-    url: str
-    size: int
-    sha256: str
-    license: str
-    default: bool
+def _load_model_table():
+    """Load backend/app/vision/model_table.py by path: it is the single source of truth for
+    filenames, URLs, sizes and SHA-256 (the app verifies weights against the same table)."""
+    path = REPO_ROOT / "backend" / "app" / "vision" / "model_table.py"
+    spec = importlib.util.spec_from_file_location("ctd_model_table", path)
+    if spec is None or spec.loader is None or not path.is_file():
+        raise SystemExit(f"model table not found at {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # dataclasses need the module registered
+    spec.loader.exec_module(mod)
+    return mod
 
 
-MODELS: tuple[ModelSpec, ...] = (
-    ModelSpec(
-        "yolox_nano.onnx",
-        "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx",
-        3_659_407,
-        "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d",
-        "Apache-2.0 (Megvii YOLOX)",
-        True,
-    ),
-    ModelSpec(
-        "yolox_s.onnx",
-        "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx",
-        35_858_002,
-        "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
-        "Apache-2.0 (Megvii YOLOX)",
-        False,
-    ),
-    ModelSpec(
-        "pose_landmarker_lite.task",
-        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
-        5_777_746,
-        "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
-        "Apache-2.0 (Google MediaPipe)",
-        False,
-    ),
-)
+_table = _load_model_table()
+ModelSpec = _table.ModelSpec
+MODELS: tuple = _table.MODELS
+sha256_of = _table.sha256_of
+verify = _table.verify
 
 
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def verify(path: Path, spec: ModelSpec) -> str | None:
-    """Return None if valid, else a human-readable problem."""
-    if not path.is_file():
-        return "missing"
-    size = path.stat().st_size
-    if size != spec.size:
-        return f"size {size} != expected {spec.size}"
-    digest = sha256_of(path)
-    if digest != spec.sha256:
-        return f"sha256 {digest[:16]}... != expected {spec.sha256[:16]}..."
-    return None
-
-
-def download(spec: ModelSpec, dest_dir: Path, timeout: float = 60.0) -> None:
+def download(spec, dest_dir: Path, timeout: float = 60.0, allow_unpinned: bool = False) -> None:
     dest = dest_dir / spec.filename
     part = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(spec.url, headers={"User-Agent": "cleartodispatch-model-fetch/1"})
@@ -113,8 +76,21 @@ def download(spec: ModelSpec, dest_dir: Path, timeout: float = 60.0) -> None:
         ) from e
     problem = verify(part, spec)
     if problem:
+        if allow_unpinned:
+            print(
+                f"  WARNING: {spec.filename} does not match the pinned size/SHA-256 ({problem}). "
+                "Keeping it because --allow-unpinned was given. The app will refuse it unless "
+                f"CTD_ALLOW_UNVERIFIED_MODELS=1 is set, and will report its version as 'unverified'."
+            )
+            part.replace(dest)
+            return
         part.unlink(missing_ok=True)
-        raise RuntimeError(f"downloaded {spec.filename} failed verification: {problem}")
+        raise RuntimeError(
+            f"downloaded {spec.filename} failed verification: {problem}. The upstream file at {spec.url} "
+            "no longer matches the pinned SHA-256 (it may have been re-published). Nothing was written. "
+            "Update the pin in backend/app/vision/model_table.py after checking the new file, or re-run "
+            "with --allow-unpinned to keep it anyway (the app then needs CTD_ALLOW_UNVERIFIED_MODELS=1)."
+        )
     part.replace(dest)
 
 
@@ -125,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dir", type=Path, default=DEFAULT_DIR, help=f"target directory (default {DEFAULT_DIR})")
     ap.add_argument("--check", action="store_true", help="verify present files only; no downloads")
     ap.add_argument("--force", action="store_true", help="re-download even if a valid file exists")
+    ap.add_argument(
+        "--allow-unpinned", action="store_true",
+        help="keep a downloaded file even if it does not match the pinned SHA-256 (not recommended)",
+    )
     args = ap.parse_args(argv)
 
     names = {m.filename for m in MODELS}
@@ -152,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         if problem not in (None, "missing"):
             print(f"  existing file invalid ({problem}); re-downloading")
         try:
-            download(spec, args.dir)
+            download(spec, args.dir, allow_unpinned=args.allow_unpinned)
             print("  ok (size + sha256 verified)")
         except RuntimeError as e:
             print(f"  ERROR: {e}", file=sys.stderr)

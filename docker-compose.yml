@@ -2,6 +2,9 @@
 #   docker compose up --build        -> http://localhost:8000
 #   PORT=9000 docker compose up      -> http://localhost:9000
 # Audit DB and uploads persist in the ctd-data volume.
+# SECURITY: the API has NO authentication (operator actions, run control, uploads).
+# The port is therefore published on 127.0.0.1 only. Do not change BIND to 0.0.0.0
+# or expose it on a network unless you put an authenticating proxy in front of it.
 # Simulated interlock only. Not a certified safety system.
 services:
   cleartodispatch:
@@ -12,11 +15,12 @@ services:
         FETCH_MODELS: "${FETCH_MODELS:-0}"
     image: cleartodispatch:local
     ports:
-      - "${PORT:-8000}:8000"
+      - "${BIND:-127.0.0.1}:${PORT:-8000}:8000"
     environment:
       CTD_AUTOSTART: "${CTD_AUTOSTART:-1}"
       CTD_DB_PATH: /data/ctd.sqlite3
       CTD_UPLOAD_DIR: /data/uploads
+      CTD_ALLOW_WEBCAM: "${CTD_ALLOW_WEBCAM:-0}"  # no camera devices inside the container
     volumes:
       - ctd-data:/data
     restart: unless-stopped

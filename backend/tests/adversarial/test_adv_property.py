@@ -28,7 +28,9 @@ from app.simulator import SimulatorSource, load_scenarios
 from app.simulator.faults import FAULT_PRESETS
 from tests.adversarial.adv_helpers import assert_ready_invariant
 
-PRESET_IDS = [p["id"] for p in FAULT_PRESETS]
+# operator_recheck (recovery preset) is excluded: this test issues the operator_check command itself,
+# and keeping the preset list stable keeps the seeded random sequences unchanged.
+PRESET_IDS = [p["id"] for p in FAULT_PRESETS if p["id"] != "operator_recheck"]
 RESOLUTION = {"GUEST_SECURED_ITEM": "secured", "OPERATOR_REMOVED_ITEM": "removed"}
 
 

@@ -17,8 +17,10 @@ from typing import Protocol, runtime_checkable
 import cv2
 import numpy as np
 
+from app.loose_articles.taxonomy import map_detector_label
+
+from .model_table import BY_FILENAME, allow_unverified, verify_cached
 from .paths import SETUP_INSTRUCTIONS, models_dir
-from .taxonomy_map import ARTICLE_LABELS
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +37,25 @@ COCO_CLASSES: tuple[str, ...] = (
     "teddy bear", "hair drier", "toothbrush",
 )  # fmt: skip
 
+# Loose-article candidates: every COCO label the loose-article taxonomy maps to an ArticleClass
+# (app.loose_articles.taxonomy is the single source of truth for that mapping).
+ARTICLE_LABELS: frozenset[str] = frozenset(c for c in COCO_CLASSES if map_detector_label(c, 1.0)[0] is not None)
 # Classes the station pipeline cares about: people plus loose-article candidates.
 STATION_LABELS: frozenset[str] = frozenset({"person"}) | ARTICLE_LABELS
 
 YOLOX_RELEASE = "0.1.1rc0"
+#: Person detections are kept down to this score, for FACE BLUR ONLY (the pipeline tracks and
+#: reasons about persons only at >= PipelineSettings.person_min_conf).
+PERSON_BLUR_MIN_SCORE = 0.1
+
+
+def nms_group(label: str) -> str:
+    """NMS group for a raw label: persons together, articles by mapped ArticleClass (so a
+    flickering cup/bottle pair on one object collapses to one box), anything else by label."""
+    if label == "person":
+        return "person"
+    cls, _ = map_detector_label(label, 1.0)
+    return f"article:{cls.value}" if cls is not None else f"label:{label}"
 
 
 @dataclass(frozen=True)
@@ -114,8 +131,11 @@ def postprocess(
     nms_threshold: float = 0.45,
     labels: tuple[str, ...] = COCO_CLASSES,
     keep_labels: frozenset[str] | None = None,
+    person_score_threshold: float | None = None,
 ) -> list[Detection]:
-    """Score = obj * cls, per-class NMS, rescale to the original frame."""
+    """Score = obj * cls, NMS per ``nms_group`` (class-agnostic within an article class),
+    rescale to the original frame. ``person_score_threshold`` (default = ``score_threshold``)
+    lets low-score persons through for face blur."""
     if decoded.size == 0:
         return []
     obj = decoded[:, 4:5]
@@ -123,7 +143,9 @@ def postprocess(
     scores_all = obj * cls_scores
     class_ids = scores_all.argmax(axis=1)
     scores = scores_all[np.arange(len(class_ids)), class_ids]
-    mask = scores >= score_threshold
+    p_thr = score_threshold if person_score_threshold is None else person_score_threshold
+    thr = np.where(class_ids == (labels.index("person") if "person" in labels else -1), p_thr, score_threshold)
+    mask = scores >= thr
     if keep_labels is not None:
         allowed = np.array([labels[i] in keep_labels if i < len(labels) else False for i in range(cls_scores.shape[1])])
         mask &= allowed[class_ids]
@@ -137,7 +159,10 @@ def postprocess(
     bw = boxes[:, 2] / ratio
     bh = boxes[:, 3] / ratio
     rects = [[float(a), float(b), float(c), float(d)] for a, b, c, d in zip(x1, y1, bw, bh, strict=True)]
-    keep = cv2.dnn.NMSBoxesBatched(rects, scores.tolist(), class_ids.astype(np.int32).tolist(), score_threshold, nms_threshold)
+    names = [labels[int(c)] if int(c) < len(labels) else f"class_{int(c)}" for c in class_ids]
+    group_ids: dict[str, int] = {}
+    groups = [group_ids.setdefault(nms_group(n), len(group_ids)) for n in names]
+    keep = cv2.dnn.NMSBoxesBatched(rects, scores.tolist(), groups, min(score_threshold, p_thr), nms_threshold)
     keep = np.array(keep).reshape(-1)
     fh, fw = frame_hw
     dets: list[Detection] = []
@@ -188,6 +213,8 @@ class YoloxOnnxDetector:
         nms_threshold: float = 0.45,
         keep_labels: frozenset[str] | None = STATION_LABELS,
         num_threads: int = 2,
+        version: str | None = None,
+        person_score_threshold: float = PERSON_BLUR_MIN_SCORE,
     ) -> None:
         import onnxruntime as ort  # optional dependency
 
@@ -208,12 +235,15 @@ class YoloxOnnxDetector:
         self.input_size = input_size
         self.score_threshold = score_threshold
         self.nms_threshold = nms_threshold
+        self.person_score_threshold = person_score_threshold
         self.keep_labels = keep_labels
-        stem = self.model_path.stem.replace("_", "-")
-        self.name = name or f"{stem}-onnx"
-        self.version = YOLOX_RELEASE
+        spec = BY_FILENAME.get(self.model_path.name)
+        self.name = name or (spec.name if spec else f"{self.model_path.stem.replace('_', '-')}-onnx")
+        # Version comes from the verified model table, never from the filename.
+        self.version = version or "unverified"
         self.available = True
         self.error: str | None = None
+        self.notes: list[str] = []
 
     def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
         tensor, r = letterbox(frame_bgr, self.input_size)
@@ -226,36 +256,73 @@ class YoloxOnnxDetector:
             self.score_threshold,
             self.nms_threshold,
             keep_labels=self.keep_labels,
+            person_score_threshold=self.person_score_threshold,
         )
 
 
-# Model registry, in preference order.
-DETECTOR_MODELS: tuple[tuple[str, str], ...] = (
-    ("yolox_nano.onnx", "yolox-nano-onnx"),
-    ("yolox_s.onnx", "yolox-s-onnx"),
-)
+# Model registry, in preference order (filenames are keys of model_table.BY_FILENAME).
+DETECTOR_MODELS: tuple[str, ...] = ("yolox_nano.onnx", "yolox_s.onnx")
+
+
+@dataclass(frozen=True)
+class DetectorCandidate:
+    path: Path
+    name: str
+    version: str  # from the model table if verified, else "unverified"
+    problem: str | None  # None = size + SHA-256 match the pinned table
+
+    @property
+    def usable(self) -> bool:
+        return self.problem is None or allow_unverified()
+
+
+def detector_candidates(directory: Path | None = None) -> list[DetectorCandidate]:
+    """Detector files present in ``directory``, in preference order, with verification result."""
+    d = directory or models_dir()
+    out: list[DetectorCandidate] = []
+    for filename in DETECTOR_MODELS:
+        p = d / filename
+        if not p.is_file():
+            continue
+        spec = BY_FILENAME[filename]
+        problem = verify_cached(p, spec)
+        out.append(DetectorCandidate(p, spec.name, spec.version if problem is None else "unverified", problem))
+    return out
 
 
 def find_detector_model(directory: Path | None = None) -> tuple[Path, str] | None:
-    d = directory or models_dir()
-    for filename, name in DETECTOR_MODELS:
-        p = d / filename
-        if p.is_file() and p.stat().st_size > 0:
-            return p, name
+    """First usable (verified, or unverified with CTD_ALLOW_UNVERIFIED_MODELS=1) detector file."""
+    for c in detector_candidates(directory):
+        if c.usable:
+            return c.path, c.name
     return None
 
 
 def create_detector(directory: Path | None = None, **kwargs) -> Detector:
-    """Pick the best available detector; return UnavailableDetector instead of raising."""
-    found = find_detector_model(directory)
-    if found is None:
-        d = directory or models_dir()
+    """Pick the best available detector; return UnavailableDetector instead of raising.
+
+    Files failing size/SHA-256 verification are skipped (unless CTD_ALLOW_UNVERIFIED_MODELS=1),
+    and a file that fails to load falls back to the next candidate.
+    """
+    d = directory or models_dir()
+    candidates = detector_candidates(d)
+    if not candidates:
         return UnavailableDetector(f"No detector weights found in {d} (expected yolox_nano.onnx)")
-    path, name = found
-    try:
-        return YoloxOnnxDetector(path, name=name, **kwargs)
-    except ImportError:
-        return UnavailableDetector("onnxruntime is not installed (pip install onnxruntime)")
-    except Exception as e:  # corrupt file, wrong opset, ...
-        log.warning("detector %s failed to load: %s", path, e)
-        return UnavailableDetector(f"Failed to load {path.name}: {e}")
+    problems: list[str] = []
+    for c in candidates:
+        if not c.usable:
+            problems.append(f"{c.path.name} failed verification ({c.problem}); re-run download_models.py")
+            continue
+        try:
+            det = YoloxOnnxDetector(c.path, name=c.name, version=c.version, **kwargs)
+        except ImportError:
+            return UnavailableDetector("onnxruntime is not installed (pip install onnxruntime)")
+        except Exception as e:  # corrupt file, wrong opset, ...
+            log.warning("detector %s failed to load: %s", c.path, e)
+            problems.append(f"Failed to load {c.path.name}: {e}")
+            continue
+        if problems:
+            det.notes = [f"fell back to {c.path.name}: " + "; ".join(problems)]
+            log.warning("%s", det.notes[0])
+        return det
+    return UnavailableDetector("; ".join(problems))

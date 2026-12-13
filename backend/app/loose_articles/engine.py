@@ -3,10 +3,15 @@
 Algorithm (per *fresh* frame; ARCHITECTURE §5)
 -----------------------------------------------
 ``update(obs, now)``
-  0. If ``obs.frame_id`` equals the last processed frame id, nothing advances: the
-     RunManager re-evaluates a stale frame with a new ``now`` and that must never
-     count as fresh evidence (for escalation or for clearing).
-  1. Drop observations with ``confidence < detect_min_conf``.
+  0. If the frame key (``policies.observation_key``: frame_id + timestamp + article
+     digest) equals the last processed key, nothing advances: the RunManager
+     re-evaluates a stale frame with a new ``now`` and that must never count as fresh
+     evidence (for escalation or for clearing). A reused frame_id with different
+     content *is* processed.
+  1. Drop observations with a valid ``confidence < detect_min_conf``. An observation
+     with a malformed confidence (NaN, inf, outside 0..1, also raw / containment
+     confidence) is never dropped: it is tracked as AMBIGUOUS and HOLDs
+     (needs_human_confirmation), "invalid detector confidence".
   2. Match observations to tracks (``tracker.TrackStore.match``: track_hint, then
      same-class IoU >= ``track_iou_match``); unmatched observations open new tracks.
   3. For each observed track: associate (zone + seat/rider, ``association.py``),
@@ -55,6 +60,7 @@ A RECHECK track is reported against the seat(s)/station scope it was held on.
 
 from __future__ import annotations
 
+from app.domain import policies as dpol
 from app.domain.models import (
     ArticleLocation,
     ArticleObservation,
@@ -79,7 +85,7 @@ from app.domain.models import (
 
 from . import policy as P
 from .association import Association, associate
-from .policy import Assessment, assess
+from .policy import Assessment, assess, assess_invalid_confidence
 from .taxonomy import display_name
 from .tracker import TrackState, TrackStore
 
@@ -99,6 +105,11 @@ _ACTION_PHRASE = {
 Triple = tuple[SecuredState | None, ArticleLocation | None, ArticleTrackStatus | None]
 
 
+def _valid_obs(o: ArticleObservation) -> bool:
+    """Every confidence on the observation is a finite number in [0, 1]."""
+    return dpol.valid_conf(o.confidence) and dpol.valid_conf(o.raw_confidence) and dpol.valid_conf(o.containment_conf)
+
+
 class LooseArticleEngineImpl:
     """Implements ``app.domain.interfaces.LooseArticleEngine`` for one camera."""
 
@@ -109,7 +120,7 @@ class LooseArticleEngineImpl:
         self.policy = config.loose_articles
         self.t = self.policy.thresholds
         self.store = TrackStore(self.t.track_iou_match, self.t.track_max_missed_frames)
-        self._last_frame_id: int | None = None
+        self._last_frame_key: tuple | None = None
         self._frame_id = 0
         self._now = 0.0
         self._transitions: list[tuple[str, ArticleTransition]] = []
@@ -119,13 +130,13 @@ class LooseArticleEngineImpl:
     def reset(self) -> None:
         """Forget all tracks (new run / new cycle). Pending transitions are dropped."""
         self.store.clear()
-        self._last_frame_id = None
+        self._last_frame_key = None
         self._transitions.clear()
 
     def new_cycle(self) -> None:
         """Start of a new load cycle (called via StationEvaluator.reset_cycle)."""
         self.store.end_cycle()
-        self._last_frame_id = None
+        self._last_frame_key = None
 
     def tracks(self) -> list[LooseArticleTrack]:
         """Copies of the active tracks (blocking, pending, recently cleared/allowed)."""
@@ -136,20 +147,23 @@ class LooseArticleEngineImpl:
         return [st.track.model_copy(deep=True) for st in self.store.resolved]
 
     def update(self, obs: FrameObservation, now: float) -> list[LooseArticleTrack]:
-        if obs.frame_id == self._last_frame_id:
+        key = dpol.observation_key(obs)
+        if key == self._last_frame_key:
             return self.tracks()  # re-evaluation of the same frame: no fresh evidence
-        self._last_frame_id = obs.frame_id
+        self._last_frame_key = key
         self._frame_id = obs.frame_id
         self._now = now
         seat_obs = {s.seat_id: s for s in obs.seats}
         for st in self.store.active.values():
             st.seen_this_frame = False
 
-        observations = [a for a in obs.articles if a.confidence >= self.t.detect_min_conf]
+        observations = [
+            a for a in obs.articles if not _valid_obs(a) or a.confidence >= self.t.detect_min_conf
+        ]
         matches = self.store.match(observations)
         for o, st in zip(observations, matches, strict=True):
             assoc = associate(o, self.camera, seat_obs, self.t)
-            a = assess(o, assoc, self.policy)
+            a = assess(o, assoc, self.policy) if _valid_obs(o) else assess_invalid_confidence(o, assoc, self.policy)
             if st is None:
                 st = self._create(o, now)
                 self._observe(st, o, assoc, a, obs.frame_id, now, new=True)
@@ -279,6 +293,7 @@ class LooseArticleEngineImpl:
     # ------------------------------------------------------------------ tracking
 
     def _create(self, o: ArticleObservation, now: float) -> TrackState:
+        conf = o.confidence if _valid_obs(o) else 0.0
         tr = LooseArticleTrack(
             track_id=self.store.new_id(),
             article_class=o.article_class,
@@ -286,7 +301,7 @@ class LooseArticleEngineImpl:
             secured_state=SecuredState.AMBIGUOUS,
             location=ArticleLocation.UNKNOWN,
             status=ArticleTrackStatus.PENDING_WARNING,
-            confidence=o.confidence,
+            confidence=conf,
             first_seen=now,
             last_seen=now,
             persistence_frames=0,
@@ -316,13 +331,15 @@ class LooseArticleEngineImpl:
         st.missed = 0
         tr.persistence_frames += 1
         tr.last_seen = now
+        valid = _valid_obs(o)
+        conf = o.confidence if valid else 0.0  # never store NaN/inf (ordering, JSON)
         tr.bbox = o.bbox
-        tr.confidence = o.confidence
+        tr.confidence = conf
         tr.raw_label = o.raw_label
         if o.track_hint:
             tr.source_object_id = o.track_hint
         tr.evidence_frame_id = frame_id
-        st.push_confidence(now, o.confidence)
+        st.push_confidence(now, conf)
 
         if st.suppressed:
             st.suppressed_detections += 1
@@ -362,7 +379,8 @@ class LooseArticleEngineImpl:
         else:
             tr.stable_clear_frames = 0
             st.violation_frames += 1
-            immediate = o.confidence >= self.t.immediate_hold_conf
+            # malformed confidence = unverifiable evidence: HOLD now, never "pending low confidence"
+            immediate = (not valid) or o.confidence >= self.t.immediate_hold_conf
             if status == ArticleTrackStatus.HOLD:
                 self._set_hold(st, a, escalated=st.escalated)
                 reason = a.explanation
@@ -750,6 +768,11 @@ class LooseArticleEngineImpl:
         note = None
         if sid not in self.camera.seat_regions:
             note = f"Seat {sid} not covered by camera {self.camera_id} — loose articles cannot be verified"
+        elif seat is not None and not dpol.valid_conf(seat.occlusion_fraction):
+            note = (
+                f"Seat {sid} occlusion unknown (invalid occlusion fraction {seat.occlusion_fraction!r}) — "
+                "loose articles cannot be verified"
+            )
         elif (
             seat is not None
             and seat.occluded

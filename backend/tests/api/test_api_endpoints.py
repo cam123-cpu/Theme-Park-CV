@@ -137,8 +137,9 @@ def test_verify_detects_tampering_via_api(client):
     import json
 
     db._tamper_event_json(run_id, 2, json.dumps(ev))
-    assert client.get(f"/api/runs/{run_id}/verify").json() == {
-        "run_id": run_id, "ok": False, "first_bad_seq": 2, "event_count": len(db.get_event_dicts(run_id))}
+    got = client.get(f"/api/runs/{run_id}/verify").json()
+    assert got == {**got, "run_id": run_id, "ok": False, "status": "failed", "first_bad_seq": 2,
+                   "event_count": len(db.get_event_dicts(run_id))}
 
 
 def test_upload_validation(tmp_path):
@@ -157,7 +158,7 @@ def test_upload_validation(tmp_path):
 def test_mjpeg_404_outside_video_and_streams_in_video(tmp_path, client):
     _err(client.get("/api/video/stream.mjpg"), 404, "NOT_VIDEO_MODE")
     with _client(tmp_path, factory=FakeFactory(vision_available=True), autostart=False) as c:
-        r = c.post("/api/runs", json={"mode": "VIDEO", "video_source": "clip.mp4"})
+        r = c.post("/api/runs", json={"mode": "VIDEO", "video_source": "sample:clip"})
         assert r.status_code == 201 and r.json()["video_stream_url"] == "/api/video/stream.mjpg"
         s = c.get("/api/video/stream.mjpg?max_frames=1")
         assert s.headers["content-type"].startswith("multipart/x-mixed-replace")

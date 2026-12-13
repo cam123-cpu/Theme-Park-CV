@@ -156,7 +156,14 @@ class StationStateMachine:
 
     # ------------------------------------------------------ operator actions
 
-    def confirm_refusal(self, result: EvaluationResult | None) -> str | None:
+    def _stale_ms(self, result: EvaluationResult, now: float | None) -> float | None:
+        """Age of ``result`` in ms if it is older than the stale-frame timeout, else None."""
+        if now is None:
+            return None
+        age_ms = (now - result.timestamp) * 1000.0
+        return age_ms if age_ms > self.config.system_health.stale_frame_timeout_ms else None
+
+    def confirm_refusal(self, result: EvaluationResult | None, now: float | None = None) -> str | None:
         """Why CONFIRM_CLEAR would be refused now, or None if it would be accepted."""
         if self.state == S.READY and self.operator_confirmed:
             return "Confirm refused: already confirmed (station READY)"
@@ -172,6 +179,9 @@ class StationStateMachine:
                 return "Confirm refused: checks still verifying (decision PENDING)"
             return (f"Confirm refused: decision is {result.decision.value} — "
                     f"{_plural(len(result.blocking_reasons), 'blocking reason')}")
+        stale = self._stale_ms(result, now)
+        if stale is not None:
+            return f"Confirm refused: last evaluation is stale ({stale:.0f} ms old)"
         return None
 
     def dispatch_refusal(self, result: EvaluationResult | None, now: float | None = None) -> str | None:
@@ -195,14 +205,13 @@ class StationStateMachine:
             n = len(pending)
             verb = "warning must" if n == 1 else "warnings must"
             return f"Dispatch refused: {n} pending loose-article {verb} be resolved"
-        if now is not None:
-            age_ms = (now - result.timestamp) * 1000.0
-            if age_ms > self.config.system_health.stale_frame_timeout_ms:
-                return f"Dispatch refused: last evaluation is stale ({age_ms:.0f} ms old)"
+        stale = self._stale_ms(result, now)
+        if stale is not None:
+            return f"Dispatch refused: last evaluation is stale ({stale:.0f} ms old)"
         return None
 
     def available_actions(self, result: EvaluationResult | None, now: float | None = None) -> AvailableActions:
-        cr = self.confirm_refusal(result)
+        cr = self.confirm_refusal(result, now)
         dr = self.dispatch_refusal(result, now)
         return AvailableActions(can_confirm=cr is None, can_dispatch=dr is None,
                                 confirm_disabled_reason=cr, dispatch_disabled_reason=dr)
@@ -237,7 +246,7 @@ class StationStateMachine:
             return res(True, "Loading marked complete — verification started")
 
         if t == OperatorActionType.CONFIRM_CLEAR:
-            why = self.confirm_refusal(result)
+            why = self.confirm_refusal(result, now)
             if why:
                 return res(False, why)
             self.operator_confirmed = True

@@ -101,3 +101,14 @@ def test_empty_seat_restraint_is_non_blocking_warning(ride_config, all_scenarios
     _, result, _ = run_scenario(ride_config, all_scenarios, "empty_seat_restraint_open")
     check = next(c for c in result.checks if c.check_id == "seat.C3-R2-S2.restraint")
     assert check.status == CheckStatus.WARN and not check.blocks_dispatch
+
+
+def test_ambiguous_seat_association_holds_both_candidate_seats(ride_config, all_scenarios):
+    _, result, _ = run_scenario(ride_config, all_scenarios, "ambiguous_seat_association")
+    track = next(t for t in result.articles if t.source_object_id == "boundary_phone")
+    assert track.seat_id is None
+    assert sorted(track.candidate_seats) == ["C2-R2-S1", "C2-R2-S2"]
+    for sid in ("C2-R2-S1", "C2-R2-S2"):
+        c = next(c for c in result.checks if c.check_id == f"seat.{sid}.loose_article")
+        assert c.status == CheckStatus.HOLD and c.blocks_dispatch
+        assert sorted(c.candidate_seats) == ["C2-R2-S1", "C2-R2-S2"]

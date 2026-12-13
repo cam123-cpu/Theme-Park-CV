@@ -26,6 +26,7 @@ from app.domain.models import (
     EvidenceRef,
     EvidenceSource,
     FrameObservation,
+    GateState,
     LooseArticleTrack,
     Occupancy,
     OperatorAction,
@@ -50,6 +51,9 @@ ARTICLE_ACTIONS = frozenset({
 })
 OVERRIDE_MIN_REASON = 8
 _NO_OVERRIDE_KINDS = frozenset({"camera_freshness", "camera_quality", "model_health"})
+# The operator's visual check is the operator's own physical walk-and-signal: it can only be
+# satisfied by performing it, never by typing an override.
+_OPERATOR_KINDS = frozenset({"operator"})
 
 
 class FailSafeArticleEngine:
@@ -93,6 +97,41 @@ class _Override:
     reason: str
     operator_id: str
     t: float
+    fingerprint: tuple = ()  # raw evidence the override was granted on (see _fingerprint)
+
+
+def _fingerprint(c: StationCheck, obs: FrameObservation | None) -> tuple:
+    """The observed evidence behind a check, for "has the evidence changed since the override?".
+
+    Seat checks use the seat's reported state for that kind (plus the occupancy and the
+    contradiction flag for the occupancy check); gate checks the reported gate state(s);
+    train alignment the present/aligned claim. Every check also includes its subject and the
+    object ids in its evidence (persons in a zone, article tracks ...), so a new detection
+    changes the fingerprint.
+    """
+    base: tuple = (c.subject_id, tuple(sorted((c.evidence.object_ids if c.evidence else []) or [])))
+    if obs is None:
+        return base
+    parts = c.check_id.split(".")
+    if c.scope == CheckScope.SEAT and len(parts) == 3:
+        seat_id, kind = parts[1], parts[2]
+        seats = [so for so in obs.seats if so.seat_id == seat_id]
+        if not seats:
+            return (*base, "seat-missing")
+        so = seats[0]
+        values = {
+            "occupancy": (so.occupancy.value, bool(pol.rider_evidence(so)) if so.occupancy == Occupancy.EMPTY
+                          else None),
+            "restraint": (so.restraint.value, so.occupancy.value),
+            "belt": (so.belt.value, so.occupancy.value),
+            "posture": (so.posture.value, so.occupancy.value),
+        }
+        return (*base, len(seats), values.get(kind, ()))
+    if c.kind == "gate" and c.subject_id:
+        return (*base, tuple(sorted(g.state.value for g in obs.gates if g.gate_id == c.subject_id)))
+    if c.kind == "train_alignment":
+        return (*base, obs.train.present, obs.train.aligned)
+    return base
 
 
 class StationEvaluator:
@@ -121,8 +160,10 @@ class StationEvaluator:
         self.stabilizer.reset()
         self._prev_status: dict[str, CheckStatus] = {}
         self._overrides: dict[str, _Override] = {}
+        self._overrides_granted = 0  # accepted this cycle (capped by MAX_OVERRIDES_PER_CYCLE)
         self._latch: tuple[int, str | None, float | None] | None = None  # (frame_id, track, conf)
-        self._last_frame_id: int | None = None
+        self._last_frame_key: tuple | None = None
+        self._last_obs: FrameObservation | None = None
         self._last_tracks: list[LooseArticleTrack] = []
         self._last_result: EvaluationResult | None = None
 
@@ -140,6 +181,7 @@ class StationEvaluator:
         """Start of a new load cycle: clear the operator latch, overrides and article suppressions."""
         self._latch = None
         self._overrides.clear()
+        self._overrides_granted = 0
         # Operator false-detection suppressions must not survive into the next cycle.
         new_cycle = getattr(self._engine, "new_cycle", None)
         if callable(new_cycle):
@@ -169,7 +211,10 @@ class StationEvaluator:
         t0 = time.perf_counter()
         cfg = self.config
         ctx = CheckContext(obs, cfg, self.camera, now)
-        new_frame = obs.frame_id != self._last_frame_id
+        # Same frame_id but different content (reused id) is a new frame; re-evaluating the
+        # identical observation is not (stability / escalation counters must not advance).
+        frame_key = pol.observation_key(obs)
+        new_frame = frame_key != self._last_frame_key
 
         # Operator visual-check latch: only counts once loading is complete in this cycle.
         if not obs.loading_complete:
@@ -180,11 +225,11 @@ class StationEvaluator:
                 self._latch = (obs.frame_id, seen.track_id, seen.gesture_conf)
         latch = self._latch
         raw = compute_station_checks(ctx, latch is not None, *(latch if latch else (None, None, None)))
-        checks = [self.stabilizer.apply(c, obs.frame_id) for c in raw]
+        checks = [self.stabilizer.apply(c, frame_key) for c in raw]
 
         article_checks, tracks, art_transitions, pending_tracks = self._article_checks(ctx, new_frame)
         checks.extend(article_checks)
-        checks = [self._normalise(self._apply_override(c)) for c in checks]
+        checks = [self._normalise(self._apply_override(c, obs)) for c in checks]
         checks = self._order(checks)
 
         transitions = self._transitions(checks, obs, now)
@@ -193,7 +238,8 @@ class StationEvaluator:
         pending = [c.check_id for c in checks if c.status == CheckStatus.WARN and not c.blocks_dispatch]
         pending += [f"article:{tid}" for tid in pending_tracks]
 
-        self._last_frame_id = obs.frame_id
+        self._last_frame_key = frame_key
+        self._last_obs = obs
         result = EvaluationResult(
             frame_id=obs.frame_id, timestamp=now, decision=pol.decide(checks), checks=checks, seats=seats,
             articles=tracks, blocking_reasons=reasons, check_transitions=transitions,
@@ -246,15 +292,23 @@ class StationEvaluator:
             return c.model_copy(update={"blocks_dispatch": False})
         return c
 
-    def _apply_override(self, c: StationCheck) -> StationCheck:
+    def _apply_override(self, c: StationCheck, obs: FrameObservation | None = None) -> StationCheck:
         ov = self._overrides.get(c.check_id)
         if ov is None:
             return c
-        if c.raw_status in (CheckStatus.HOLD, CheckStatus.FAULT) or c.status in (CheckStatus.HOLD, CheckStatus.FAULT):
-            del self._overrides[c.check_id]  # raw evidence of a real problem cancels the override
-            return c
-        if c.status != CheckStatus.UNKNOWN and c.raw_status != CheckStatus.PASS:
-            return c  # advisory WARN / N/A / engine RECHECK: show the real result
+        # An override covers exactly the UNKNOWN evidence it was granted on. Any change of the
+        # raw status (to HOLD/FAULT, but also PASS/WARN/N/A) or of the observed value behind the
+        # check (e.g. lap bar LOCKED@0.5 -> OPEN@0.55, still UNKNOWN) withdraws it.
+        why = None
+        if c.raw_status != CheckStatus.UNKNOWN or c.status != CheckStatus.UNKNOWN:
+            why = f"vision now reports {c.raw_status.value}"
+        elif _fingerprint(c, obs) != ov.fingerprint:
+            why = "the observed evidence changed since the override was granted"
+        if why is not None:
+            del self._overrides[c.check_id]
+            return c.model_copy(update={
+                "explanation": f"Operator override by {ov.operator_id} withdrawn: {why}. {c.explanation}",
+            })
         return c.model_copy(update={
             "status": CheckStatus.PASS,
             "severity": pol.severity_for(CheckStatus.PASS),
@@ -351,13 +405,79 @@ class StationEvaluator:
             return self._reject(action, f"Override refused: unknown check {target}")
         if check.kind in _NO_OVERRIDE_KINDS:
             return self._reject(action, f"Override refused: system-health check {target} cannot be overridden")
+        if check.kind in _OPERATOR_KINDS:
+            return self._reject(action, f"Override refused: {target} is the operator's own visual check — "
+                                        "walk the train and give the visual-check signal to satisfy it")
         if check.status != CheckStatus.UNKNOWN or check.raw_status != CheckStatus.UNKNOWN:
             return self._reject(action, f"Override refused: {target} is {check.status.value}; only UNKNOWN checks "
                                         "can be overridden (HOLD and FAULT never)")
-        self._overrides[target] = _Override(reason=reason, operator_id=action.operator_id, t=now)
+        why = self._override_evidence_refusal(check, self._last_obs)
+        if why is not None:
+            return self._reject(action, f"Override refused: {target} {why}")
+        if self._overrides_granted >= pol.MAX_OVERRIDES_PER_CYCLE:
+            return self._reject(action, f"Override refused: limit of {pol.MAX_OVERRIDES_PER_CYCLE} overrides per "
+                                        "load cycle reached — resolve the remaining checks so the camera can "
+                                        "verify them")
+        self._overrides_granted += 1
+        self._overrides[target] = _Override(reason=reason, operator_id=action.operator_id, t=now,
+                                            fingerprint=_fingerprint(check, self._last_obs))
         return OperatorActionResult(accepted=True, action=action,
                                     message=f"Override accepted for {target}: shown as operator-confirmed "
                                             "until next cycle")
+
+    def _override_evidence_refusal(self, c: StationCheck, obs: FrameObservation | None) -> str | None:
+        """Why the evidence behind an UNKNOWN check does not permit an override, or None.
+
+        An override may only cover an UNKNOWN caused by degraded-but-real evidence of a SAFE
+        state (occlusion, low light, low confidence of e.g. a LOCKED lap bar). It is refused when
+        the observed value is itself a hazard (open/partial lap bar, unbuckled belt, gate not
+        closed, train misaligned, blocking posture, person in a restricted zone, any loose
+        article) whatever its confidence, and when the value was not observed at all (no
+        observation, not covered, confidence 0.0, placeholder model).
+        """
+        if c.kind in ("loose_article", "platform_objects"):
+            return ("is a loose-article check; resolve it with the article actions (guest secured / operator "
+                    "removed / false detection)")
+        if c.kind == "restricted_zone":
+            return "is the restricted-zone check; clear the zone so the camera can verify it"
+        not_observed = "was not observed by this camera — an override can only cover degraded real evidence"
+        if obs is None or c.rule_id == pol.RULES["coverage"] or (c.evidence and c.evidence.note == pol.NOT_OBSERVED_NOTE):
+            return not_observed
+        cfg = self.config
+        if c.scope == CheckScope.SEAT and c.kind in ("occupancy", "restraint", "belt", "posture"):
+            seats = [so for so in obs.seats if so.seat_id == c.subject_id]
+            if len(seats) != 1:
+                return not_observed
+            so = seats[0]
+            if not pol.seat_value_observed(so, c.kind):
+                return not_observed
+            if c.kind == "occupancy":
+                if so.occupancy == Occupancy.UNKNOWN:
+                    return "has no occupancy reading to confirm"
+                if so.occupancy == Occupancy.EMPTY and pol.rider_evidence(so):
+                    return "has contradictory evidence (seat reported empty but rider evidence present)"
+            elif c.kind == "restraint" and not pol.restraint_passes(so.restraint, cfg):
+                return f"reads lap bar {so.restraint.value}: only a low-confidence secured reading can be overridden"
+            elif c.kind == "belt" and so.belt != BeltState.BUCKLED:
+                return f"reads seat belt {so.belt.value}: only a low-confidence BUCKLED reading can be overridden"
+            elif c.kind == "posture" and pol.posture_class(so.posture, cfg) not in (
+                    pol.PostureClass.PASS, pol.PostureClass.WARN):
+                return f"reads posture {so.posture.value}: only a low-confidence safe posture can be overridden"
+            return None
+        if c.kind == "gate":
+            found = [g for g in obs.gates if g.gate_id == c.subject_id]
+            if not found or any(not pol.conf_meets(g.confidence, 1e-9) for g in found):
+                return not_observed
+            if any(g.state != GateState.CLOSED for g in found):
+                return "reads a gate state other than CLOSED: only a low-confidence CLOSED reading can be overridden"
+            return None
+        if c.kind == "train_alignment":
+            if not pol.conf_meets(obs.train.confidence, 1e-9):
+                return not_observed
+            if not (obs.train.present and obs.train.aligned):
+                return "reads train misaligned / not present: only a low-confidence aligned reading can be overridden"
+            return None
+        return "cannot be overridden"
 
     @staticmethod
     def _reject(action: OperatorAction, message: str) -> OperatorActionResult:

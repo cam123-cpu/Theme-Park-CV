@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import secrets
+import sqlite3
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -27,7 +29,7 @@ from app.domain.models import (
 from app.storage.db import Database
 
 from .clock import Clock
-from .failsafe import evaluator_fault_result
+from .failsafe import RUNTIME_CHECK_ID, evaluator_fault_result, runtime_fault_result
 from .snapshot import build_snapshot
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,11 @@ EVIDENCE_STATUSES = {CheckStatus.HOLD, CheckStatus.UNKNOWN, CheckStatus.FAULT}
 CYCLE_STATES = {StationState.CYCLE_RUNNING, StationState.UNLOADING}
 
 Publisher = Callable[[dict[str, Any]], None]
+
+# Runtime fault keys cleared by the next fully successful tick (transient failures).
+TRANSIENT_FAULTS = ("tick", "action")
+TICK_ERROR_REPORT_INTERVAL_S = 10.0
+TAIL_ANCHOR_INTERVAL_S = 1.0
 
 
 def new_run_id(wall: float | None = None) -> str:
@@ -89,6 +96,20 @@ class Run:
         self._health_key: tuple[Any, ...] | None = None
         self._snap_counter = 0
         self.eval_error: str | None = None
+        # Fail-safe runtime faults (key -> message). While any is set the station is held in
+        # FAULT: evaluation is replaced by a synthetic ``system.runtime`` FAULT result and
+        # CONFIRM_CLEAR / DISPATCH are refused.
+        self.runtime_faults: dict[str, str] = {}
+        self._tick_error: str | None = None
+        self._tick_error_count = 0
+        self._tick_error_reported_at: float | None = None
+        # Audit persistence: events the DB has not accepted yet, retried in order.
+        self._unpersisted: deque[AuditEvent] = deque()
+        self.persist_error: str | None = None
+        self._persist_alert: str | None = None
+        self._persist_recovered = False
+        self._in_health_record = False
+        self._tail_written_at = 0.0
         self.audit = AuditLog(
             run_id,
             config_hash,
@@ -116,7 +137,45 @@ class Run:
         )
 
     def _persist_event(self, event: AuditEvent) -> None:
-        self.db.append_event(event)
+        self._unpersisted.append(event)
+        self._flush_persist()
+        mono = time.monotonic()
+        final = event.event_type == AuditEventType.RUN_ENDED
+        if final or mono - self._tail_written_at >= TAIL_ANCHOR_INTERVAL_S:
+            try:
+                self.db.update_run_tail(self.run_id, event.seq, event.hash)
+                self._tail_written_at = mono
+            except Exception:
+                log.exception("could not update the audit tail anchor")
+
+    def _flush_persist(self) -> bool:
+        """Store pending events in seq order. A DB failure keeps them queued (never dropped)."""
+        while self._unpersisted:
+            ev = self._unpersisted[0]
+            try:
+                self.db.append_event(ev)
+            except sqlite3.IntegrityError:
+                pass  # already stored (e.g. a commit that reported failure late)
+            except Exception as e:
+                msg = f"{type(e).__name__}: {e}"
+                if self.persist_error is None:
+                    self._persist_alert = msg
+                self.persist_error = msg
+                log.error("audit persistence failed at seq %s: %s", ev.seq, msg)
+                return False
+            self._unpersisted.popleft()
+        if self.persist_error is not None:
+            self.persist_error = None
+            self._persist_recovered = True
+        return True
+
+    @property
+    def unpersisted_count(self) -> int:
+        return len(self._unpersisted)
+
+    @property
+    def degraded(self) -> bool:
+        return bool(self.runtime_faults) or self.persist_error is not None
 
     def _publish_event(self, event: AuditEvent) -> None:
         if self._stream_clients() > 0:
@@ -132,7 +191,7 @@ class Run:
         data: dict[str, Any] | None = None,
         snapshot_id: str | None = None,
     ) -> AuditEvent:
-        return self.audit.append(
+        event = self.audit.append(
             event_type,
             summary,
             timestamp=now,
@@ -142,6 +201,36 @@ class Run:
             data=data,
             snapshot_id=snapshot_id,
         )
+        self._persistence_health(now)
+        return event
+
+    def _persistence_health(self, now: float) -> None:
+        """Turn persistence failures/recoveries into audited health events (non-reentrant)."""
+        if self._in_health_record or (self._persist_alert is None and not self._persist_recovered):
+            return
+        self._in_health_record = True
+        try:
+            if self._persist_alert is not None:
+                msg, self._persist_alert = self._persist_alert, None
+                self.runtime_faults["audit_persist"] = f"Audit log could not be stored: {msg}"
+                self.record(
+                    AuditEventType.SYSTEM_HEALTH,
+                    f"Audit persistence failed — station forced to FAULT until storage recovers: {msg}",
+                    now,
+                    data={"error": msg, "unpersisted_from_seq": self._unpersisted[0].seq if self._unpersisted
+                          else None, "check_id": RUNTIME_CHECK_ID, "degraded": True},
+                )
+            if self._persist_recovered:
+                self._persist_recovered = False
+                self.runtime_faults.pop("audit_persist", None)
+                self.record(
+                    AuditEventType.SYSTEM_HEALTH,
+                    "Audit persistence recovered — queued events stored",
+                    now,
+                    data={"degraded": self.degraded},
+                )
+        finally:
+            self._in_health_record = False
 
     def summary(self) -> RunSummary:
         return RunSummary(
@@ -158,7 +247,11 @@ class Run:
             final_state=self.sm.state,
             config_hash=self.config_hash,
             source_version=self.source_version,
-            chain_valid=None if self.ended_at is None else verify_chain(self.audit.events)[0],
+            chain_valid=(
+                None
+                if self.ended_at is None or not self.audit.hash_chain
+                else verify_chain(self.audit.events)[0]
+            ),
         )
 
     def active_faults(self) -> list[str]:
@@ -205,6 +298,140 @@ class Run:
         return snapshot_id
 
     # -------------------------------------------------------------------- tick
+    def safe_tick(self, now: float) -> bool:
+        """``tick`` that never raises: a failure is audited (throttled) and forces FAULT."""
+        try:
+            if self._unpersisted:
+                self._flush_persist()
+                self._persistence_health(now)
+            self.tick(now)
+        except Exception as e:
+            self._on_tick_error(now, e)
+            return False
+        self._clear_transient_faults(now)
+        return True
+
+    def _on_tick_error(self, now: float, exc: Exception) -> None:
+        msg = f"{type(exc).__name__}: {exc}"
+        self._tick_error_count += 1
+        report = (
+            msg != self._tick_error
+            or self._tick_error_reported_at is None
+            or now - self._tick_error_reported_at >= TICK_ERROR_REPORT_INTERVAL_S
+        )
+        if report:
+            log.error("run tick failed: %s", msg, exc_info=exc)
+            self._tick_error_reported_at = now
+        self._tick_error = msg
+        self.force_fault(
+            now,
+            "tick",
+            f"Runtime tick failed: {msg}",
+            report=report,
+            extra={"error": msg, "failures": self._tick_error_count},
+        )
+
+    def _clear_transient_faults(self, now: float) -> None:
+        cleared = [k for k in TRANSIENT_FAULTS if k in self.runtime_faults]
+        if not cleared:
+            return
+        for k in cleared:
+            self.runtime_faults.pop(k, None)
+        failures, self._tick_error_count = self._tick_error_count, 0
+        self._tick_error = None
+        self._tick_error_reported_at = None
+        try:
+            self.record(
+                AuditEventType.SYSTEM_HEALTH,
+                "Runtime recovered — normal verification resumes (a new CONFIRM_CLEAR is required)",
+                now,
+                data={"cleared": cleared, "failures": failures, "degraded": self.degraded},
+            )
+        except Exception:
+            log.exception("could not audit runtime recovery")
+
+    def _runtime_fault_result(self, now: float, message: str) -> EvaluationResult:
+        obs = self.last_frame.observation if self.last_frame else None
+        already = self.last_result is not None and any(
+            c.check_id == RUNTIME_CHECK_ID for c in self.last_result.checks
+        )
+        return runtime_fault_result(
+            camera_id=obs.camera_id if obs else self.camera_id,
+            frame_id=obs.frame_id if obs else None,
+            now=now,
+            policy_version=self.config.policy_version,
+            first=not already,
+            explanation=f"Runtime error — verification unavailable: {message}",
+        )
+
+    def force_fault(
+        self,
+        now: float,
+        key: str,
+        message: str,
+        *,
+        report: bool = True,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """Drive the station to FAULT after a runtime failure, auditing it best-effort.
+
+        Never raises. State changes made before the failure may not have their own audit
+        events; the SYSTEM_HEALTH event records the station state at the time of the fault.
+        """
+        self.runtime_faults[key] = message
+        prev = self.last_result
+        transitions: list[StateTransition] = []
+        result = None
+        try:
+            result = self._runtime_fault_result(now, message)
+            obs = self.last_frame.observation if self.last_frame else None
+            transitions = list(self.sm.on_evaluation(result, obs.loading_complete if obs else False, now))
+            self.last_result = result
+        except Exception:
+            log.exception("could not drive the state machine to FAULT")
+        try:
+            if report:
+                self.record(
+                    AuditEventType.SYSTEM_HEALTH,
+                    f"{message} — station forced to FAULT",
+                    now,
+                    data={
+                        "fault": key,
+                        "message": message,
+                        "station_state": self.sm.state.value,
+                        "check_id": RUNTIME_CHECK_ID,
+                        "degraded": True,
+                        "note": "state changes made earlier in the failed step may lack their own audit events",
+                        **(extra or {}),
+                    },
+                )
+            if result is not None:
+                self._audit_evaluation(result, prev, now, None)
+            self._audit_state_transitions(transitions, now, EvidenceSource.SYSTEM_HEALTH, None)
+        except Exception:
+            log.exception("could not audit runtime fault")
+        try:
+            self.source.on_station_state(self.sm.state, now)
+        except Exception:
+            log.exception("source.on_station_state failed")
+        try:
+            self.refresh_snapshot(now)
+        except Exception:
+            log.exception("could not refresh snapshot after runtime fault")
+
+    def _safe_store_evidence(self, now: float) -> str | None:
+        try:
+            return self.store_evidence(now)
+        except Exception as e:
+            log.exception("evidence snapshot could not be stored")
+            self.record(
+                AuditEventType.SYSTEM_HEALTH,
+                f"Evidence snapshot could not be stored: {type(e).__name__}: {e}",
+                now,
+                data={"error": f"{type(e).__name__}: {e}"},
+            )
+            return None
+
     def tick(self, now: float) -> None:
         frame = self.source.next_frame(now)
         # Sources may hand back the same frame object until a new one is due; only a
@@ -223,24 +450,28 @@ class Run:
         transitions = list(self.sm.on_evaluation(result, obs.loading_complete, now))
         transitions += list(self.sm.tick(now))
         self.last_result = result
-        self._after_transitions(transitions, now)
-        self.source.on_station_state(self.sm.state, now)
-
+        # Audit first; side effects that can fail independently (evidence storage, source
+        # notification, reset_cycle) come after or are isolated so they cannot leave a
+        # state transition unaudited.
         decision_changed = prev_result is None or prev_result.decision != result.decision
         needs_evidence = (
             decision_changed
             or any(t.to_status in EVIDENCE_STATUSES for t in result.check_transitions)
             or any(t.to_state in (StationState.HOLD, StationState.FAULT) for t in transitions)
         )
-        snapshot_id = self.store_evidence(now) if needs_evidence else None
+        snapshot_id = self._safe_store_evidence(now) if needs_evidence else None
         self._audit_health(now)
         self._audit_evaluation(result, prev_result, now, snapshot_id)
         self._audit_state_transitions(transitions, now, self._decision_source(result), snapshot_id)
+        self._after_transitions(transitions, now)
+        self.source.on_station_state(self.sm.state, now)
         if frame is not None and frame.events:
             self._handle_frame_events(frame.events, now)
         self.refresh_snapshot(now)
 
     def _evaluate(self, obs: FrameObservation, now: float) -> EvaluationResult:
+        if self.runtime_faults:
+            return self._runtime_fault_result(now, "; ".join(self.runtime_faults.values()))
         try:
             result = self.evaluator.evaluate(obs, now)
         except Exception as e:
@@ -463,17 +694,31 @@ class Run:
     def end(self, now: float, reason: str) -> RunSummary:
         if self.ended_at is not None:
             return self.summary()
-        self.record(
-            AuditEventType.RUN_ENDED,
-            f"Run ended: {reason}",
-            now,
-            data={"reason": reason, "frames": self.frames, "dispatches": self.dispatches, "holds": self.holds},
-        )
+        try:
+            if self._unpersisted:
+                self._flush_persist()
+            self.record(
+                AuditEventType.RUN_ENDED,
+                f"Run ended: {reason}",
+                now,
+                data={
+                    "reason": reason,
+                    "frames": self.frames,
+                    "dispatches": self.dispatches,
+                    "holds": self.holds,
+                    "unpersisted_events": len(self._unpersisted),
+                },
+            )
+        except Exception:
+            log.exception("could not audit RUN_ENDED")
         self.ended_at = now
         try:
             self.source.close()
         except Exception:
             log.exception("source.close() failed")
         summary = self.summary()
-        self.db.update_run(summary)
+        try:
+            self.db.update_run(summary)
+        except Exception:
+            log.exception("could not store the final run summary")
         return summary

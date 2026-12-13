@@ -5,7 +5,13 @@ Privacy first: faces are obscured *before* any overlay is drawn. This is face
 Blur sources, in order: OpenCV Haar cascade if this OpenCV build ships one
 (``cv2.CascadeClassifier`` + ``cv2.data`` - absent from opencv-python-headless
 5.x), pose head keypoints (nose/eyes/ears), and a conservative head region at
-the top of every person box as the always-on fallback.
+the top of every person box the caller passes (the pipeline passes every live
+person track, including ones not re-detected this frame, plus raw person
+detections down to a 0.1 score).
+
+Residual limitation, stated on the frame itself: a person the detector never
+found is NOT blurred. When no person detector is available at all the whole
+frame is heavily pixelated instead (``full_frame_privacy``).
 """
 
 from __future__ import annotations
@@ -31,6 +37,14 @@ COLORS = {
     "zone": (180, 120, 200),
     "RESTRICTED": (0, 0, 220),
 }
+#: Full-frame privacy pixelation: the frame is reduced to this many pixels across.
+FULL_FRAME_PIXELS_ACROSS = 24
+FULL_FRAME_PRIVACY_TEXT = "PRIVACY: full-frame pixelation - no person detector"
+
+
+def state_color(state: str) -> tuple[int, int, int]:
+    """Colour for a seat label such as "OCCUPIED" or "UNKNOWN (no person detected 0.60)"."""
+    return COLORS.get(state.split(" ", 1)[0], COLORS["UNKNOWN"])
 HEAD_KPS = ("nose", "left_eye", "right_eye", "left_ear", "right_ear", "mouth_left", "mouth_right")
 
 
@@ -101,17 +115,34 @@ def _obscure(img: np.ndarray, region: BoxT) -> None:
     img[y1:y2, x1:x2] = cv2.GaussianBlur(pix, (k, k), 0)
 
 
-def blur_faces(frame_bgr: np.ndarray, persons: list[AnnotationBox]) -> np.ndarray:
-    """Return a copy with face/head regions obscured."""
+def blur_faces_counted(frame_bgr: np.ndarray, persons: list[AnnotationBox]) -> tuple[np.ndarray, int]:
+    """Return (copy with face/head regions obscured, number of regions obscured)."""
     out = frame_bgr.copy()
+    n = 0
     cascade = _haar_cascade()
     if cascade is not None:
         gray = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)
         for x, y, w, h in cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(20, 20)):
             _obscure(out, (x - 0.1 * w, y - 0.15 * h, x + 1.1 * w, y + 1.1 * h))
+            n += 1
     for p in persons:
         _obscure(out, head_region(p))
-    return out
+        n += 1
+    return out, n
+
+
+def blur_faces(frame_bgr: np.ndarray, persons: list[AnnotationBox]) -> np.ndarray:
+    """Return a copy with face/head regions obscured."""
+    return blur_faces_counted(frame_bgr, persons)[0]
+
+
+def pixelate_full_frame(frame_bgr: np.ndarray, pixels_across: int = FULL_FRAME_PIXELS_ACROSS) -> np.ndarray:
+    """Heavy whole-frame pixelation (used when no person detector can say where people are)."""
+    h, w = frame_bgr.shape[:2]
+    sw = max(1, min(w, int(pixels_across)))
+    sh = max(1, int(round(h * sw / max(1, w))))
+    small = cv2.resize(frame_bgr, (sw, sh), interpolation=cv2.INTER_AREA)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
 def _put(img, text, org, color=(255, 255, 255), scale=0.5, thick=1, bg=(0, 0, 0)):
@@ -128,16 +159,35 @@ def render_annotated(
     seat_states: dict[str, str] | None = None,
     hud_lines: list[str] | None = None,
     face_blur: bool = True,
+    blur_boxes: list[AnnotationBox] | None = None,
+    full_frame_privacy: bool = False,
 ) -> np.ndarray:
-    persons = [b for b in boxes if b.kind == "person"]
-    img = blur_faces(frame_bgr, persons) if face_blur else frame_bgr.copy()
+    """Render the evidence frame.
+
+    ``blur_boxes``: person regions to obscure (not drawn). If None, the person boxes in
+    ``boxes`` are used. ``full_frame_privacy``: with face_blur on, pixelate the whole frame
+    (no person detector, so no way to know where faces are).
+    """
     seat_states = seat_states or {}
+    privacy_text = ""
+    if face_blur and full_frame_privacy:
+        img = pixelate_full_frame(frame_bgr)
+        privacy_text = FULL_FRAME_PRIVACY_TEXT
+    elif face_blur:
+        persons = blur_boxes if blur_boxes is not None else [b for b in boxes if b.kind == "person"]
+        img, n = blur_faces_counted(frame_bgr, persons)
+        privacy_text = (
+            f"{face_blur_backend()} blur: {n} region{'' if n == 1 else 's'} "
+            "(detected persons only; undetected people are NOT blurred)"
+        )
+    else:
+        img = frame_bgr.copy()
 
     if calibration is not None:
         overlay = img.copy()
         for sid, poly in calibration.seat_polygons.items():
             state = seat_states.get(sid, "UNKNOWN")
-            cv2.fillPoly(overlay, [poly.round().astype(np.int32)], COLORS.get(state, COLORS["UNKNOWN"]))
+            cv2.fillPoly(overlay, [poly.round().astype(np.int32)], state_color(state))
         img = cv2.addWeighted(overlay, 0.18, img, 0.82, 0)
         for z in calibration.zones:
             color = COLORS["RESTRICTED"] if z.zone_type.value == "RESTRICTED" else COLORS["zone"]
@@ -148,7 +198,7 @@ def render_annotated(
             _put(img, gid, (poly[:, 0].min(), poly[:, 1].min()), (0, 200, 255), 0.4)
         for sid, poly in calibration.seat_polygons.items():
             state = seat_states.get(sid, "UNKNOWN")
-            color = COLORS.get(state, COLORS["UNKNOWN"])
+            color = state_color(state)
             cv2.polylines(img, [poly.round().astype(np.int32)], True, color, 2, cv2.LINE_AA)
             _put(img, f"{sid} {state}", (poly[:, 0].min() + 3, poly[:, 1].min() + 18), color, 0.45)
 
@@ -166,8 +216,9 @@ def render_annotated(
     for i, line in enumerate(hud_lines or []):
         _put(img, line, (8, 20 + 20 * i), (255, 255, 255), 0.5)
     _put(img, "MODEL INFERENCE - decision support only", (8, h - 10), (0, 255, 255), 0.5)
-    if face_blur:
-        _put(img, f"faces obscured ({face_blur_backend()})", (w - 250, h - 10), (200, 200, 200), 0.4)
+    if privacy_text:
+        (tw, _), _ = cv2.getTextSize(privacy_text, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
+        _put(img, privacy_text, (max(0, w - tw - 10), h - 30), (0, 255, 255) if full_frame_privacy else (220, 220, 220), 0.4)
     return img
 
 

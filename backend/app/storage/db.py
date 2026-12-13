@@ -67,6 +67,13 @@ class Database:
                 self._conn.execute("PRAGMA journal_mode=WAL")
                 self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(SCHEMA)
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
+            # Tail anchor (M3): the last seq/hash the runtime appended, so truncation of the
+            # newest events is detectable. Added by migration for databases created earlier.
+            if "last_seq" not in cols:
+                self._conn.execute("ALTER TABLE runs ADD COLUMN last_seq INTEGER")
+            if "last_hash" not in cols:
+                self._conn.execute("ALTER TABLE runs ADD COLUMN last_hash TEXT")
             self._conn.commit()
 
     def close(self) -> None:
@@ -107,6 +114,22 @@ class Database:
                 ),
             )
             self._conn.commit()
+
+    def update_run_tail(self, run_id: str, last_seq: int, last_hash: str) -> None:
+        """Record the newest appended event (never moves backwards)."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE runs SET last_seq=?, last_hash=? WHERE run_id=? AND (last_seq IS NULL OR last_seq<=?)",
+                (last_seq, last_hash, run_id, last_seq),
+            )
+            self._conn.commit()
+
+    def get_run_tail(self, run_id: str) -> tuple[int | None, str | None]:
+        with self._lock:
+            row = self._conn.execute("SELECT last_seq, last_hash FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if row is None:
+            return None, None
+        return row["last_seq"], row["last_hash"]
 
     def get_run(self, run_id: str) -> RunSummary | None:
         with self._lock:
@@ -152,6 +175,14 @@ class Database:
                 (event.run_id, event.seq, event.timestamp, event.event_type.value, event.model_dump_json()),
             )
             self._conn.commit()
+
+    def get_events_tail(self, run_id: str, count: int) -> list[AuditEvent]:
+        """The newest ``count`` events, ascending by seq."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT json FROM events WHERE run_id=? ORDER BY seq DESC LIMIT ?", (run_id, count)
+            ).fetchall()
+        return [AuditEvent.model_validate_json(r["json"]) for r in reversed(rows)]
 
     def get_events(self, run_id: str, after_seq: int = 0, limit: int | None = None) -> list[AuditEvent]:
         sql = "SELECT json FROM events WHERE run_id=? AND seq>? ORDER BY seq"

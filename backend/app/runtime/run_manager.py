@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config.loader import LoadedConfig
 from app.domain.models import (
@@ -25,7 +25,7 @@ from app.storage.db import Database
 from . import actions as act
 from .clock import Clock, RunClock, validate_speed
 from .errors import ModuleUnavailable, RuntimeApiError, no_active_run
-from .factories import DefaultRunFactory, RunFactory, camera_for_mode
+from .factories import DefaultRunFactory, RunFactory, VideoSourcePolicy, camera_for_mode
 from .run import Run, new_run_id
 from .stream import StreamHub
 
@@ -33,12 +33,14 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 CONTROL_ACTIONS = ("play", "pause", "reset", "speed", "load_scenario")
+HEARTBEAT_PERIOD_S = 1.0
 
 
 class RunRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     mode: RunMode = RunMode.SIMULATOR
-    scenario_id: str | None = None
-    video_source: str | None = None
+    scenario_id: str | None = Field(default=None, max_length=200)
+    video_source: str | None = Field(default=None, max_length=300)
     speed: float | None = Field(default=None, ge=0.25, le=4.0)
     seed: int | None = None
 
@@ -52,6 +54,7 @@ class RunManager:
         clock_factory: Callable[[float], Clock] = lambda speed: RunClock(speed=speed),
         loop_enabled: bool = True,
         tick_hz: float = 10.0,
+        video_policy: VideoSourcePolicy | None = None,
     ) -> None:
         self.loaded = loaded
         self.db = db
@@ -59,11 +62,14 @@ class RunManager:
         self.clock_factory = clock_factory
         self.loop_enabled = loop_enabled
         self.tick_period = 1.0 / tick_hz
+        self.video_policy = video_policy or VideoSourcePolicy()
+        self._last_heartbeat = 0.0
         self.hub = StreamHub()
         self.run: Run | None = None
         self._task: asyncio.Task[None] | None = None
         self._lock: asyncio.Lock | None = None
         self._lock_loop: asyncio.AbstractEventLoop | None = None
+        self._task_loop: asyncio.AbstractEventLoop | None = None
 
     # ----------------------------------------------------------------- locking
     def _get_lock(self) -> asyncio.Lock:
@@ -78,6 +84,19 @@ class RunManager:
         async with self._get_lock():
             return fn(*args, **kwargs)
 
+    async def call_in_thread(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Like ``call`` but off the event loop (source construction, inference, DB writes)."""
+        async with self._get_lock():
+            return await asyncio.to_thread(fn, *args, **kwargs)
+
+    async def start_run_async(self, req: RunRequest) -> StationSnapshot:
+        """``start_run`` in a worker thread; the tick loop is started on the event loop."""
+        async with self._get_lock():
+            snap = await asyncio.to_thread(self.start_run, req)
+            if self.run is not None and (self._task is None or self._task.done()):
+                self._start_loop()
+            return snap
+
     # --------------------------------------------------------------- lifecycle
     @property
     def config(self):  # noqa: ANN201 - RideConfig
@@ -90,56 +109,92 @@ class RunManager:
 
     def start_run(self, req: RunRequest) -> StationSnapshot:
         cfg = self.loaded.config
+        video_source: str | None = None
         if req.mode == RunMode.SIMULATOR:
             scenario_id = req.scenario_id or "all_clear"
             self._check_scenario(scenario_id)
         else:
             scenario_id = None
+            video_source = self.video_policy.normalize(req.video_source)
         camera_id = camera_for_mode(cfg, req.mode)
         # Build everything first so a failure leaves the previous run untouched.
-        source = self.factory.create_source(cfg, req.mode, camera_id, scenario_id, req.video_source, req.seed)
+        source_arg = self.video_policy.factory_argument(video_source) if video_source else None
+        source = self.factory.create_source(cfg, req.mode, camera_id, scenario_id, source_arg, req.seed)
+        run: Run | None = None
         try:
             evaluator = self.factory.create_evaluator(cfg, camera_id, req.mode)
             sm = self.factory.create_state_machine(cfg)
-        except Exception:
             try:
-                source.close()
-            finally:
-                pass
+                self.stop_run("superseded by a new run")
+            except Exception:
+                log.exception("stopping the previous run failed")
+                self.run = None
+            clock = self.clock_factory(req.speed if req.speed is not None else 1.0)
+            run_id = new_run_id()
+            run = Run(
+                run_id=run_id,
+                config=cfg,
+                config_hash=self.loaded.config_hash,
+                mode=req.mode,
+                scenario_id=scenario_id,
+                video_source=video_source,
+                camera_id=camera_id,
+                source=source,
+                evaluator=evaluator,
+                state_machine=sm,
+                clock=clock,
+                db=self.db,
+                publish=self.hub.publish,
+                stream_clients=lambda: self.hub.client_count,
+            )
+            self.db.insert_run(run.summary(), cfg.model_dump(mode="json"))
+        except Exception:
+            _close_quietly(source)
             raise
-        self.stop_run("superseded by a new run")
-        clock = self.clock_factory(req.speed if req.speed is not None else 1.0)
-        run_id = new_run_id()
-        run = Run(
-            run_id=run_id,
-            config=cfg,
-            config_hash=self.loaded.config_hash,
-            mode=req.mode,
-            scenario_id=scenario_id,
-            video_source=req.video_source,
-            camera_id=camera_id,
-            source=source,
-            evaluator=evaluator,
-            state_machine=sm,
-            clock=clock,
-            db=self.db,
-            publish=self.hub.publish,
-            stream_clients=lambda: self.hub.client_count,
-        )
-        self.db.insert_run(run.summary(), cfg.model_dump(mode="json"))
+        # From here the run is registered: failures must not leave a zombie run without a
+        # loop. Audit problems and the first tick are handled fail-safe (FAULT), the loop is
+        # always started, and the client gets the (FAULT) snapshot.
         self.run = run
         now = clock.now()
+        try:
+            self._audit_run_start(run, req, scenario_id, video_source, camera_id, now)
+        except Exception as e:
+            run.force_fault(now, "tick", f"Run start could not be audited: {type(e).__name__}: {e}")
+        try:
+            self.db.apply_retention(cfg.audit.retention_runs, protect=run_id)
+        except Exception:
+            log.exception("audit retention failed")
+        run.safe_tick(now)
+        self._start_loop()
+        try:
+            return run.snapshot or run.refresh_snapshot(now)
+        except Exception as e:
+            raise RuntimeApiError(
+                500, "SNAPSHOT_FAILED", f"Run {run_id} started but no snapshot could be built: {e}",
+                {"run_id": run_id},
+            ) from e
+
+    def _audit_run_start(
+        self,
+        run: Run,
+        req: RunRequest,
+        scenario_id: str | None,
+        video_source: str | None,
+        camera_id: str,
+        now: float,
+    ) -> None:
+        cfg = self.loaded.config
         run.record(
             AuditEventType.RUN_STARTED,
             f"Run started in {req.mode.value} mode"
-            + (f" (scenario {scenario_id})" if scenario_id else f" (source {req.video_source})"),
+            + (f" (scenario {scenario_id})" if scenario_id else f" (source {video_source})"),
             now,
             data={
                 "mode": req.mode.value,
                 "scenario_id": scenario_id,
-                "video_source": req.video_source,
+                "video_source": video_source,
                 "camera_id": camera_id,
-                "speed": clock.speed,
+                "speed": run.clock.speed,
                 "seed": req.seed,
                 "disclaimer": "Decision-support prototype. Simulated interlock. Not a certified safety system.",
             },
@@ -153,6 +208,8 @@ class RunManager:
                 "config_hash": self.loaded.config_hash,
                 "policy_version": cfg.policy_version,
                 "path": str(self.loaded.path),
+                "hash_chain": cfg.audit.hash_chain,
+                "operator_confirmation_required": cfg.station_policy.operator_confirmation_required,
             },
         )
         if scenario_id:
@@ -162,10 +219,6 @@ class RunManager:
                 now,
                 data={"scenario_id": scenario_id},
             )
-        self.db.apply_retention(cfg.audit.retention_runs, protect=run_id)
-        run.tick(now)
-        self._start_loop()
-        return run.snapshot or run.refresh_snapshot(now)
 
     def _check_scenario(self, scenario_id: str) -> None:
         try:
@@ -191,13 +244,23 @@ class RunManager:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            return
+            return  # called from a worker thread: start_run_async starts the loop
+        self._task_loop = loop
         self._task = loop.create_task(self._loop(self.run.run_id if self.run else ""))
 
     def _stop_loop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            self._task = None
+        task, self._task = self._task, None
+        if task is None:
+            return
+        loop = self._task_loop
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if loop is not None and running is not loop and not loop.is_closed():
+            loop.call_soon_threadsafe(task.cancel)  # Task.cancel is not thread-safe
+        else:
+            task.cancel()
 
     async def _loop(self, run_id: str) -> None:
         while self.run is not None and self.run.run_id == run_id:
@@ -214,9 +277,16 @@ class RunManager:
 
     def tick(self) -> None:
         run = self.run
-        if run is None or run.clock.paused:
+        if run is None:
             return
-        run.tick(run.clock.now())
+        if run.clock.paused:
+            # Heartbeat (L1): keep clients from showing a stale feed while paused.
+            mono = time.monotonic()
+            if mono - self._last_heartbeat >= HEARTBEAT_PERIOD_S:
+                self._last_heartbeat = mono
+                run.refresh_snapshot(run.clock.now())
+            return
+        run.safe_tick(run.clock.now())
 
     # ---------------------------------------------------------------- queries
     def current_snapshot(self) -> StationSnapshot:
@@ -239,6 +309,12 @@ class RunManager:
     def operator_action(self, action: OperatorAction) -> OperatorActionResult:
         run = self.require_run()
         return act.perform_operator_action(run, action, run.clock.now(), origin="operator")
+
+    def live_tail(self, run_id: str) -> tuple[int, str] | None:
+        """In-memory (last_seq, last_hash) of the active run, for verification."""
+        if self.run is not None and self.run.run_id == run_id:
+            return self.run.audit.last_seq, self.run.audit.last_hash
+        return None
 
     def inject_fault(self, preset_id: str | None, command: dict[str, Any] | None) -> dict[str, Any]:
         run = self.require_run()
@@ -313,4 +389,11 @@ class RunManager:
             now,
             data={"from": prev_state.value, "to": StationState.LOADING.value, "reason": "run reset"},
         )
-        run.tick(now)
+        run.safe_tick(now)
+
+
+def _close_quietly(source: Any) -> None:
+    try:
+        source.close()
+    except Exception:
+        log.exception("source.close() failed")

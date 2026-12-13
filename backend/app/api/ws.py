@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -16,10 +17,30 @@ router = APIRouter(tags=["stream"])
 log = logging.getLogger(__name__)
 
 
+def origin_allowed(websocket: WebSocket, allowed: list[str]) -> bool:
+    """L3: browsers always send Origin; accept configured CORS origins or the same host.
+
+    A missing Origin (non-browser clients, tests) is allowed: the server has no auth and is
+    meant to be bound to localhost; the check only stops other web pages from connecting.
+    """
+    origin = websocket.headers.get("origin")
+    if origin is None:
+        return True
+    if origin in allowed or "*" in allowed:
+        return True
+    host = websocket.headers.get("host")
+    parsed = urlsplit(origin)
+    return bool(host) and parsed.scheme in ("http", "https") and parsed.netloc == host
+
+
 @router.websocket("/ws/stream")
 async def stream(websocket: WebSocket) -> None:
     ctx = get_ctx_conn(websocket)
     manager = ctx.manager
+    if not origin_allowed(websocket, ctx.cors_origins):
+        log.warning("rejected websocket from origin %r", websocket.headers.get("origin"))
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     queue = manager.hub.register()
     try:
@@ -31,7 +52,12 @@ async def stream(websocket: WebSocket) -> None:
 
         async def sender() -> None:
             while True:
-                msg = await queue.get()
+                try:
+                    msg = await queue.get()
+                except OverflowError:
+                    # Never drop events silently: close so the client reconnects and backfills.
+                    await websocket.close(code=1013, reason="stream backlog overflow; reconnect")
+                    return
                 await websocket.send_json(msg)
 
         async def receiver() -> None:

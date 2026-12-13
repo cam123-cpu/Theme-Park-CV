@@ -183,7 +183,16 @@ class World:
             home_seat=seat,
             occluded=bool(spec.get("occluded", False)),
             anchor_x=float(spec["x"]) if spec.get("x") is not None else None,
+            between_seat=self._between(spec),
         )
+
+    def _between(self, spec: dict[str, Any]) -> str | None:
+        other = spec.get("between")
+        if other is None:
+            return None
+        if spec.get("seat") is None or other not in self.seat_rects or other == spec.get("seat"):
+            raise ValueError(f"invalid 'between' seat {other!r} for article {spec.get('object_id')!r}")
+        return str(other)
 
     # ------------------------------------------------------------- properties
     @property
@@ -237,6 +246,12 @@ class World:
             art.cls, location, art.object_id, rect, self.seat_in_row(seat) if seat else 1,
             art.anchor_x, self.zone_rects,
         )
+        if art.between_seat and seat and location in IN_SEAT_LOCATIONS:
+            # Exactly on the boundary between two seats: centred on the midpoint of their centres.
+            (ax, ay), (bx, by) = rect_center(rect), rect_center(self.seat_rects[art.between_seat])
+            w, h = r[2] - r[0], r[3] - r[1]
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            r = (mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
         if location in IN_SEAT_LOCATIONS:
             r = shift(r, self.train.offset_x)
         return r

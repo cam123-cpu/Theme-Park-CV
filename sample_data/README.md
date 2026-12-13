@@ -24,7 +24,12 @@ STALE/FAILED handling. Use it with `video_source: "sample:synthetic_station"`.
   it via `POST /api/video/upload`. A webcam works too: `video_source: "webcam:0"`.
 * Calibrate: edit the seat regions of the video camera in the ride config (`platform_cam_1` in
   `demo_coaster.yaml`, or use `config/rides/webcam_bench.yaml` for a 1-row 2-seat bench). Polygons are in
-  the camera's configured `width x height`; frames of other sizes are scaled automatically.
+  the camera's configured `width x height`; frames of other sizes are scaled automatically **only if the
+  aspect ratio matches** (within 2 %). A clip with a different aspect (e.g. a 640x480 webcam against a
+  1280x720 calibration) is reported as camera DEGRADED, "calibration resolution mismatch (frame WxH vs
+  config WxH)", and every seat is UNKNOWN until you recalibrate for that resolution.
 * Keep clips short and small; large files do not belong in git.
 * Face blur is applied to every annotated frame when `privacy.face_blur: true` (default). It obscures, it
-  never identifies.
+  never identifies. It only covers people the detector found (live person tracks plus raw person
+  detections down to score 0.1); a person the detector never found is **not** blurred, and the frame says
+  so. Without a working detector the whole frame is pixelated. Do not record bystanders.

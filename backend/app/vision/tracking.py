@@ -3,8 +3,12 @@
 Station cameras are static, so frame-to-frame IoU matching is adequate for a demo
 (DECISIONS #5). Tracks get stable string ids ("p1", "o3"); a track becomes
 *confirmed* after ``min_hits`` matched frames and is dropped after ``max_age``
-consecutive frames without a match. Matching is label-aware: a "cup" never
-continues a "cell phone" track.
+consecutive frames without a match. Matching is label-aware: tracks only continue
+detections with the same ``label``. The video pipeline passes the *mapped*
+ArticleClass as the label for articles (so a detector flickering between "cup"
+and "bottle" on one object keeps one BOTTLE track and can confirm), and the raw
+detector label as ``vote_label``; ``Track.voted_label`` is the confidence-weighted
+majority raw label over the track's life.
 """
 
 from __future__ import annotations
@@ -44,6 +48,18 @@ class Track:
     time_since_update: int = 0
     confirmed: bool = False
     extra: dict = field(default_factory=dict)
+    votes: dict[str, float] = field(default_factory=dict)
+
+    def vote(self, label: str | None, weight: float) -> None:
+        if label:
+            self.votes[label] = self.votes.get(label, 0.0) + max(0.0, float(weight))
+
+    @property
+    def voted_label(self) -> str:
+        """Confidence-weighted majority of the raw labels seen on this track (ties: first seen)."""
+        if not self.votes:
+            return self.label
+        return max(self.votes.items(), key=lambda kv: kv[1])[0]
 
 
 @dataclass
@@ -52,6 +68,7 @@ class TrackInput:
     confidence: float
     label: str
     extra: dict = field(default_factory=dict)
+    vote_label: str | None = None
 
 
 class IouTracker:
@@ -95,6 +112,7 @@ class IouTracker:
             t.bbox = tuple(float(v) for v in d.bbox)  # type: ignore[assignment]
             t.confidence = float(d.confidence)
             t.extra = dict(d.extra)
+            t.vote(d.vote_label, d.confidence)
             t.hits += 1
             t.time_since_update = 0
             if t.hits >= self.min_hits:
@@ -110,11 +128,16 @@ class IouTracker:
                 confidence=float(d.confidence),
                 extra=dict(d.extra),
             )
+            t.vote(d.vote_label, d.confidence)
             t.confirmed = t.hits >= self.min_hits
             self._next_id += 1
             self.tracks.append(t)
 
         self.tracks = [t for t in self.tracks if t.time_since_update <= self.max_age]
+        return list(self.tracks)
+
+    def live(self) -> list[Track]:
+        """Every live track, including ones not matched this frame (up to ``max_age``)."""
         return list(self.tracks)
 
     def visible(self, confirmed_only: bool = True) -> list[Track]:

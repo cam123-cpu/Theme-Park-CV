@@ -1,7 +1,7 @@
 """Adversarial: missing / occluded / contradictory / malformed evidence.
 
-Tests prefixed ``test_DEFECT_`` are intentionally failing until the reported safety defect is
-fixed (see the docstring of each; reported to the lead with repro).
+Tests prefixed ``test_FIXED_`` were reported as safety defects (``test_DEFECT_``) and are now
+fixed; their assertions are unchanged (see the docstring of each for the original repro).
 """
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ def test_restraint_locked_at_half_confidence_is_unknown(ride_config):
     assert r.decision == DispatchDecision.HOLD
 
 
-def test_DEFECT_empty_seat_with_rider_evidence_must_not_clear(ride_config):
+def test_FIXED_empty_seat_with_rider_evidence_must_not_clear(ride_config):
     """DEFECT-1 (contradictory evidence resolves to safe).
 
     occupancy=EMPTY (conf 0.95) while the same SeatObservation carries a rider bbox, a STANDING
@@ -185,7 +185,7 @@ def test_nan_lighting_and_occlusion_are_quality_unknown(ride_config):
     assert check(r, "camera.sim_overhead.quality").status == CheckStatus.UNKNOWN
 
 
-def test_DEFECT_nan_confidence_person_in_restricted_zone_must_not_clear(ride_config):
+def test_FIXED_nan_confidence_person_in_restricted_zone_must_not_clear(ride_config):
     """DEFECT-2a (NaN detection is read as "no detection" = safe).
 
     A guest standing in the dispatch envelope with confidence NaN is skipped by
@@ -201,7 +201,7 @@ def test_DEFECT_nan_confidence_person_in_restricted_zone_must_not_clear(ride_con
     assert r.decision != DispatchDecision.CLEAR
 
 
-def test_DEFECT_nan_confidence_article_in_hand_must_not_clear(ride_config):
+def test_FIXED_nan_confidence_article_in_hand_must_not_clear(ride_config):
     """DEFECT-2b: a phone in a rider's HAND with confidence NaN never creates a track (CLEAR/READY)."""
     st = Station(ride_config)
     st.to_ready()

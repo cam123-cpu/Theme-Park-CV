@@ -278,7 +278,7 @@ def test_video_snapshot_and_evidence_jpeg(loaded_config, db):
 
     f = FakeFactory(vision_available=True)
     m = RunManager(loaded_config, db, factory=f, clock_factory=lambda s: ManualClock(speed=s), loop_enabled=False)
-    snap = m.start_run(RunRequest(mode=RunMode.VIDEO, video_source="clip.mp4"))
+    snap = m.start_run(RunRequest(mode=RunMode.VIDEO, video_source="sample:clip"))
     assert snap.video_stream_url == "/api/video/stream.mjpg" and snap.scenario_id is None
     sid = [e.snapshot_id for e in m.run.audit.events if e.snapshot_id][0]
     assert db.get_snapshot_jpeg(m.run.run_id, sid).startswith(b"\xff\xd8")
@@ -346,7 +346,7 @@ def test_video_begin_checks_forwarded_to_source(loaded_config, db):
 
     f = FakeFactory(vision_available=True)
     m = RunManager(loaded_config, db, factory=f, clock_factory=lambda s: ManualClock(speed=s), loop_enabled=False)
-    m.start_run(RunRequest(mode=RunMode.VIDEO, video_source="clip.mp4"))
+    m.start_run(RunRequest(mode=RunMode.VIDEO, video_source="sample:clip"))
     assert m.operator_action(_act(OperatorActionType.BEGIN_CHECKS)).accepted
     assert f.source.controls[-1] == {"type": "begin_checks"}
 

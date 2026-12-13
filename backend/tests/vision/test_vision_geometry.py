@@ -13,7 +13,13 @@ from app.vision.calibration import (
     overlap_fraction,
     point_in_polygon,
 )
-from app.vision.pose import HEURISTIC_CONF_CAP, BBoxHeuristicPose, classify_posture, create_pose_estimator
+from app.vision.pose import (
+    HEURISTIC_CONF_CAP,
+    RULES_CONF_CAP,
+    BBoxHeuristicPose,
+    classify_posture,
+    create_pose_estimator,
+)
 from app.vision.tracking import IouTracker, TrackInput, iou_matrix
 
 # ---------------------------------------------------------------- tracker
@@ -128,8 +134,9 @@ def test_seat_assignment_max_overlap_and_threshold():
 
 def test_seat_assignment_one_person_one_seat():
     cal = CameraCalibration(_cam(), 1280, 720)
-    a = cal.assign_seats([("p1", (40, 200, 630, 620))], min_overlap=0.35)  # spans both seats
-    assert len(a) == 1
+    # Spans both seats; bottom-centre (320, 620) lies in S1 only.
+    a = cal.assign_seats([("p1", (40, 200, 600, 620))], min_overlap=0.35)
+    assert list(a) == ["C1-R1-S1"]
 
 
 # ---------------------------------------------------------------- posture
@@ -150,14 +157,20 @@ def upright_kps(dx=0.0, wrist_y=500.0, nose_y=260.0):
     ]  # fmt: skip
 
 
-def test_posture_upright_keypoints_model_conf():
+def test_posture_upright_keypoints_capped_below_pass_conf():
+    # H1: unevaluated rules must never produce a confident (>= pass_min_conf 0.8) posture.
     p, c, d = classify_posture((90, 220, 280, 610), SEAT, upright_kps(), method="mediapipe")
-    assert p == Posture.UPRIGHT and c > HEURISTIC_CONF_CAP and d["posture_method"] == "mediapipe"
+    assert p == Posture.UPRIGHT
+    assert c <= RULES_CONF_CAP == 0.6 < 0.8
+    assert d["posture_method"] == "mediapipe-keypoints+rules (unevaluated)"
+    assert d["posture_rules_evaluated"] is False
 
 
 def test_posture_leaning_out_keypoints():
-    p, _, _ = classify_posture((200, 220, 500, 610), SEAT, upright_kps(dx=200), method="mediapipe")
-    assert p == Posture.LEANING_OUT
+    # Hips stay in the seat, upper body leans out over the side.
+    kps = [k.model_copy(update={"x": k.x + 200}) if "hip" not in k.name else k for k in upright_kps()]
+    p, c, _ = classify_posture((90, 220, 500, 610), SEAT, kps, method="mediapipe")
+    assert p == Posture.LEANING_OUT and c <= RULES_CONF_CAP
 
 
 def test_posture_arms_raised_keypoints():
