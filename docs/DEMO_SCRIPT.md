@@ -1,0 +1,322 @@
+# ClearToDispatch: Demo script
+
+There are two presenter scripts: a **3-minute** version (the core story) and a **7-minute** version
+(the full tour). Both use exact UI labels and fault-preset labels. Preset ids come from
+`backend/app/simulator/faults.py`; UI text comes from `frontend/src/components/`. Q&A prep is at the end.
+
+**The framing never changes:** ClearToDispatch is a decision-support prototype with a **simulated**
+interlock. It does not replace operators, manufacturer controls, restraint sensors, PLCs, inspections
+or certification. Say this in the first 15 seconds and again at the close.
+
+---
+
+## Before you present
+
+1. Start the app: `scripts/run_demo.ps1` (Windows) or `scripts/run_demo.sh`, then open
+   http://localhost:8000.
+2. Check that the top bar shows the station name ("Station A — Load") and a live state pill, and that
+   the footer reads **SIMULATED DISPATCH · DECISION SUPPORT ONLY**. If the bar says **Backend offline —
+   retry**, the backend is not running.
+3. Open the **Scenario** menu and pick **All clear** (`all_clear`). This starts a fresh run with a
+   clean audit chain. Use **Reset** to replay the boarding from the start at any time.
+4. Speed: **1×** for the core story. Switch to **0.5×** for the loose-article recheck so the audience
+   can watch the 8-frame counter. Faults can be injected at any speed.
+5. For video mode: run `python scripts/download_models.py` beforehand, and open the **Video mode** menu
+   once to confirm **Model available**.
+6. Know the timing at 1×. A boarding cycle reaches CLEAR about 6.5 s after LOADING starts. A recovered
+   check needs 5 stable frames (0.5 s), and a loose article needs 8 fresh frames (0.8 s). After
+   Dispatch the cycle runs DISPATCHING 2 s, CYCLE RUNNING 8 s, UNLOADING 4 s, then LOADING again.
+
+Screen regions referred to below: **top bar** (state pill, camera rate/latency), **control bar**
+(Scenario, Play/Pause, speed 0.5× / 1× / 2× / 4×, Reset, Inject fault, Clear faults, Loose-article
+demo, Video mode, JSON / Report / chain badge), **station view** (overhead scene with seats, gates,
+zones and object boxes), **seat grid** (one card per seat: Occ / Bar / Belt / Pose), **decision panel**
+(state banner, ranked blocking reasons, Confirm all clear, Dispatch (simulated), loose-article and
+override actions), **audit timeline** (filters All / Checks / State / Articles / Operator / System),
+and the **evidence drawer**, which opens when you click a seat, a reason, an object or a check.
+
+---
+
+## 3-minute script
+
+| Time | Click / action | What the audience sees | Talk track |
+|---|---|---|---|
+| 0:00 | (dashboard open, `all_clear` running) | Footer: SIMULATED DISPATCH · DECISION SUPPORT ONLY | "This is ClearToDispatch, a second pair of eyes for the load station. It's a decision-support prototype. The dispatch button here is simulated and never touches a ride. The operator, the ride's own controls and the restraint sensors stay in charge." |
+| 0:15 | **Reset** | State LOADING. Riders board in the station view and lap bars lock seat by seat. Seat cards go from VERIFYING to PASS one after another <!-- VERIFY: seat-card visual during boarding --> | "One overhead camera, twelve seats. For each seat we check occupancy, lap bar, belt, posture and loose articles. A check only turns green after five stable frames in a row. One good frame is not enough." |
+| 0:30 | (wait for the gates to close, about 6.5 s after Reset) | State CHECKING. Banner: **All checks pass — awaiting operator confirmation**. Under the button: "All checks pass — confirm after your own visual check" | "Everything is green, and it still won't dispatch. The system never clears a train on its own. The operator has to confirm after doing their own check." |
+| 0:40 | **Confirm all clear** | State **READY**. **Dispatch (simulated)** becomes enabled | "Now the operator has confirmed, and only now can they dispatch." |
+| 0:50 | **Inject fault** → **Raise lap bar C2-R1-S2** | Instant **HOLD** within one frame (100 ms). Seat C2-R1-S2 is highlighted. Reason #1: **Lap bar open — C2-R1-S2**, "Lap bar OPEN on occupied seat C2-R1-S2 (confidence ~0.95)", with the action "Lower and lock the lap bar on C2-R1-S2, then recheck". Dispatch is disabled: "Dispatch refused: station is HOLD — 1 blocking reason" | "A rider lifts their lap bar. The station goes to HOLD on the next frame, the seat is highlighted, and the reason is in plain English with a recommended action. The operator's earlier confirmation is withdrawn automatically. Any non-clear result withdraws it." |
+| 1:10 | Click reason #1 (or the seat card) | Evidence drawer: status, raw status, confidence, source **SIMULATED GROUND TRUTH**, policy version, frame id, stability, and **Replay snapshot** | "Every decision carries its evidence: what was seen, how confident it was, which policy version applied, and a stored snapshot of the moment. The source badge tells you this one is simulated, not model output." |
+| 1:25 | Close the drawer. **Clear faults** | Seat card VERIFYING (k/5), then PASS. Decision CLEAR, state CHECKING, "awaiting operator confirmation" | "Fixing the lap bar doesn't snap back to green. The seat has to re-verify, and the operator has to confirm again." |
+| 1:40 | **Confirm all clear** → **Dispatch (simulated)** | DISPATCHING → CYCLE RUNNING → UNLOADING (14 s at 1×) → LOADING | "Simulated dispatch. The train cycles and comes back, and the next load is verified again from scratch: the visual check, the confirmation and any overrides from last cycle are all gone." (Tip: press **2×** during the cycle and **1×** when it returns.) |
+| 2:00 | Once the returning train reaches CHECKING: **Confirm all clear** → READY, then **Inject fault** → **Phone in hand C2-R1-S2** (or **Loose-article demo** → **1 · Phone in hand C2-R1-S2**) | Phone bounding box in C2-R1-S2. Seat card red. **HOLD**: **Unsecured phone — C2-R1-S2**, "Unsecured phone associated with C2-R1-S2 (in hand, confidence ~0.9) — launch_coaster policy forbids loose phones" | "Loose articles are the other half. The system detects the phone, associates it with a specific rider's seat, and applies the ride's policy: on a launch coaster, no loose phones." |
+| 2:20 | **Inject fault** → **Move phone to bin C2-R1-S2** | Phone moves to the storage bin. Track goes UNSECURED → SECURED. RECHECK "Verifying clear: k/8 stable frames — secured in storage bin". Then CLEAR, "awaiting operator confirmation" | "Putting it in the bin doesn't instantly clear anything. It needs eight fresh frames confirming the phone is secured, and then a human confirms again." |
+| 2:40 | Close | | "So the rules are: unknown is never safe, faults hold instantly, clearing takes stable evidence plus a human, and every step is audited. What this isn't: there's no trained restraint model, the simulator's confidences are synthetic, and we've measured no real-world accuracy. A real deployment would start in shadow mode next to existing controls, with the manufacturer involved. It wouldn't start here." |
+
+---
+
+## 7-minute script
+
+### 1. Framing and baseline (0:00 to 1:15)
+
+1. **Scenario** → **All clear** (fresh run). Say the framing line.
+2. **Reset**. Point at the station view: three cars of two rows each, air gates G1–G6 along the load
+   platform, storage bins along the bottom edge, the restricted dispatch envelope on the track ahead
+   of the train, and the operator panel at bottom right.
+3. While the riders board, point at the seat grid: cards move from VERIFYING (k/5) to PASS one by one.
+   *"Green has to be earned with five consecutive stable frames. Red is immediate."*
+4. Gates close, the operator does the visual check, and the banner reads **All checks pass — awaiting
+   operator confirmation**. Point at **Dispatch (simulated)**, which is disabled with the reason
+   "Dispatch refused: operator has not confirmed the all-clear".
+5. **Confirm all clear**. The state goes to **READY**. *"Two independent things: every vision check is
+   clear, and a human has confirmed. READY needs both."*
+
+### 2. Critical restraint fault (1:15 to 2:15)
+
+1. **Inject fault** → **Raise lap bar C2-R1-S2**.
+2. HOLD on the next frame. Seat C2-R1-S2 is highlighted, and reason #1 reads **Lap bar open — C2-R1-S2**
+   with "Lower and lock the lap bar on C2-R1-S2, then recheck". Dispatch is disabled ("Dispatch refused:
+   station is HOLD — 1 blocking reason"), and the timeline shows the confirmation being revoked.
+3. Click the reason to open the evidence drawer. Show the confidence, the **SIMULATED GROUND TRUTH**
+   source badge, the policy version, the frame and **Replay snapshot**. Close it.
+4. Optional: **Acknowledge (audit only)**. *"Acknowledging records that the operator saw the hold. It
+   does not clear anything."*
+5. **Clear faults**. C2-R1-S2 shows VERIFYING 1/5 … 5/5, then PASS. The state returns to CHECKING, not
+   READY. **Confirm all clear** → READY → **Dispatch (simulated)**.
+6. DISPATCHING → CYCLE RUNNING → UNLOADING → LOADING. *"During the cycle the evaluator's output is
+   ignored. When the train returns, it starts again from LOADING. The operator's visual check,
+   the confirmation and any overrides from last cycle are cleared, so everything has to be verified again."*
+
+### 3. Loose-article sequence (2:15 to 4:15)
+
+Set speed to **0.5×** for this section.
+
+1. Reach READY: wait for CHECKING, then **Confirm all clear**.
+2. **Inject fault** → **Phone in hand C2-R1-S2** (or **Loose-article demo** → **1 · Phone in hand
+   C2-R1-S2**).
+   - The station view shows a box around the phone with class and confidence ("PHONE 0.92").
+   - The C2-R1-S2 seat card turns red. The association is shown on the seat card and in the evidence
+     drawer (Association / Rider track fields). <!-- VERIFY: whether the scene draws an explicit association line -->
+   - HOLD reason: **Unsecured phone — C2-R1-S2**, "Unsecured phone associated with C2-R1-S2 (in hand,
+     confidence ~0.9) — launch_coaster policy forbids loose phones".
+   - *"It's not just 'phone detected'. It's this phone, this rider, this seat, this policy."*
+3. **Inject fault** → **Move phone to bin C2-R1-S2** (or **Loose-article demo** → **2 · Move phone to bin**).
+   - While the phone moves across the platform, the reason can briefly change to **Object: phone on
+     platform** (an unattributed object). That is correct fail-safe behaviour and worth pointing out:
+     *"While it's in transit nobody owns it, so it still holds."*
+   - In the bin, the track shows **SECURED** with status **RECHECK** and the counter "Verifying clear:
+     k/8 stable frames — secured in storage bin".
+   - After 8 fresh frames the decision is CLEAR, but the state is **CHECKING**, not READY: the HOLD
+     withdrew the earlier confirmation. **Confirm all clear** → READY.
+4. **Loose-article demo** → **3 · Hat C1-R2-S1 + bag lap C3-R1-S2**. This injects the presets **Hat on
+   head C1-R2-S1** and **Bag on lap C3-R1-S2**, which you can also pick one by one from **Inject fault**.
+   - Two red seats and two ranked reasons (**Unsecured hat — C1-R2-S1**, **Unsecured bag — C3-R1-S2**).
+     *"Multiple holds are listed in priority order, so the operator knows where to walk first."*
+5. Resolve with the operator actions in the decision panel. The panel acts on the selected article:
+   click a seat card or the object's box first.
+   - Click seat **C1-R2-S1**, then **Guest secured item**. The simulator moves the hat to the bin. The
+     track goes RECHECK and clears after 8 fresh frames. *(While it moves, a reason naming the
+     neighbouring seat or "hat on platform" can flash for a moment. That is fail-safe.)*
+   - Click seat **C3-R1-S2**, then **Operator removed item**. The bag disappears ("item no longer
+     detected; operator reported operator removed the item") and the track clears after 8 frames.
+   - Show the workflow for a false alarm: **Inject fault** → **Bottle at feet C1-R1-S2**, click seat
+     C1-R1-S2, then **False detection…**. The **Confirm false detection** dialog requires a reason; type
+     one, for example "Checked in person: reflection on the floor, no bottle". The track resolves as
+     operator-confirmed. *"The system accepts the operator's judgement here, but it keeps the evidence
+     and records who said what, and why."*
+6. Open the evidence drawer on one article (click its box or the track id in the decision panel).
+   Show **Secured**, **Location**, **Association**, **Confidence history**, **What clears it**, and
+   the **Transition history** table.
+7. In the **Audit timeline**, filter **Articles**, then **Operator**. Show the accepted actions (Guest
+   secured item / Operator removed item / False detection confirmed with its reason) and any rejected
+   ones. Click an event with the replay icon to open **REPLAY — not live** with Prev / Next. Then
+   **Exit replay**.
+8. Set speed back to **1×**.
+
+### 4. Audit export (4:15 to 4:45)
+
+1. In the control bar, point at the chain badge (**CHAIN VERIFIED · N**). *"Every event is SHA-256
+   chained to the one before it. Edit one row and verification fails at that exact event."*
+2. Click **JSON**: the full export of events, evidence references, config hash and policy version.
+3. Click **Report**: a self-contained, printable HTML report with the timeline, operator actions and
+   the disclaimer.
+4. (Optional, for engineers) `GET /api/runs/{id}/verify` returns `{ok, first_bad_seq, event_count}`.
+
+### 5. System faults: camera stale, occlusion, override (4:45 to 5:50)
+
+1. **Inject fault** → **Freeze camera**. The state goes to **FAULT**: **Camera fault — sim_overhead**,
+   "camera reports STALE (frame frozen (identical frames))". *"A frozen camera is the most dangerous
+   failure, because the last picture looked fine. The system won't evaluate old frames as if they
+   were current. In video mode a feed that stops delivering frames goes stale after 500 ms."*
+2. **Clear faults**. The camera check re-verifies (5 frames), the state goes to CHECKING, and the
+   operator would have to confirm again.
+3. **Inject fault** → **Occlude seat C1-R1-S2**. HOLD: **Occupancy not verified — C1-R1-S2**,
+   "Occupancy of C1-R1-S2 unknown: view of C1-R1-S2 is 60% blocked (limit 35%)". The restraint, belt,
+   posture and loose-article checks on that seat are UNKNOWN too.
+4. Override. The **OVERRIDE** row lists only UNKNOWN checks. Choose `seat.C1-R1-S2.occupancy`, click
+   **OVERRIDE…**, type a reason of at least 8 characters ("Walked to C1-R1-S2, rider seated, bar
+   locked"), then **Submit override**. That check shows **OVERRIDDEN** (source OPERATOR CONFIRMED). The
+   station **still holds** on the other four UNKNOWN checks for that seat. Each one needs its own
+   override and reason.
+   - What override **does**: it lets a human assert one specific unverifiable check, with a typed
+     reason, recorded in the audit trail. It lasts until the end of the cycle, or until that check's
+     raw status turns HOLD or FAULT.
+   - What override **does not do**: it cannot touch a HOLD or a FAULT (an open lap bar, an open gate,
+     a stale camera), it is not available for camera or model checks, it is never shown as a vision
+     pass, and it does not skip **Confirm all clear**.
+5. **Clear faults**.
+
+### 6. Video mode honesty (5:50 to 6:30)
+
+1. **Video mode** → check **MODEL STATUS** (**Model available** — YOLOX-Nano). Under **SAMPLE CLIP**,
+   choose `synthetic_station`, then **Start**.
+2. The station view shows the annotated stream with the **MODEL INFERENCE** watermark and the "faces
+   obscured" note. The state is LOADING. Click **Begin checks**.
+3. The station goes to HOLD and stays there. <!-- VERIFY: top-ranked reason text in video mode --> Say why:
+   - The restraint check uses a **placeholder** that always reports UNKNOWN. No trained restraint model
+     exists, so video mode can never claim a lap bar is closed.
+   - Belts, gates, train alignment and the operator gesture have no model at all, so they are UNKNOWN
+     or holding. Eight of the twelve seats are not covered by this camera.
+   - The synthetic clip contains drawn shapes, not people. The detector correctly finds no one, and a
+     seat with no detected person is reported UNKNOWN rather than "empty".
+   - *"This mode is here to show real inference, real camera-health monitoring and real face obscuring,
+     and to show that it fails safe. It's designed to be unable to clear a train."*
+4. Click **Simulator mode** to go back.
+
+### 7. Close (6:30 to 7:00)
+
+*"To recap: unknown is never safe; critical faults hold within one frame; clearing takes stable,
+fresh evidence and then a human confirmation; overrides are narrow, reasoned and audited; and the
+audit chain is tamper-evident. Now what this isn't. It isn't a safety system. There's no trained
+restraint model. The simulator's confidences are synthetic. COCO can't see hats or keys. It's one
+camera with a simple tracker. And we've measured no real-world accuracy. The path to a pilot is
+hazard analysis, shadow mode next to the existing controls, labelled data from the actual station,
+independent validation, and the ride manufacturer at the table. The details are in
+SAFETY_AND_LIMITATIONS.md."*
+
+---
+
+## Known demo caveats
+
+- The **Loose-article demo** buttons inject the same backend presets as **Inject fault**. A step is
+  disabled ("unavailable") if the backend does not offer its preset.
+- Moving an article (to the bin or by **Guest secured item**) animates it across the scene. For about
+  half a second the reason can name a neighbouring seat or "on platform". The station holds the whole
+  time.
+- Picking a scenario from the **Scenario** menu starts a **new run**, with a new run id and a new
+  audit chain. **Reset** restarts the same run's scenario and logs the reset.
+- After any HOLD or FAULT, READY never returns by itself. The operator must press **Confirm all clear**
+  again. This is intended.
+- Confidence numbers vary slightly between runs (seeded noise). Say "about 0.9", not an exact figure.
+- **Do not re-inject an object you marked as a false detection in the same run.** False-detection
+  suppression is keyed on the simulator object id and survives cycle boundaries, so a second
+  **Bottle at feet C1-R1-S2** in a later cycle would be silently suppressed. If you need to repeat
+  the false-detection step, start a new run from the **Scenario** menu first. See
+  SAFETY_AND_LIMITATIONS.md §5 item 11. <!-- VERIFY: remove once the cycle-reset fix lands -->
+- Never answer "how accurate is it?" with a simulator number. Simulator results measure decision logic only.
+
+---
+
+## Q&A prep
+
+### Operations leaders
+
+**Q: Will this slow down dispatch?**
+A: In the simulator, a fully loaded train reaches CLEAR about half a second after the last condition
+is met (five stable frames at 10 Hz). Loose-article clears take 0.8 s. What we haven't measured is
+throughput on a real station, false-hold rates on real footage, or how often operators would be
+interrupted. That is exactly what a shadow-mode pilot measures before anyone relies on it.
+
+**Q: Does this replace the second operator or the restraint check walk?**
+A: No. It's designed as an additional, independent check. The operator still walks the train and
+gives the visual-check signal, and READY requires the operator's own confirmation as well.
+
+**Q: What happens when it's wrong and holds a good train?**
+A: The operator sees why it's holding and what would clear it. They resolve the article (secured,
+removed, or false detection with a reason) or override a narrow UNKNOWN check with a reason. Every
+one of those actions is audited. A real deployment would need a measured false-hold rate before
+anyone decides whether it's acceptable.
+
+**Q: Can operators just override everything to keep the line moving?**
+A: No. Overrides only apply to UNKNOWN checks, one check at a time, each with a typed reason. They
+can't touch a confirmed hazard (an open lap bar, an open gate, a person in the envelope) or a camera
+or model fault. Every override is in the audit report, so supervisors can review the patterns.
+
+**Q: What about guest privacy?**
+A: No facial recognition and no identities. In video mode, faces are obscured in every annotated
+frame and stored snapshot. The system tracks "a person in seat C2-R1-S2", not who they are.
+
+### CV / ML engineers
+
+**Q: What models are actually running?**
+A: In video mode: YOLOX-Nano (Apache-2.0) through onnxruntime on CPU, about 14 ms per frame on the dev
+machine; a greedy IoU tracker; and MediaPipe Pose if installed (Apache-2.0), otherwise a bbox
+heuristic. There is no restraint model; it's a placeholder that always returns UNKNOWN. The simulator
+runs no model at all, and its output is labelled SIMULATED_GROUND_TRUTH.
+
+**Q: What's your accuracy?**
+A: We make no real-world accuracy claim. The eval harness measures the decision logic against
+simulator ground truth: scenario pass/fail, false clears, latency. It doesn't measure vision accuracy.
+EVALUATION.md describes the protocol for real labelled video, but we haven't run it.
+
+**Q: COCO doesn't have hats or keys.**
+A: Correct. The simulator covers those classes. In video mode, hats, keys, sunglasses, cameras and
+clothing aren't detectable with COCO weights. You'd need a fine-tuned detector on station footage.
+DATA_LABELING_GUIDE.md specifies how to label it.
+
+**Q: Why not Ultralytics YOLOv8/11?**
+A: AGPL-3.0, or a paid enterprise license. YOLOX is Apache-2.0, and that's good enough for a demo.
+
+**Q: How does association work, and what about two riders reaching for the same object?**
+A: Association needs direct evidence: seat-polygon overlap, overlap with the rider's box, or a wrist
+nearby. Distance alone never associates. If the second-best seat scores within 80 % of the best, the
+association is ambiguous and both seats hold.
+
+**Q: Isn't an IoU tracker fragile?**
+A: Yes. Fast motion and long occlusions create new track ids. Because blocking tracks never expire and
+clearing needs eight fresh confirming frames, an id switch tends to cause a longer hold rather than a
+false clear. A real system would need a stronger tracker and measured id-switch rates.
+
+**Q: How do you handle a frozen or dropped feed?**
+A: When there's no new frame, the last observation is re-evaluated with the current time, so the
+freshness rule fires after 500 ms. A camera reporting STALE or FAILED faults immediately. Re-evaluating
+the same frame never advances a stability counter or a clear counter.
+
+### Safety engineers
+
+**Q: Is this a safety function? What SIL/PL?**
+A: No. It has no safety integrity level and is not designed to any functional-safety standard. The
+interlock is simulated. Any real use would start with a hazard analysis, and the function would most
+likely stay advisory (non-safety-rated) alongside certified controls.
+
+**Q: What's the failure mode if the software crashes?**
+A: If the evaluator throws, the runtime substitutes a FAULT result (`system.evaluator`), which
+withdraws the operator confirmation. If the loose-article engine fails, every article check becomes
+UNKNOWN. If the model is missing, `model.health` is FAULT. Dispatch is refused if the last evaluation
+is older than the stale timeout. But this is fail-safe *software design* in a prototype. It isn't
+verified safety software, and a crashed process can't refuse anything. That's why it can't be the
+interlock.
+
+**Q: Can it ever show CLEAR when a hazard is present?**
+A: In the simulator, the harness counts frames where a ground-truth hazard is present while the
+station is CLEAR or READY and dispatch is possible. Those are reported in EVALUATION.md (the lead
+fills in the numbers). By design, a pending low-confidence article can coexist with READY, but
+dispatch is refused while it's pending. On real video we have no such measurement.
+
+**Q: Why does an empty seat with an open restraint pass?**
+A: That's a configurable policy (`empty_seat_restraint_policy`). The demo default is a non-blocking
+WARN. Many parks require every restraint closed, and setting it to HOLD enforces that. It's flagged
+for review in DECISIONS #10.
+
+**Q: What does the override actually assert, and for how long?**
+A: The operator asserts that one specific UNKNOWN check is fine, with a reason of at least 8
+characters. It lasts until the end of the cycle, or until that check's raw status turns HOLD or FAULT.
+One honest limitation: if the seat stays occluded, a change hidden behind the occluder stays UNKNOWN,
+so the override would still be displayed. That's why overrides are narrow, audited, and intended for
+cases where the operator has physically verified the seat.
+
+**Q: Which standards would apply?**
+A: As context, not as a compliance claim: ISO 12100 for risk assessment, IEC 61508 and its derivatives
+if any safety function were ever claimed, and the ASTM F24 amusement-ride standards (for example
+F2291, F770) for ride design and operation. Local jurisdiction requirements and the manufacturer's
+own requirements apply too. See SAFETY_AND_LIMITATIONS.md.

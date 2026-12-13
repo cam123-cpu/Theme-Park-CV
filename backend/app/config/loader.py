@@ -30,7 +30,14 @@ class LoadedConfig:
 
 def default_config_path() -> Path:
     env = os.environ.get("CTD_RIDE_CONFIG")
-    return Path(env) if env else REPO_ROOT / "config" / "rides" / "demo_coaster.yaml"
+    if not env:
+        return REPO_ROOT / "config" / "rides" / "demo_coaster.yaml"
+    p = Path(env)
+    # Relative paths are taken from the cwd if they exist there, else from the repo root
+    # (run scripts start uvicorn from backend/).
+    if not p.is_absolute() and not p.exists():
+        p = REPO_ROOT / p
+    return p
 
 
 def config_hash(cfg: RideConfig) -> str:

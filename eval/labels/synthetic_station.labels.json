@@ -1,0 +1,525 @@
+{
+  "schema_version": "1.0",
+  "clip_id": "synthetic_station",
+  "source": "sample:synthetic_station",
+  "synthetic": true,
+  "camera_id": "platform_cam_1",
+  "bbox_space": "camera_config_pixels",
+  "fps": 15,
+  "labelers": [
+    "generator-geometry"
+  ],
+  "notes": "SYNTHETIC. Labels computed from sample_data/generate_synthetic_clip.py geometry (n=120 frames, t=i/119). The clip has no people and no real objects: seats are EMPTY (the sliding shapes are drawn rectangles/circles, not people), restraints are not drawn (UNKNOWN), and the only 'object' is an abstract square on the floor labelled UNKNOWN_HANDHELD. This file exercises the label format and scorer; it supports NO accuracy claim.",
+  "frames": [
+    {
+      "frame_idx": 0,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            100.0,
+            650.0,
+            150.0,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 15,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            226.1,
+            650.0,
+            276.1,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 32% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 30,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            352.1,
+            650.0,
+            402.1,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 63% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 26% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 45,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            478.2,
+            650.0,
+            528.2,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 95% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 57% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 60,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            604.2,
+            650.0,
+            654.2,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 89% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 75,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            730.3,
+            650.0,
+            780.3,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "lighting dip (x0.35) in this frame"
+    },
+    {
+      "frame_idx": 90,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            856.3,
+            650.0,
+            906.3,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 105,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            982.4,
+            650.0,
+            1032.4,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    },
+    {
+      "frame_idx": 119,
+      "objects": [
+        {
+          "object_id": "floor_square",
+          "class": "UNKNOWN_HANDHELD",
+          "bbox": [
+            1100.0,
+            650.0,
+            1150.0,
+            700.0
+          ],
+          "seat_association": null,
+          "candidate_seats": [],
+          "location": "PLATFORM",
+          "secured_state": "UNSECURED",
+          "occlusion": "none",
+          "visible_fraction": 1.0,
+          "operator_resolution": null,
+          "note": "dark square drawn on the platform floor (generator calls it a 'bag'); abstract shape"
+        }
+      ],
+      "seats": [
+        {
+          "seat_id": "C1-R1-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R1-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        },
+        {
+          "seat_id": "C1-R2-S1",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN",
+          "note": "abstract rectangle+circle shape 100% slid into the seat; drawn, not a person"
+        },
+        {
+          "seat_id": "C1-R2-S2",
+          "occupancy": "EMPTY",
+          "restraint": "UNKNOWN",
+          "belt": "NOT_APPLICABLE",
+          "posture": "UNKNOWN"
+        }
+      ],
+      "should_hold": true,
+      "note": "synthetic frame"
+    }
+  ]
+}

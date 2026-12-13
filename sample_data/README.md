@@ -9,7 +9,7 @@ rectangle-and-circle shapes sliding into two seats, a dark square moving across 
 lighting dip in the middle (to exercise `lighting_score`). It contains **no people and no real footage**.
 
 **Be clear about what it shows:** YOLOX is trained on real photos (COCO). It will **not** detect people in
-these drawings, so seats read EMPTY (confidence 0.75) and the circles may occasionally produce genuine
+these drawings, so seats read EMPTY at confidence 0.6, below the occupancy threshold, so they show UNKNOWN/HOLD, and the circles may occasionally produce genuine
 false positives (e.g. "sports ball"). That is real model output on unrealistic input, not a bug and not a
 demo of accuracy. The clip exists to exercise capture, pacing, calibration overlays, health metrics
 (fps, latency, dropped frames, lighting, occlusion), annotation, face-blur code paths and the

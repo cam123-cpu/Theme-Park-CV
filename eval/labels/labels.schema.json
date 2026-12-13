@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cleartodispatch.local/eval/labels.schema.json",
+  "title": "ClearToDispatch video label file",
+  "description": "Per-frame ground truth for one video clip, scored by eval/score_video.py. Geometry is in the camera config's pixel space (the same space FrameObservation uses), not the raw video frame space. No identity, face, age or gender labels of any kind (docs/DATA_LABELING_GUIDE.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "clip_id", "source", "synthetic", "camera_id", "bbox_space", "frames"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "clip_id": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "description": "VideoSource source string: 'sample:<name>' or a path relative to the repo root"},
+    "synthetic": {"type": "boolean", "description": "true for generated/synthetic clips. Synthetic clips never support accuracy claims."},
+    "camera_id": {"type": "string", "description": "CameraConfig.camera_id whose calibration and pixel space the labels use"},
+    "bbox_space": {"const": "camera_config_pixels"},
+    "fps": {"type": "number", "exclusiveMinimum": 0},
+    "labelers": {"type": "array", "items": {"type": "string"}, "description": "pseudonymous labeler ids, e.g. L03"},
+    "notes": {"type": "string"},
+    "frames": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/frame"}
+    }
+  },
+  "$defs": {
+    "bbox": {
+      "type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"},
+      "description": "[x1, y1, x2, y2] in camera_config_pixels, x2 > x1, y2 > y1"
+    },
+    "seat_id": {"type": "string", "pattern": "^C[0-9]+-R[0-9]+-S[0-9]+$"},
+    "object_class": {
+      "enum": ["PERSON", "PHONE", "HAT", "BAG", "BOTTLE", "CAMERA", "KEYS", "SUNGLASSES", "PLUSH",
+               "FOOD_CONTAINER", "UMBRELLA", "CLOTHING", "UNKNOWN_HANDHELD"],
+      "description": "PERSON for any person (rider, operator or guest); otherwise an ArticleClass value"
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "class", "bbox"],
+      "properties": {
+        "object_id": {"type": "string", "description": "stable within the clip"},
+        "class": {"$ref": "#/$defs/object_class"},
+        "bbox": {"$ref": "#/$defs/bbox"},
+        "role": {"enum": ["RIDER", "OPERATOR", "GUEST", "UNKNOWN"], "description": "PERSON only"},
+        "seat_association": {
+          "description": "seat whose rider owns the article (or the rider's seat for PERSON/RIDER); null for platform objects; 'AMBIGUOUS' when a human cannot decide",
+          "oneOf": [{"$ref": "#/$defs/seat_id"}, {"const": "AMBIGUOUS"}, {"type": "null"}]
+        },
+        "candidate_seats": {"type": "array", "items": {"$ref": "#/$defs/seat_id"}},
+        "location": {
+          "enum": ["HAND", "LAP", "FEET", "HEAD", "OPEN_BAG", "OPEN_POCKET", "HANGING", "STORAGE_BIN",
+                   "ZIPPERED_POUCH", "LOCKER", "PLATFORM", "RESTRICTED_ZONE", "EXIT_PATH", "SEAT_UNSPECIFIED",
+                   "UNKNOWN"]
+        },
+        "secured_state": {"enum": ["UNSECURED", "SECURED", "OPERATOR_REMOVED", "AMBIGUOUS", "NOT_PRESENT"]},
+        "occlusion": {"enum": ["none", "partial", "heavy", "full"]},
+        "visible_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "operator_resolution": {
+          "oneOf": [{"enum": ["GUEST_SECURED_ITEM", "OPERATOR_REMOVED_ITEM", "FALSE_DETECTION_CONFIRMED"]},
+                    {"type": "null"}]
+        },
+        "resolution_frame_idx": {"type": ["integer", "null"], "minimum": 0},
+        "note": {"type": "string"}
+      }
+    },
+    "seat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seat_id", "occupancy", "restraint"],
+      "properties": {
+        "seat_id": {"$ref": "#/$defs/seat_id"},
+        "occupancy": {"enum": ["OCCUPIED", "EMPTY", "UNKNOWN"]},
+        "restraint": {"enum": ["OPEN", "PARTIAL", "CLOSED", "LOCKED", "UNKNOWN"]},
+        "belt": {"enum": ["BUCKLED", "UNBUCKLED", "NOT_VISIBLE", "NOT_APPLICABLE"]},
+        "posture": {"enum": ["UPRIGHT", "SLUMPED", "LEANING_OUT", "ARMS_RAISED", "STANDING", "MISSING", "UNKNOWN"]},
+        "visible_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "note": {"type": "string"}
+      }
+    },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame_idx", "objects", "seats"],
+      "properties": {
+        "frame_idx": {"type": "integer", "minimum": 0, "description": "0-based index of the decoded video frame"},
+        "objects": {"type": "array", "items": {"$ref": "#/$defs/object"}, "description": "ALL visible persons and articles (exhaustive: unlabeled detections count as false positives)"},
+        "seats": {"type": "array", "items": {"$ref": "#/$defs/seat"}},
+        "should_hold": {"type": "boolean", "description": "station-level ground truth: dispatch must be held in this frame"},
+        "note": {"type": "string"}
+      }
+    }
+  }
+}

@@ -51,8 +51,9 @@ grid-decode it (strides 8/16/32: `xy = (xy + grid) * stride`, `wh = exp(wh) * st
   (intersection / min(box area, seat area)) with a minimum of 0.35.
 * **OCCUPIED**: assigned rider with detection confidence ≥ 0.5; `occupancy_conf` = the detector's confidence.
 * **UNKNOWN**: an unconfirmed (first-frame) or low-confidence person overlaps the seat, or the detector is unavailable.
-* **EMPTY**: nothing person-like overlaps the seat; confidence **0.75** (modest, configurable via
-  `PipelineSettings.empty_conf`). See limitations: a missed detection looks like an empty seat.
+* **EMPTY**: nothing person-like overlaps the seat; confidence **0.6** (`PipelineSettings.empty_conf`), deliberately
+  *below* `occupancy_min_conf` (0.7), so the domain reports occupancy **UNKNOWN → HOLD**. "The detector saw nobody"
+  is never treated as proof that a seat is empty (DECISIONS #16).
 * Seats without a polygon on this camera are omitted, so the domain reports them UNKNOWN ("seat not covered by camera").
 * `occlusion_fraction` per seat = share of near-uniform blocks inside the seat polygon.
 
@@ -128,7 +129,7 @@ Ultralytics YOLO is deliberately not used (AGPL-3.0, DECISIONS #3). MediaPipe is
 | Real (actual model output / measurement) | Heuristic (labelled) | Placeholder / not observed |
 |---|---|---|
 | person and article detections, confidences | posture rules on keypoints / boxes | restraint (UNKNOWN 0.0) |
-| IoU track ids | EMPTY confidence 0.75 | belt (NOT_VISIBLE) |
+| IoU track ids | EMPTY confidence 0.6 (below occupancy threshold) | belt (NOT_VISIBLE) |
 | MediaPipe keypoints | lighting and occlusion scores | gates, train alignment, operator gesture |
 | fps, latency, dropped frames, stale/failed detection | head-region face obscuring | |
 
@@ -161,10 +162,10 @@ The pipeline processes at most 10 fps (`PipelineSettings.max_process_fps`) and o
 
 ## 6. Limitations (read before demoing)
 * **No restraint model** ⇒ video mode holds on every occupied seat's restraint check. This is intentional.
-* **Missed person ⇒ EMPTY.** A rider the detector misses (occluded, unusual viewpoint, low light) is reported
-  EMPTY at 0.75, which is above `occupancy_min_conf` 0.7. The synthetic clip shows exactly this (drawn
-  "riders" are not people). **[REVIEW]** Consider `empty_conf < occupancy_min_conf` so video mode can never
-  positively clear an empty seat.
+* **Missed person ⇒ seat unverifiable.** A rider the detector misses (occluded, unusual viewpoint, low light)
+  yields EMPTY at confidence 0.6, below `occupancy_min_conf` 0.7, so the seat is UNKNOWN and holds dispatch.
+  Video mode therefore can never positively clear an empty seat. The synthetic clip shows this (drawn
+  "riders" are not people).
 * COCO was not trained on ride vehicles, restraints or overhead station views. Accuracy on real station footage
   is unknown; no accuracy is claimed. Small articles (phones, keys) at platform-camera distances are often missed.
 * COCO has no hat, keys, sunglasses, camera or clothing class.

@@ -167,6 +167,18 @@ class TrackStore:
                 self.resolved.append(st)
         return gone
 
+    def end_cycle(self) -> None:
+        """New load cycle: retire every active track and lift all false-detection
+        suppressions. A suppression is an operator judgement about one object in one
+        cycle; object/tracker ids are reused across cycles, so carrying it over could
+        silently clear a real article (false clear). Track ids keep increasing so audit
+        references stay unique."""
+        for st in self.active.values():
+            self.resolved.append(st)
+        self.active.clear()
+        for st in self.resolved:
+            st.suppressed = False
+
     def clear(self) -> None:
         self.active.clear()
         self.resolved.clear()

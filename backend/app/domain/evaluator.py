@@ -137,9 +137,13 @@ class StationEvaluator:
             self._engine = None  # rebuilt lazily
 
     def reset_cycle(self) -> None:
-        """Start of a new load cycle: clear the operator visual-check latch and overrides."""
+        """Start of a new load cycle: clear the operator latch, overrides and article suppressions."""
         self._latch = None
         self._overrides.clear()
+        # Operator false-detection suppressions must not survive into the next cycle.
+        new_cycle = getattr(self._engine, "new_cycle", None)
+        if callable(new_cycle):
+            new_cycle()
 
     @property
     def engine(self) -> LooseArticleEngine:

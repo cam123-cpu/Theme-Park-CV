@@ -122,6 +122,11 @@ class LooseArticleEngineImpl:
         self._last_frame_id = None
         self._transitions.clear()
 
+    def new_cycle(self) -> None:
+        """Start of a new load cycle (called via StationEvaluator.reset_cycle)."""
+        self.store.end_cycle()
+        self._last_frame_id = None
+
     def tracks(self) -> list[LooseArticleTrack]:
         """Copies of the active tracks (blocking, pending, recently cleared/allowed)."""
         return [st.track.model_copy(deep=True) for st in self.store.active.values()]
