@@ -9,6 +9,7 @@
   ``now``) never advances the streak. The evaluator passes a frame *key*
   (``policies.observation_key``: frame_id + timestamp + article digest), so a
   reused frame_id with different content counts as a new frame.
+* Frames that are not usable (``checks.frame_unusable_reason``) reset the streak.
 * There is no "previously PASS" shortcut at start-up: the first PASS of a run
   also has to earn its streak (fail-safe).
 """
@@ -45,12 +46,17 @@ class CheckStabilizer:
         t = self._tracks.get(check_id)
         return t.consecutive_pass if t else 0
 
-    def apply(self, check: StationCheck, frame_id: Hashable) -> StationCheck:
-        """Return the stabilised output for a raw check (``check.status`` is the raw status)."""
+    def apply(self, check: StationCheck, frame_id: Hashable, usable: bool = True) -> StationCheck:
+        """Return the stabilised output for a raw check (``check.status`` is the raw status).
+
+        ``usable=False`` (C1: stale / failed / dark / occluded / wrong-camera / model-down
+        frame) resets the streak: a PASS read from a frame the evaluator itself rejects is
+        not evidence, and the streak must be re-earned on usable frames.
+        """
         raw = check.raw_status
         t = self._tracks.setdefault(check.check_id, _Track())
         new_frame = t.last_frame_id != frame_id
-        if raw == CheckStatus.PASS:
+        if raw == CheckStatus.PASS and usable:
             if new_frame:
                 t.consecutive_pass += 1
         else:

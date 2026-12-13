@@ -134,25 +134,29 @@ def test_persistent_medium_confidence_escalates_after_n_frames(run, ride_config)
     assert run.engine.blocking_pending() == []
 
 
-def test_pending_warning_withdrawn_when_object_disappears(run, ride_config):
+def test_pending_warning_cleared_only_after_stable_usable_frames(run, ride_config):
+    # H2: a blocking pending warning no longer expires after track_max_missed_frames; it is
+    # withdrawn only after clear_stable_frames usable frames in which the seat was visible.
     run.step([phone_in_hand(conf=0.4)])
     tid = run.track().track_id
-    max_missed = ride_config.loose_articles.thresholds.track_max_missed_frames
-    run.step([], n=max_missed)
-    assert run.engine.blocking_pending() == [tid]  # still listed while possibly flickering
+    t = ride_config.loose_articles.thresholds
+    run.step([], n=t.clear_stable_frames - 1)
+    assert run.engine.blocking_pending() == [tid]  # still pending, never expired
+    assert run.track().stable_clear_frames == t.clear_stable_frames - 1
     run.step([])
     assert run.engine.blocking_pending() == []
-    assert run.tracks == []  # expired from active set
-    resolved = run.engine.resolved_tracks()
-    assert resolved[-1].track_id == tid
-    assert resolved[-1].status == S.CLEARED and resolved[-1].secured_state == SecuredState.NOT_PRESENT
+    tr = run.track()
+    assert tr.status == S.CLEARED and tr.secured_state == SecuredState.NOT_PRESENT
 
 
-def test_missed_frames_reset_escalation_counter(run):
+def test_missed_frames_decay_escalation_counter(run, ride_config):
+    # H2: a miss ages the escalation window instead of resetting it: seen, seen, miss, seen
+    # reaches escalate_after_frames (3) violations within the window and escalates.
     run.step([phone_in_hand(conf=0.5)], n=2)
     run.step([])
-    run.step([phone_in_hand(conf=0.5)], n=2)
     assert run.track().status == S.PENDING_WARNING
+    run.step([phone_in_hand(conf=0.5)])
+    assert run.track().status == S.HOLD
 
 
 # ----------------------------------------------------------------------------- clearing

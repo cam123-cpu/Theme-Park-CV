@@ -20,6 +20,8 @@ Secured state
     STORAGE_BIN / LOCKER claimed while the bbox centre is inside a seat polygon or
     a rider box and not inside a storage-bin zone -> AMBIGUOUS (contradictory
     claim; a ZIPPERED_POUCH worn by the rider is legitimately in the seat).
+    A zone-derived STORAGE_BIN while the bbox centre is inside any rider box
+    -> AMBIGUOUS as well (L3).
     A malformed confidence (NaN / inf / outside 0..1) -> AMBIGUOUS, blocking
     (``assess_invalid_confidence``).
 
@@ -161,7 +163,11 @@ def derive_location(
 
 def contradictory_container_claim(assoc: Association, location: ArticleLocation, loc_src: str) -> bool:
     """An observed STORAGE_BIN / LOCKER claim whose bbox centre is geometrically in a seat
-    polygon or a rider box, and not inside a storage-bin zone polygon."""
+    polygon or a rider box, and not inside a storage-bin zone polygon; or (L3) a
+    zone-derived STORAGE_BIN whose bbox centre is inside a rider box (the object is on the
+    rider, who happens to overlap the bin zone)."""
+    if loc_src == "zone" and location == ArticleLocation.STORAGE_BIN and assoc.inside_rider_bbox:
+        return True
     return (
         loc_src == "observed"
         and location in FIXED_CONTAINER_LOCATIONS

@@ -123,7 +123,7 @@ class RunManager:
         run: Run | None = None
         try:
             evaluator = self.factory.create_evaluator(cfg, camera_id, req.mode)
-            sm = self.factory.create_state_machine(cfg)
+            sm = _with_mode(self.factory.create_state_machine(cfg), req.mode)
             try:
                 self.stop_run("superseded by a new run")
             except Exception:
@@ -308,6 +308,10 @@ class RunManager:
     # ---------------------------------------------------------------- actions
     def operator_action(self, action: OperatorAction) -> OperatorActionResult:
         run = self.require_run()
+        if action.action_type in act.PROCEED_ACTIONS and not run.clock.paused and not run.runtime_faults:
+            # H4: evaluate the current world first (under the same lock), so CONFIRM / DISPATCH
+            # never act on an evaluation that predates a change.
+            run.safe_tick(run.clock.now())
         return act.perform_operator_action(run, action, run.clock.now(), origin="operator")
 
     def live_tail(self, run_id: str) -> tuple[int, str] | None:
@@ -370,9 +374,10 @@ class RunManager:
             run.source.apply_control({"type": "restart"}, now)
         prev_state = run.sm.state
         run.evaluator.reset()
-        run.sm = self.factory.create_state_machine(run.config)
+        run.sm = _with_mode(self.factory.create_state_machine(run.config), run.mode)
         run.last_frame = None
         run.last_result = None
+        run.result_invalid = None
         run.injected_faults.clear()
         run.scenario_id = scenario_id
         self.db.update_run(run.summary())
@@ -390,6 +395,13 @@ class RunManager:
             data={"from": prev_state.value, "to": StationState.LOADING.value, "reason": "run reset"},
         )
         run.safe_tick(now)
+
+
+def _with_mode(sm: Any, mode: RunMode) -> Any:
+    """L1: tell the state machine the run mode (BEGIN_CHECKS latches loading only in VIDEO)."""
+    if hasattr(sm, "mode") and getattr(sm, "mode", None) is None:
+        sm.mode = mode
+    return sm
 
 
 def _close_quietly(source: Any) -> None:

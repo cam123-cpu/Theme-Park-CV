@@ -4,12 +4,15 @@ Matching (per fresh frame, deterministic):
   1. ``track_hint`` equals an active track's ``source_object_id``.
   2. ``track_hint`` equals a *suppressed* (operator false-detection) track that has
      already expired -> that track is reactivated so it stays suppressed.
-  3. Greedy IoU >= ``track_iou_match`` with an unmatched active track of the same class.
+  3. Greedy IoU >= ``track_iou_match`` with an unmatched, *not suppressed* active track of
+     the same class. A suppressed (operator false-detection) track is only ever continued
+     or revived by its own identical ``track_hint`` (H1): an IoU match could silently
+     capture a different, real object at the same spot.
   4. Otherwise a new track.
 
 Tracks leave the active set after ``track_max_missed_frames`` consecutive missed
-frames, except while HOLD/RECHECK (a blocking track must be resolved by the
-clear rule, never by expiry). Expired tracks are kept (capped) for the audit log.
+frames, except while HOLD/RECHECK or a blocking PENDING_WARNING (a blocking track
+must be resolved by the clear rule on usable frames, never by expiry). Expired tracks are kept (capped) for the audit log.
 """
 
 from __future__ import annotations
@@ -41,7 +44,9 @@ class TrackState:
 
     track: LooseArticleTrack
     missed: int = 0
-    violation_frames: int = 0  # consecutive fresh frames with a violation
+    violation_frames: int = 0  # violation frames within the escalation window (H2)
+    violation_window: list[bool] = field(default_factory=list)  # last usable frames: violation seen?
+    pending_blocking: bool = False  # PENDING_WARNING from a blocking violation (refuses dispatch)
     seen_this_frame: bool = False
     pending_resolution: OperatorActionType | None = None  # requirement for clearing
     suppressed: bool = False  # FALSE_DETECTION_CONFIRMED
@@ -127,7 +132,7 @@ class TrackStore:
             if result[i] is not None:
                 continue
             for st in self.active.values():
-                if st.track_id in used or st.track.bbox is None:
+                if st.track_id in used or st.track.bbox is None or st.suppressed:
                     continue
                 if st.track.article_class != obs.article_class:
                     continue
@@ -161,7 +166,9 @@ class TrackStore:
         gone: list[TrackState] = []
         for tid in list(self.active):
             st = self.active[tid]
-            if st.missed > self.max_missed and st.track.status not in _NON_EXPIRING:
+            if st.missed > self.max_missed and st.track.status not in _NON_EXPIRING and not (
+                st.pending_blocking and st.track.status == ArticleTrackStatus.PENDING_WARNING
+            ):
                 gone.append(st)
                 del self.active[tid]
                 self.resolved.append(st)

@@ -87,6 +87,10 @@ class Run:
         self.ended_at: float | None = None
         self.last_frame: SourceFrame | None = None
         self.last_result: EvaluationResult | None = None
+        # H4: wall-clock (monotonic) time last_result was produced, and why it is no longer
+        # valid (fault injected / source control / faults cleared) until a fresh frame.
+        self.last_result_wall: float | None = None
+        self.result_invalid: str | None = None
         self.snapshot: StationSnapshot | None = None
         self.state_reason: str | None = None
         self.injected_faults: list[str] = []
@@ -279,9 +283,33 @@ class Run:
             last_event_seq=self.audit.last_seq,
             source_version=self.source_version,
         )
+        self.snapshot = self._guard_actions(self.snapshot)
         if publish and self._stream_clients() > 0:
             self._publish({"type": "snapshot", "data": self.snapshot.model_dump(mode="json")})
         return self.snapshot
+
+    def invalidate_result(self, reason: str) -> None:
+        """The world changed under the last evaluation (H4): refuse CONFIRM / DISPATCH until a
+        fresh frame has been evaluated."""
+        self.result_invalid = reason
+
+    def _guard_actions(self, snap: StationSnapshot) -> StationSnapshot:
+        """Reflect the runtime proceed guards (paused / invalidated result) in the snapshot."""
+        from .actions import PAUSED_REFUSAL
+
+        why = PAUSED_REFUSAL if self.clock.paused else (
+            f"Evaluation out of date ({self.result_invalid}) — wait for a fresh frame"
+            if self.result_invalid else None)
+        a = snap.actions
+        if why is None or not (a.can_confirm or a.can_dispatch):
+            return snap
+        acts = a.model_copy(update={
+            "can_confirm": False,
+            "can_dispatch": False,
+            "confirm_disabled_reason": why if a.can_confirm else a.confirm_disabled_reason,
+            "dispatch_disabled_reason": why if a.can_dispatch else a.dispatch_disabled_reason,
+        })
+        return snap.model_copy(update={"actions": acts})
 
     def _current_state_reason(self) -> str | None:
         reason = getattr(self.sm, "state_reason", None)
@@ -387,6 +415,7 @@ class Run:
             obs = self.last_frame.observation if self.last_frame else None
             transitions = list(self.sm.on_evaluation(result, obs.loading_complete if obs else False, now))
             self.last_result = result
+            self.last_result_wall = time.monotonic()
         except Exception:
             log.exception("could not drive the state machine to FAULT")
         try:
@@ -450,6 +479,9 @@ class Run:
         transitions = list(self.sm.on_evaluation(result, obs.loading_complete, now))
         transitions += list(self.sm.tick(now))
         self.last_result = result
+        self.last_result_wall = time.monotonic()
+        if frame is not None:
+            self.result_invalid = None  # a fresh frame was evaluated after the invalidation
         # Audit first; side effects that can fail independently (evidence storage, source
         # notification, reset_cycle) come after or are isolated so they cannot leave a
         # state transition unaudited.

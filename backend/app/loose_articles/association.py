@@ -22,8 +22,13 @@ inside a non-occupied seat polygon is still associated with that seat (a loose
 object left in the train) unless an occupied seat scores higher.
 
 Ambiguity: if the runner-up occupied seat scores >= ``association_ambiguity_ratio``
-x best, the association is ambiguous: ``seat_id=None`` and both seats are
-returned in ``candidate_seats``.
+x best, the association is ambiguous: ``seat_id=None`` and *every* occupied seat
+scoring >= ratio x best (not only the top two, L2) is returned in
+``candidate_seats``.
+
+``inside_rider_bbox`` is true when the bbox centre lies inside *any* reported rider
+box (scored candidate or not, L3), so a zone-derived STORAGE_BIN on a rider's body
+is recognised as contradictory.
 
 This module never reads ``ArticleObservation.ground_truth_seat_id``.
 """
@@ -235,7 +240,12 @@ def associate(
     scores.sort(key=lambda s: (-s.score, s.seat_id))
     assoc.scores = scores
     assoc.inside_seat_polygon = any(s.centre_in for s in scores)
-    assoc.inside_rider_bbox = any(s.centre_in_rider for s in scores)
+    assoc.inside_rider_bbox = any(s.centre_in_rider for s in scores) or any(
+        so.rider_bbox is not None
+        and so.rider_bbox.x1 <= cx <= so.rider_bbox.x2
+        and so.rider_bbox.y1 <= cy <= so.rider_bbox.y2
+        for so in seat_obs.values()
+    )
 
     occupied = [s for s in scores if s.occupied]
     empty_hit = next((s for s in scores if not s.occupied and s.centre_in), None)
@@ -249,7 +259,8 @@ def associate(
         second = occupied[1] if len(occupied) > 1 else None
         if second is not None and second.score >= thresholds.association_ambiguity_ratio * best.score:
             assoc.ambiguous = True
-            assoc.candidate_seats = sorted([best.seat_id, second.seat_id])
+            limit = thresholds.association_ambiguity_ratio * best.score
+            assoc.candidate_seats = sorted(s.seat_id for s in occupied if s.score >= limit)
             assoc.method = "ambiguous"
         else:
             assoc.seat_id = best.seat_id

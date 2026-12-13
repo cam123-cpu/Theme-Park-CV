@@ -141,12 +141,15 @@ def test_dispatch_rejected_with_pending_article_warning(rig):
     rig.to_ready()
     rig.eng.pending = ["trk-1"]
     rig.step()
-    assert rig.sm.state == S_.READY  # pending warning does not revoke READY
+    # H2: a pending warning that appears after the confirmation revokes it
+    assert rig.sm.state == S_.CHECKING and not rig.sm.operator_confirmed
+    assert "pending loose-article" in rig.sm.state_reason
     res, _ = rig.do(A.DISPATCH)
     assert not res.accepted
-    assert res.message == "Dispatch refused: 1 pending loose-article warning must be resolved"
+    res, _ = rig.do(A.CONFIRM_CLEAR)
+    assert res.message == "Confirm refused: 1 pending loose-article warning must be resolved first"
     acts = rig.sm.available_actions(rig.res, rig.now)
-    assert not acts.can_dispatch and acts.dispatch_disabled_reason == res.message
+    assert not acts.can_dispatch and not acts.can_confirm and acts.confirm_disabled_reason == res.message
 
 
 def test_non_article_pending_warning_does_not_refuse_dispatch(rig):

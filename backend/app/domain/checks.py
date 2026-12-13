@@ -179,6 +179,13 @@ def _restraint_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, e
         if policy == PASS:
             return _seat_make(ctx, seat, "restraint", PASS, c, f"Empty seat {s}: {what} (allowed by policy)", "")
         if policy == WARN:
+            # An advisory (non-blocking) WARN is itself a claim about the seat: it needs a
+            # confident restraint reading, like a PASS (H3). ``empty`` already required a
+            # confident EMPTY occupancy (occupancy_min_conf, no rider evidence).
+            if not pol.conf_meets(c, cfg.confidence.pass_min_conf):
+                return _seat_make(ctx, seat, "restraint", UNKNOWN, c,
+                                  f"Empty seat {s}: {what}, confidence {pol.fmt_conf(c)} below "
+                                  f"{pol.fmt_conf(cfg.confidence.pass_min_conf)}; cannot verify", look)
             return _seat_make(ctx, seat, "restraint", WARN, c, f"Empty seat {s}: {what} (warning only)",
                               f"Close the lap bar on empty seat {s} if possible", blocks=False)
         if is_open:
@@ -273,6 +280,11 @@ def _posture_check(ctx: CheckContext, seat: SeatObservation, occupied: bool, emp
         what = "rider not visible" if p.value == "MISSING" else "posture could not be determined"
         return _seat_make(ctx, seat, "posture", UNKNOWN, c, f"Occupied seat {s}: {what}", look)
     if cls == pol.PostureClass.WARN:
+        if not pol.conf_meets(c, cfg.confidence.pass_min_conf):
+            # A low-confidence "arms raised" is not evidence of anything safe (H3).
+            return _seat_make(ctx, seat, "posture", UNKNOWN, c,
+                              f"Rider on {s} may have {name}, but confidence {pol.fmt_conf(c)} is below "
+                              f"{pol.fmt_conf(cfg.confidence.pass_min_conf)}; cannot verify", look)
         return _seat_make(ctx, seat, "posture", WARN, c, f"Rider on {s} has {name} (warning only)",
                           f"Remind the rider on {s} to keep hands and arms inside", blocks=False)
     if pol.pass_claim(c, cfg) == PASS:
@@ -511,6 +523,19 @@ def model_health_check(ctx: CheckContext) -> StationCheck:
                             "Install / restore the detection model (see setup instructions); dispatch blocked")
     return _health_make(ctx, "model.health", "model_health", "Detection model health", PASS,
                         f"Detection model {h.model_name} {h.model_version} available", "")
+
+
+def frame_unusable_reason(ctx: CheckContext) -> str | None:
+    """Why this frame must not count as temporal evidence (C1), or None if it is usable.
+
+    A frame is usable only if camera freshness, image quality and model health all PASS
+    (which includes: the frame comes from the evaluator's own camera). Unusable frames may
+    still *raise* hazards, but they never advance PASS streaks, the operator visual-check
+    latch, loose-article escalation/clear counters or "item gone" evidence.
+    """
+    problems = [c.explanation for c in (camera_freshness_check(ctx), camera_quality_check(ctx),
+                                        model_health_check(ctx)) if c.status != PASS]
+    return "; ".join(problems) if problems else None
 
 
 # --------------------------------------------------------------------------

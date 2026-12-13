@@ -27,6 +27,7 @@ from app.domain.models import (
     EvidenceRef,
     EvidenceSource,
     FrameObservation,
+    Occupancy,
     Posture,
     RestraintState,
     RideConfig,
@@ -126,7 +127,42 @@ def observation_key(obs: FrameObservation) -> tuple:
          repr(a.bbox.x1), repr(a.bbox.y1), repr(a.bbox.x2), repr(a.bbox.y2), a.occluded)
         for a in obs.articles
     )
-    return (obs.frame_id, repr(obs.timestamp), arts)
+    # The capture time is part of the key (M4): the same capture re-sent under a new
+    # frame_id is still recognised by the callers' strict capture-time monotonicity rule.
+    return (obs.frame_id, repr(obs.timestamp), repr(obs.health.frame_timestamp), arts)
+
+
+def capture_time(obs: FrameObservation) -> float | None:
+    """The frame's capture time if it is a finite number, else None (never "fresh")."""
+    ts = obs.health.frame_timestamp
+    return float(ts) if finite(ts) else None
+
+
+def seat_clear_evidence_reason(seat_id: str, seats: list[SeatObservation], cfg: RideConfig,
+                               camera: CameraConfig) -> str | None:
+    """Why this frame cannot count as "the item is gone" evidence for ``seat_id`` (or None).
+
+    Absence of a detection only means something when the seat itself was seen: covered by
+    the camera, exactly one observation, view not occluded beyond the limit
+    (``seat_occlusion_reason``) and a confident, non-contradictory occupancy reading
+    (OCCUPIED, or EMPTY without rider evidence, at ``occupancy_min_conf``).
+    """
+    if seat_id not in camera.seat_regions:
+        return f"seat {seat_id} not covered by camera {camera.camera_id}"
+    mine = [s for s in seats if s.seat_id == seat_id]
+    if len(mine) != 1:
+        return f"seat {seat_id} not observed" if not mine else f"conflicting observations for {seat_id}"
+    so = mine[0]
+    why = seat_occlusion_reason(so, cfg)
+    if why is not None:
+        return why
+    if so.occupancy not in (Occupancy.OCCUPIED, Occupancy.EMPTY):
+        return f"occupancy of {seat_id} unknown"
+    if so.occupancy == Occupancy.EMPTY and rider_evidence(so):
+        return f"contradictory occupancy evidence for {seat_id}"
+    if not conf_meets(so.occupancy_conf, cfg.confidence.occupancy_min_conf):
+        return f"occupancy of {seat_id} not confidently observed"
+    return None
 
 
 def exceeds(value: float | None, limit: float) -> bool:

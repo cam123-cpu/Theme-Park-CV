@@ -304,7 +304,10 @@ def test_ranking_order(rig, ride_config):
         "seat.C2-R2-S1.belt", "seat.C1-R1-S2.posture", "seat.C1-R1-S1.loose_article",
     ]
     assert ids[: len(expected_prefix)] == expected_prefix
-    assert ids[-1] == f"camera.{CAM}.quality"
+    # The dark frame is not usable evidence (C1): every PASS streak restarts, so the
+    # stabilising (verifying WARN) checks rank after the camera-quality UNKNOWN that caused it.
+    hard = [b.check_id for b in res.blocking_reasons if b.status != CheckStatus.WARN]
+    assert hard[-1] == f"camera.{CAM}.quality"
     assert [b.rank for b in res.blocking_reasons] == list(range(1, len(ids) + 1))
     titles = {b.check_id: b.title for b in res.blocking_reasons}
     assert titles["seat.C1-R2-S1.restraint"] == "Lap bar open — C1-R2-S1"

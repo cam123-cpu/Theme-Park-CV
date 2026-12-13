@@ -10,6 +10,7 @@ from app.domain.models import (
     OperatorActionResult,
     OperatorActionType,
     RideConfig,
+    RunMode,
     StateTransition,
     StationState,
 )
@@ -42,8 +43,13 @@ def _top_title(result: EvaluationResult) -> str:
 
 
 class StationStateMachine:
-    def __init__(self, config: RideConfig, start_state: StationState = StationState.LOADING) -> None:
+    def __init__(self, config: RideConfig, start_state: StationState = StationState.LOADING,
+                 mode: RunMode | None = None) -> None:
         self.config = config
+        # L1: BEGIN_CHECKS latches "loading complete" only in VIDEO mode (where the source cannot
+        # know). In SIMULATOR mode the source's loading_complete still has to agree. None (no
+        # mode known, e.g. unit tests) keeps the latch.
+        self.mode = mode
         self.state: StationState = start_state
         self.operator_confirmed: bool = False
         self.phase_started_at: float | None = None
@@ -77,7 +83,7 @@ class StationStateMachine:
         return f"Operator confirmation revoked: {why}. "
 
     def reset(self, start_state: StationState = StationState.LOADING) -> None:
-        self.__init__(self.config, start_state)  # type: ignore[misc]
+        self.__init__(self.config, start_state, self.mode)  # type: ignore[misc]
 
     # ---------------------------------------------------------- evaluation
 
@@ -86,7 +92,8 @@ class StationStateMachine:
         self.last_decision = result.decision
         if self.state == S.IDLE or self.state in CYCLE_STATES:
             return out  # evaluation results are ignored outside the load/verify phases
-        loading_complete = loading_complete or self._begin_checks
+        if self._begin_checks and self.mode in (None, RunMode.VIDEO):
+            loading_complete = True
         d = result.decision
 
         if self.state == S.LOADING:
@@ -120,7 +127,14 @@ class StationStateMachine:
             self.state_reason = f"Verifying — {_plural(n, 'check')} stabilising"
         else:  # CLEAR
             needs_confirm = self.config.station_policy.operator_confirmation_required
-            if self.operator_confirmed or not needs_confirm:
+            pending = article_pending(result)
+            if pending:
+                # H2: a loose-article warning that appeared after the confirmation revokes it
+                # (CONFIRM_CLEAR is refused while any is pending, so any pending one is new).
+                revoked = self._revoke(now, f"new pending loose-article warning ({', '.join(pending)})")
+                self._go(S.CHECKING, now, f"{revoked}Pending loose-article warning must be resolved", out)
+                self.state_reason = f"Verifying — {_plural(len(pending), 'pending loose-article warning')}"
+            elif self.operator_confirmed or not needs_confirm:
                 self._go(S.READY, now, "All checks pass and operator confirmed" if needs_confirm
                          else "All checks pass (operator confirmation not required)", out)
                 self.state_reason = "Ready — all checks pass, operator confirmed"
@@ -179,6 +193,10 @@ class StationStateMachine:
                 return "Confirm refused: checks still verifying (decision PENDING)"
             return (f"Confirm refused: decision is {result.decision.value} — "
                     f"{_plural(len(result.blocking_reasons), 'blocking reason')}")
+        pending = article_pending(result)
+        if pending:
+            return (f"Confirm refused: {_plural(len(pending), 'pending loose-article warning')} must be "
+                    "resolved first")
         stale = self._stale_ms(result, now)
         if stale is not None:
             return f"Confirm refused: last evaluation is stale ({stale:.0f} ms old)"

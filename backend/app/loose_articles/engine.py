@@ -60,7 +60,10 @@ A RECHECK track is reported against the seat(s)/station scope it was held on.
 
 from __future__ import annotations
 
+import logging
+
 from app.domain import policies as dpol
+from app.domain.checks import frame_unusable_reason
 from app.domain.models import (
     ArticleLocation,
     ArticleObservation,
@@ -82,6 +85,7 @@ from app.domain.models import (
     StabilityInfo,
     StationCheck,
 )
+from app.domain.policies import CheckContext
 
 from . import policy as P
 from .association import Association, associate
@@ -89,7 +93,12 @@ from .policy import Assessment, assess, assess_invalid_confidence
 from .taxonomy import display_name
 from .tracker import TrackState, TrackStore
 
+log = logging.getLogger(__name__)
+
 FALSE_DETECTION_MIN_REASON = 8
+# H1: FALSE_DETECTION_CONFIRMED on a confident HOLD (confidence >= immediate_hold_conf) is
+# still the operator's call, but at most this many per load cycle (hard-coded, not config).
+MAX_FALSE_DETECTIONS_PER_CYCLE = 3
 
 _LOOSE_ACTIONS = (
     OperatorActionType.GUEST_SECURED_ITEM,
@@ -124,6 +133,12 @@ class LooseArticleEngineImpl:
         self._frame_id = 0
         self._now = 0.0
         self._transitions: list[tuple[str, ArticleTransition]] = []
+        self._last_capture: float | None = None  # capture time of the last usable frame (M4)
+        self._unusable: str | None = None  # why the current frame is not evidence (C1)
+        self._seats: list[SeatObservation] = []
+        self._confident_false_detections = 0  # this cycle (H1 cap)
+        # escalation window (H2): violations within the last W usable frames
+        self._window = max(self.t.escalate_after_frames, 1) + self.t.track_max_missed_frames
 
     # ------------------------------------------------------------------ public API
 
@@ -131,12 +146,15 @@ class LooseArticleEngineImpl:
         """Forget all tracks (new run / new cycle). Pending transitions are dropped."""
         self.store.clear()
         self._last_frame_key = None
+        self._last_capture = None
+        self._confident_false_detections = 0
         self._transitions.clear()
 
     def new_cycle(self) -> None:
         """Start of a new load cycle (called via StationEvaluator.reset_cycle)."""
         self.store.end_cycle()
         self._last_frame_key = None
+        self._confident_false_detections = 0
 
     def tracks(self) -> list[LooseArticleTrack]:
         """Copies of the active tracks (blocking, pending, recently cleared/allowed)."""
@@ -153,6 +171,18 @@ class LooseArticleEngineImpl:
         self._last_frame_key = key
         self._frame_id = obs.frame_id
         self._now = now
+        # C1 / M4: is this frame temporal evidence? (fresh, own camera, quality, model, and a
+        # strictly later capture time than the last usable frame)
+        unusable = frame_unusable_reason(CheckContext(obs, self.config, self.camera, now))
+        capture = dpol.capture_time(obs)
+        if unusable is None and (
+            capture is None or (self._last_capture is not None and capture <= self._last_capture)
+        ):
+            unusable = "capture time is not later than the previous frame (repeated or out-of-order capture)"
+        if unusable is None:
+            self._last_capture = capture
+        self._unusable = unusable
+        self._seats = list(obs.seats)
         seat_obs = {s.seat_id: s for s in obs.seats}
         for st in self.store.active.values():
             st.seen_this_frame = False
@@ -203,7 +233,7 @@ class LooseArticleEngineImpl:
             for st in self.store.active.values()
             if st.track.status == ArticleTrackStatus.PENDING_WARNING
             and not st.suppressed
-            and st.blocking_capable
+            and (st.blocking_capable or st.pending_blocking)
         ]
 
     def apply_operator_action(self, action: OperatorAction, now: float) -> OperatorActionResult:
@@ -229,11 +259,34 @@ class LooseArticleEngineImpl:
                 )
             if st.suppressed:
                 return reject(f"track {tr.track_id} is already confirmed as a false detection")
+            confident_hold = (
+                tr.status == ArticleTrackStatus.HOLD
+                and dpol.conf_meets(tr.confidence, self.t.immediate_hold_conf)
+            )
+            if confident_hold:
+                if self._confident_false_detections >= MAX_FALSE_DETECTIONS_PER_CYCLE:
+                    log.warning(
+                        "FALSE_DETECTION_CONFIRMED refused on %s (confidence %.2f): cap of %d per cycle reached",
+                        tr.track_id, tr.confidence, MAX_FALSE_DETECTIONS_PER_CYCLE,
+                    )
+                    return reject(
+                        f"False-detection refused: limit of {MAX_FALSE_DETECTIONS_PER_CYCLE} false-detection "
+                        f"confirmations on confident HOLDs per load cycle reached — resolve {tr.track_id} "
+                        "with guest secured / operator removed"
+                    )
+                self._confident_false_detections += 1
+                log.warning(
+                    "FALSE_DETECTION_CONFIRMED on confident HOLD %s (confidence %.2f) by %s (%d/%d this cycle): %s",
+                    tr.track_id, tr.confidence, action.operator_id, self._confident_false_detections,
+                    MAX_FALSE_DETECTIONS_PER_CYCLE, reason,
+                )
             prev = self._triple(st)
             st.suppressed = True
             st.false_reason = reason
             st.pending_resolution = None
             st.violation_frames = 0
+            st.violation_window.clear()
+            st.pending_blocking = False
             tr.status = ArticleTrackStatus.CLEARED
             tr.secured_state = SecuredState.NOT_PRESENT
             tr.blocks_dispatch = False
@@ -266,6 +319,7 @@ class LooseArticleEngineImpl:
             st.hold_seats = list(st.current_seats)
             st.hold_station = not st.current_seats
             st.hold_reason = tr.explanation
+        st.pending_blocking = False
         st.pending_resolution = action.action_type
         tr.operator_resolution = action.action_type
         tr.status = ArticleTrackStatus.RECHECK
@@ -336,7 +390,7 @@ class LooseArticleEngineImpl:
         tr.bbox = o.bbox
         tr.confidence = conf
         tr.raw_label = o.raw_label
-        if o.track_hint:
+        if o.track_hint and not st.suppressed:  # H1: a suppressed track's identity never changes
             tr.source_object_id = o.track_hint
         tr.evidence_frame_id = frame_id
         st.push_confidence(now, conf)
@@ -360,14 +414,23 @@ class LooseArticleEngineImpl:
         reason = ""
 
         blocking_violation = a.violation and a.blocking
+        usable = self._unusable is None
         if not blocking_violation:
-            st.violation_frames = 0 if not a.violation else st.violation_frames + 1
-            if status in (ArticleTrackStatus.HOLD, ArticleTrackStatus.RECHECK):
+            self._push_window(st, a.violation)
+            needs_verify = status in (ArticleTrackStatus.HOLD, ArticleTrackStatus.RECHECK) or (
+                status == ArticleTrackStatus.PENDING_WARNING and st.pending_blocking
+            )
+            if needs_verify:
                 ok, why = self._resolution_ok(st, a, assoc, present=True)
+                if not usable:
+                    ok, why = False, f"frame not usable as evidence ({self._unusable})"
                 tr.stable_clear_frames = tr.stable_clear_frames + 1 if ok else 0
                 if tr.stable_clear_frames >= self.t.clear_stable_frames:
                     self._finish_clear(st, a, present=True)
                     reason = f"cleared after {self.t.clear_stable_frames} stable frames: {why}"
+                elif status == ArticleTrackStatus.PENDING_WARNING:
+                    self._set_pending_verifying(st, why)
+                    reason = ""
                 else:
                     self._set_recheck(st, why)
                     reason = f"verifying clear: {why}"
@@ -378,7 +441,7 @@ class LooseArticleEngineImpl:
                 reason = a.explanation
         else:
             tr.stable_clear_frames = 0
-            st.violation_frames += 1
+            self._push_window(st, True)
             # malformed confidence = unverifiable evidence: HOLD now, never "pending low confidence"
             immediate = (not valid) or o.confidence >= self.t.immediate_hold_conf
             if status == ArticleTrackStatus.HOLD:
@@ -405,18 +468,47 @@ class LooseArticleEngineImpl:
 
     def _missed(self, st: TrackState, frame_id: int, now: float) -> None:
         tr = st.track
+        blocking_pending = tr.status == ArticleTrackStatus.PENDING_WARNING and st.pending_blocking
+        if self._unusable is not None:
+            # C1: a frame the evaluator rejects (stale / failed / dark / occluded / wrong camera /
+            # model down / repeated capture) says nothing about whether the item is gone. Expiry
+            # and escalation counters freeze; clear progress resets.
+            if st.suppressed:
+                return
+            if tr.status in (ArticleTrackStatus.HOLD, ArticleTrackStatus.RECHECK) or blocking_pending:
+                prev = self._triple(st)
+                tr.stable_clear_frames = 0
+                why = f"frame not usable as evidence ({self._unusable})"
+                if blocking_pending:
+                    self._set_pending_verifying(st, why)
+                else:
+                    self._set_recheck(st, why)
+                self._record(st, prev, now, f"verifying clear: {why}", frame_id=frame_id)
+            return
         st.missed += 1
-        st.violation_frames = 0
+        self._push_window(st, False)
         if st.suppressed:
             return
         prev = self._triple(st)
         reason = ""
-        if tr.status in (ArticleTrackStatus.HOLD, ArticleTrackStatus.RECHECK):
+        if tr.status in (ArticleTrackStatus.HOLD, ArticleTrackStatus.RECHECK) or blocking_pending:
             ok, why = self._resolution_ok(st, None, None, present=False)
+            if ok:
+                # Absence only counts where the implicated seat(s) were actually seen (C1).
+                seats = st.current_seats if blocking_pending else st.hold_seats
+                problems = [
+                    p for sid in seats
+                    if (p := dpol.seat_clear_evidence_reason(sid, self._seats, self.config, self.camera))
+                ]
+                if problems:
+                    ok, why = False, "item not detected but " + "; ".join(problems)
             tr.stable_clear_frames = tr.stable_clear_frames + 1 if ok else 0
             if tr.stable_clear_frames >= self.t.clear_stable_frames:
                 self._finish_clear(st, None, present=False)
                 reason = f"cleared after {self.t.clear_stable_frames} stable frames: {why}"
+            elif blocking_pending:
+                self._set_pending_verifying(st, why)
+                reason = ""
             else:
                 self._set_recheck(st, why)
                 reason = f"verifying clear: {why}"
@@ -434,9 +526,37 @@ class LooseArticleEngineImpl:
 
     # ------------------------------------------------------------------ state setters
 
+    def _push_window(self, st: TrackState, violation: bool) -> None:
+        """H2 leaky escalation window: violations among the last W *usable* frames.
+
+        A miss no longer resets the count (a 1-frame dropout pattern used to keep a
+        medium-confidence item PENDING forever); it only ages old hits out of the window.
+        Unusable frames neither add nor age.
+        """
+        if self._unusable is not None:
+            return
+        st.violation_window.append(violation)
+        if len(st.violation_window) > self._window:
+            del st.violation_window[: len(st.violation_window) - self._window]
+        st.violation_frames = sum(st.violation_window)
+
+    def _set_pending_verifying(self, st: TrackState, why: str) -> None:
+        """Blocking PENDING_WARNING not currently observed in violation: it stays pending (and
+        refuses CONFIRM / DISPATCH) until clear_stable_frames usable confirming frames (H2)."""
+        tr = st.track
+        tr.status = ArticleTrackStatus.PENDING_WARNING
+        tr.blocks_dispatch = False
+        tr.policy_rule = P.R_PENDING
+        tr.needs_human_confirmation = True
+        tr.explanation = (
+            f"Pending warning — verifying clear: {tr.stable_clear_frames}/{self.t.clear_stable_frames} "
+            f"usable frames — {why}; was: {st.hold_reason}"
+        )
+
     def _set_hold(self, st: TrackState, a: Assessment, escalated: bool, contradicted: bool = False) -> None:
         tr = st.track
         st.escalated = escalated
+        st.pending_blocking = False
         tr.status = ArticleTrackStatus.HOLD
         tr.blocks_dispatch = True
         tr.policy_rule = P.R_ESCALATED if escalated else a.rule_id
@@ -452,9 +572,11 @@ class LooseArticleEngineImpl:
     def _set_pending(self, st: TrackState, a: Assessment) -> None:
         tr = st.track
         st.escalated = False
+        st.pending_blocking = True
         tr.status = ArticleTrackStatus.PENDING_WARNING
         tr.blocks_dispatch = False
         tr.policy_rule = P.R_PENDING
+        st.hold_reason = a.explanation
         tr.explanation = (
             f"{a.explanation} — low confidence (< {self.t.immediate_hold_conf:.2f}); pending "
             f"{st.violation_frames}/{self.t.escalate_after_frames} frames before HOLD"
@@ -466,6 +588,7 @@ class LooseArticleEngineImpl:
         """No blocking violation and nothing to verify: CLEARED / ALLOWED / non-blocking warning."""
         tr = st.track
         st.escalated = False
+        st.pending_blocking = False
         tr.blocks_dispatch = False
         tr.policy_rule = a.rule_id
         tr.explanation = a.explanation
@@ -506,6 +629,9 @@ class LooseArticleEngineImpl:
             tr.secured_state = SecuredState.NOT_PRESENT
         st.pending_resolution = None
         st.escalated = False
+        st.pending_blocking = False
+        st.violation_window.clear()
+        st.violation_frames = 0
         # restart the expiry window so the CLEARED state stays visible for a few frames
         st.missed = 0
         tr.blocks_dispatch = False

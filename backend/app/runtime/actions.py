@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import unicodedata
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +47,11 @@ RESOLUTIONS = {
 }
 # Actions that would let the station proceed; refused while a runtime fault is active.
 PROCEED_ACTIONS = {OperatorActionType.CONFIRM_CLEAR, OperatorActionType.DISPATCH}
+
+# H4: CONFIRM_CLEAR / DISPATCH are refused when the evaluation they would act on is older
+# than this in *wall-clock* time (a paused or stalled run never "goes stale" on the run clock).
+MAX_RESULT_WALL_AGE_S = 1.0
+PAUSED_REFUSAL = "Paused — resume to dispatch"
 
 # Free-text limits for operator input (H1).
 TEXT_LIMITS = {"operator_id": 64, "target_id": 200, "reason": 500}
@@ -192,6 +198,28 @@ def _translate_target(run: Run, action: OperatorAction) -> OperatorAction:
     return action
 
 
+def proceed_refusal(run: Run) -> str | None:
+    """Why CONFIRM_CLEAR / DISPATCH must be refused regardless of the state machine (H4), or None.
+
+    * the run clock is paused (the evaluation is frozen while the world may change);
+    * the last evaluation was invalidated by a fault injection / source control / fault clear
+      and no fresh frame has been evaluated since;
+    * the last evaluation is older than MAX_RESULT_WALL_AGE_S in wall-clock time.
+    """
+    if getattr(run.clock, "paused", False):
+        return PAUSED_REFUSAL
+    invalid = getattr(run, "result_invalid", None)
+    if invalid:
+        return f"Evaluation out of date ({invalid}) — wait for a fresh frame"
+    wall = getattr(run, "last_result_wall", None)
+    if run.last_result is None or wall is None:
+        return "No evaluation available yet"
+    age = time.monotonic() - wall
+    if age > MAX_RESULT_WALL_AGE_S:
+        return f"Last evaluation is {age:.1f} s old (wall clock) — wait for a fresh evaluation"
+    return None
+
+
 def _audit_rejected(run: Run, action: OperatorAction, message: str, now: float, origin: str) -> None:
     run.record(
         AuditEventType.OPERATOR_ACTION_REJECTED,
@@ -219,6 +247,15 @@ def perform_operator_action(
         _safe_audit_rejected(run, action, message, now, origin)
         run.refresh_snapshot(now)
         return result
+    if action.action_type in PROCEED_ACTIONS:
+        why = proceed_refusal(run)
+        if why is not None:
+            verb = "Confirm" if action.action_type == OperatorActionType.CONFIRM_CLEAR else "Dispatch"
+            message = why if why == PAUSED_REFUSAL else f"{verb} refused: {why}"
+            result = OperatorActionResult(accepted=False, message=message, action=action)
+            _safe_audit_rejected(run, action, message, now, origin)
+            run.refresh_snapshot(now)
+            return result
     transitions: list[StateTransition] = []
     confirmed_before = bool(run.sm.operator_confirmed)
     if action.action_type in SM_ACTIONS:
@@ -305,6 +342,7 @@ def _record_accepted(
     if action.action_type == OperatorActionType.BEGIN_CHECKS and run.mode == RunMode.VIDEO:
         # VideoSource keeps loading_complete False until told checks may begin.
         reply = run.source.apply_control({"type": "begin_checks"}, now)
+        _invalidate(run, "loading state changed (begin checks)")
         if not reply.get("ok", True):
             run.record(
                 AuditEventType.SYSTEM_HEALTH,
@@ -328,6 +366,7 @@ def _simulator_follow_up(run: Run, action: OperatorAction, resolution: str, now:
     reply = run.source.apply_control(
         {"type": "resolve_article", "object_id": object_id, "resolution": resolution}, now
     )
+    _invalidate(run, f"article {object_id} resolution applied to the simulator")
     if not reply.get("ok", False):
         run.record(
             AuditEventType.SYSTEM_HEALTH,
@@ -335,6 +374,12 @@ def _simulator_follow_up(run: Run, action: OperatorAction, resolution: str, now:
             now,
             data={"object_id": object_id, "resolution": resolution, "reply": reply},
         )
+
+
+def _invalidate(run: Run, reason: str) -> None:
+    fn = getattr(run, "invalidate_result", None)
+    if callable(fn):
+        fn(reason)
 
 
 # --------------------------------------------------------------------- faults
@@ -363,6 +408,9 @@ def inject_fault(
     else:
         cmd = validate_fault_command(dict(command or {}))
     reply = run.source.apply_control(cmd, now)
+    # H4: the world may have changed; whatever the reply, the last evaluation no longer
+    # describes it. CONFIRM_CLEAR / DISPATCH wait for a fresh frame.
+    _invalidate(run, f"fault injected ({preset_id or cmd.get('action') or cmd.get('type')})")
     if not reply.get("ok", False):
         raise RuntimeApiError(
             409,
@@ -384,6 +432,7 @@ def inject_fault(
 
 def clear_faults(run: Run, now: float) -> dict[str, Any]:
     reply = run.source.apply_control({"type": "clear_faults"}, now)
+    _invalidate(run, "injected faults cleared")
     if not reply.get("ok", False):
         raise RuntimeApiError(
             409, "FAULT_CLEAR_REJECTED", str(reply.get("message") or "Source rejected clear_faults"), reply

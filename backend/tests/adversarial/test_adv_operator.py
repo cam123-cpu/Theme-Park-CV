@@ -210,9 +210,13 @@ def test_dispatch_with_pending_article_warning_refused(ride_config):
     st = Station(ride_config)
     st.to_ready()
     r = st.step(articles=[phone(ride_config, S, conf=0.4)])
-    assert st.sm.state == StationState.READY and any(p.startswith("article:") for p in r.pending_warnings)
+    # H2: a new pending loose-article warning revokes the confirmation (station back to CHECKING)
+    assert any(p.startswith("article:") for p in r.pending_warnings)
+    assert st.sm.state == StationState.CHECKING and not st.sm.operator_confirmed
     res = st.dispatch()
-    assert not res.accepted and "pending" in res.message.lower()
+    assert not res.accepted
+    res = st.confirm()
+    assert not res.accepted and "pending loose-article" in res.message.lower()
 
 
 def test_double_dispatch_refused(ride_config):
