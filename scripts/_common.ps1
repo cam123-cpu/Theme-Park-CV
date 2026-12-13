@@ -1,0 +1,125 @@
+# Shared helpers for the ClearToDispatch PowerShell scripts. Dot-source it: . "$PSScriptRoot\_common.ps1"
+# Works on Windows PowerShell 5.1 and PowerShell 7+, from any cwd, with spaces in the repo path.
+
+$ErrorActionPreference = 'Stop'
+$Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$BackendDir = Join-Path $Repo 'backend'
+$FrontendDir = Join-Path $Repo 'frontend'
+$VenvDir = Join-Path $Repo '.venv'
+
+function Write-Info([string]$Msg) { Write-Host "==> $Msg" -ForegroundColor Cyan }
+function Write-Warn([string]$Msg) { Write-Host "WARN: $Msg" -ForegroundColor Yellow }
+function Stop-WithError([string]$Msg) { Write-Host "ERROR: $Msg" -ForegroundColor Red; exit 1 }
+
+function Get-VenvPython {
+    foreach ($p in @((Join-Path $VenvDir 'Scripts\python.exe'), (Join-Path $VenvDir 'bin/python'))) {
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return $null
+}
+
+# Run a native command; return $true when it exits 0. Arguments are passed as an array (spaces safe).
+function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Quiet) {
+    # PS 5.1 turns redirected native stderr into terminating errors under 'Stop'; judge by exit code only.
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($Quiet) { & $Exe @Arguments *> $null } else { & $Exe @Arguments | Out-Host }
+        return ($LASTEXITCODE -eq 0)
+    } catch { return $false }
+}
+
+function Find-BasePython {
+    $check = 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+    $cands = @()
+    if ($env:PYTHON) { $cands += , @($env:PYTHON) }
+    $cands += , @('py', '-3.13'); $cands += , @('py', '-3.12'); $cands += , @('py', '-3.11')
+    $cands += , @('python'); $cands += , @('python3'); $cands += , @('py', '-3')
+    foreach ($c in $cands) {
+        $exe = $c[0]; $pre = @($c | Select-Object -Skip 1)
+        if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) { continue }
+        if (Invoke-Native $exe ($pre + @('-c', $check)) -Quiet) { return , $c }
+    }
+    return $null
+}
+
+function Initialize-Venv {
+    $py = Get-VenvPython
+    if ($py) { return $py }
+    $base = Find-BasePython
+    if (-not $base) { Stop-WithError 'Python >= 3.11 not found. Install it from python.org or set $env:PYTHON.' }
+    Write-Info "creating virtualenv in .venv (using: $($base -join ' '))"
+    $exe = $base[0]; $pre = @($base | Select-Object -Skip 1)
+    if (-not (Invoke-Native $exe ($pre + @('-m', 'venv', $VenvDir)))) { Stop-WithError 'failed to create .venv' }
+    $py = Get-VenvPython
+    if (-not $py) { Stop-WithError 'venv created but no interpreter found in .venv' }
+    if (-not (Invoke-Native $py @('-m', 'pip', 'install', '--upgrade', 'pip') -Quiet)) { Write-Warn 'pip upgrade failed (continuing)' }
+    return $py
+}
+
+function Install-BackendDeps([string]$Py) {
+    $req = Join-Path $BackendDir 'requirements.txt'
+    $stamp = Join-Path $VenvDir '.ctd-requirements.sha256'
+    $want = (Get-FileHash -LiteralPath $req -Algorithm SHA256).Hash.ToLower()
+    $have = if (Test-Path -LiteralPath $stamp) { (Get-Content -LiteralPath $stamp -Raw).Trim() } else { '' }
+    if ($want -eq $have -and (Invoke-Native $Py @('-c', 'import fastapi, uvicorn, httpx, websockets') -Quiet)) {
+        Write-Info 'backend dependencies up to date'; return
+    }
+    Write-Info 'installing backend dependencies (backend/requirements.txt)'
+    if (-not (Invoke-Native $Py @('-m', 'pip', 'install', '-r', $req))) { Stop-WithError 'pip install failed (offline? see output above)' }
+    # Same format as the bash scripts write (no trailing newline) so both share the stamp.
+    [System.IO.File]::WriteAllText($stamp, $want)
+}
+
+function Test-Npm { return [bool](Get-Command npm -ErrorAction SilentlyContinue) }
+
+function Install-FrontendDeps {
+    if (-not (Test-Path -LiteralPath (Join-Path $FrontendDir 'package.json'))) { Write-Warn 'frontend/package.json not found; skipping frontend'; return $false }
+    if (-not (Test-Npm)) { Write-Warn 'npm not found (install Node.js >= 20 for the dashboard)'; return $false }
+    $lock = Join-Path $FrontendDir 'package-lock.json'
+    $marker = Join-Path $FrontendDir 'node_modules\.package-lock.json'
+    if ((Test-Path -LiteralPath $marker) -and (-not (Test-Path -LiteralPath $lock) -or
+            (Get-Item -LiteralPath $lock).LastWriteTimeUtc -le (Get-Item -LiteralPath $marker).LastWriteTimeUtc)) {
+        Write-Info 'frontend dependencies up to date'; return $true
+    }
+    Write-Info 'installing frontend dependencies'
+    Push-Location -LiteralPath $FrontendDir
+    try {
+        $ok = $false
+        if (Test-Path -LiteralPath $lock) { $ok = Invoke-Native 'npm' @('ci', '--no-audit', '--no-fund') }
+        if (-not $ok) { $ok = Invoke-Native 'npm' @('install', '--no-audit', '--no-fund') }
+        return $ok
+    } finally { Pop-Location }
+}
+
+function Test-FrontendBuildStale {
+    $index = Join-Path $FrontendDir 'dist\index.html'
+    if (-not (Test-Path -LiteralPath $index)) { return $true }
+    $built = (Get-Item -LiteralPath $index).LastWriteTimeUtc
+    foreach ($p in 'src', 'public', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'tsconfig.app.json') {
+        $full = Join-Path $FrontendDir $p
+        if (-not (Test-Path -LiteralPath $full)) { continue }
+        $item = Get-Item -LiteralPath $full
+        if ($item.PSIsContainer) {
+            $newer = Get-ChildItem -LiteralPath $full -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTimeUtc -gt $built } | Select-Object -First 1
+            if ($newer) { return $true }
+        } elseif ($item.LastWriteTimeUtc -gt $built) { return $true }
+    }
+    return $false
+}
+
+function Build-Frontend([switch]$Force) {
+    if (-not (Test-Path -LiteralPath (Join-Path $FrontendDir 'package.json'))) { return $false }
+    if (-not (Test-Npm)) { return $false }
+    if (-not $Force -and -not (Test-FrontendBuildStale)) { Write-Info 'frontend build up to date (frontend/dist)'; return $true }
+    Write-Info 'building frontend (npm run build)'
+    Push-Location -LiteralPath $FrontendDir
+    try { return (Invoke-Native 'npm' @('run', 'build')) } finally { Pop-Location }
+}
+
+function Install-Models([string]$Py) {
+    Write-Info 'checking CV models (optional; only video mode needs them)'
+    if (-not (Invoke-Native $Py @((Join-Path $Repo 'scripts\download_models.py')))) {
+        Write-Warn 'model download failed (offline?). Simulator mode works; video mode will report model.health FAULT.'
+    }
+}

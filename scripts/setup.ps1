@@ -1,0 +1,37 @@
+<#
+.SYNOPSIS
+  ClearToDispatch setup (Windows PowerShell 5.1 / PowerShell 7). Idempotent; fast on re-runs.
+.DESCRIPTION
+  1. create .venv if missing (Python >= 3.11)
+  2. pip install backend/requirements.txt when it changed (hash stamp in .venv)
+  3. npm ci/install in frontend/ when package-lock.json changed
+  4. npm run build when frontend/dist is missing or older than the sources
+  5. download CV models if missing (non-fatal; the app runs without them)
+  Env: PYTHON (base interpreter), CTD_SKIP_FRONTEND=1, CTD_SKIP_MODELS=1.
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -NoModels
+#>
+[CmdletBinding()]
+param(
+    [switch]$NoFrontend,
+    [switch]$NoBuild,
+    [switch]$NoModels,
+    [switch]$ForceBuild
+)
+. (Join-Path $PSScriptRoot '_common.ps1')
+
+if ($env:CTD_SKIP_FRONTEND -eq '1') { $NoFrontend = $true }
+if ($env:CTD_SKIP_MODELS -eq '1') { $NoModels = $true }
+
+$py = Initialize-Venv
+Install-BackendDeps $py
+if (-not $NoFrontend) {
+    $depsOk = Install-FrontendDeps
+    if (-not $depsOk) { Write-Warn 'frontend dependencies not installed; the dashboard will be unavailable' }
+    elseif (-not $NoBuild) {
+        if (-not (Build-Frontend -Force:$ForceBuild)) { Write-Warn 'frontend build failed; the API still works (dashboard unavailable)' }
+    }
+}
+if (-not $NoModels) { Install-Models $py }
+Write-Info 'setup complete'
+exit 0

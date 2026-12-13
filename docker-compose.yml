@@ -1,0 +1,25 @@
+# ClearToDispatch demo in Docker (UNTESTED in the authoring environment).
+#   docker compose up --build        -> http://localhost:8000
+#   PORT=9000 docker compose up      -> http://localhost:9000
+# Audit DB and uploads persist in the ctd-data volume.
+# Simulated interlock only. Not a certified safety system.
+services:
+  cleartodispatch:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        FETCH_MODELS: "${FETCH_MODELS:-0}"
+    image: cleartodispatch:local
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      CTD_AUTOSTART: "${CTD_AUTOSTART:-1}"
+      CTD_DB_PATH: /data/ctd.sqlite3
+      CTD_UPLOAD_DIR: /data/uploads
+    volumes:
+      - ctd-data:/data
+    restart: unless-stopped
+
+volumes:
+  ctd-data:

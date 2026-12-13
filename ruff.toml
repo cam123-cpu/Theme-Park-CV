@@ -1,0 +1,12 @@
+# Repo-wide ruff config (mirrors backend/pyproject.toml) so `ruff check .` from the root
+# behaves the same as from backend/.
+line-length = 110
+target-version = "py311"
+extend-exclude = ["frontend", ".venv", "models", "data"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[lint.isort]
+known-first-party = ["app"]

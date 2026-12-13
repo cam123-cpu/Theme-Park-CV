@@ -1,0 +1,111 @@
+# Shared helpers for the ClearToDispatch bash scripts. Source it; do not execute.
+# Expects REPO to be set to the repository root (absolute path; spaces are fine).
+# shellcheck shell=bash
+
+: "${REPO:?REPO must be set before sourcing _common.sh}"
+BACKEND_DIR="$REPO/backend"
+FRONTEND_DIR="$REPO/frontend"
+VENV_DIR="$REPO/.venv"
+
+if [[ -t 1 ]]; then C_B=$'\033[1m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_0=$'\033[0m'; else C_B=; C_Y=; C_R=; C_0=; fi
+info() { printf '%s==>%s %s\n' "$C_B" "$C_0" "$*"; }
+warn() { printf '%sWARN:%s %s\n' "$C_Y" "$C_0" "$*" >&2; }
+die()  { printf '%sERROR:%s %s\n' "$C_R" "$C_0" "$*" >&2; exit 1; }
+
+# Path of the venv interpreter (Windows venvs use Scripts/, POSIX venvs use bin/).
+venv_python() {
+  if [[ -x "$VENV_DIR/Scripts/python.exe" ]]; then printf '%s' "$VENV_DIR/Scripts/python.exe"
+  elif [[ -x "$VENV_DIR/bin/python" ]]; then printf '%s' "$VENV_DIR/bin/python"
+  else return 1; fi
+}
+
+# Find a usable base interpreter (>= 3.11). Prints the command words, one per line.
+# Skips the Windows Store "python3" stub, which exists but cannot run.
+find_base_python() {
+  local cand
+  local -a cands=()
+  [[ -n "${PYTHON:-}" ]] && cands+=("$PYTHON")
+  cands+=(python3.13 python3.12 python3.11 python3 python "py -3.13" "py -3.12" "py -3.11" "py -3")
+  for cand in "${cands[@]}"; do
+    # shellcheck disable=SC2086
+    if $cand -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+      printf '%s' "$cand"; return 0
+    fi
+  done
+  return 1
+}
+
+ensure_venv() {
+  if VPY="$(venv_python)"; then return 0; fi
+  local base
+  base="$(find_base_python)" || die "Python >= 3.11 not found. Install it or set PYTHON=/path/to/python."
+  info "creating virtualenv in .venv (using: $base)"
+  # shellcheck disable=SC2086
+  $base -m venv "$VENV_DIR" || die "failed to create .venv"
+  VPY="$(venv_python)" || die "venv created but no interpreter found in .venv"
+  "$VPY" -m pip install --upgrade pip >/dev/null 2>&1 || warn "pip upgrade failed (continuing)"
+}
+
+file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+
+ensure_backend_deps() {
+  local req="$BACKEND_DIR/requirements.txt" stamp="$VENV_DIR/.ctd-requirements.sha256" want have=""
+  want="$(file_hash "$req")"
+  [[ -f "$stamp" ]] && have="$(cat "$stamp")"
+  if [[ "$want" == "$have" ]] && "$VPY" -c 'import fastapi, uvicorn, httpx, websockets' >/dev/null 2>&1; then
+    info "backend dependencies up to date"
+    return 0
+  fi
+  info "installing backend dependencies (backend/requirements.txt)"
+  "$VPY" -m pip install -r "$req" || die "pip install failed (offline? see output above)"
+  printf '%s' "$want" >"$stamp"
+}
+
+have_npm() { command -v npm >/dev/null 2>&1; }
+
+ensure_frontend_deps() {
+  [[ -f "$FRONTEND_DIR/package.json" ]] || { warn "frontend/package.json not found; skipping frontend"; return 1; }
+  have_npm || { warn "npm not found (install Node.js >= 20 for the dashboard)"; return 1; }
+  local lock="$FRONTEND_DIR/package-lock.json" marker="$FRONTEND_DIR/node_modules/.package-lock.json"
+  if [[ -d "$FRONTEND_DIR/node_modules" && -f "$marker" && ( ! -f "$lock" || ! "$lock" -nt "$marker" ) ]]; then
+    info "frontend dependencies up to date"
+    return 0
+  fi
+  info "installing frontend dependencies"
+  if [[ -f "$lock" ]]; then
+    (cd "$FRONTEND_DIR" && npm ci --no-audit --no-fund) || (cd "$FRONTEND_DIR" && npm install --no-audit --no-fund)
+  else
+    (cd "$FRONTEND_DIR" && npm install --no-audit --no-fund)
+  fi
+}
+
+# Returns 0 if frontend/dist is missing or older than any source file.
+frontend_build_stale() {
+  local index="$FRONTEND_DIR/dist/index.html" p
+  [[ -f "$index" ]] || return 0
+  local -a srcs=()
+  for p in src public index.html package.json package-lock.json vite.config.ts tsconfig.json tsconfig.app.json; do
+    [[ -e "$FRONTEND_DIR/$p" ]] && srcs+=("$FRONTEND_DIR/$p")
+  done
+  [[ ${#srcs[@]} -eq 0 ]] && return 1
+  [[ -n "$(find "${srcs[@]}" -newer "$index" -print -quit 2>/dev/null)" ]]
+}
+
+ensure_frontend_build() {
+  local force="${1:-0}"
+  [[ -f "$FRONTEND_DIR/package.json" ]] || return 1
+  have_npm || return 1
+  if [[ "$force" != "1" ]] && ! frontend_build_stale; then
+    info "frontend build up to date (frontend/dist)"
+    return 0
+  fi
+  info "building frontend (npm run build)"
+  (cd "$FRONTEND_DIR" && npm run build)
+}
+
+ensure_models() {
+  info "checking CV models (optional; only video mode needs them)"
+  "$VPY" "$REPO/scripts/download_models.py" \
+    || warn "model download failed (offline?). Simulator mode works; video mode will report model.health FAULT."
+  return 0
+}
