@@ -1,0 +1,20 @@
+# models/
+
+Model weights are **not committed** (gitignored). Fetch and verify them with:
+
+```bash
+python scripts/download_models.py          # YOLOX-Nano ONNX (required for video mode)
+python scripts/download_models.py --all    # + YOLOX-S ONNX + MediaPipe pose lite
+python scripts/download_models.py --check  # verify what is present (size + SHA-256), no download
+```
+
+| File | Size (bytes) | SHA-256 | Source | License | Used for |
+|---|---|---|---|---|---|
+| `yolox_nano.onnx` | 3,659,407 | `c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d` | [YOLOX release 0.1.1rc0](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx) | Apache-2.0 (Megvii) | person + loose-article detection (default, 416x416) |
+| `yolox_s.onnx` | 35,858,002 | `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063` | [YOLOX release 0.1.1rc0](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx) | Apache-2.0 (Megvii) | optional, more accurate, ~25x slower on CPU (640x640). Used only if nano is absent |
+| `pose_landmarker_lite.task` | 5,777,746 | `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a` | [MediaPipe](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task) | Apache-2.0 (Google) | optional rider keypoints for posture |
+| `restraint_classifier.onnx` | - | - | **does not exist** | - | optional; a 4-class restraint crop classifier you train yourself (see `docs/DATA_LABELING_GUIDE.md`, IO spec in `backend/app/vision/restraint.py`). Without it restraint is always UNKNOWN |
+
+Offline / missing weights: the app still starts. Video mode reports `model.health` FAULT with
+setup instructions; simulator mode is unaffected. `CTD_MODELS_DIR` overrides this directory.
+Manual install: copy the file here; `--check` verifies it.

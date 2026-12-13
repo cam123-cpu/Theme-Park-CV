@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: rider_leaning_out
+title: Rider leaning out
+description: The rider in C3-R2-S1 leans out beyond the seat envelope.
+category: restraint
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_posture
+  params:
+    seat: C3-R2-S1
+    posture: LEANING_OUT
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C3-R2-S1.posture
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: ''

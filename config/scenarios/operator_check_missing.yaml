@@ -1,0 +1,17 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: operator_check_missing
+title: Operator visual check missing
+description: The operator stays at the panel and never performs the visual-check gesture.
+category: operator
+seed: 7
+duration_s: 14.0
+initial:
+  skip_operator_check: true
+timeline: []
+expected:
+  decision: HOLD
+  blocking_checks:
+  - operator.visual_check
+  settle_by_s: 10.0
+  article_seats: {}
+  notes: ''

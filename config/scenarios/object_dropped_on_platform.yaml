@@ -1,0 +1,29 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: object_dropped_on_platform
+title: Object dropped on platform
+description: Sunglasses fall from the C1-R1-S2 rider onto the load platform.
+category: station
+seed: 7
+duration_s: 17.0
+initial: {}
+timeline:
+- t: 10.5
+  action: add_article
+  params:
+    object_id: sunglasses_drop
+    seat: C1-R1-S2
+    location: HEAD
+    class: SUNGLASSES
+- t: 11.0
+  action: drop_article
+  params:
+    object_id: sunglasses_drop
+    to: PLATFORM
+expected:
+  decision: HOLD
+  blocking_checks:
+  - station.platform_objects
+  settle_by_s: 14.0
+  article_seats:
+    sunglasses_drop: null
+  notes: Dropped object has no seat association; platform object HOLD.

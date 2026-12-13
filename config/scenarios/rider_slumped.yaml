@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: rider_slumped
+title: Rider slumped
+description: The rider in C2-R2-S1 slumps in the seat.
+category: restraint
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_posture
+  params:
+    seat: C2-R2-S1
+    posture: SLUMPED
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R2-S1.posture
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: ''

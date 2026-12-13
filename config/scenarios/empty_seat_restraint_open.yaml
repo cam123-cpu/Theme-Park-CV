@@ -1,0 +1,19 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: empty_seat_restraint_open
+title: Empty seat with open restraint
+description: C3-R2-S2 has no rider and its restraint is left open.
+category: restraint
+seed: 7
+duration_s: 14.0
+initial:
+  empty_seats:
+  - C3-R2-S2
+  restraint_overrides:
+    C3-R2-S2: OPEN
+timeline: []
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 10.0
+  article_seats: {}
+  notes: 'Default empty_seat_restraint_policy WARN: non-blocking warning seat.C3-R2-S2.restraint in pending_warnings.'

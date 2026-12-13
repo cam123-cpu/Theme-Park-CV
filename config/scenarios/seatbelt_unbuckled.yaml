@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: seatbelt_unbuckled
+title: Seatbelt unbuckled
+description: The secondary seatbelt of C3-R1-S1 comes unbuckled.
+category: restraint
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_belt
+  params:
+    seat: C3-R1-S1
+    state: UNBUCKLED
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C3-R1-S1.belt
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: ''

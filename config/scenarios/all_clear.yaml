@@ -1,0 +1,13 @@
+scenario_id: all_clear
+title: All clear
+description: Twelve riders board, restraints lock seat by seat, gates close and the operator performs the visual check. Every check passes.
+category: baseline
+seed: 7
+duration_s: 14
+initial: {}
+timeline: []
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 10
+  notes: Baseline. Operator confirm is a separate human step and not required for CLEAR.

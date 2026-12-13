@@ -1,0 +1,42 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: multiple_faults
+title: Multiple simultaneous faults
+description: Lap bar open, gate open, phone in hand and belt unbuckled at once.
+category: combined
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_restraint
+  params:
+    seat: C2-R1-S2
+    state: OPEN
+- t: 11.0
+  action: set_gate
+  params:
+    gate: G3
+    state: OPEN
+- t: 11.0
+  action: add_article
+  params:
+    object_id: phone_multi
+    seat: C1-R1-S1
+    location: HAND
+    class: PHONE
+- t: 11.0
+  action: set_belt
+  params:
+    seat: C3-R2-S2
+    state: UNBUCKLED
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R1-S2.restraint
+  - station.gate.G3
+  - seat.C1-R1-S1.loose_article
+  - seat.C3-R2-S2.belt
+  settle_by_s: 13.0
+  article_seats:
+    phone_multi: C1-R1-S1
+  notes: Blocking reasons ranked; all four present.

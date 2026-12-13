@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: lap_bar_open
+title: Lap bar open
+description: After the station approaches clear, the rider in C2-R1-S2 lifts the lap bar fully open.
+category: restraint
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_restraint
+  params:
+    seat: C2-R1-S2
+    state: OPEN
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R1-S2.restraint
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: 'Critical restraint fault: HOLD within one frame.'

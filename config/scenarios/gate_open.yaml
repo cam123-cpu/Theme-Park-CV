@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: gate_open
+title: Air gate open
+description: Air gate G3 re-opens after loading completed.
+category: station
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_gate
+  params:
+    gate: G3
+    state: OPEN
+expected:
+  decision: HOLD
+  blocking_checks:
+  - station.gate.G3
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: ''

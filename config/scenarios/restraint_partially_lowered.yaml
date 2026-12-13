@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: restraint_partially_lowered
+title: Restraint partially lowered
+description: The C1-R2-S1 restraint is pushed up to a partial, unlocked position.
+category: restraint
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_restraint
+  params:
+    seat: C1-R2-S1
+    state: PARTIAL
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C1-R2-S1.restraint
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: ''

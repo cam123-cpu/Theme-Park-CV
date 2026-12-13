@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: secured_zippered_pouch_pass
+title: Phone in zippered pouch
+description: A phone is zipped into the seat-back pouch of C1-R1-S1.
+category: loose_article
+seed: 7
+duration_s: 14.0
+initial:
+  articles:
+  - object_id: pouch_phone
+    class: PHONE
+    location: ZIPPERED_POUCH
+    seat: C1-R1-S1
+timeline: []
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 10.0
+  article_seats:
+    pouch_phone: C1-R1-S1
+  notes: ZIPPERED_POUCH is an approved secured location.

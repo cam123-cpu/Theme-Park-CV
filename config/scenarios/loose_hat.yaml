@@ -1,0 +1,24 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: loose_hat
+title: Loose hat
+description: Rider in C1-R2-S1 wears a loose hat on a launch coaster.
+category: loose_article
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: add_article
+  params:
+    object_id: hat_head
+    seat: C1-R2-S1
+    location: HEAD
+    class: HAT
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C1-R2-S1.loose_article
+  settle_by_s: 13.0
+  article_seats:
+    hat_head: C1-R2-S1
+  notes: ''

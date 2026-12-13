@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: low_light_uncertain
+title: Low light - uncertain
+description: Station lighting drops to 0.3; confidences fall below the pass threshold.
+category: system
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_lighting
+  params:
+    value: 0.3
+expected:
+  decision: HOLD
+  blocking_checks:
+  - camera.sim_overhead.quality
+  - seat.C1-R1-S1.restraint
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: Restraint confidence ~0.73 < pass_min_conf 0.8 -> UNKNOWN; camera quality UNKNOWN.

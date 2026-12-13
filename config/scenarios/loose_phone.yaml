@@ -1,0 +1,24 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: loose_phone
+title: Loose phone on lap
+description: A phone is left loose on the lap of C1-R2-S2.
+category: loose_article
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: add_article
+  params:
+    object_id: phone_lap
+    seat: C1-R2-S2
+    location: LAP
+    class: PHONE
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C1-R2-S2.loose_article
+  settle_by_s: 13.0
+  article_seats:
+    phone_lap: C1-R2-S2
+  notes: ''

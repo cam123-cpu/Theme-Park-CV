@@ -1,0 +1,22 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: occluded_seat
+title: Occluded seat
+description: A jacket blocks 60% of the camera view of C1-R1-S2; the seat cannot be verified.
+category: system
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: occlude_seat
+  params:
+    seat: C1-R1-S2
+    fraction: 0.6
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C1-R1-S2.occupancy
+  - seat.C1-R1-S2.restraint
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: 'Unknown is not safe: occlusion > max_occlusion_fraction -> UNKNOWN -> HOLD. Overridable by operator.'

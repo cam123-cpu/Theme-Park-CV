@@ -1,0 +1,261 @@
+"""Object detectors.
+
+``YoloxOnnxDetector`` runs Megvii YOLOX (Apache-2.0) exported to ONNX on the CPU
+with onnxruntime. ``UnavailableDetector`` stands in when weights or onnxruntime
+are missing: it returns no detections and reports ``available=False`` so the
+domain raises a ``model.health`` FAULT instead of treating "no detections" as
+"nothing there". Nothing in this module raises because weights are missing.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+import cv2
+import numpy as np
+
+from .paths import SETUP_INSTRUCTIONS, models_dir
+from .taxonomy_map import ARTICLE_LABELS
+
+log = logging.getLogger(__name__)
+
+COCO_CLASSES: tuple[str, ...] = (
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
+    "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
+    "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
+    "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle",
+    "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant",
+    "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone",
+    "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors",
+    "teddy bear", "hair drier", "toothbrush",
+)  # fmt: skip
+
+# Classes the station pipeline cares about: people plus loose-article candidates.
+STATION_LABELS: frozenset[str] = frozenset({"person"}) | ARTICLE_LABELS
+
+YOLOX_RELEASE = "0.1.1rc0"
+
+
+@dataclass(frozen=True)
+class Detection:
+    label: str
+    class_id: int
+    confidence: float
+    bbox: tuple[float, float, float, float]  # x1, y1, x2, y2 in frame pixels
+
+
+@runtime_checkable
+class Detector(Protocol):
+    name: str
+    version: str
+    available: bool
+    error: str | None
+
+    def detect(self, frame_bgr: np.ndarray) -> list[Detection]: ...
+
+
+# --------------------------------------------------------------------------
+# YOLOX pre/post-processing (pure numpy, unit tested without weights)
+# --------------------------------------------------------------------------
+
+
+def letterbox(frame_bgr: np.ndarray, input_hw: tuple[int, int]) -> tuple[np.ndarray, float]:
+    """YOLOX preprocessing: resize keeping aspect, paste top-left on a 114-grey canvas.
+
+    Returns (tensor [1,3,H,W] float32 BGR 0..255, ratio r) where original = model / r.
+    """
+    ih, iw = input_hw
+    h, w = frame_bgr.shape[:2]
+    r = min(ih / h, iw / w)
+    nh, nw = max(1, int(round(h * r))), max(1, int(round(w * r)))
+    canvas = np.full((ih, iw, 3), 114, dtype=np.uint8)
+    resized = cv2.resize(frame_bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+    canvas[: min(nh, ih), : min(nw, iw)] = resized[:ih, :iw]
+    tensor = canvas.transpose(2, 0, 1)[None].astype(np.float32)
+    return np.ascontiguousarray(tensor), r
+
+
+def make_grids(input_hw: tuple[int, int], strides: tuple[int, ...] = (8, 16, 32)) -> tuple[np.ndarray, np.ndarray]:
+    """Grid offsets [N,2] and per-anchor strides [N,1] in YOLOX output order."""
+    grids, expanded = [], []
+    ih, iw = input_hw
+    for s in strides:
+        hs, ws = ih // s, iw // s
+        xv, yv = np.meshgrid(np.arange(ws), np.arange(hs))
+        g = np.stack((xv, yv), axis=2).reshape(-1, 2)
+        grids.append(g)
+        expanded.append(np.full((g.shape[0], 1), s))
+    return np.concatenate(grids).astype(np.float32), np.concatenate(expanded).astype(np.float32)
+
+
+def decode_yolox(raw: np.ndarray, input_hw: tuple[int, int], strides: tuple[int, ...] = (8, 16, 32)) -> np.ndarray:
+    """Decode raw head output [N,85] (or [1,N,85]) to cx,cy,w,h in model-input pixels."""
+    out = np.array(raw, dtype=np.float32, copy=True)
+    if out.ndim == 3:
+        out = out[0]
+    grids, exp_strides = make_grids(input_hw, strides)
+    if out.shape[0] != grids.shape[0]:
+        raise ValueError(f"output has {out.shape[0]} anchors, expected {grids.shape[0]} for input {input_hw}")
+    out[:, :2] = (out[:, :2] + grids) * exp_strides
+    out[:, 2:4] = np.exp(np.clip(out[:, 2:4], -20, 20)) * exp_strides
+    return out
+
+
+def postprocess(
+    decoded: np.ndarray,
+    ratio: float,
+    frame_hw: tuple[int, int],
+    score_threshold: float = 0.3,
+    nms_threshold: float = 0.45,
+    labels: tuple[str, ...] = COCO_CLASSES,
+    keep_labels: frozenset[str] | None = None,
+) -> list[Detection]:
+    """Score = obj * cls, per-class NMS, rescale to the original frame."""
+    if decoded.size == 0:
+        return []
+    obj = decoded[:, 4:5]
+    cls_scores = decoded[:, 5:]
+    scores_all = obj * cls_scores
+    class_ids = scores_all.argmax(axis=1)
+    scores = scores_all[np.arange(len(class_ids)), class_ids]
+    mask = scores >= score_threshold
+    if keep_labels is not None:
+        allowed = np.array([labels[i] in keep_labels if i < len(labels) else False for i in range(cls_scores.shape[1])])
+        mask &= allowed[class_ids]
+    if not mask.any():
+        return []
+    boxes = decoded[mask, :4]
+    scores = scores[mask]
+    class_ids = class_ids[mask]
+    x1 = (boxes[:, 0] - boxes[:, 2] / 2) / ratio
+    y1 = (boxes[:, 1] - boxes[:, 3] / 2) / ratio
+    bw = boxes[:, 2] / ratio
+    bh = boxes[:, 3] / ratio
+    rects = [[float(a), float(b), float(c), float(d)] for a, b, c, d in zip(x1, y1, bw, bh, strict=True)]
+    keep = cv2.dnn.NMSBoxesBatched(rects, scores.tolist(), class_ids.astype(np.int32).tolist(), score_threshold, nms_threshold)
+    keep = np.array(keep).reshape(-1)
+    fh, fw = frame_hw
+    dets: list[Detection] = []
+    for i in keep:
+        bx1 = float(np.clip(x1[i], 0, fw))
+        by1 = float(np.clip(y1[i], 0, fh))
+        bx2 = float(np.clip(x1[i] + bw[i], 0, fw))
+        by2 = float(np.clip(y1[i] + bh[i], 0, fh))
+        if bx2 - bx1 < 1 or by2 - by1 < 1:
+            continue
+        cid = int(class_ids[i])
+        label = labels[cid] if cid < len(labels) else f"class_{cid}"
+        dets.append(Detection(label=label, class_id=cid, confidence=float(scores[i]), bbox=(bx1, by1, bx2, by2)))
+    dets.sort(key=lambda d: -d.confidence)
+    return dets
+
+
+# --------------------------------------------------------------------------
+# Detectors
+# --------------------------------------------------------------------------
+
+
+class UnavailableDetector:
+    """No model loaded. Returns nothing and says so; never pretends the scene is empty."""
+
+    name = "no-detector"
+    version = "none"
+    available = False
+
+    def __init__(self, reason: str) -> None:
+        self.error = f"{reason}. Setup: {SETUP_INSTRUCTIONS}"
+
+    def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
+        return []
+
+
+class YoloxOnnxDetector:
+    """YOLOX ONNX on onnxruntime CPU. Raises on construction if the model cannot load;
+    use :func:`create_detector` for the never-crash path."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        *,
+        name: str | None = None,
+        input_size: tuple[int, int] | None = None,
+        score_threshold: float = 0.3,
+        nms_threshold: float = 0.45,
+        keep_labels: frozenset[str] | None = STATION_LABELS,
+        num_threads: int = 2,
+    ) -> None:
+        import onnxruntime as ort  # optional dependency
+
+        self.model_path = Path(model_path)
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = num_threads
+        opts.inter_op_num_threads = 1
+        opts.log_severity_level = 3
+        self._session = ort.InferenceSession(str(self.model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        inp = self._session.get_inputs()[0]
+        self._input_name = inp.name
+        shape = inp.shape
+        if input_size is None:
+            if isinstance(shape[2], int) and isinstance(shape[3], int):
+                input_size = (int(shape[2]), int(shape[3]))
+            else:
+                input_size = (416, 416)
+        self.input_size = input_size
+        self.score_threshold = score_threshold
+        self.nms_threshold = nms_threshold
+        self.keep_labels = keep_labels
+        stem = self.model_path.stem.replace("_", "-")
+        self.name = name or f"{stem}-onnx"
+        self.version = YOLOX_RELEASE
+        self.available = True
+        self.error: str | None = None
+
+    def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
+        tensor, r = letterbox(frame_bgr, self.input_size)
+        raw = self._session.run(None, {self._input_name: tensor})[0]
+        decoded = decode_yolox(raw, self.input_size)
+        return postprocess(
+            decoded,
+            r,
+            frame_bgr.shape[:2],
+            self.score_threshold,
+            self.nms_threshold,
+            keep_labels=self.keep_labels,
+        )
+
+
+# Model registry, in preference order.
+DETECTOR_MODELS: tuple[tuple[str, str], ...] = (
+    ("yolox_nano.onnx", "yolox-nano-onnx"),
+    ("yolox_s.onnx", "yolox-s-onnx"),
+)
+
+
+def find_detector_model(directory: Path | None = None) -> tuple[Path, str] | None:
+    d = directory or models_dir()
+    for filename, name in DETECTOR_MODELS:
+        p = d / filename
+        if p.is_file() and p.stat().st_size > 0:
+            return p, name
+    return None
+
+
+def create_detector(directory: Path | None = None, **kwargs) -> Detector:
+    """Pick the best available detector; return UnavailableDetector instead of raising."""
+    found = find_detector_model(directory)
+    if found is None:
+        d = directory or models_dir()
+        return UnavailableDetector(f"No detector weights found in {d} (expected yolox_nano.onnx)")
+    path, name = found
+    try:
+        return YoloxOnnxDetector(path, name=name, **kwargs)
+    except ImportError:
+        return UnavailableDetector("onnxruntime is not installed (pip install onnxruntime)")
+    except Exception as e:  # corrupt file, wrong opset, ...
+        log.warning("detector %s failed to load: %s", path, e)
+        return UnavailableDetector(f"Failed to load {path.name}: {e}")

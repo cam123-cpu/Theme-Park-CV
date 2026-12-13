@@ -1,0 +1,21 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: gate_obstructed
+title: Air gate obstructed
+description: Air gate G5 is obstructed and reports OBSTRUCTED.
+category: station
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: set_gate
+  params:
+    gate: G5
+    state: OBSTRUCTED
+expected:
+  decision: HOLD
+  blocking_checks:
+  - station.gate.G5
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: ''

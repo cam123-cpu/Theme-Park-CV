@@ -1,0 +1,106 @@
+# ClearToDispatch bench configuration — DEMO ONLY. Not a certified safety configuration.
+# One car, one row, two seats: point a webcam at two chairs side by side and calibrate
+# the webcam seat regions below to the chairs in your image (640x480 camera space;
+# frames of another size are scaled automatically).
+#   Run a video-mode session with video_source "webcam:0" and CTD_RIDE_CONFIG=config/rides/webcam_bench.yaml
+# The simulator camera is required by the config loader; it is a tiny overhead layout
+# consistent with this 1x1x2 ride.
+config_version: webcam_bench-1.0.0
+ride_name: Webcam Bench (two chairs)
+station_name: Bench
+layout: {cars: 1, rows_per_car: 1, seats_per_row: 2}
+cameras:
+- camera_id: sim_bench
+  name: Simulated overhead bench camera
+  kind: simulated
+  width: 1280
+  height: 720
+  seat_regions:
+    C1-R1-S1: [[540, 285], [670, 285], [670, 365], [540, 365]]
+    C1-R1-S2: [[540, 375], [670, 375], [670, 455], [540, 455]]
+  zones:
+  - zone_id: exit_platform
+    zone_type: EXIT_PATH
+    name: Exit platform
+    polygon: [[400, 110], [880, 110], [880, 255], [400, 255]]
+  - zone_id: train_bay
+    zone_type: TRAIN
+    name: Train bay
+    polygon: [[400, 262], [880, 262], [880, 470], [400, 470]]
+  - zone_id: load_platform
+    zone_type: PLATFORM
+    name: Load platform
+    polygon: [[400, 498], [880, 498], [880, 640], [400, 640]]
+  - zone_id: storage_bins
+    zone_type: STORAGE_BIN
+    name: Approved storage bins
+    polygon: [[400, 648], [880, 648], [880, 712], [400, 712]]
+  - zone_id: dispatch_envelope
+    zone_type: RESTRICTED
+    name: Dispatch envelope (track ahead)
+    polygon: [[888, 262], [992, 262], [992, 470], [888, 470]]
+  gates:
+  - gate_id: G1
+    name: Air gate 1 (car 1 row 1)
+    polygon: [[555, 478], [655, 478], [655, 494], [555, 494]]
+- camera_id: webcam_bench
+  name: Bench webcam (calibrate to your chairs)
+  kind: webcam
+  width: 640
+  height: 480
+  seat_regions:
+    C1-R1-S1: [[20, 80], [310, 80], [310, 440], [20, 440]]
+    C1-R1-S2: [[330, 80], [620, 80], [620, 440], [330, 440]]
+  zones:
+  - zone_id: floor
+    zone_type: PLATFORM
+    name: Floor in front of chairs
+    polygon: [[0, 445], [640, 445], [640, 480], [0, 480]]
+  - zone_id: shelf
+    zone_type: STORAGE_BIN
+    name: Storage shelf (top strip)
+    polygon: [[0, 0], [640, 0], [640, 60], [0, 60]]
+  gates: []
+primary_camera_simulator: sim_bench
+primary_camera_video: webcam_bench
+seat_policy:
+  restraint_pass_states: [CLOSED, LOCKED]
+  belt_required: true
+  empty_seat_restraint_policy: WARN
+  blocking_postures: [LEANING_OUT, STANDING, SLUMPED]
+  warning_postures: [ARMS_RAISED]
+loose_articles:
+  ride_intensity: launch_coaster
+  approved_secured_locations: [STORAGE_BIN, ZIPPERED_POUCH, LOCKER]
+  classes:
+    PHONE: {action: HOLD}
+    HAT: {action: HOLD}
+    BAG: {action: HOLD}
+    BOTTLE: {action: HOLD}
+    CAMERA: {action: HOLD}
+    KEYS: {action: HOLD}
+    SUNGLASSES: {action: HOLD}
+    PLUSH: {action: HOLD}
+    FOOD_CONTAINER: {action: HOLD}
+    UMBRELLA: {action: HOLD}
+    CLOTHING: {action: HOLD}
+    UNKNOWN_HANDHELD: {action: HOLD}
+  platform_objects_block: true
+  ambiguous_blocks: true
+  thresholds: {detect_min_conf: 0.25, immediate_hold_conf: 0.75, escalate_after_frames: 3, clear_stable_frames: 8, secured_min_conf: 0.7,
+    association_max_distance_px: 140, association_ambiguity_ratio: 0.8, track_max_missed_frames: 5, track_iou_match: 0.2}
+station_policy:
+  gate_ids: [G1]
+  require_operator_visual_check: true
+  operator_confirmation_required: true
+  require_train_alignment: true
+stability: {pass_stable_frames: 5, immediate_hold_min_conf: 0.6}
+confidence: {pass_min_conf: 0.8, occupancy_min_conf: 0.7, max_occlusion_fraction: 0.35}
+system_health: {stale_frame_timeout_ms: 500, min_fps: 5, min_lighting_score: 0.45, max_global_occlusion: 0.4}
+cycle: {dispatching_s: 2.0, cycle_running_s: 8.0, unloading_s: 4.0}
+audit:
+  retention_runs: 50
+  export_formats: [json, html]
+  hash_chain: true
+privacy: {face_blur: true}
+policy_version: policy-1.0.0

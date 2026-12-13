@@ -15,5 +15,6 @@ Each entry: decision — rationale. Review items marked **[REVIEW]**.
 11. **OVERRIDE is narrow.** It can only cover an UNKNOWN check (for example an occluded seat that the operator physically verified), needs a typed reason, is displayed as OPERATOR_CONFIRMED/OVERRIDDEN, and never applies to HOLD or FAULT.
 12. **Video mode will normally HOLD.** No trained restraint classifier exists, so restraint is reported UNKNOWN, and the placeholder camera covers only 4 seats and no gates. — This is honest by design: video mode demonstrates detection, association and health monitoring, not a dispatchable clear.
 13. **Simulated confidences.** The simulator generates confidences from scene conditions (lighting, occlusion) with seeded noise. These are labelled SIMULATED_GROUND_TRUTH, never MODEL_INFERENCE.
-14. **No facial recognition.** Face blur in video mode uses OpenCV's bundled Haar cascade (detection only, no identity) plus a fallback that blurs the head region of person boxes.
+14. **No facial recognition.** Face blur in video mode blurs the head region (pose head keypoints when available, else the top ~32% of each person box). Haar face detection is used automatically only if the OpenCV build ships it (opencv-python-headless 5.x does not). No identity is ever computed.
+16. **Video EMPTY confidence is 0.6, below occupancy_min_conf.** A detector miss must never certify a seat empty; seats with no detected person report occupancy UNKNOWN → HOLD.
 15. **Single active run.** Starting a run stops the previous one. — This is a demo, and it removes concurrency hazards.

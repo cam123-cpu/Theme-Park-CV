@@ -1,0 +1,75 @@
+"""Per-check temporal stability (ARCHITECTURE §4).
+
+* Raw HOLD / UNKNOWN / FAULT (and advisory WARN, NOT_APPLICABLE) are reported
+  immediately and reset the PASS streak.
+* A raw PASS is only reported as PASS after ``pass_stable_frames`` consecutive
+  raw PASS results on *distinct* frames. Until then it is shown as a blocking
+  WARN with ``stability.verifying=True`` ("Verifying: k/N stable frames").
+* Re-evaluating the same ``frame_id`` (e.g. a dead source re-evaluated with a
+  later ``now``) never advances the streak.
+* There is no "previously PASS" shortcut at start-up: the first PASS of a run
+  also has to earn its streak (fail-safe).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.domain.models import CheckStatus, Severity, StabilityInfo, StationCheck
+
+
+@dataclass
+class _Track:
+    consecutive_pass: int = 0
+    last_frame_id: int | None = None
+    last_raw: CheckStatus | None = None
+
+
+class CheckStabilizer:
+    def __init__(self, pass_stable_frames: int) -> None:
+        if pass_stable_frames < 1:
+            raise ValueError("pass_stable_frames must be >= 1")
+        self.required = pass_stable_frames
+        self._tracks: dict[str, _Track] = {}
+
+    def reset(self) -> None:
+        self._tracks.clear()
+
+    def forget(self, check_id: str) -> None:
+        self._tracks.pop(check_id, None)
+
+    def streak(self, check_id: str) -> int:
+        t = self._tracks.get(check_id)
+        return t.consecutive_pass if t else 0
+
+    def apply(self, check: StationCheck, frame_id: int) -> StationCheck:
+        """Return the stabilised output for a raw check (``check.status`` is the raw status)."""
+        raw = check.raw_status
+        t = self._tracks.setdefault(check.check_id, _Track())
+        new_frame = t.last_frame_id != frame_id
+        if raw == CheckStatus.PASS:
+            if new_frame:
+                t.consecutive_pass += 1
+        else:
+            t.consecutive_pass = 0
+        t.last_frame_id = frame_id
+        t.last_raw = raw
+
+        n = self.required
+        if raw != CheckStatus.PASS:
+            return check.model_copy(update={"stability": StabilityInfo(consecutive_pass=0, required=n)})
+        k = t.consecutive_pass
+        if k >= n:
+            return check.model_copy(update={
+                "status": CheckStatus.PASS,
+                "blocks_dispatch": False,
+                "stability": StabilityInfo(consecutive_pass=k, required=n, verifying=False),
+            })
+        return check.model_copy(update={
+            "status": CheckStatus.WARN,
+            "blocks_dispatch": True,
+            "severity": Severity.WARNING,
+            "explanation": f"Verifying: {k}/{n} stable frames. {check.explanation}",
+            "recommended_action": "Wait for stable confirmation before dispatch",
+            "stability": StabilityInfo(consecutive_pass=k, required=n, verifying=True),
+        })

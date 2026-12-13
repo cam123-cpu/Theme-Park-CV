@@ -1,0 +1,33 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: loose_article_cleared_by_operator
+title: Loose article removed by operator
+description: A phone appears on the lap of C2-R2-S1 (HOLD); the operator removes it and fresh frames confirm CLEAR.
+category: loose_article
+seed: 7
+duration_s: 20.0
+initial: {}
+timeline:
+- t: 11.0
+  action: add_article
+  params:
+    object_id: phone_removed
+    seat: C2-R2-S1
+    location: LAP
+    class: PHONE
+- t: 14.0
+  action: operator_action
+  params:
+    action_type: OPERATOR_REMOVED_ITEM
+    target_object_id: phone_removed
+expected:
+  decision: CLEAR
+  blocking_checks: []
+  settle_by_s: 18.0
+  article_seats:
+    phone_removed: C2-R2-S1
+  notes: Harness executes OPERATOR_REMOVED_ITEM via evaluator.apply_operator_action, then resolve_article removed.
+checkpoints:
+- t: 13.0
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R2-S1.loose_article

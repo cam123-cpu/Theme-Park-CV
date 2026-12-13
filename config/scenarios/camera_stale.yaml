@@ -1,0 +1,19 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: camera_stale
+title: Camera frame stale
+description: The overhead camera freezes and keeps re-sending the same frame.
+category: system
+seed: 7
+duration_s: 16.0
+initial: {}
+timeline:
+- t: 11.0
+  action: camera_freeze
+  params: {}
+expected:
+  decision: FAULT
+  blocking_checks:
+  - camera.sim_overhead.freshness
+  settle_by_s: 13.0
+  article_seats: {}
+  notes: frame_timestamp stops advancing; evaluate with now = sim time.

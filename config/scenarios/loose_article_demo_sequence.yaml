@@ -1,0 +1,55 @@
+# ClearToDispatch simulator scenario (DEMO ONLY). Times are seconds after boarding-cycle start.
+scenario_id: loose_article_demo_sequence
+title: Loose-article demo sequence
+description: Phone appears in C2-R1-S2's hand after clear (HOLD), is put in the storage bin (CLEAR), then a hat
+  on C1-R2-S1 and a bag on C3-R1-S2's lap appear together (HOLD).
+category: loose_article
+seed: 7
+duration_s: 24.0
+initial: {}
+timeline:
+- t: 11.0
+  action: add_article
+  params:
+    object_id: demo_phone
+    seat: C2-R1-S2
+    location: HAND
+    class: PHONE
+- t: 15.0
+  action: move_article
+  params:
+    object_id: demo_phone
+    to: STORAGE_BIN
+- t: 20.0
+  action: add_article
+  params:
+    object_id: demo_hat
+    seat: C1-R2-S1
+    location: HEAD
+    class: HAT
+- t: 20.0
+  action: add_article
+  params:
+    object_id: demo_bag
+    seat: C3-R1-S2
+    location: LAP
+    class: BAG
+expected:
+  decision: HOLD
+  blocking_checks:
+  - seat.C1-R2-S1.loose_article
+  - seat.C3-R1-S2.loose_article
+  settle_by_s: 22.0
+  article_seats:
+    demo_phone: null
+    demo_hat: C1-R2-S1
+    demo_bag: C3-R1-S2
+  notes: article_seats is the expected association at the end; demo_phone is then in the bin (unassociated).
+checkpoints:
+- t: 13.5
+  decision: HOLD
+  blocking_checks:
+  - seat.C2-R1-S2.loose_article
+- t: 19.0
+  decision: CLEAR
+  blocking_checks: []

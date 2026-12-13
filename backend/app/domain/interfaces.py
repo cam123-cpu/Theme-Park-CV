@@ -10,8 +10,8 @@ Data flow per tick (owned by runtime/run_manager.py):
     audit.record(...); stream.broadcast(StationSnapshot)
 
 Operator actions:
-    article-related actions -> evaluator.apply_operator_action(action, now)
-    CONFIRM_CLEAR / DISPATCH / BEGIN_CHECKS / OVERRIDE / ACKNOWLEDGE
+    article-related actions + OVERRIDE -> evaluator.apply_operator_action(action, now)
+    CONFIRM_CLEAR / DISPATCH / BEGIN_CHECKS / ACKNOWLEDGE
                             -> state_machine.on_operator_action(action, last_result, now)
 """
 
