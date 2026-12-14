@@ -14,12 +14,27 @@ import { useAppState } from "./lib/AppContext";
 
 const DEMO_KEY = "ctd.demoControls";
 
+/** Hosted static preview build (VITE_DEMO_MOCK=1): sample snapshots, no backend. */
+export const PREVIEW = import.meta.env.VITE_DEMO_MOCK === "1";
+
 function readDemoPref(): boolean {
   try {
-    return window.localStorage.getItem(DEMO_KEY) === "1";
+    const v = window.localStorage.getItem(DEMO_KEY);
+    return v === null ? PREVIEW : v === "1";
   } catch {
-    return false;
+    return PREVIEW;
   }
+}
+
+function PreviewBanner() {
+  return (
+    <div className="banner banner-preview" role="note">
+      <strong>Online preview.</strong> These are hand-authored sample snapshots, not the live
+      simulator or real camera output. Use <em>Demo controls → Scenario</em> or <em>Inject fault</em> to
+      switch views. The full version (live simulator, multi-camera fusion, video mode, audit
+      verification) runs locally.
+    </div>
+  );
 }
 
 /**
@@ -53,6 +68,7 @@ export function Dashboard() {
       />
       {demoOpen && <DemoBar />}
       <div className="banners">
+        {PREVIEW && <PreviewBanner />}
         <StreamBanner />
         <ReplayBanner />
       </div>

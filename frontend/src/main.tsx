@@ -9,8 +9,9 @@ import "./styles.css";
 
 const params = new URLSearchParams(window.location.search);
 let api: Api;
-if (params.get("mock") === "1") {
-  const f = params.get("fixture");
+if (params.get("mock") === "1" || import.meta.env.VITE_DEMO_MOCK === "1") {
+  // Fixture from ?fixture=hold_phone or a plain hash link such as #hold-lapbar.
+  const f = params.get("fixture") ?? (window.location.hash.slice(1).replace(/-/g, "_") || null);
   api = new MockBackend(f && f in FIXTURES ? (f as FixtureId) : "hold_phone");
 } else {
   api = new HttpApi("");
