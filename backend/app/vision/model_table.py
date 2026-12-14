@@ -64,6 +64,37 @@ MODELS: tuple[ModelSpec, ...] = (
 
 BY_FILENAME: dict[str, ModelSpec] = {m.filename: m for m in MODELS}
 
+#: Locally-built models (training/train/build_models.py). NOT downloadable (``url`` is empty and
+#: download_models.py only iterates ``MODELS``); models/ stays gitignored. The pinned SHA-256 is what
+#: the safety gate (training/eval/gate.json) was measured on: a rebuilt file with a different hash
+#: still loads, but only in strictness-only mode (see restraint.py / phone_classifier.py).
+LOCAL_MODELS: tuple[ModelSpec, ...] = (
+    ModelSpec(
+        # training run r3_hardneg (docs/MODEL_CARD_restraint.md), built 2026-12-13
+        "restraint_classifier.onnx",
+        "",
+        6_103_552,
+        "da1457eecdcc131f2d0c6e9b8623c87bcac633f55c06aac291c74d6cfdd0d06a",
+        "research/demo only: fine-tuned from torchvision ImageNet weights (BSD-3-Clause code; ImageNet terms)",
+        False,
+        "restraint-mobilenetv3s-local",
+        "local-r3_hardneg",
+    ),
+    ModelSpec(
+        # training run p1 (docs/MODEL_CARD_phone.md), built 2026-12-13
+        "phone_classifier.onnx",
+        "",
+        6_091_250,
+        "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405",
+        "research/demo only: fine-tuned from torchvision ImageNet weights; Open Images CC BY 2.0 / CC BY 4.0",
+        False,
+        "phone-mobilenetv3s-local",
+        "local-p1",
+    ),
+)
+
+LOCAL_BY_FILENAME: dict[str, ModelSpec] = {m.filename: m for m in LOCAL_MODELS}
+
 #: Set to "1" to let the app use model files whose size/SHA-256 do not match the table
 #: (e.g. a locally re-exported detector). They are then reported with version "unverified".
 ALLOW_UNVERIFIED_ENV = "CTD_ALLOW_UNVERIFIED_MODELS"

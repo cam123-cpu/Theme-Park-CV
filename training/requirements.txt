@@ -1,0 +1,21 @@
+# ClearToDispatch offline training environment (NOT used by the runtime backend,
+# which stays torch-free and runs exported ONNX through onnxruntime only).
+#   py -3.13 -m venv training/.venv
+#   training/.venv/Scripts/python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2
+#   training/.venv/Scripts/python -m pip install -r training/requirements.txt
+# CPU-only wheels (no CUDA). Versions are the ones the shipped models were built with.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+torchvision==0.29.2
+onnx==1.23.2
+onnxscript==0.7.2
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+numpy==2.5.4
+matplotlib==3.11.2
+pyyaml>=6
+# scikit-learn is installed for convenience but NOT imported by the training/eval code:
+# on the build machine Windows Smart App Control blocks a SciPy DLL it needs, so the
+# metrics (confusion matrix, P/R, ECE) are implemented in numpy in training/eval/metrics.py.
+scikit-learn==1.10.0
+pydantic>=2  # lets training/eval import backend modules (app.vision.*)

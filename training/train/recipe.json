@@ -1,0 +1,105 @@
+{
+ "description": "Stages that produced the shipped local models (training/train/build_models.py). Synthetic sets are regenerated from (seed, conditions); r1 was rendered before the rider-framing / standing-negative / photo-texture generator changes, so a regenerated r1 is statistically similar but not byte-identical.",
+ "synth": [
+  {
+   "out": "data/synth/restraint/r1",
+   "n": 20000,
+   "seed": 1,
+   "conditions": {}
+  },
+  {
+   "out": "data/synth/restraint/r2",
+   "n": 20000,
+   "seed": 2,
+   "conditions": {}
+  },
+  {
+   "out": "data/synth/restraint/r3",
+   "n": 20000,
+   "seed": 3,
+   "conditions": {
+    "real_texture": 0.35,
+    "dark": 1.5,
+    "lowres": 1.5,
+    "phone": 1.5,
+    "hands_on_bar": 1.3
+   }
+  }
+ ],
+ "restraint_stages": [
+  {
+   "name": "r1_synth",
+   "args": [
+    "--name",
+    "r1_synth",
+    "--round",
+    "1",
+    "--synth",
+    "data/synth/restraint/r1",
+    "--epochs",
+    "10",
+    "--samples-per-epoch",
+    "8000"
+   ]
+  },
+  {
+   "name": "r2_mixed",
+   "args": [
+    "--name",
+    "r2_mixed",
+    "--round",
+    "2",
+    "--synth",
+    "data/synth/restraint/r1",
+    "data/synth/restraint/r2",
+    "--real",
+    "--real-frac",
+    "0.3",
+    "--init",
+    "data/runs/r1_synth/best.pt",
+    "--epochs",
+    "8",
+    "--lr",
+    "5e-4"
+   ]
+  },
+  {
+   "name": "r3_hardneg",
+   "args": [
+    "--name",
+    "r3_hardneg",
+    "--round",
+    "3",
+    "--synth",
+    "data/synth/restraint/r1",
+    "data/synth/restraint/r2",
+    "data/synth/restraint/r3",
+    "--real",
+    "--real-frac",
+    "0.3",
+    "--init",
+    "data/runs/r2_mixed/best.pt",
+    "--epochs",
+    "8",
+    "--lr",
+    "4e-4"
+   ]
+  }
+ ],
+ "restraint_final_run": "r3_hardneg",
+ "phone": {
+  "args": [
+   "--name",
+   "p1",
+   "--round",
+   "1",
+   "--epochs",
+   "10",
+   "--samples-per-epoch",
+   "6000"
+  ],
+  "note": "p2 (--wrist-weight 3 --lowres-p 0.5) was tried and evaluated worse; p1 is the shipped phone model."
+ },
+ "phone_final_run": "p1",
+ "restraint_tried_not_shipped": "r4_realbg (synth r4 with real_crop_bg 0.6, seed 4) and r5_final_data (r1-r3 + final 1,155 real crops) were trained from r3 and scored lower on the val selection metric (0.859, 0.854 vs 0.862); see training/eval/history.jsonl."
+}

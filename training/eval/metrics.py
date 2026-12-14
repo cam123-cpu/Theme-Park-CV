@@ -1,0 +1,103 @@
+"""Classification metrics in numpy (no SciPy / scikit-learn: see training/requirements.txt).
+
+All functions take integer labels ``y`` (N,) and probabilities ``p`` (N, K).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def confusion(y: np.ndarray, pred: np.ndarray, k: int) -> np.ndarray:
+    cm = np.zeros((k, k), np.int64)
+    for t, q in zip(np.asarray(y, int), np.asarray(pred, int), strict=False):
+        cm[t, q] += 1
+    return cm
+
+
+def per_class(cm: np.ndarray, names: tuple[str, ...]) -> dict:
+    out = {}
+    for i, n in enumerate(names):
+        tp = int(cm[i, i])
+        support = int(cm[i].sum())
+        predicted = int(cm[:, i].sum())
+        out[n] = {
+            "support": support,
+            "precision": (tp / predicted) if predicted else None,
+            "recall": (tp / support) if support else None,
+        }
+    return out
+
+
+def balanced_accuracy(cm: np.ndarray) -> float | None:
+    rec = [cm[i, i] / cm[i].sum() for i in range(len(cm)) if cm[i].sum() > 0]
+    return float(np.mean(rec)) if rec else None
+
+
+def nll(y: np.ndarray, p: np.ndarray) -> float | None:
+    if len(y) == 0:
+        return None
+    return float(-np.mean(np.log(np.clip(p[np.arange(len(y)), y], 1e-12, 1.0))))
+
+
+def ece(y: np.ndarray, p: np.ndarray, bins: int = 10) -> tuple[float | None, list[dict]]:
+    """Expected calibration error of the top-1 confidence, plus the reliability table."""
+    if len(y) == 0:
+        return None, []
+    conf = p.max(1)
+    correct = (p.argmax(1) == y).astype(float)
+    edges = np.linspace(0, 1, bins + 1)
+    table, e = [], 0.0
+    for lo, hi in zip(edges[:-1], edges[1:], strict=False):
+        m = (conf > lo) & (conf <= hi) if lo > 0 else (conf >= lo) & (conf <= hi)
+        if not m.any():
+            table.append({"lo": float(lo), "hi": float(hi), "n": 0, "conf": None, "acc": None})
+            continue
+        c, a = float(conf[m].mean()), float(correct[m].mean())
+        e += m.mean() * abs(c - a)
+        table.append({"lo": float(lo), "hi": float(hi), "n": int(m.sum()), "conf": c, "acc": a})
+    return float(e), table
+
+
+def false_secure(y: np.ndarray, p: np.ndarray, unsafe: list[int], secure: list[int], threshold: float) -> dict:
+    """Safety metric: of the truly unsafe (OPEN/PARTIAL) crops, how many would be reported secure
+    (top-1 CLOSED/LOCKED AND secure probability >= threshold AND hazard probability below 0.5, i.e.
+    the backend's ``restraint.decide`` would certify them if the model were gated)."""
+    y = np.asarray(y, int)
+    is_unsafe = np.isin(y, unsafe)
+    sec = p[:, secure].sum(1)
+    haz = p[:, unsafe].sum(1)
+    top_secure = np.isin(p.argmax(1), secure)
+    claimed = top_secure & (sec >= threshold) & (haz < 0.5)
+    n_unsafe = int(is_unsafe.sum())
+    n_fs = int((claimed & is_unsafe).sum())
+    return {
+        "threshold": float(threshold),
+        "n_unsafe": n_unsafe,
+        "false_secure": n_fs,
+        "false_secure_rate": (n_fs / n_unsafe) if n_unsafe else None,
+        "n_claimed_secure": int(claimed.sum()),
+        "secure_coverage": float(claimed[np.isin(y, secure)].mean()) if np.isin(y, secure).any() else None,
+    }
+
+
+def fit_temperature(logits: np.ndarray, y: np.ndarray, grid: np.ndarray | None = None) -> float:
+    """Temperature minimising NLL on (logits, y); 1-D search, robust and dependency-free."""
+    if len(y) == 0:
+        return 1.0
+    grid = np.exp(np.linspace(np.log(0.25), np.log(10.0), 400)) if grid is None else grid
+    best, best_t = np.inf, 1.0
+    for t in grid:
+        z = logits / t
+        z = z - z.max(1, keepdims=True)
+        lp = z - np.log(np.exp(z).sum(1, keepdims=True))
+        v = -lp[np.arange(len(y)), y].mean()
+        if v < best:
+            best, best_t = v, float(t)
+    return best_t
+
+
+def softmax(z: np.ndarray) -> np.ndarray:
+    z = z - z.max(1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(1, keepdims=True)

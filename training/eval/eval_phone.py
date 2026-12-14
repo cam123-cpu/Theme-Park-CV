@@ -1,0 +1,110 @@
+"""Evaluate the phone-in-hand ONNX model on the REAL test split only.
+
+    training/.venv/Scripts/python training/eval/eval_phone.py --model data/runs/p1/phone_classifier.onnx --name p1 [--write-gate]
+
+Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
+reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
+else 0.9). --write-gate records the HUMAN-label counts for this exact file in training/eval/gate.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
+import common as C  # noqa: E402
+from eval_restraint import REPORTS, SOURCES, write_gate  # noqa: E402
+
+from eval.metrics import confusion, ece  # noqa: E402
+
+
+def onnx_p(model: Path, samples: list[C.Sample]) -> np.ndarray:
+    import onnxruntime as ort
+
+    sess = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+    return np.array([float(sess.run(None, {"input": C.preprocess_phone_crop(cv2.imread(s.path))})[0][0][1]) for s in samples])
+
+
+def block(y: np.ndarray, p1: np.ndarray, thr: float) -> dict:
+    if len(y) == 0:
+        return {"n": 0}
+    pred = (p1 >= thr).astype(int)
+    cm = confusion(y, pred, 2)
+    tp, fp, fn = int(cm[1, 1]), int(cm[0, 1]), int(cm[1, 0])
+    probs = np.stack([1 - p1, p1], 1)
+    e, table = ece(y, probs)
+    return {"n": int(len(y)), "n_positive": int(y.sum()), "tp": tp, "fp": fp, "fn": fn,
+            "precision": tp / (tp + fp) if tp + fp else None, "recall": tp / (tp + fn) if tp + fn else None,
+            "confusion": {"rows_true_cols_pred": list(C.P_CLASSES), "matrix": cm.tolist()}, "ece": e, "reliability": table}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", type=Path, required=True)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--round", type=int, default=0)
+    ap.add_argument("--write-gate", action="store_true")
+    a = ap.parse_args()
+    model = a.model if a.model.is_absolute() else C.REPO / a.model
+    real = C.load_real("phone")
+    yv = np.array([s.y for s in real["val"]], int)
+    pv = onnx_p(model, real["val"])
+    thr, why = 0.9, "no threshold reached 95 % precision on real val; using 0.9"
+    for t in np.round(np.arange(0.5, 0.99, 0.01), 3):
+        b = block(yv, pv, float(t))
+        if b.get("precision") is not None and b["precision"] >= 0.95:
+            thr, why = float(t), "smallest threshold >= 0.5 with >= 95 % phone precision on real val"
+            break
+    test = real["test"]
+    y = np.array([s.y for s in test], int)
+    p1 = onnx_p(model, test)
+    srcs = np.array([s.label_source for s in test])
+    origs = np.array([C.origin(s.path) for s in test])
+    n_h = int((srcs == "human").sum())
+    report = {
+        "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "model_sha256": C.sha256_file(model), "threshold": thr, "threshold_rule": why,
+        "split": "real test (group-held-out)", "real_val": block(yv, pv, thr), "overall": block(y, p1, thr),
+        "by_label_source": {s: block(y[srcs == s], p1[srcs == s], thr) for s in SOURCES if (srcs == s).any()},
+        # clip crops are consecutive frames (correlated): also report per clip / per source folder
+        "by_origin": {o: block(y[origs == o], p1[origs == o], thr) for o in sorted(set(origs))},
+        "label_warning": None if n_h == len(test) else
+        f"{len(test) - n_h} of {len(test)} test labels are NOT human-verified ({', '.join(sorted(set(srcs) - {'human'}))}).",
+    }
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    (REPORTS / f"phone_{a.name}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    ov = report["overall"]
+    C.append_history({"kind": "eval", "task": "phone", "name": a.name, "round": a.round, "time": report["time"],
+                      "model_sha256": report["model_sha256"], "threshold": thr,
+                      "real_val_n": int(len(yv)), "real_val_precision": report["real_val"].get("precision"),
+                      "real_val_recall": report["real_val"].get("recall"),
+                      "test_n": ov.get("n"), "test_precision": ov.get("precision"), "test_recall": ov.get("recall"),
+                      "test_ece": ov.get("ece"), "test_n_human": n_h,
+                      "test_by_source": {s: {k: v.get(k) for k in ("n", "precision", "recall")} for s, v in report["by_label_source"].items()}})
+    if a.write_gate:
+        h = srcs == "human"
+        bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}
+        write_gate("phone_classifier.onnx", {
+            "model_sha256": report["model_sha256"], "threshold": thr, "threshold_rule": why,
+            "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
+            "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
+            "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
+            "passed": bool(bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
+            "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
+            "evaluated": report["time"],
+        })
+    print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
+    print(json.dumps({k: ov.get(k) for k in ("n", "n_positive", "precision", "recall", "ece")}, indent=1))
+    for s, b in report["by_label_source"].items():
+        print(s, json.dumps({k: b.get(k) for k in ("n", "n_positive", "precision", "recall")}))
+
+
+if __name__ == "__main__":
+    main()

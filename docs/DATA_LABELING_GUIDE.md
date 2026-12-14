@@ -52,9 +52,13 @@ Label the **restraint device**, not the rider.
 | `closed` | in the closed/lowered position per the ride's operating procedure, visible enough to judge |
 | `unknown` | cannot be judged from the crop (see occlusion rules). This is a real class, not a fallback for laziness |
 
-`LOCKED` (visible lock indicator) is a domain state reserved for rides with a visible indicator. Label it as an
-optional attribute `lock_indicator_visible: true|false|na` on `closed` crops; do not create a fifth class
-without updating the model contract.
+`LOCKED` (visible lock indicator) is a domain state reserved for rides with a visible indicator.
+
+**Update (trained-model contract):** the shipped classifier (`backend/app/vision/restraint.py`,
+`docs/MODEL_CARD_restraint.md`) outputs 5 scores: OPEN, PARTIAL, CLOSED, LOCKED, NOT_VISIBLE. The label tool
+(`training/label_tool/`) uses the matching vocabulary: `OPEN`, `PARTIAL`, `CLOSED_UNVERIFIED` (= `closed`),
+`LOCKED` (closed with a visible lock indicator), `no_restraint_visible`, and `unsure` (= `unknown` above, excluded
+from training). See `docs/TRAINING_DATA.md`.
 
 ### 2.3 Occlusion rules
 * If less than ~50 % of the restraint (bar, OTSR shoulder pads, latch region) is visible, label `unknown`.
@@ -142,7 +146,7 @@ Field rules:
 
 ## 5. How evaluation will score (planned; `eval/` is owned by the QA agent)
 
-* **Restraint classifier** (per crop, on the frozen test split): confusion matrix over the 4 classes; the safety
+* **Restraint classifier** (per crop, on the frozen test split): confusion matrix over the 5 classes; the safety
   metric is **false-closed rate** = P(predicted `closed` with conf ≥ threshold | true `open`/`partial`), reported
   with a confidence interval and the number of positives. Also: UNKNOWN rate (coverage) and per-group results.
   A model with any non-trivial false-closed rate must not be enabled.

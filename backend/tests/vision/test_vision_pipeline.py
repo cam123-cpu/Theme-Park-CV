@@ -76,7 +76,8 @@ def test_pipeline_produces_model_inference_observation(ride_config, test_video, 
         # geometry is reported in CameraConfig space (1280x720), frame was 640x360
         assert s1.rider_bbox.x1 == pytest.approx(60) and s1.rider_bbox.y2 == pytest.approx(600)
         assert s1.restraint == RestraintState.UNKNOWN and s1.restraint_conf == 0.0
-        assert s1.detail["restraint_model"] == "placeholder-unknown"
+        # The locally trained model may be present in models/; ungated it still reports UNKNOWN here.
+        assert s1.detail["restraint_model"] in ("placeholder-unknown", "onnx:restraint_classifier.onnx")
         assert s1.detail["posture_method"] == "bbox-heuristic" and s1.posture_conf <= 0.6
         assert s1.belt == BeltState.NOT_VISIBLE
         assert seats["C1-R2-S2"].occupancy == Occupancy.EMPTY

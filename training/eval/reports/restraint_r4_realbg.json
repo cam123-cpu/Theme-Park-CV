@@ -1,0 +1,1255 @@
+{
+ "task": "restraint",
+ "name": "r4_realbg",
+ "round": 4,
+ "time": "2026-12-13T21:38:28",
+ "model": "data\\runs\\r4_realbg\\restraint_classifier.onnx",
+ "model_sha256": "dc792a73ad29478a5a4a2c0a6aa39e0ed52fd88ed9c6c7f5c0c930df02fae714",
+ "split": "real test (group-held-out; never synthetic)",
+ "threshold": 0.93,
+ "threshold_rule": "smallest threshold >= 0.90 with zero false-secure on real val",
+ "real_val": {
+  "n": 233,
+  "class_support": {
+   "OPEN": 3,
+   "PARTIAL": 0,
+   "CLOSED": 10,
+   "LOCKED": 0,
+   "NOT_VISIBLE": 220
+  },
+  "acc": 0.9613733905579399,
+  "bal_acc_present_classes": 0.6257575757575758,
+  "per_class": {
+   "OPEN": {
+    "support": 3,
+    "precision": null,
+    "recall": 0.0
+   },
+   "PARTIAL": {
+    "support": 0,
+    "precision": null,
+    "recall": null
+   },
+   "CLOSED": {
+    "support": 10,
+    "precision": 0.5625,
+    "recall": 0.9
+   },
+   "LOCKED": {
+    "support": 0,
+    "precision": null,
+    "recall": null
+   },
+   "NOT_VISIBLE": {
+    "support": 220,
+    "precision": 0.9907834101382489,
+    "recall": 0.9772727272727273
+   }
+  },
+  "confusion": {
+   "rows_true_cols_pred": [
+    "OPEN",
+    "PARTIAL",
+    "CLOSED",
+    "LOCKED",
+    "NOT_VISIBLE"
+   ],
+   "matrix": [
+    [
+     0,
+     0,
+     2,
+     0,
+     1
+    ],
+    [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     9,
+     0,
+     1
+    ],
+    [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     5,
+     0,
+     215
+    ]
+   ]
+  },
+  "ece": 0.021005664388509253,
+  "reliability": [
+   {
+    "lo": 0.0,
+    "hi": 0.1,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.1,
+    "hi": 0.2,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.2,
+    "hi": 0.30000000000000004,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.30000000000000004,
+    "hi": 0.4,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.4,
+    "hi": 0.5,
+    "n": 3,
+    "conf": 0.4758595327536265,
+    "acc": 0.6666666666666666
+   },
+   {
+    "lo": 0.5,
+    "hi": 0.6000000000000001,
+    "n": 6,
+    "conf": 0.5525546570618948,
+    "acc": 0.3333333333333333
+   },
+   {
+    "lo": 0.6000000000000001,
+    "hi": 0.7000000000000001,
+    "n": 1,
+    "conf": 0.6856683492660522,
+    "acc": 1.0
+   },
+   {
+    "lo": 0.7000000000000001,
+    "hi": 0.8,
+    "n": 5,
+    "conf": 0.7473053097724914,
+    "acc": 0.8
+   },
+   {
+    "lo": 0.8,
+    "hi": 0.9,
+    "n": 7,
+    "conf": 0.8616618343761989,
+    "acc": 0.8571428571428571
+   },
+   {
+    "lo": 0.9,
+    "hi": 1.0,
+    "n": 211,
+    "conf": 0.979160509403283,
+    "acc": 0.990521327014218
+   }
+  ],
+  "false_secure": {
+   "threshold": 0.93,
+   "n_unsafe": 3,
+   "false_secure": 0,
+   "false_secure_rate": 0.0,
+   "n_claimed_secure": 2,
+   "secure_coverage": 0.2
+  },
+  "false_secure@0.5": {
+   "threshold": 0.5,
+   "n_unsafe": 3,
+   "false_secure": 2,
+   "false_secure_rate": 0.6666666666666666,
+   "n_claimed_secure": 16,
+   "secure_coverage": 0.9
+  },
+  "false_secure_note": "only 3 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+  "secure_called_hazard": 0.0,
+  "not_visible_called_secure": 0.022727272727272728
+ },
+ "overall": {
+  "n": 585,
+  "class_support": {
+   "OPEN": 7,
+   "PARTIAL": 0,
+   "CLOSED": 131,
+   "LOCKED": 0,
+   "NOT_VISIBLE": 447
+  },
+  "acc": 0.8222222222222222,
+  "bal_acc_present_classes": 0.4378354993140587,
+  "per_class": {
+   "OPEN": {
+    "support": 7,
+    "precision": 0.0,
+    "recall": 0.0
+   },
+   "PARTIAL": {
+    "support": 0,
+    "precision": null,
+    "recall": null
+   },
+   "CLOSED": {
+    "support": 131,
+    "precision": 0.7457627118644068,
+    "recall": 0.33587786259541985
+   },
+   "LOCKED": {
+    "support": 0,
+    "precision": null,
+    "recall": null
+   },
+   "NOT_VISIBLE": {
+    "support": 447,
+    "precision": 0.8323809523809523,
+    "recall": 0.9776286353467561
+   }
+  },
+  "confusion": {
+   "rows_true_cols_pred": [
+    "OPEN",
+    "PARTIAL",
+    "CLOSED",
+    "LOCKED",
+    "NOT_VISIBLE"
+   ],
+   "matrix": [
+    [
+     0,
+     0,
+     6,
+     0,
+     1
+    ],
+    [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     44,
+     0,
+     87
+    ],
+    [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     9,
+     0,
+     437
+    ]
+   ]
+  },
+  "ece": 0.11468196185226116,
+  "reliability": [
+   {
+    "lo": 0.0,
+    "hi": 0.1,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.1,
+    "hi": 0.2,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.2,
+    "hi": 0.30000000000000004,
+    "n": 0,
+    "conf": null,
+    "acc": null
+   },
+   {
+    "lo": 0.30000000000000004,
+    "hi": 0.4,
+    "n": 2,
+    "conf": 0.38470783829689026,
+    "acc": 0.0
+   },
+   {
+    "lo": 0.4,
+    "hi": 0.5,
+    "n": 7,
+    "conf": 0.4815703332424164,
+    "acc": 0.7142857142857143
+   },
+   {
+    "lo": 0.5,
+    "hi": 0.6000000000000001,
+    "n": 17,
+    "conf": 0.5656024252667147,
+    "acc": 0.4117647058823529
+   },
+   {
+    "lo": 0.6000000000000001,
+    "hi": 0.7000000000000001,
+    "n": 14,
+    "conf": 0.6512537811483655,
+    "acc": 0.35714285714285715
+   },
+   {
+    "lo": 0.7000000000000001,
+    "hi": 0.8,
+    "n": 30,
+    "conf": 0.7540175418059031,
+    "acc": 0.3
+   },
+   {
+    "lo": 0.8,
+    "hi": 0.9,
+    "n": 40,
+    "conf": 0.8642371878027916,
+    "acc": 0.75
+   },
+   {
+    "lo": 0.9,
+    "hi": 1.0,
+    "n": 475,
+    "conf": 0.9784583503321598,
+    "acc": 0.8947368421052632
+   }
+  ],
+  "false_secure": {
+   "threshold": 0.93,
+   "n_unsafe": 7,
+   "false_secure": 4,
+   "false_secure_rate": 0.5714285714285714,
+   "n_claimed_secure": 22,
+   "secure_coverage": 0.1297709923664122
+  },
+  "false_secure@0.5": {
+   "threshold": 0.5,
+   "n_unsafe": 7,
+   "false_secure": 6,
+   "false_secure_rate": 0.8571428571428571,
+   "n_claimed_secure": 56,
+   "secure_coverage": 0.32061068702290074
+  },
+  "false_secure_note": "only 7 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+  "secure_called_hazard": 0.0,
+  "not_visible_called_secure": 0.020134228187919462
+ },
+ "by_label_source": {
+  "ai_assisted": {
+   "n": 585,
+   "class_support": {
+    "OPEN": 7,
+    "PARTIAL": 0,
+    "CLOSED": 131,
+    "LOCKED": 0,
+    "NOT_VISIBLE": 447
+   },
+   "acc": 0.8222222222222222,
+   "bal_acc_present_classes": 0.4378354993140587,
+   "per_class": {
+    "OPEN": {
+     "support": 7,
+     "precision": 0.0,
+     "recall": 0.0
+    },
+    "PARTIAL": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "CLOSED": {
+     "support": 131,
+     "precision": 0.7457627118644068,
+     "recall": 0.33587786259541985
+    },
+    "LOCKED": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "NOT_VISIBLE": {
+     "support": 447,
+     "precision": 0.8323809523809523,
+     "recall": 0.9776286353467561
+    }
+   },
+   "confusion": {
+    "rows_true_cols_pred": [
+     "OPEN",
+     "PARTIAL",
+     "CLOSED",
+     "LOCKED",
+     "NOT_VISIBLE"
+    ],
+    "matrix": [
+     [
+      0,
+      0,
+      6,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      44,
+      0,
+      87
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      1,
+      0,
+      9,
+      0,
+      437
+     ]
+    ]
+   },
+   "ece": 0.11468196185226116,
+   "reliability": [
+    {
+     "lo": 0.0,
+     "hi": 0.1,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.1,
+     "hi": 0.2,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.2,
+     "hi": 0.30000000000000004,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.30000000000000004,
+     "hi": 0.4,
+     "n": 2,
+     "conf": 0.38470783829689026,
+     "acc": 0.0
+    },
+    {
+     "lo": 0.4,
+     "hi": 0.5,
+     "n": 7,
+     "conf": 0.4815703332424164,
+     "acc": 0.7142857142857143
+    },
+    {
+     "lo": 0.5,
+     "hi": 0.6000000000000001,
+     "n": 17,
+     "conf": 0.5656024252667147,
+     "acc": 0.4117647058823529
+    },
+    {
+     "lo": 0.6000000000000001,
+     "hi": 0.7000000000000001,
+     "n": 14,
+     "conf": 0.6512537811483655,
+     "acc": 0.35714285714285715
+    },
+    {
+     "lo": 0.7000000000000001,
+     "hi": 0.8,
+     "n": 30,
+     "conf": 0.7540175418059031,
+     "acc": 0.3
+    },
+    {
+     "lo": 0.8,
+     "hi": 0.9,
+     "n": 40,
+     "conf": 0.8642371878027916,
+     "acc": 0.75
+    },
+    {
+     "lo": 0.9,
+     "hi": 1.0,
+     "n": 475,
+     "conf": 0.9784583503321598,
+     "acc": 0.8947368421052632
+    }
+   ],
+   "false_secure": {
+    "threshold": 0.93,
+    "n_unsafe": 7,
+    "false_secure": 4,
+    "false_secure_rate": 0.5714285714285714,
+    "n_claimed_secure": 22,
+    "secure_coverage": 0.1297709923664122
+   },
+   "false_secure@0.5": {
+    "threshold": 0.5,
+    "n_unsafe": 7,
+    "false_secure": 6,
+    "false_secure_rate": 0.8571428571428571,
+    "n_claimed_secure": 56,
+    "secure_coverage": 0.32061068702290074
+   },
+   "false_secure_note": "only 7 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+   "secure_called_hazard": 0.0,
+   "not_visible_called_secure": 0.020134228187919462
+  }
+ },
+ "by_origin": {
+  "cc_gatekeeper_dispatch": {
+   "n": 42,
+   "class_support": {
+    "OPEN": 0,
+    "PARTIAL": 0,
+    "CLOSED": 42,
+    "LOCKED": 0,
+    "NOT_VISIBLE": 0
+   },
+   "acc": 0.6904761904761905,
+   "bal_acc_present_classes": 0.6904761904761905,
+   "per_class": {
+    "OPEN": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "PARTIAL": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "CLOSED": {
+     "support": 42,
+     "precision": 1.0,
+     "recall": 0.6904761904761905
+    },
+    "LOCKED": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "NOT_VISIBLE": {
+     "support": 0,
+     "precision": 0.0,
+     "recall": null
+    }
+   },
+   "confusion": {
+    "rows_true_cols_pred": [
+     "OPEN",
+     "PARTIAL",
+     "CLOSED",
+     "LOCKED",
+     "NOT_VISIBLE"
+    ],
+    "matrix": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      29,
+      0,
+      13
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    ]
+   },
+   "ece": 0.11849875322410038,
+   "reliability": [
+    {
+     "lo": 0.0,
+     "hi": 0.1,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.1,
+     "hi": 0.2,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.2,
+     "hi": 0.30000000000000004,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.30000000000000004,
+     "hi": 0.4,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.4,
+     "hi": 0.5,
+     "n": 2,
+     "conf": 0.48707543313503265,
+     "acc": 0.5
+    },
+    {
+     "lo": 0.5,
+     "hi": 0.6000000000000001,
+     "n": 7,
+     "conf": 0.5570823805672782,
+     "acc": 0.5714285714285714
+    },
+    {
+     "lo": 0.6000000000000001,
+     "hi": 0.7000000000000001,
+     "n": 4,
+     "conf": 0.6374027281999588,
+     "acc": 0.5
+    },
+    {
+     "lo": 0.7000000000000001,
+     "hi": 0.8,
+     "n": 4,
+     "conf": 0.7612215727567673,
+     "acc": 0.75
+    },
+    {
+     "lo": 0.8,
+     "hi": 0.9,
+     "n": 8,
+     "conf": 0.8741573318839073,
+     "acc": 0.875
+    },
+    {
+     "lo": 0.9,
+     "hi": 1.0,
+     "n": 17,
+     "conf": 0.9558492127586814,
+     "acc": 0.7058823529411765
+    }
+   ],
+   "false_secure": {
+    "threshold": 0.93,
+    "n_unsafe": 0,
+    "false_secure": 0,
+    "false_secure_rate": null,
+    "n_claimed_secure": 11,
+    "secure_coverage": 0.2619047619047619
+   },
+   "false_secure@0.5": {
+    "threshold": 0.5,
+    "n_unsafe": 0,
+    "false_secure": 0,
+    "false_secure_rate": null,
+    "n_claimed_secure": 28,
+    "secure_coverage": 0.6666666666666666
+   },
+   "false_secure_note": "only 0 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+   "secure_called_hazard": 0.0,
+   "not_visible_called_secure": null
+  },
+  "cc_i305_station": {
+   "n": 126,
+   "class_support": {
+    "OPEN": 0,
+    "PARTIAL": 0,
+    "CLOSED": 83,
+    "LOCKED": 0,
+    "NOT_VISIBLE": 43
+   },
+   "acc": 0.42063492063492064,
+   "bal_acc_present_classes": 0.5546371532642197,
+   "per_class": {
+    "OPEN": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "PARTIAL": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "CLOSED": {
+     "support": 83,
+     "precision": 0.9166666666666666,
+     "recall": 0.13253012048192772
+    },
+    "LOCKED": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "NOT_VISIBLE": {
+     "support": 43,
+     "precision": 0.3684210526315789,
+     "recall": 0.9767441860465116
+    }
+   },
+   "confusion": {
+    "rows_true_cols_pred": [
+     "OPEN",
+     "PARTIAL",
+     "CLOSED",
+     "LOCKED",
+     "NOT_VISIBLE"
+    ],
+    "matrix": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      11,
+      0,
+      72
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      1,
+      0,
+      42
+     ]
+    ]
+   },
+   "ece": 0.4750026745928658,
+   "reliability": [
+    {
+     "lo": 0.0,
+     "hi": 0.1,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.1,
+     "hi": 0.2,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.2,
+     "hi": 0.30000000000000004,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.30000000000000004,
+     "hi": 0.4,
+     "n": 1,
+     "conf": 0.39170798659324646,
+     "acc": 0.0
+    },
+    {
+     "lo": 0.4,
+     "hi": 0.5,
+     "n": 5,
+     "conf": 0.4793682932853699,
+     "acc": 0.8
+    },
+    {
+     "lo": 0.5,
+     "hi": 0.6000000000000001,
+     "n": 6,
+     "conf": 0.5714941819508871,
+     "acc": 0.3333333333333333
+    },
+    {
+     "lo": 0.6000000000000001,
+     "hi": 0.7000000000000001,
+     "n": 6,
+     "conf": 0.6404740711053213,
+     "acc": 0.3333333333333333
+    },
+    {
+     "lo": 0.7000000000000001,
+     "hi": 0.8,
+     "n": 16,
+     "conf": 0.7443579062819481,
+     "acc": 0.0625
+    },
+    {
+     "lo": 0.8,
+     "hi": 0.9,
+     "n": 14,
+     "conf": 0.8629769555159977,
+     "acc": 0.35714285714285715
+    },
+    {
+     "lo": 0.9,
+     "hi": 1.0,
+     "n": 78,
+     "conf": 0.9691315010572091,
+     "acc": 0.5
+    }
+   ],
+   "false_secure": {
+    "threshold": 0.93,
+    "n_unsafe": 0,
+    "false_secure": 0,
+    "false_secure_rate": null,
+    "n_claimed_secure": 3,
+    "secure_coverage": 0.03614457831325301
+   },
+   "false_secure@0.5": {
+    "threshold": 0.5,
+    "n_unsafe": 0,
+    "false_secure": 0,
+    "false_secure_rate": null,
+    "n_claimed_secure": 11,
+    "secure_coverage": 0.12048192771084337
+   },
+   "false_secure_note": "only 0 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+   "secure_called_hazard": 0.0,
+   "not_visible_called_secure": 0.023255813953488372
+  },
+  "cc_ttd_prestage": {
+   "n": 28,
+   "class_support": {
+    "OPEN": 0,
+    "PARTIAL": 0,
+    "CLOSED": 0,
+    "LOCKED": 0,
+    "NOT_VISIBLE": 28
+   },
+   "acc": 1.0,
+   "bal_acc_present_classes": 1.0,
+   "per_class": {
+    "OPEN": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "PARTIAL": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "CLOSED": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "LOCKED": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "NOT_VISIBLE": {
+     "support": 28,
+     "precision": 1.0,
+     "recall": 1.0
+    }
+   },
+   "confusion": {
+    "rows_true_cols_pred": [
+     "OPEN",
+     "PARTIAL",
+     "CLOSED",
+     "LOCKED",
+     "NOT_VISIBLE"
+    ],
+    "matrix": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      28
+     ]
+    ]
+   },
+   "ece": 0.04483785373823983,
+   "reliability": [
+    {
+     "lo": 0.0,
+     "hi": 0.1,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.1,
+     "hi": 0.2,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.2,
+     "hi": 0.30000000000000004,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.30000000000000004,
+     "hi": 0.4,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.4,
+     "hi": 0.5,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.5,
+     "hi": 0.6000000000000001,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.6000000000000001,
+     "hi": 0.7000000000000001,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.7000000000000001,
+     "hi": 0.8,
+     "n": 1,
+     "conf": 0.7872315645217896,
+     "acc": 1.0
+    },
+    {
+     "lo": 0.8,
+     "hi": 0.9,
+     "n": 5,
+     "conf": 0.8609782934188843,
+     "acc": 1.0
+    },
+    {
+     "lo": 0.9,
+     "hi": 1.0,
+     "n": 22,
+     "conf": 0.9842007756233215,
+     "acc": 1.0
+    }
+   ],
+   "false_secure": {
+    "threshold": 0.93,
+    "n_unsafe": 0,
+    "false_secure": 0,
+    "false_secure_rate": null,
+    "n_claimed_secure": 0,
+    "secure_coverage": null
+   },
+   "false_secure@0.5": {
+    "threshold": 0.5,
+    "n_unsafe": 0,
+    "false_secure": 0,
+    "false_secure_rate": null,
+    "n_claimed_secure": 0,
+    "secure_coverage": null
+   },
+   "false_secure_note": "only 0 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+   "secure_called_hazard": null,
+   "not_visible_called_secure": 0.0
+  },
+  "commons": {
+   "n": 389,
+   "class_support": {
+    "OPEN": 7,
+    "PARTIAL": 0,
+    "CLOSED": 6,
+    "LOCKED": 0,
+    "NOT_VISIBLE": 376
+   },
+   "acc": 0.9537275064267352,
+   "bal_acc_present_classes": 0.5475768321513003,
+   "per_class": {
+    "OPEN": {
+     "support": 7,
+     "precision": 0.0,
+     "recall": 0.0
+    },
+    "PARTIAL": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "CLOSED": {
+     "support": 6,
+     "precision": 0.2222222222222222,
+     "recall": 0.6666666666666666
+    },
+    "LOCKED": {
+     "support": 0,
+     "precision": null,
+     "recall": null
+    },
+    "NOT_VISIBLE": {
+     "support": 376,
+     "precision": 0.9918918918918919,
+     "recall": 0.976063829787234
+    }
+   },
+   "confusion": {
+    "rows_true_cols_pred": [
+     "OPEN",
+     "PARTIAL",
+     "CLOSED",
+     "LOCKED",
+     "NOT_VISIBLE"
+    ],
+    "matrix": [
+     [
+      0,
+      0,
+      6,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      4,
+      0,
+      2
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      1,
+      0,
+      8,
+      0,
+      367
+     ]
+    ]
+   },
+   "ece": 0.02263475835783004,
+   "reliability": [
+    {
+     "lo": 0.0,
+     "hi": 0.1,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.1,
+     "hi": 0.2,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.2,
+     "hi": 0.30000000000000004,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.30000000000000004,
+     "hi": 0.4,
+     "n": 1,
+     "conf": 0.37770769000053406,
+     "acc": 0.0
+    },
+    {
+     "lo": 0.4,
+     "hi": 0.5,
+     "n": 0,
+     "conf": null,
+     "acc": null
+    },
+    {
+     "lo": 0.5,
+     "hi": 0.6000000000000001,
+     "n": 4,
+     "conf": 0.5716748684644699,
+     "acc": 0.25
+    },
+    {
+     "lo": 0.6000000000000001,
+     "hi": 0.7000000000000001,
+     "n": 4,
+     "conf": 0.6812743991613388,
+     "acc": 0.25
+    },
+    {
+     "lo": 0.7000000000000001,
+     "hi": 0.8,
+     "n": 9,
+     "conf": 0.7642979886796739,
+     "acc": 0.4444444444444444
+    },
+    {
+     "lo": 0.8,
+     "hi": 0.9,
+     "n": 13,
+     "conf": 0.8607430779016935,
+     "acc": 1.0
+    },
+    {
+     "lo": 0.9,
+     "hi": 1.0,
+     "n": 358,
+     "conf": 0.9812111889516841,
+     "acc": 0.9832402234636871
+    }
+   ],
+   "false_secure": {
+    "threshold": 0.93,
+    "n_unsafe": 7,
+    "false_secure": 4,
+    "false_secure_rate": 0.5714285714285714,
+    "n_claimed_secure": 8,
+    "secure_coverage": 0.5
+   },
+   "false_secure@0.5": {
+    "threshold": 0.5,
+    "n_unsafe": 7,
+    "false_secure": 6,
+    "false_secure_rate": 0.8571428571428571,
+    "n_claimed_secure": 17,
+    "secure_coverage": 0.6666666666666666
+   },
+   "false_secure_note": "only 7 OPEN/PARTIAL crops: the false-secure rate is not statistically meaningful (0.5 % needs >= 200; real data has no PARTIAL at all)",
+   "secure_called_hazard": 0.0,
+   "not_visible_called_secure": 0.02127659574468085
+  }
+ },
+ "label_warning": "585 of 585 test labels are NOT human-verified (ai_assisted); metrics on them are indicative only."
+}

@@ -66,7 +66,8 @@ Module map:
 | `overlay.py` | `VisionOverlay` seat status from the evaluator, WebSocket message (§1b) |
 | `calibration.py` | seat/zone/gate polygons scaled to the frame, point-in-polygon, foot point, overlap, seat assignment |
 | `pose.py` | `PoseEstimator` protocol, `MediaPipePose`, `BBoxHeuristicPose`, `classify_posture` |
-| `restraint.py` | `RestraintClassifier` protocol, `PlaceholderRestraintClassifier`, `OnnxRestraintClassifier` reference loader |
+| `restraint.py` | `RestraintClassifier` protocol, `PlaceholderRestraintClassifier`, `OnnxRestraintClassifier` (4- or 5-score contract, safety gate, ungated cap; see §1c) |
+| `phone_classifier.py` | optional wrist-crop phone-in-hand classifier (additive only, capped unless gated; §1c) |
 | `annotation.py` | face obscuring, overlays, HUD, "MODEL INFERENCE" watermark, JPEG |
 | `pipeline.py` | `VideoSource` (capture thread, processing, health, controls) |
 | `status.py` | `vision_status()` (file size + SHA-256 against the pinned table, import checks; no model loading) |
@@ -153,9 +154,11 @@ neither hips nor shoulders visible, posture is UNKNOWN, confidence 0.0,
 
 ### Other observation fields
 * **Restraint**: `PlaceholderRestraintClassifier` → always `UNKNOWN`, conf 0.0, `detail.restraint_model="placeholder-unknown"`.
-  If `models/restraint_classifier.onnx` exists, `OnnxRestraintClassifier` is used (IO contract in `restraint.py`;
-  top-1 below 0.8 → UNKNOWN). At load a dummy inference must return exactly 4 values (OPEN, PARTIAL, CLOSED,
-  UNKNOWN); any other output shape makes the model unavailable (placeholder, `detail.restraint_model_error`).
+  If `models/restraint_classifier.onnx` exists, `OnnxRestraintClassifier` is used (IO contract and decision rule
+  in `restraint.py`, §1c). At load a dummy inference must return exactly 4 values (OPEN, PARTIAL, CLOSED, UNKNOWN)
+  or 5 values (OPEN, PARTIAL, CLOSED, LOCKED, UNKNOWN); any other output shape makes the model unavailable
+  (placeholder, `detail.restraint_model_error`). Unless the model passes the safety gate it is strictness-only:
+  OPEN/PARTIAL at confidence ≤ 0.6, everything else exactly the placeholder's `UNKNOWN` / 0.0.
 * **Belt**: always `NOT_VISIBLE` (no model).
 * **Articles**: COCO label mapped to `ArticleClass` by `app.loose_articles.taxonomy.map_detector_label` (the single
   taxonomy; related/unknown mappings carry its ×0.9 / ×0.8 penalties). The tracker is keyed on the **mapped class**,
@@ -319,6 +322,34 @@ HOLD; an EMPTY seat → EMPTY); without one it is the pipeline's provisional val
 Unchanged: `webcam:<idx>` sources need `CTD_ALLOW_WEBCAM=1` (default off). The same tracker / pose / overlay path
 runs on webcam frames. Not measured on a webcam here (no camera attached to this machine).
 
+## 1c. Trained crop classifiers (restraint, phone) and the safety gate
+
+Built offline in `training/` (CPU torch, own venv `training/.venv`; the backend stays torch-free and runs
+the exported ONNX through onnxruntime). Full details, data and metrics: `docs/MODEL_CARD_restraint.md`,
+`docs/MODEL_CARD_phone.md`; training log `training/eval/history.jsonl`, learning curve
+`training/eval/learning_curve.png`.
+
+* **Preprocessing parity.** The trainer imports `preprocess_restraint_crop` / `preprocess_phone_crop` from the
+  backend, so train, eval and runtime tensors come from the same code; augmentation only touches the uint8
+  crop before that call. The exported graph is `softmax(logits / T)` (temperature fitted on real val).
+  torch-vs-onnxruntime parity is checked at export (max |Δp| ≤ 1e-4) and by
+  `backend/tests/vision/test_vision_trained_*.py` against a stored torch reference (`models/*.parity.npz`).
+* **Restraint decision rule** (`restraint.decide`): hazard = p(OPEN)+p(PARTIAL) ≥ 0.5 → OPEN/PARTIAL (hazards
+  win over everything). CLOSED/LOCKED only if the model is **gated** and p(CLOSED)+p(LOCKED) ≥ the gate
+  threshold (never below 0.8). Anything else → UNKNOWN.
+* **Safety gate** (`training/eval/gate.json`, written by `training/eval/eval_*.py --write-gate`, re-checked
+  by the backend from raw counts; the file's `passed` flag is not trusted): the exact file (sha256 pinned in
+  `model_table.LOCAL_MODELS`) must have been evaluated on ≥ 200 HUMAN-labelled real test crops including
+  ≥ 200 truly OPEN/PARTIAL ones, with false-secure rate ≤ 0.5 % at the threshold. AI-assisted labels never
+  count. Phone: ≥ 200 human test crops, ≥ 50 positives, precision ≥ 95 %.
+* **Ungated behaviour (current state).** Restraint: OPEN/PARTIAL confidence capped at 0.6 (still HOLD at the
+  default `immediate_hold_min_conf` 0.6); every other reading is reported as UNKNOWN / 0.0, identical to the
+  placeholder, so it is neither a PASS nor an overridable degraded reading. Raw class probabilities are in
+  `detail.restraint_probs`, the gate status in `detail.restraint_gate` / `restraint_gate_reason`. Phone: a
+  positive on a wrist crop where the detector found no phone adds one "cell phone" box (`class_id` -1, the crop
+  box) at confidence ≤ 0.6; it never removes or lowers a detector box.
+* A rebuilt model gets a new sha256 → not the pinned file → ungated until re-evaluated and re-pinned.
+
 ## 2. Models and licenses
 
 | Model | License | URL | Status |
@@ -326,7 +357,8 @@ runs on webcam frames. Not measured on a webcam here (no camera attached to this
 | YOLOX-Nano ONNX 0.1.1rc0 | Apache-2.0 | https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx | **real**, default |
 | YOLOX-S ONNX 0.1.1rc0 | Apache-2.0 | https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx | real, optional (used only if nano is absent) |
 | MediaPipe Pose Landmarker lite | Apache-2.0 | https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task (versioned path; same bytes as `.../latest/...` on 2026-12-13) | real, optional |
-| Restraint classifier | - | none | **placeholder** (always UNKNOWN) |
+| Restraint classifier (`restraint_classifier.onnx`, 5 classes) | built locally: MobileNetV3-Small fine-tuned from torchvision ImageNet weights (BSD-3-Clause code; weights trained on ImageNet-1k, whose images carry their own terms) on synthetic + openly licensed real crops | none (locally built, `training/train/build_models.py`; SHA-256 in `model_table.LOCAL_MODELS`) | **trained, ungated** ⇒ strictness-only (docs/MODEL_CARD_restraint.md); placeholder when absent |
+| Phone-in-hand classifier (`phone_classifier.onnx`) | same base model; Open Images V7 crops (CC BY 2.0 images, CC BY 4.0 boxes) | none (locally built) | **trained, ungated** ⇒ adds phone evidence at ≤ 0.6 only (docs/MODEL_CARD_phone.md) |
 | Belt, gate, train alignment, operator gesture | - | none | **not implemented** (NOT_VISIBLE / unobserved) |
 
 Ultralytics YOLO is deliberately not used (AGPL-3.0, DECISIONS #3). MediaPipe is installed with `--no-deps`
@@ -341,7 +373,7 @@ as the cap is passed, and nothing is written.
 
 | Real (actual model output / measurement) | Heuristic (labelled) | Placeholder / not observed |
 |---|---|---|
-| person and article detections, confidences | posture rules on keypoints / boxes (unevaluated, conf ≤ 0.6) | restraint (UNKNOWN 0.0) |
+| person and article detections, confidences | posture rules on keypoints / boxes (unevaluated, conf ≤ 0.6) | restraint without a model (UNKNOWN 0.0); with an ungated model only OPEN/PARTIAL ≤ 0.6 is reported, the rest stays UNKNOWN 0.0 |
 | track ids, Kalman velocities (px/s) | EMPTY confidence 0.6 (below occupancy threshold) | belt (NOT_VISIBLE) |
 | MediaPipe keypoints (smoothed; cached ones shifted with the box, age reported) | lighting and occlusion scores | gates, train alignment, operator gesture |
 | fps, latency, dropped frames, stale/failed detection | head-region face obscuring | |
@@ -439,8 +471,9 @@ Target was >= 8 Hz overlay at 960 px with pose on <= 4 people: the two live runs
 fps (6.7-7.1 Hz overlay with the old limiter) with 14 people, at shed level 3, on a loaded machine.
 
 ## 6. Limitations (read before demoing)
-* **No restraint model** ⇒ video mode holds on every seat's restraint check, and it cannot be overridden. This is
-  intentional.
+* **No restraint model, or an ungated one** ⇒ video mode holds on every seat's restraint check, and it cannot be
+  overridden. This is intentional. The locally trained classifier has NOT passed its gate (no human-labelled real
+  test set of the required size exists), so it can only add OPEN/PARTIAL holds; it never certifies a closed bar.
 * **Missed person ⇒ seat unverifiable.** A rider the detector misses (occluded, unusual viewpoint, low light)
   yields EMPTY at confidence 0.6, below `occupancy_min_conf` 0.7, so the seat is UNKNOWN and holds dispatch.
   Video mode therefore can never positively clear an empty seat. The synthetic clip shows this (drawn

@@ -1,0 +1,172 @@
+# Model card: restraint-state crop classifier (`models/restraint_classifier.onnx`)
+
+**Status: trained locally, NOT gated, NOT validated.** In the app it is strictness-only. It may report a
+restraint OPEN or PARTIAL (confidence ≤ 0.6, which still reaches HOLD). Every other reading is reported
+exactly like the placeholder, as `UNKNOWN` / 0.0. It never certifies CLOSED or LOCKED. The measured
+**false-secure behaviour on the few real open restraints we have is bad** (see Evaluation), which is why
+the gate exists. Nothing here is a certified or field-validated accuracy claim.
+
+## Summary
+
+| | |
+|---|---|
+| Task | restraint state of ONE seat / rider crop. 5 classes `(OPEN, PARTIAL, CLOSED, LOCKED, NOT_VISIBLE)` = backend contract `(OPEN, PARTIAL, CLOSED, LOCKED, UNKNOWN)`. CLOSED = down, latch / lock indicator not visible ("closed, unverified"). LOCKED = down with a visible engaged indicator |
+| Architecture | MobileNetV3-Small (torchvision), last layer replaced (5 outputs), 1.5 M parameters, 6.1 MB ONNX |
+| Initialisation | torchvision `MobileNet_V3_Small_Weights.IMAGENET1K_V1` (see Licenses) |
+| Input | float32 `[1, 3, 128, 128]` RGB, ImageNet mean/std, `cv2.INTER_AREA` resize of the crop, no letterbox: `app.vision.restraint.preprocess_restraint_crop`, **imported by the trainer**, so train / eval / runtime tensors come from the same function |
+| Output | float32 `[1, 5]` probabilities = `softmax(logits / T)`, T = 0.871 |
+| Runtime | onnxruntime CPU, opset 17, weights embedded (passes `onnx_guard`). torch vs onnxruntime max \|Δp\| = 2.7e-6 at export. Also checked by `backend/tests/vision/test_vision_trained_restraint.py` against `models/restraint_classifier.parity.npz` |
+| Built by | training run `r3_hardneg` (best of 5 rounds, below). Rebuild with `training/train/build_models.py` (recipe `training/train/recipe.json`) |
+| File | locally built, gitignored, not downloadable. SHA-256 `da1457ee…dd0d06a`, pinned in `model_table.LOCAL_MODELS` |
+| Gate | `training/eval/gate.json`: **not passed**. It needs ≥ 200 HUMAN-labelled real test crops including ≥ 200 OPEN/PARTIAL, false-secure ≤ 0.5 %. There are 0 human-labelled test crops |
+
+## How the app uses it (`backend/app/vision/restraint.py`)
+hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
+1. hazard ≥ 0.5 → OPEN / PARTIAL, confidence = hazard (ungated: capped at 0.6). Hazards win over everything.
+2. Gated only: top-1 secure and secure ≥ gate threshold (never below 0.8) → CLOSED / LOCKED.
+3. Otherwise UNKNOWN. Ungated, the confidence is 0.0, the same as the placeholder. A non-zero value would make
+   the reading an overridable "degraded" observation (the evaluator refuses overrides below 0.2). The model must
+   not loosen video mode compared with having no model.
+
+`detail.restraint_probs` shows the raw probabilities. `detail.restraint_gate` / `restraint_gate_reason` show
+why the model is ungated. A rebuilt file has a different SHA-256, so it is not the pinned file and stays
+ungated until it is re-evaluated and re-pinned.
+
+## Data
+
+**Synthetic** (`training/synth/restraint_synth.py`, OpenCV/numpy procedural renderer, deterministic by seed,
+20,000 crops per set at 160 px). Each crop is one seat with an optional rider and neighbours. Restraints are
+lap bars (stem + pad / T-bar) and OTSR harnesses in side and front views, with perspective warps for
+three-quarter views. States: LOCKED (down + lit / engaged indicator), CLOSED (down, indicator absent, off or
+occluded), PARTIAL (raised 15–60°), OPEN (raised 75–115°), plus NOT_VISIBLE (no restraint, background only,
+standing person, restraint ≥ 60 % occluded, very dark). Labels follow measured visibility of the deciding
+parts after occlusion and cropping. Labels only ever move toward the less secure class: a hidden indicator
+turns LOCKED into CLOSED, a hidden restraint becomes NOT_VISIBLE. Domain randomisation covers:
+* colours and materials (flat, gradient, glossy, fabric, stripes; from r3 on also real-photo luminance
+  textures), rider body shape, clothing, skin tones and hair;
+* arm pose (on bar, raised, lap, holding a phone, at the side);
+* camera and image: perspective, rotation and crop jitter (seat-box and rider-box framing), lighting
+  gradients, gamma, colour cast, desaturation, cast shadows, glare, motion / defocus blur, resolution loss
+  (32–170 px source), sensor noise, JPEG q25–95;
+* occluders (neighbour heads and arms, operator torso);
+* backgrounds: procedural, 1,098 person-free patches of the demo clips (`training/synth/bg_patches.py`,
+  YOLOX persons masked at score ≥ 0.10), and from r4 on real TRAIN-split crops labelled no-restraint.
+
+Sets r1 (plain), r2 (+ rider framing and standing-person negatives), r3 (+ photo textures, up-weighted dark /
+low-res / phone / hands-on-bar) and r4 (+ real train negatives as backgrounds, more OPEN / PARTIAL / empty).
+
+**Real** (`training/data/restraint_manifest.jsonl`, built by the data agent. "unsure" and unlabelled crops
+are excluded. Splits are group-aware by parent image / near-duplicate group and re-checked for leaks.)
+
+Trainable crops in the final manifests (no `excluded` key, label not null and not "unsure"). The data agent
+assigned the splits by group, and they are used unchanged:
+
+| split | trainable crops | classes | label source |
+|---|---|---|---|
+| train | 1,155 (501 when r2–r4 were trained; r5 used all 1,155) | 4 OPEN, 67 CLOSED, 1,084 NOT_VISIBLE | ai_assisted (Wikimedia Commons, Open Images coaster photos) |
+| val | 233 (92 for r2–r4) | 3 OPEN, 10 CLOSED, 220 NOT_VISIBLE | ai_assisted |
+| test | 585 | **7 OPEN**, 131 CLOSED, 447 NOT_VISIBLE | **ai_assisted only (unverified)**: 196 rider crops of 3 demo clips (gatekeeper 42, i305 126, ttd 28) + 389 held-out Commons crops |
+
+The manifest has 769 test records (316 clip, 453 Commons). After removing "unsure" and unlabelled records,
+585 are trainable. **There is no real PARTIAL or LOCKED crop anywhere**, so PARTIAL and LOCKED come only from
+synthesis. The real data has 14 OPEN crops in total and only 7 in test. It cannot measure the
+safety-relevant error with any precision.
+
+## Training (`training/train/train_restraint.py`)
+CPU only (6 torch threads), batch 64, 8,000 samples per epoch drawn class-balanced within each domain (real
+share 30 % from r2 on), AdamW + one-cycle, label smoothing 0.05, augmentation on the uint8 crop before the
+backend preprocessing. Selection and early stopping use REAL val only when it has ≥ 2 classes with ≥ 10 crops
+AND ≥ 10 OPEN/PARTIAL crops. Real val never met that (3 OPEN), so selection was "mixed" = ½ real-val accuracy
++ ½ synthetic-val balanced accuracy. Temperature scaling used real val + synthetic val (flagged in the run
+summary).
+
+| round | data | init | epochs (best) | selection score | real val acc | real TEST acc / bal. acc (present classes) | test ECE | closed→hazard | NOT_VISIBLE→secure | test OPEN called secure (≥ 0.9), n = 7 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 `r1_synth` | synthetic r1 only | ImageNet | 10 (10) | 0.689 (synthetic val) | 0.48 | 0.42 / 0.30 | 0.12 | **42.7 %** | 19.0 % | 0 |
+| 2 `r2_mixed` | r1+r2 + real (501) | r1 | 8 (8) | 0.852 | 0.97 | 0.82 / 0.43 | 0.115 | 0 % | 1.6 % | 0 |
+| 3 `r3_hardneg` (**shipped**) | r1+r2+r3 + real (501) | r2 | 8 (7) | **0.862** | 0.97 | 0.84 / 0.45 | 0.096 | 0 % | 1.1 % | 2 |
+| 4 `r4_realbg` | r2+r3+r4 + real (501) | r3 | 6, early stop (3) | 0.859 | 0.96 | 0.82 / 0.44 | 0.115 | 0 % | 2.0 % | 4 |
+| 5 `r5_final_data` | r1+r2+r3 + final real (1,155) | r3 | 8 (7) | 0.854 | 0.97 | 0.85 / 0.47 | 0.080 | 0 % | 1.6 % | 2 |
+
+All rows were re-evaluated on the final 585-crop test split (`training/eval/reports/restraint_<run>.json`; log
+`training/eval/history.jsonl`; curve `training/eval/learning_curve.png`). After r3 the selection score
+plateaued: r4 and r5 were lower, so r3 is shipped. **The choice was made on val, not on test.** r5 is slightly
+better on test (+1 point accuracy, ECE 0.080). Promoting it because of that would select on test.
+Hard-negative mining (`training/eval/mine_failures.py`) found the real train split fitted perfectly, so the
+failure analysis used synthetic per-condition error. The highest synthetic error rates were dark, low
+resolution, raised arms / phone, and NOT_VISIBLE / CLOSED. Mining the real test set would have leaked it, so
+it was not done.
+
+## Evaluation of the shipped model (REAL test only; `training/eval/reports/restraint_final_restraint.json`)
+**All 585 test labels are AI-assisted (unverified). There is no human-labelled crop, so no number below is
+gate evidence.**
+
+| class | support | precision | recall |
+|---|---|---|---|
+| OPEN | 7 | — (never predicted) | 0.00 |
+| PARTIAL | 0 | — | — |
+| CLOSED | 131 | 0.83 | 0.37 |
+| LOCKED | 0 | — | — |
+| NOT_VISIBLE | 447 | 0.84 | 0.99 |
+
+Confusion (rows true, cols predicted O/P/C/L/NV): OPEN `[0,0,5,0,2]`, CLOSED `[0,0,48,0,83]`,
+NOT_VISIBLE `[0,0,5,0,442]`. Accuracy 0.84, ECE 0.096. Reliability: 484 crops with confidence ≥ 0.9 are
+90 % correct, while the 0.6–0.9 bins are only 46–54 % correct (over-confident).
+
+Clip crops are consecutive frames and strongly correlated, so results are also given per origin
+(`by_origin` in the report):
+
+| origin | n | classes | accuracy | notes |
+|---|---|---|---|---|
+| cc_gatekeeper_dispatch | 42 | 42 CLOSED | 0.81 | 8 CLOSED → NOT_VISIBLE |
+| cc_i305_station | 126 | 83 CLOSED, 43 NV | **0.41** | 73 of 83 CLOSED called NOT_VISIBLE (distant, low-res riders) |
+| cc_ttd_prestage | 28 | 28 NV | 1.00 | |
+| commons (held-out groups) | 389 | 7 OPEN, 6 CLOSED, 376 NV | 0.97 | all 7 OPEN wrong: 5 → CLOSED, 2 → NV |
+
+**Safety metric: false-secure rate** (truly OPEN/PARTIAL predicted CLOSED/LOCKED with secure ≥ threshold).
+The threshold was 0.9, chosen on real val, which has 3 OPEN crops. Result: 2 of 7. At 0.5 it is 5 of 7.
+**With n = 7 OPEN and 0 PARTIAL this is not a meaningful rate.** Measuring 0.5 % needs ≥ 200 unsafe crops, and
+PARTIAL cannot be measured at all. The qualitative finding still holds: every real open restraint (empty
+seats with raised OTSRs, Commons photos) is either called CLOSED (5) or NOT_VISIBLE (2), never a hazard. On
+truly closed crops the model never predicts a hazard (0 % spurious OPEN/PARTIAL).
+
+**End-to-end on the 7 demo clips** (`training/eval/eval_clips.py`, 2 fps, the app's own classifier class;
+report `training/eval/reports/clips_final.json`). There is no frame-level ground truth. Every visible restraint
+in these clips appears closed, and the cable car / subway clips have none.
+* Reported state: UNKNOWN on 100 % of 1,592 rider observations and 480 seat observations. The model raised no
+  OPEN/PARTIAL anywhere, so it changes nothing versus the placeholder on these clips.
+* Raw top-1: mostly NOT_VISIBLE (i305 seat crops: 444 NOT_VISIBLE, 36 CLOSED). On the cable car, which has no
+  restraints, 10 % of rider crops are called CLOSED/LOCKED: a false "secure" signal.
+* Stability: 8–12 raw top-1 flips per track-minute (round 1: 38–56). Reported-state flips: 0.
+
+## Honest conclusions
+* **The sim-to-real gap is not closed.** Synthetic-only training (r1) was near chance on real crops and called
+  43 % of real closed restraints a hazard. Mixing in 501 real crops fixed most of that. The cause is the real
+  crops, not better synthesis: r3, r4 and r5 (2.3× more real crops) moved real-test accuracy by ±2 points only.
+* The model learned a **shortcut: "real photograph ⇒ never a hazard"**. Real training data has 4 open
+  restraints and no partial one, so almost every hazard example is synthetic. Photo textures (r3), real
+  backgrounds behind rendered seats (r4) and the final real data (r5) did not remove it: none of the 7 real
+  open restraints is called a hazard. If this model were allowed to
+  certify, it would be dangerous. The gate correctly keeps it strictness-only.
+* It recognises "no restraint visible" well (recall 0.99) but under-calls CLOSED (recall 0.37) on clip rider crops.
+* Next steps that would actually move the safety metric: human-labelled real crops of OPEN and PARTIAL
+  restraints from the target ride (hundreds, from the target camera viewpoint), seat-polygon crops instead of
+  person crops, and a human-verified test set of ≥ 200 OPEN/PARTIAL crops so the gate can be evaluated at all.
+
+## Limitations and risks
+* Not evaluated on the target ride, camera, lighting, children, night or rain. The class definitions follow
+  `docs/DATA_LABELING_GUIDE.md`, but the 5-class contract (LOCKED as a class) extends that guide's 4-class
+  advice. The guide should be updated by its owner.
+* Synthetic LOCKED / CLOSED differ only by a small indicator. Real rides differ, and there is no real LOCKED data.
+* Confidences between 0.6 and 0.9 are over-confident (reliability table above).
+* A spurious OPEN/PARTIAL ≥ 0.5 would cause a HOLD that cannot be overridden. None was observed on the clips or on
+  the 131 real closed test crops, but the hazard path was never validated on real open restraints.
+
+## Licenses
+* **Base weights:** torchvision ImageNet-1k weights (`mobilenet_v3_small-047dcff4.pth`). The torchvision code is
+  BSD-3-Clause. The weights were trained on ImageNet, whose images are subject to the ImageNet terms of access
+  (non-commercial research and education). PyTorch does not state a separate license for the weights. Treat
+  the fine-tuned model as **research / demo only** until the weights' provenance is cleared for your use.
+* **Real crops:** Wikimedia Commons (per-file CC BY / CC BY-SA / CC0 / PD, recorded per crop in the manifest),
+  Open Images V7 (images CC BY 2.0, annotations CC BY 4.0), and the CC BY demo clips (`docs/DATA_SOURCES.md`).
+  Synthetic crops contain patches of the demo clips (same licenses) and real train crops as backgrounds.

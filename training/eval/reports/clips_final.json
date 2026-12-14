@@ -1,0 +1,151 @@
+{
+ "name": "final",
+ "model": "models\\restraint_classifier.onnx",
+ "gate": "only 0 human-labelled real test crops (< 200)",
+ "gated": false,
+ "fps": 2.0,
+ "clips": {
+  "cc_bleachers_rows": {
+   "rider_mode": {
+    "tracks": 1,
+    "observations": 4,
+    "reported": {
+     "UNKNOWN": 4
+    },
+    "raw_top1": {
+     "UNKNOWN": 4
+    },
+    "raw_flips_per_track_min": 0.0,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.995
+   }
+  },
+  "cc_gatekeeper_dispatch": {
+   "rider_mode": {
+    "tracks": 4,
+    "observations": 19,
+    "reported": {
+     "UNKNOWN": 19
+    },
+    "raw_top1": {
+     "UNKNOWN": 5,
+     "CLOSED": 14
+    },
+    "raw_flips_per_track_min": 31.58,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.818
+   }
+  },
+  "cc_i305_station": {
+   "rider_mode": {
+    "tracks": 32,
+    "observations": 279,
+    "reported": {
+     "UNKNOWN": 279
+    },
+    "raw_top1": {
+     "UNKNOWN": 254,
+     "CLOSED": 25
+    },
+    "raw_flips_per_track_min": 11.35,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.899
+   },
+   "seat_mode": {
+    "tracks": 6,
+    "observations": 480,
+    "reported": {
+     "UNKNOWN": 480
+    },
+    "raw_top1": {
+     "UNKNOWN": 444,
+     "CLOSED": 36
+    },
+    "raw_flips_per_track_min": 10.62,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.898
+   },
+   "seat_timelines": {
+    "C1-R1-S1": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU",
+    "C1-R1-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU",
+    "C1-R2-S1": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU",
+    "C1-R2-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU",
+    "C1-R3-S1": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU",
+    "C1-R3-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU"
+   },
+   "seat_timelines_raw_top1": {
+    "C1-R1-S1": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUCUUUUUUUUUUUCUU",
+    "C1-R1-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUCCUCUUUU",
+    "C1-R2-S1": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUCUUUUUUUUUUU",
+    "C1-R2-S2": "UUUUUUUUUUUUUUUUUUUUUUUUCCCCUCUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUCUCUUCUUCCU",
+    "C1-R3-S1": "UUUUUUUUUUUUUUUUCUUUUCCCCUUUCCCCCCUUUUUUUUUUUUUUUUUUUUUUUUUUUUUCUUUUUUUUCUUUUUUU",
+    "C1-R3-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUCCUUUUUUUUUUUUUUUUUUUUUCCUCUUUUUUUCUCU"
+   }
+  },
+  "cc_phone_in_hand": {
+   "rider_mode": {
+    "tracks": 7,
+    "observations": 107,
+    "reported": {
+     "UNKNOWN": 107
+    },
+    "raw_top1": {
+     "UNKNOWN": 105,
+     "CLOSED": 2
+    },
+    "raw_flips_per_track_min": 1.23,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.927
+   }
+  },
+  "cc_sf_cablecar_boarding": {
+   "rider_mode": {
+    "tracks": 79,
+    "observations": 1077,
+    "reported": {
+     "UNKNOWN": 1077
+    },
+    "raw_top1": {
+     "UNKNOWN": 966,
+     "CLOSED": 107,
+     "LOCKED": 4
+    },
+    "raw_flips_per_track_min": 11.09,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.892
+   }
+  },
+  "cc_subway_phones": {
+   "rider_mode": {
+    "tracks": 9,
+    "observations": 91,
+    "reported": {
+     "UNKNOWN": 91
+    },
+    "raw_top1": {
+     "UNKNOWN": 68,
+     "CLOSED": 23
+    },
+    "raw_flips_per_track_min": 11.55,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.883
+   }
+  },
+  "cc_ttd_prestage": {
+   "rider_mode": {
+    "tracks": 4,
+    "observations": 15,
+    "reported": {
+     "UNKNOWN": 15
+    },
+    "raw_top1": {
+     "UNKNOWN": 14,
+     "CLOSED": 1
+    },
+    "raw_flips_per_track_min": 7.99,
+    "reported_flips_per_track_min": 0.0,
+    "mean_top1_prob": 0.889
+   }
+  }
+ }
+}

@@ -1,0 +1,154 @@
+"""Wrist-crop phone classifier: additive-only integration, ungated cap, gate re-check."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from app.loose_articles.taxonomy import map_detector_label
+from app.vision import phone_classifier as P
+from app.vision.augment import PHONE_CLASSIFIER_LABEL, detect_articles_in_crops
+from app.vision.detectors import Detection
+from app.vision.model_table import ModelSpec
+from app.vision.paths import models_dir
+
+
+class Det:
+    def __init__(self, dets):
+        self.dets = dets
+
+    def detect(self, crop):
+        return list(self.dets)
+
+
+class FakePhone:
+    def __init__(self, conf):
+        self.conf = conf
+        self.calls = 0
+
+    def evidence(self, crop):
+        self.calls += 1
+        return self.conf
+
+
+FRAME = np.zeros((200, 300, 3), np.uint8)
+REGION = [("t1", (100.0, 50.0, 164.0, 114.0))]
+
+
+def test_classifier_positive_adds_a_phone_box():
+    out = detect_articles_in_crops(Det([]), FRAME, REGION, phone_classifier=FakePhone(0.6))
+    assert len(out) == 1
+    d = out[0]
+    assert d.label == PHONE_CLASSIFIER_LABEL and d.class_id == -1 and d.confidence == 0.6
+    assert d.bbox == (100.0, 50.0, 164.0, 114.0)
+    assert map_detector_label(d.label, d.confidence)[0].value == "PHONE"
+
+
+def test_classifier_never_removes_or_duplicates_detector_output():
+    cup = Detection("cup", 41, 0.7, (5, 5, 20, 20))
+    phone = Detection("cell phone", 67, 0.4, (10, 10, 30, 40))
+    neg = FakePhone(None)
+    out = detect_articles_in_crops(Det([cup]), FRAME, REGION, phone_classifier=neg)
+    assert [d.label for d in out] == ["cup"]  # negative adds nothing, removes nothing
+    pos = FakePhone(0.6)
+    out = detect_articles_in_crops(Det([phone, cup]), FRAME, REGION, phone_classifier=pos)
+    assert [(d.label, d.confidence) for d in out] == [("cell phone", 0.4), ("cup", 0.7)]  # detector box kept as is
+    assert pos.calls == 0  # detector already found a phone in this crop
+    assert len(detect_articles_in_crops(Det([cup]), FRAME, REGION, phone_classifier=None)) == 1
+
+
+def test_absent_model_means_no_classifier(tmp_path):
+    P._cache.clear()
+    assert P.get_phone_classifier(tmp_path) is None
+    (tmp_path / P.PHONE_MODEL_FILE).write_bytes(b"garbage")
+    P._cache.clear()
+    assert P.get_phone_classifier(tmp_path) is None  # unloadable -> detector only, never raises
+    P._cache.clear()
+
+
+def _fake_ort(monkeypatch, probs):
+    class Sess:
+        def __init__(self, *a, **k):
+            pass
+
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="input")]
+
+        def run(self, _n, feeds):
+            assert feeds["input"].shape == (1, 3, P.CROP_SIZE, P.CROP_SIZE)
+            return [np.asarray(probs, np.float32).reshape(1, -1)]
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", types.SimpleNamespace(InferenceSession=Sess))
+
+
+def _model(tmp_path):
+    p = tmp_path / P.PHONE_MODEL_FILE
+    p.write_bytes(b"\x3a\x00")
+    return p
+
+
+def test_ungated_positive_is_capped(tmp_path, monkeypatch):
+    _fake_ort(monkeypatch, [0.01, 0.99])
+    clf = P.OnnxPhoneClassifier(_model(tmp_path), gate_path=tmp_path / "none.json")
+    assert not clf.gate.passed
+    assert clf.evidence(np.zeros((50, 50, 3), np.uint8)) == pytest.approx(0.6)
+    _fake_ort(monkeypatch, [0.8, 0.2])
+    clf = P.OnnxPhoneClassifier(_model(tmp_path), gate_path=tmp_path / "none.json")
+    assert clf.evidence(np.zeros((50, 50, 3), np.uint8)) is None
+
+
+@pytest.mark.parametrize("k", [1, 3, 5])
+def test_wrong_output_size_refused(tmp_path, monkeypatch, k):
+    _fake_ort(monkeypatch, np.ones(k) / k)
+    with pytest.raises(ValueError, match="expected 2"):
+        P.OnnxPhoneClassifier(_model(tmp_path))
+
+
+def _pin_and_gate(tmp_path, monkeypatch, **entry):
+    m = _model(tmp_path)
+    sha = hashlib.sha256(m.read_bytes()).hexdigest()
+    monkeypatch.setattr(P, "LOCAL_BY_FILENAME", {m.name: ModelSpec(m.name, "", m.stat().st_size, sha, "t", False, "t", "l")})
+    g = tmp_path / "gate.json"
+    g.write_text(json.dumps({"models": {P.PHONE_MODEL_FILE: {"model_sha256": sha, **entry}}}), encoding="utf-8")
+    return m, g
+
+
+GOOD = dict(threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3)
+
+
+def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
+    _fake_ort(monkeypatch, [0.05, 0.95])
+    m, g = _pin_and_gate(tmp_path, monkeypatch, **GOOD)
+    clf = P.OnnxPhoneClassifier(m, gate_path=g)
+    assert clf.gate.passed and clf.evidence(np.zeros((40, 40, 3), np.uint8)) == pytest.approx(0.95)
+    for bad in (dict(GOOD, n_human_test=150), dict(GOOD, n_human_positive=10), dict(GOOD, fp_human=20),
+                dict(GOOD, threshold=0.2), dict(GOOD, tp_human="100")):
+        m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **bad)
+        assert not P.phone_gate(m, g).passed, bad
+
+
+REAL = models_dir() / P.PHONE_MODEL_FILE
+
+
+@pytest.mark.skipif(not REAL.is_file(), reason="locally-built phone model not present")
+def test_real_phone_model_parity_and_cap():
+    pytest.importorskip("onnxruntime")
+    import onnxruntime as ort
+
+    clf = P.OnnxPhoneClassifier(REAL)
+    rng = np.random.default_rng(2)
+    for _ in range(10):
+        e = clf.evidence(rng.integers(0, 255, (64, 64, 3), dtype=np.uint8))
+        assert e is None or (clf.gate.passed or e <= 0.6)
+    ref = REAL.with_suffix(".parity.npz")
+    if ref.is_file():
+        z = np.load(ref)
+        sess = ort.InferenceSession(str(REAL), providers=["CPUExecutionProvider"])
+        for crop, x, want in zip(z["crops"], z["inputs"], z["torch_probs"], strict=False):
+            assert np.allclose(P.preprocess_phone_crop(crop)[0], x, atol=1e-6)
+            assert np.abs(sess.run(None, {"input": x[None]})[0][0] - want).max() < 1e-4

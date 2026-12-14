@@ -8,7 +8,8 @@
   wrists is run through the same detector; YOLOX letterboxes it up to 416 px, so a phone
   that is ~10 px in the full frame becomes ~40-60 px. Only article classes are kept.
 
-Both only ADD real detector output (no threshold is lowered, nothing is synthesised).
+Both only ADD real model output (no threshold is lowered, nothing is synthesised); the optional
+wrist-crop phone classifier (phone_classifier.py) can add a phone box, never remove one.
 The merge keeps the higher-scoring box of duplicates, so they can add detections but
 never remove a full-frame one: more persons / articles can only make the station
 stricter (extra blur, extra UNKNOWN / HOLD), never clear anything.
@@ -98,8 +99,27 @@ def wrist_crop_regions(
     return out
 
 
-def detect_articles_in_crops(detector: Detector, frame: np.ndarray, regions: list[tuple[str, BoxT]]) -> list[Detection]:
-    """Article-class detections (no persons) inside the crops, in frame coordinates."""
+_AUTO = object()
+
+#: COCO label used for a phone-classifier positive (maps to the PHONE article class); ``class_id`` -1
+#: marks it as not coming from the detector.
+PHONE_CLASSIFIER_LABEL = "cell phone"
+
+
+def detect_articles_in_crops(
+    detector: Detector, frame: np.ndarray, regions: list[tuple[str, BoxT]], phone_classifier=_AUTO
+) -> list[Detection]:
+    """Article-class detections (no persons) inside the crops, in frame coordinates.
+
+    If the optional phone classifier (``models/phone_classifier.onnx``, see phone_classifier.py) is
+    present and the detector found no phone in a crop, a classifier positive ADDS one phone detection
+    covering the crop (confidence capped at 0.6 unless the classifier passed its gate). It never
+    removes or lowers a detector box: strictness-only. ``phone_classifier=None`` disables it.
+    """
+    if phone_classifier is _AUTO:
+        from .phone_classifier import get_phone_classifier
+
+        phone_classifier = get_phone_classifier()
     h, w = frame.shape[:2]
     out: list[Detection] = []
     for _, (x1, y1, x2, y2) in regions:
@@ -107,8 +127,15 @@ def detect_articles_in_crops(detector: Detector, frame: np.ndarray, regions: lis
         crop = np.ascontiguousarray(frame[iy1:iy2, ix1:ix2])
         if crop.size == 0:
             continue
+        found_phone = False
         for d in detector.detect(crop):
             if d.label == "person" or map_detector_label(d.label, d.confidence)[0] is None:
                 continue
+            found_phone |= d.label == PHONE_CLASSIFIER_LABEL
             out.append(_shift(d, ix1, iy1, w, h))
+        if phone_classifier is not None and not found_phone:
+            conf = phone_classifier.evidence(crop)
+            if conf is not None:
+                box = (float(ix1), float(iy1), float(min(ix2, w)), float(min(iy2, h)))
+                out.append(Detection(PHONE_CLASSIFIER_LABEL, -1, float(conf), box))
     return out

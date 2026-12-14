@@ -1,0 +1,184 @@
+{
+ "name": "r1_synth",
+ "model": "data\\runs\\r1_synth\\restraint_classifier.onnx",
+ "gate": "model file is not the pinned locally-built model (model_table.LOCAL_MODELS)",
+ "gated": false,
+ "fps": 2.0,
+ "clips": {
+  "cc_bleachers_rows": {
+   "rider_mode": {
+    "tracks": 1,
+    "observations": 4,
+    "reported": {
+     "UNKNOWN": 2,
+     "PARTIAL": 2
+    },
+    "raw_top1": {
+     "UNKNOWN": 3,
+     "PARTIAL": 1
+    },
+    "raw_flips_per_track_min": 80.0,
+    "reported_flips_per_track_min": 40.0,
+    "mean_top1_prob": 0.472
+   }
+  },
+  "cc_gatekeeper_dispatch": {
+   "rider_mode": {
+    "tracks": 4,
+    "observations": 19,
+    "reported": {
+     "OPEN": 2,
+     "UNKNOWN": 14,
+     "PARTIAL": 3
+    },
+    "raw_top1": {
+     "OPEN": 3,
+     "CLOSED": 12,
+     "PARTIAL": 4
+    },
+    "raw_flips_per_track_min": 37.89,
+    "reported_flips_per_track_min": 31.58,
+    "mean_top1_prob": 0.454
+   }
+  },
+  "cc_i305_station": {
+   "rider_mode": {
+    "tracks": 32,
+    "observations": 279,
+    "reported": {
+     "PARTIAL": 82,
+     "UNKNOWN": 165,
+     "OPEN": 32
+    },
+    "raw_top1": {
+     "PARTIAL": 87,
+     "UNKNOWN": 83,
+     "CLOSED": 51,
+     "OPEN": 33,
+     "LOCKED": 25
+    },
+    "raw_flips_per_track_min": 40.87,
+    "reported_flips_per_track_min": 25.88,
+    "mean_top1_prob": 0.583
+   },
+   "seat_mode": {
+    "tracks": 6,
+    "observations": 480,
+    "reported": {
+     "UNKNOWN": 361,
+     "OPEN": 54,
+     "PARTIAL": 65
+    },
+    "raw_top1": {
+     "UNKNOWN": 217,
+     "OPEN": 68,
+     "CLOSED": 88,
+     "PARTIAL": 80,
+     "LOCKED": 27
+    },
+    "raw_flips_per_track_min": 48.81,
+    "reported_flips_per_track_min": 29.34,
+    "mean_top1_prob": 0.548
+   },
+   "seat_timelines": {
+    "C1-R1-S1": "UUUUUUUUUUUUUUUUUUUUUUUOUUUUPPUPPPPPPPPPPPPUOUUUUUUPUUPUUUUUOUUOOUUOUUUOPOUUUOOU",
+    "C1-R1-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUOUUUUUUUUUUUUUUUUUUUUUOUOUOPOUUUUUUUUU",
+    "C1-R2-S1": "UUUUUUUOUOOUOOUUUUUPUUUUUUUUOUUUUUUUUUUUUUUUUOOUUUUUUUUUUUUUUUOUUUUUUUOOOOUUUUUU",
+    "C1-R2-S2": "UUUUUUPUUPUUUUUUUUUUUUUUUUUUUUUUUPOUUUUPPPPUUUUUUUUUUUUUUUUUPUUPUPUUOUPPPOOUPUUU",
+    "C1-R3-S1": "UUUUUUUUUUUUUUUUUUUUUUUUUUUUUPUUPUUUUUUUUUUUOUOOUUUUUUUUUUUUUPUPPPOPUUPPPPPUPPPU",
+    "C1-R3-S2": "UUUUUUUUUUUUUUOOOUUOOUUUOUUUOOOOOOUOUOOUOOUPPUUPUUUUUUUUUUUUUUPUPPPPOPPPPPUPPPPU"
+   },
+   "seat_timelines_raw_top1": {
+    "C1-R1-S1": "UUOCPPPUPUUCUUCUUUUOUUUOUUUCPPPPPPPPPPPPPPPLOCUUUUUPUUUUUUUOOCCOOUCOPCUOPOUUCOOU",
+    "C1-R1-S2": "UUUUUUUUUUUUUUUUUUUUUUUUUUUULUUUUUUCUUUUUUOUUCUUUUUUUUUUUUUUUUCUOUOCOPOUOCCLUPUU",
+    "C1-R2-S1": "UCCCCCCOOOOUOOUUUUUUUUUUUUUUOCUOCUUUUUUUUCCLUOOUUUUUUUUUUUUUUUOUUUUUUUOOOOLLUUUC",
+    "C1-R2-S2": "UUUUUUPLCPPPPLUCOLCCLCCCCLCOLLLLLPOUUUPPPPPOLLCUUUUUUUUUUULUPCUPCPCCOCPPPOOCPCPU",
+    "C1-R3-S1": "CCOCUUCCCCCCCCCCCCCCUCCLLCCLPPCUPUUUUUUUUPUOOCOCUULLUUULUUUCLPOPPPOPCPPPPPPPPPPU",
+    "C1-R3-S2": "UULOCCCOOCCCCCOOOCCOOUCUUUUCOOOOOOOOCOOUUOCPPCUPCUUUUUUUUUUUOCPCPPPPOPPPPPPPPPPU"
+   }
+  },
+  "cc_phone_in_hand": {
+   "rider_mode": {
+    "tracks": 7,
+    "observations": 107,
+    "reported": {
+     "OPEN": 23,
+     "PARTIAL": 22,
+     "UNKNOWN": 62
+    },
+    "raw_top1": {
+     "OPEN": 24,
+     "PARTIAL": 21,
+     "UNKNOWN": 48,
+     "CLOSED": 12,
+     "LOCKED": 2
+    },
+    "raw_flips_per_track_min": 47.79,
+    "reported_flips_per_track_min": 39.22,
+    "mean_top1_prob": 0.516
+   }
+  },
+  "cc_sf_cablecar_boarding": {
+   "rider_mode": {
+    "tracks": 79,
+    "observations": 1077,
+    "reported": {
+     "UNKNOWN": 513,
+     "PARTIAL": 258,
+     "OPEN": 306
+    },
+    "raw_top1": {
+     "UNKNOWN": 134,
+     "CLOSED": 260,
+     "PARTIAL": 273,
+     "OPEN": 321,
+     "LOCKED": 89
+    },
+    "raw_flips_per_track_min": 49.13,
+    "reported_flips_per_track_min": 40.75,
+    "mean_top1_prob": 0.515
+   }
+  },
+  "cc_subway_phones": {
+   "rider_mode": {
+    "tracks": 9,
+    "observations": 91,
+    "reported": {
+     "UNKNOWN": 70,
+     "PARTIAL": 16,
+     "OPEN": 5
+    },
+    "raw_top1": {
+     "CLOSED": 45,
+     "PARTIAL": 20,
+     "OPEN": 6,
+     "UNKNOWN": 19,
+     "LOCKED": 1
+    },
+    "raw_flips_per_track_min": 41.89,
+    "reported_flips_per_track_min": 17.33,
+    "mean_top1_prob": 0.523
+   }
+  },
+  "cc_ttd_prestage": {
+   "rider_mode": {
+    "tracks": 4,
+    "observations": 15,
+    "reported": {
+     "PARTIAL": 3,
+     "UNKNOWN": 9,
+     "OPEN": 3
+    },
+    "raw_top1": {
+     "PARTIAL": 6,
+     "CLOSED": 2,
+     "OPEN": 4,
+     "UNKNOWN": 3
+    },
+    "raw_flips_per_track_min": 55.94,
+    "reported_flips_per_track_min": 31.97,
+    "mean_top1_prob": 0.508
+   }
+  }
+ }
+}

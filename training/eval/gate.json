@@ -1,0 +1,33 @@
+{
+ "schema": 1,
+ "models": {
+  "restraint_classifier.onnx": {
+   "model_sha256": "da1457eecdcc131f2d0c6e9b8623c87bcac633f55c06aac291c74d6cfdd0d06a",
+   "threshold": 0.9,
+   "threshold_rule": "smallest threshold >= 0.90 with zero false-secure on real val",
+   "n_human_test": 0,
+   "n_human_unsafe": 0,
+   "false_secure_human": 0,
+   "n_ai_assisted_test": 585,
+   "criteria": ">= 200 human test crops, >= 200 human OPEN/PARTIAL, false-secure <= 0.5%",
+   "passed": false,
+   "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
+   "evaluated": "2026-12-13T21:37:44"
+  },
+  "phone_classifier.onnx": {
+   "model_sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405",
+   "threshold": 0.9,
+   "threshold_rule": "no threshold reached 95 % precision on real val; using 0.9",
+   "n_human_test": 0,
+   "n_human_positive": 0,
+   "tp_human": 0,
+   "fp_human": 0,
+   "n_non_human_test": 1082,
+   "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
+   "passed": false,
+   "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
+   "evaluated": "2026-12-13T21:50:23"
+  }
+ },
+ "description": "Safety-gate evidence written by training/eval/eval_*.py --write-gate. A model may certify (restraint CLOSED/LOCKED, or uncapped phone evidence) only if the backend's re-check of these HUMAN-label counts passes for the exact file sha256."
+}

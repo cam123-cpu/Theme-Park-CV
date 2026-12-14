@@ -1,0 +1,168 @@
+{
+ "name": "r2_mixed_val",
+ "real_split": "val",
+ "real_confusion": [
+  [
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   5,
+   0,
+   1
+  ],
+  [
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   2,
+   0,
+   84
+  ]
+ ],
+ "real_failures": [
+  {
+   "id": "cm_Carousel_at_the_chrismas_market_in_Kempten_03_c22d45dd_p4",
+   "true": "NOT_VISIBLE",
+   "pred": "CLOSED",
+   "p": 0.736
+  },
+  {
+   "id": "oi_02206686716ab1a7_p3",
+   "true": "CLOSED",
+   "pred": "NOT_VISIBLE",
+   "p": 0.53
+  },
+  {
+   "id": "oi_01e3c8b127e1cabe_p1",
+   "true": "NOT_VISIBLE",
+   "pred": "CLOSED",
+   "p": 0.494
+  }
+ ],
+ "synthetic_val_error_by_condition": {
+  "arm_pose=None": {
+   "n": 269,
+   "err": 0.186
+  },
+  "arm_pose=lap": {
+   "n": 168,
+   "err": 0.298
+  },
+  "arm_pose=on_bar": {
+   "n": 236,
+   "err": 0.28
+  },
+  "arm_pose=phone": {
+   "n": 109,
+   "err": 0.339
+  },
+  "arm_pose=raised": {
+   "n": 88,
+   "err": 0.341
+  },
+  "arm_pose=side": {
+   "n": 130,
+   "err": 0.215
+  },
+  "bg=procedural": {
+   "n": 410,
+   "err": 0.21
+  },
+  "bg=real": {
+   "n": 590,
+   "err": 0.297
+  },
+  "dark=False": {
+   "n": 864,
+   "err": 0.251
+  },
+  "dark=True": {
+   "n": 136,
+   "err": 0.324
+  },
+  "glare=False": {
+   "n": 821,
+   "err": 0.255
+  },
+  "glare=True": {
+   "n": 179,
+   "err": 0.291
+  },
+  "label=CLOSED": {
+   "n": 187,
+   "err": 0.305
+  },
+  "label=LOCKED": {
+   "n": 205,
+   "err": 0.263
+  },
+  "label=NOT_VISIBLE": {
+   "n": 285,
+   "err": 0.333
+  },
+  "label=OPEN": {
+   "n": 139,
+   "err": 0.165
+  },
+  "label=PARTIAL": {
+   "n": 184,
+   "err": 0.174
+  },
+  "lowres=False": {
+   "n": 587,
+   "err": 0.215
+  },
+  "lowres=True": {
+   "n": 413,
+   "err": 0.327
+  },
+  "occluded=False": {
+   "n": 312,
+   "err": 0.202
+  },
+  "occluded=True": {
+   "n": 688,
+   "err": 0.288
+  },
+  "restraint=lapbar": {
+   "n": 446,
+   "err": 0.26
+  },
+  "restraint=none": {
+   "n": 110,
+   "err": 0.264
+  },
+  "restraint=otsr": {
+   "n": 444,
+   "err": 0.261
+  },
+  "view=front": {
+   "n": 493,
+   "err": 0.227
+  },
+  "view=side": {
+   "n": 507,
+   "err": 0.294
+  }
+ },
+ "synthetic_val_error": 0.261
+}

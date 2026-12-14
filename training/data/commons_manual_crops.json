@@ -1,0 +1,45 @@
+{
+ "_doc": "Hand-drawn seat boxes (pixel coords in the 1280-px Commons thumbnail) for images where the person detector finds no rider but individual seats/restraints are clearly visible. Used by fetch_commons.py crop.",
+ "crops": {
+  "A_Flying_Cobras_train_of_yellow_and_red_cars_waiting_in_the__6ae05bf4": [
+   [
+    233,
+    100,
+    550,
+    550
+   ],
+   [
+    500,
+    167,
+    733,
+    550
+   ],
+   [
+    717,
+    333,
+    933,
+    617
+   ],
+   [
+    867,
+    383,
+    1067,
+    650
+   ]
+  ],
+  "A_yellow_Flying_Cobras_car_named_Chet_with_checkered_trim_in_898fedcd": [
+   [
+    383,
+    50,
+    783,
+    667
+   ],
+   [
+    783,
+    33,
+    1280,
+    667
+   ]
+  ]
+ }
+}

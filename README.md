@@ -185,6 +185,22 @@ Camera freshness held, with no FAULT. If processing cannot keep up, the camera h
 
 ---
 
+### Trained restraint and phone classifiers (experimental, gated off)
+
+`training/` holds a reproducible CPU pipeline: openly licensed real crops (Wikimedia Commons, Open Images V7,
+our licensed clips; `docs/TRAINING_DATA.md`), a procedural synthetic restraint generator, MobileNetV3-Small
+fine-tuning, ONNX export with parity tests, and evaluation on **real** test crops only. Five rounds are logged in
+`training/eval/history.jsonl` (real-test accuracy 0.42 synthetic-only to 0.84 shipped). The honest result: the
+restraint model called **none of the 7 real open restraints in the test set a hazard**. Public photos contain
+almost no open, partial or visibly locked bars, so the synthetic-to-real gap is not closed (`docs/MODEL_CARD_restraint.md`).
+
+Both models are therefore **gated off**: the backend recomputes `training/eval/gate.json` against the model's exact
+sha256 and allows a certifying output only with at least 200 human-labelled real test crops, including at least
+200 OPEN/PARTIAL, and a false-secure rate of at most 0.5%. Every label today is AI-assisted, so the gate is closed.
+Until it opens, the restraint model can only *add* a HOLD (OPEN/PARTIAL, confidence capped at 0.6) and otherwise
+reports UNKNOWN; the phone model can only add evidence. Rebuild with `training/train/build_models.py`; confirm labels
+with `python training/label_tool/server.py`.
+
 ## Scenarios
 
 The 33 scenarios live in `config/scenarios/*.yaml`. Times are seconds after the start of a boarding

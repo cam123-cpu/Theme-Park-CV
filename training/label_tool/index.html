@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ClearToDispatch label tool</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 16px; max-width: 1100px; margin-inline: auto; }
+  header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  main { display: grid; grid-template-columns: minmax(320px, 1fr) 360px; gap: 20px; margin-top: 14px; }
+  #imgbox { background: #8884; display: flex; align-items: center; justify-content: center; min-height: 480px; border-radius: 6px; }
+  #imgbox img { image-rendering: auto; width: 480px; max-width: 100%; height: auto; }
+  .keys button { display: block; width: 100%; text-align: left; margin: 3px 0; padding: 6px 8px; font-size: 14px; cursor: pointer; }
+  .keys button.cur { outline: 3px solid #2a7; font-weight: 600; }
+  kbd { border: 1px solid #8888; border-radius: 3px; padding: 0 5px; font-size: 12px; }
+  dl { font-size: 13px; display: grid; grid-template-columns: 110px 1fr; gap: 2px 8px; word-break: break-all; }
+  dt { opacity: .7; }
+  .src-human { color: #2a7; font-weight: 700; }
+  .src-ai_assisted { color: #c80; font-weight: 700; }
+  .excluded { color: #d33; font-weight: 700; }
+  #status { font-size: 13px; opacity: .8; }
+  .note { font-size: 12px; opacity: .75; }
+</style>
+</head>
+<body>
+<header>
+  <strong>ClearToDispatch label tool</strong>
+  <label>Task <select id="task"><option>restraint</option><option>phone</option></select></label>
+  <label>Show <select id="filter">
+    <option value="todo">needs human (null / ai_assisted / unsure)</option>
+    <option value="ai_assisted">ai_assisted only</option>
+    <option value="null">unlabelled only</option>
+    <option value="human">human-verified</option>
+    <option value="all">all</option>
+  </select></label>
+  <label>Source <select id="source"><option value="">any</option></select></label>
+  <span id="status"></span>
+</header>
+<main>
+  <div>
+    <div id="imgbox"><img id="img" alt="crop"></div>
+    <p class="note"><kbd>&larr;</kbd>/<kbd>&rarr;</kbd> previous / next &middot; <kbd>Enter</kbd> accept the shown label as human-verified &middot;
+      <kbd>x</kbd> exclude (child subject / irrelevant / broken crop) &middot; <kbd>z</kbd> un-exclude. Labels are written immediately.</p>
+  </div>
+  <div>
+    <div class="keys" id="keys"></div>
+    <dl id="meta"></dl>
+  </div>
+</main>
+<script>
+const KEYS = {
+  restraint: [["1","LOCKED"],["2","CLOSED_UNVERIFIED"],["3","PARTIAL"],["4","OPEN"],["5","no_restraint_visible"],["0","unsure"]],
+  phone: [["1","phone"],["2","no_phone"],["0","unsure"]],
+};
+const HELP = {
+  LOCKED: "restraint closed AND a lock indicator / locked state is visible",
+  CLOSED_UNVERIFIED: "restraint down on the rider, lock not verifiable",
+  PARTIAL: "restraint partly lowered / not snug",
+  OPEN: "restraint fully up",
+  no_restraint_visible: "no ride restraint in the crop",
+  unsure: "cannot tell",
+  phone: "a phone is in / at the hand",
+  no_phone: "empty hand or holding something else",
+};
+let task = "restraint", items = [], view = [], idx = 0;
+const $ = (id) => document.getElementById(id);
+
+async function load() {
+  task = $("task").value;
+  const r = await fetch(`/api/items?task=${task}`);
+  const d = await r.json();
+  items = d.items;
+  const srcs = [...new Set(items.map(i => i.source))].sort();
+  const cur = $("source").value;
+  $("source").innerHTML = '<option value="">any</option>' + srcs.map(s => `<option ${s===cur?"selected":""}>${s}</option>`).join("");
+  applyFilter();
+}
+function applyFilter() {
+  const f = $("filter").value, s = $("source").value;
+  view = items.filter(i => (!s || i.source === s) && (
+    f === "all" ? true :
+    f === "todo" ? (!i.excluded && (i.label_source !== "human" || i.label === "unsure")) :
+    f === "null" ? i.label == null :
+    i.label_source === f));
+  idx = 0;
+  render();
+}
+function render() {
+  const keys = KEYS[task];
+  const it = view[idx];
+  $("status").textContent = view.length ? `${idx + 1} / ${view.length}` : "nothing to show";
+  $("keys").innerHTML = keys.map(([k, l]) =>
+    `<button data-l="${l}" class="${it && it.label === l ? "cur" : ""}" title="${HELP[l]||""}"><kbd>${k}</kbd> ${l} <span class="note">${HELP[l]||""}</span></button>`).join("");
+  document.querySelectorAll(".keys button").forEach(b => b.onclick = () => setLabel(b.dataset.l));
+  if (!it) { $("img").removeAttribute("src"); $("meta").innerHTML = ""; return; }
+  $("img").src = `/img?task=${task}&id=${encodeURIComponent(it.id)}`;
+  const row = (k, v, cls) => `<dt>${k}</dt><dd class="${cls||""}">${v == null ? "&ndash;" : String(v).replace(/</g, "&lt;")}</dd>`;
+  $("meta").innerHTML = row("label", it.label) + row("label_source", it.label_source, "src-" + it.label_source) +
+    (it.excluded ? row("EXCLUDED", it.excluded, "excluded") : "") + row("note", it.label_note) +
+    row("id", it.id) + row("source", it.source) + row("parent", it.parent_image_id) + row("split", it.split) +
+    row("crop", it.crop_method) + row("neg kind", it.neg_kind || it.held_object) + row("author", it.author) + row("license", it.license) +
+    `<dt>page</dt><dd>${/^https?:\/\//.test(it.source_url || "") ? `<a href="${encodeURI(it.source_url)}" target="_blank" rel="noopener noreferrer">open</a>` : "&ndash;"}</dd>`;
+}
+async function post(body) {
+  const it = view[idx];
+  if (!it) return;
+  const r = await fetch("/api/label", { method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ task, id: it.id, ...body }) });
+  const d = await r.json();
+  if (!d.ok) { alert(d.error || "error"); return false; }
+  Object.assign(it, d.item);
+  return true;
+}
+async function setLabel(l) { if (await post({ label: l })) { idx = Math.min(idx + 1, view.length - 1); render(); } }
+document.addEventListener("keydown", async (e) => {
+  if (e.target.tagName === "SELECT") return;
+  const it = view[idx];
+  const hit = KEYS[task].find(([k]) => k === e.key);
+  if (hit) return setLabel(hit[1]);
+  if (e.key === "ArrowRight") { idx = Math.min(idx + 1, view.length - 1); render(); }
+  else if (e.key === "ArrowLeft") { idx = Math.max(idx - 1, 0); render(); }
+  else if (e.key === "Enter" && it && it.label) setLabel(it.label);
+  else if (e.key === "x" && it) { if (await post({ exclude: "human_excluded" })) { idx = Math.min(idx + 1, view.length - 1); render(); } }
+  else if (e.key === "z" && it) { if (await post({ exclude: "" })) render(); }
+});
+$("task").onchange = load; $("filter").onchange = applyFilter; $("source").onchange = applyFilter;
+load();
+</script>
+</body>
+</html>

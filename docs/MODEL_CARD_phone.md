@@ -1,0 +1,111 @@
+# Model card: wrist-crop phone-in-hand classifier (`models/phone_classifier.onnx`)
+
+**Status: trained locally, NOT gated.** It can only ADD phone-in-hand evidence at confidence ≤ 0.6.
+It never removes or lowers a detector phone, so it can only make the station stricter. Nothing below is
+a certified or field-validated accuracy claim.
+
+## Summary
+
+| | |
+|---|---|
+| Task | binary: is a phone held in this wrist crop? classes `(no_phone, phone)` |
+| Architecture | MobileNetV3-Small (torchvision), last layer replaced (2 outputs) |
+| Initialisation | torchvision `MobileNet_V3_Small_Weights.IMAGENET1K_V1` (see Licenses) |
+| Input | float32 `[1, 3, 128, 128]` RGB, ImageNet mean/std, `cv2.INTER_AREA` resize, no letterbox (`app.vision.phone_classifier.preprocess_phone_crop`, imported by the trainer) |
+| Output | float32 `[1, 2]` probabilities = `softmax(logits / T)`, T = 0.92 fitted on real val |
+| Runtime | onnxruntime CPU, opset 17, all weights embedded; the backend has no torch dependency |
+| Built by | `training/train/train_phone.py --name p1` (recipe `training/train/recipe.json`, rebuild `training/train/build_models.py`) |
+| File | locally built, gitignored, not downloadable. SHA-256 pinned in `backend/app/vision/model_table.py` `LOCAL_MODELS` |
+| Gate | `training/eval/gate.json` entry `phone_classifier.onnx`: **not passed** (0 human-labelled test crops) |
+
+## How the app uses it
+`augment.detect_articles_in_crops` runs it on each wrist crop that the pipeline already cuts for the
+detector (`wrist_crop_regions`: MediaPipe wrists, square side ≥ 0.45 × person height). If the detector found
+no phone in that crop and P(phone) ≥ the threshold (0.9, chosen on real val; 0.9 also when the gate entry is
+missing), one `"cell phone"` detection with `class_id = -1` and the crop box is added. Ungated, its confidence
+is `min(P, 0.6)`. The loose-article engine treats it like any other phone evidence.
+
+Gate criteria (re-computed by the backend from raw counts, for the exact pinned file): ≥ 200 HUMAN-labelled
+real test crops, ≥ 50 of them positive, phone precision ≥ 95 % at the threshold. Only then is the 0.6 cap
+lifted. Even gated, the classifier only ever adds evidence.
+
+## Data
+From `training/data/phone_manifest.jsonl` (built by the data agent; "unsure" and unlabelled crops excluded,
+splits are group-aware by parent image / near-duplicate group and re-checked for leaks before training).
+
+| split | crops | phone | label source |
+|---|---|---|---|
+| train | 6,814 | 626 | `open_images_bbox` (Open Images V7 hand boxes overlapping / not overlapping a phone box) |
+| val | 1,343 | 124 | `open_images_bbox` |
+| test | 1,082 | 108 | 865 `open_images_bbox`, 217 `ai_assisted` (crops from our demo clips, labelled by an AI viewer; unverified) |
+
+About 43 % of the training crops are cut like the runtime wrist crops; the rest are tighter Open Images hand
+boxes. The `open_images_bbox` labels are derived from human-drawn Open Images boxes but were not checked
+for this task (a phone box overlapping a hand box does not prove the phone is held). **No test label is
+human-verified for this task.**
+
+## Training
+Class-balanced sampling, 6,000 samples per epoch, batch 64, AdamW (lr 1e-3, one-cycle), label smoothing 0.05,
+augmentation on the uint8 crop (random resized crop, flip, small rotation, colour / gamma, blur, down-up
+scaling, noise, JPEG). Early stopping on REAL val balanced accuracy (patience 3): best epoch 4 of 7,
+val balanced accuracy 0.876. Temperature scaling on real val: NLL 0.214 → 0.213, ECE 0.016 → 0.009.
+torch vs onnxruntime max |Δp| = 4e-6 at export.
+
+Two variants were trained and evaluated. Neither beat `p1` on real val, so `p1` is shipped.
+All three runs are in `training/eval/history.jsonl`:
+
+| run | change | val balanced acc (best epoch) | val P / R @0.9 | test TP / FP / FN @0.9 | clip positives found |
+|---|---|---|---|---|---|
+| `p1` (**shipped**) | baseline | **0.876** | 0.76 / 0.56 | 47 / 7 / 61 | 0 / 41 |
+| `p2` | 3× weight on wrist-style crops, low-res augmentation p = 0.5 | 0.875 | 0.72 / 0.56 | 44 / 15 / 64 | 0 / 41 |
+| `p3_noisy03` | **ablation**: the 395 noisier "phone box inside person box" positives at 0.3× weight (`--noisy-pos-weight 0.3`) | 0.867 | 0.74 / 0.66 | 45 / 14 / 63 | 0 / 41 |
+
+Down-weighting the noisy positives raised val recall but doubled the test false positives. It did not help
+on the clips, so those positives were kept at full weight.
+
+## Evaluation (REAL test split only; `training/eval/reports/phone_p1.json`)
+Threshold 0.9 (no threshold reached 95 % precision on real val).
+
+| subset | n | positives | precision | recall | ECE |
+|---|---|---|---|---|---|
+| all test | 1,082 | 108 | 0.87 (47 / 54) | 0.44 (47 / 108) | 0.023 |
+| `open_images_bbox` | 865 | 67 | 0.87 (47 / 54) | 0.70 (47 / 67) | 0.019 |
+| `ai_assisted` (our clips, unverified labels) | 217 | 41 | — (0 predicted) | **0.00** (0 / 41) | 0.137 |
+
+Real val at 0.9: precision 0.76, recall 0.56.
+
+Clip crops are consecutive frames and strongly correlated, so results are also given per clip (`by_origin`
+in the report):
+
+| origin | n | positives | TP | FP | FN |
+|---|---|---|---|---|---|
+| open_images (held-out groups) | 865 | 67 | 47 | 7 | 20 |
+| cc_phone_in_hand | 14 | 14 | 0 | 0 | 14 |
+| cc_sf_cablecar_boarding | 94 | 23 | 0 | 0 | 23 |
+| cc_subway_phones | 12 | 4 | 0 | 0 | 4 |
+| cc_bleachers_rows / cc_gatekeeper_dispatch / cc_i305_station | 26 / 32 / 39 | 0 | 0 | 0 | 0 |
+
+The model raised no false positives on any clip and also found no phone on any clip.
+
+## Honest conclusions
+* On Open Images-style hand crops the model is useful (precision ≈ 0.87, recall ≈ 0.70 at 0.9).
+* **On crops from our own demo clips it finds nothing.** At threshold 0.5 it recovers 1 of 41 positives
+  (0.3: 5 of 41 with 7 false positives). The domain gap is large: the clips are low resolution, motion-blurred and
+  show phones at a distance, while the training positives are mostly sharp, close photos. In the demo the
+  classifier will therefore rarely add evidence. Because it is additive only, that leaves the system exactly as
+  strict as the detector alone; it does not make anything less safe.
+* Nothing here supports passing the gate: there are no human-labelled test crops.
+
+## Limitations and risks
+* False positives add a capped (0.6) phone article near the rider, which can cause a HOLD that an operator has
+  to resolve. That costs availability, not safety.
+* Not evaluated on children, gloves, night lighting or ride-vehicle viewpoints.
+* Labels come from box overlap or an AI viewer. Verify them with `training/label_tool` before relying on any number.
+
+## Licenses
+* **Base weights:** torchvision ImageNet-1k weights (`mobilenet_v3_small-047dcff4.pth`). The torchvision code is
+  BSD-3-Clause. The weights were trained on ImageNet, whose images are subject to the ImageNet terms of access
+  (non-commercial research and education). PyTorch does not state a separate license for the weights. Treat the
+  fine-tuned model as **research / demo only** until the weights' provenance is cleared for your use.
+* **Training images:** Open Images V7. Images are listed as CC BY 2.0 (per-image author and license URL recorded in
+  the manifest). Annotations are CC BY 4.0. Clip crops come from the CC BY demo clips (`docs/DATA_SOURCES.md`).

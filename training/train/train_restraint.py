@@ -1,0 +1,202 @@
+"""Fine-tune MobileNetV3-Small (ImageNet init) as the 5-class restraint crop classifier.
+
+    training/.venv/Scripts/python training/train/train_restraint.py --name r1 \
+        --synth data/synth/restraint/r1 [--real] [--init data/runs/r1/best.pt]
+
+Classes (= backend 5-score contract): OPEN, PARTIAL, CLOSED (closed, latch unverified), LOCKED,
+NOT_VISIBLE (-> UNKNOWN). Real crops come from training/data/restraint_manifest.jsonl (labels from
+ai_assisted / human / open_images_bbox; "unsure" and unlabelled are excluded; splits are the data
+agent's group-aware splits by parent image / near-duplicate group and are re-checked for leaks).
+
+Sampling: class-balanced within each domain; with --real, ``--real-frac`` of every epoch is real.
+Early stopping and temperature scaling use the REAL val split when it has >= --min-real-val crops;
+otherwise they fall back to synthetic val and the run is flagged ``selection_on: synthetic``.
+The real TEST split is never touched here (training/eval/eval_restraint.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common as C  # noqa: E402
+import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
+from eval.metrics import balanced_accuracy, confusion, ece, false_secure, fit_temperature, nll, softmax  # noqa: E402
+
+
+def sampler_weights(samples: list[C.Sample], real_frac: float, k: int) -> np.ndarray:
+    w = np.zeros(len(samples))
+    doms = {"synth": 1.0 - real_frac, "real": real_frac}
+    for dom, share in doms.items():
+        idx = [i for i, s in enumerate(samples) if s.domain == dom]
+        if not idx or share <= 0:
+            continue
+        counts = np.bincount([samples[i].y for i in idx], minlength=k)
+        present = (counts > 0).sum()
+        for i in idx:
+            w[i] = share / (present * counts[samples[i].y])
+    return w / w.sum()
+
+
+def evaluate(model, samples, k, unsafe=C.R_UNSAFE, secure=C.R_SECURE, task="restraint") -> dict:
+    if not samples:
+        return {"n": 0}
+    logits = C.predict_logits(model, samples, task)
+    y = np.array([s.y for s in samples])
+    p = softmax(logits)
+    cm = confusion(y, p.argmax(1), k)
+    out = {"n": len(samples), "bal_acc": balanced_accuracy(cm), "acc": float((p.argmax(1) == y).mean()),
+           "nll": nll(y, p), "ece": ece(y, p)[0], "cm": cm.tolist()}
+    if task == "restraint":
+        out["false_secure@0.9"] = false_secure(y, p, unsafe, secure, 0.9)
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--round", type=int, default=0)
+    ap.add_argument("--synth", type=Path, nargs="*", default=[])
+    ap.add_argument("--real", action="store_true", help="mix real train crops in")
+    ap.add_argument("--real-frac", type=float, default=0.35)
+    ap.add_argument("--init", type=Path, default=None)
+    ap.add_argument("--epochs", type=int, default=12)
+    ap.add_argument("--samples-per-epoch", type=int, default=8000)
+    ap.add_argument("--bs", type=int, default=64)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--patience", type=int, default=3)
+    ap.add_argument("--min-real-val", type=int, default=30)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--workers", type=int, default=2)
+    a = ap.parse_args()
+    C.seed_all(a.seed)
+    k = len(C.R_CLASSES)
+    out = C.RUNS / a.name
+    out.mkdir(parents=True, exist_ok=True)
+
+    syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
+    real = C.load_real("restraint")
+    train = syn_tr + (real["train"] if a.real else [])
+    if not train:
+        raise SystemExit("no training data")
+    real_frac = a.real_frac if (a.real and real["train"]) else 0.0
+    if not syn_tr:
+        real_frac = 1.0
+    # Selection: REAL val when it is informative (>= 2 classes with >= 10 crops each); "mixed" (mean of
+    # real-val accuracy and synthetic-val balanced accuracy) when real val is degenerate (e.g. only
+    # NOT_VISIBLE crops: selecting on it alone would reward "always NOT_VISIBLE"); else synthetic.
+    rv_counts = np.bincount([s.y for s in real["val"]], minlength=k)
+    # A real val without >= 10 OPEN/PARTIAL crops cannot see the safety-relevant classes, so it is "mixed".
+    if len(real["val"]) >= a.min_real_val and (rv_counts >= 10).sum() >= 2 and rv_counts[[0, 1]].sum() >= 10:
+        selection = "real"
+    elif len(real["val"]) >= 10:
+        selection = "mixed"
+    else:
+        selection = "synthetic"
+    use_real_val = selection == "real"
+    sel_set = real["val"] if use_real_val else syn_va[:1500]
+    print(f"train synth={len(syn_tr)} real={len(real['train']) if a.real else 0} (real_frac={real_frac}) | "
+          f"real val={len(real['val'])} {rv_counts.tolist()} test={len(real['test'])} | selection: {selection}",
+          flush=True)
+
+    model = C.make_model(k)
+    if a.init is not None:
+        model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
+    ds = C.CropDataset(train, "restraint", train=True, seed=a.seed)
+    w = sampler_weights(train, real_frac, k)
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
+    steps = a.epochs * (a.samples_per_epoch // a.bs)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.15)
+    best, best_ep, bad, epochs = -1.0, -1, 0, []
+    for ep in range(a.epochs):
+        ds.epoch = ep
+        sampler = torch.utils.data.WeightedRandomSampler(w, a.samples_per_epoch, replacement=True,
+                                                         generator=torch.Generator().manual_seed(a.seed * 1000 + ep))
+        dl = torch.utils.data.DataLoader(ds, batch_size=a.bs, sampler=sampler, num_workers=a.workers, drop_last=True,
+                                         persistent_workers=False)
+        model.train()
+        t0, tot, n = time.time(), 0.0, 0
+        for x, y in dl:
+            loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            sched.step()
+            tot += loss.item() * len(y)
+            n += len(y)
+        ev_sel = evaluate(model, sel_set, k)
+        ev_syn = evaluate(model, syn_va[:600], k) if use_real_val else ev_sel
+        ev_real = ev_sel if use_real_val else evaluate(model, real["val"], k)
+        if selection == "mixed":
+            score = 0.5 * (ev_real.get("acc") or 0.0) + 0.5 * (ev_syn.get("bal_acc") or 0.0)
+        else:
+            score = ev_sel["bal_acc"] or 0.0
+        rec = {"epoch": ep, "train_loss": tot / max(n, 1), "sel_bal_acc": score, "sel_nll": ev_sel.get("nll"),
+               "synth_val_bal_acc": ev_syn.get("bal_acc"), "real_val_acc": ev_real.get("acc"),
+               "real_val_bal_acc": ev_real.get("bal_acc"), "secs": round(time.time() - t0, 1)}
+        epochs.append(rec)
+        print(json.dumps(rec), flush=True)
+        if score > best + 1e-4:
+            best, best_ep, bad = score, ep, 0
+            torch.save({"state_dict": model.state_dict(), "epoch": ep, "classes": C.R_CLASSES}, out / "best.pt")
+        else:
+            bad += 1
+            if bad >= a.patience:
+                print(f"early stop at epoch {ep} (best {best_ep})", flush=True)
+                break
+
+    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu")["state_dict"])
+    cal_set = real["val"] if use_real_val else (real["val"] + syn_va[:1500])
+    logits = C.predict_logits(model, cal_set, "restraint")
+    y = np.array([s.y for s in cal_set])
+    T = fit_temperature(logits, y)
+    p = softmax(logits / T)
+    final = {"n": len(y), "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k)), "nll_raw": nll(y, softmax(logits)),
+             "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0], "ece_cal": ece(y, p)[0]}
+    onnx_path = out / "restraint_classifier.onnx"
+    C.export_onnx(model, T, onnx_path)
+    parity = onnx_parity(model, T, onnx_path, (real["val"] or syn_va)[:64], C.preprocess_restraint_crop)
+    summary = {
+        "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "data": {"synth_dirs": [str(d) for d in a.synth], "n_synth_train": len(syn_tr),
+                 "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
+                 "n_real_val": len(real["val"]), "n_real_test": len(real["test"])},
+        "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
+        "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs,
+        "temperature": T, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
+        "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
+        "init": str(a.init) if a.init else "imagenet",
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
+    print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))
+
+
+def onnx_parity(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) -> float:
+    """Max |torch - onnxruntime| probability difference on real preprocessed crops."""
+    import onnxruntime as ort
+
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    m = C.Calibrated(model, T).eval()
+    worst = 0.0
+    with torch.no_grad():
+        for s in samples:
+            x = pre(cv2.imread(s.path))
+            a = m(torch.from_numpy(x)).numpy()
+            b = sess.run(None, {"input": x})[0]
+            worst = max(worst, float(np.abs(a - b).max()))
+    if worst > 1e-4:
+        raise SystemExit(f"ONNX parity failed: max abs diff {worst}")
+    return worst
+
+
+if __name__ == "__main__":
+    main()

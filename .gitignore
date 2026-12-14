@@ -29,3 +29,8 @@ eval/reports/*.html
 keys/
 audit.key
 audit-anchors.jsonl
+# Real-image training data (training/data/*.py): crops, originals and download caches are
+# never committed (already covered by data/*); the JSONL manifests in training/data/ are.
+data/train/
+training/data/*.tmp
+training/data/__pycache__/
