@@ -46,6 +46,7 @@ import numpy as np
 
 from app.domain.interfaces import SourceFrame
 from app.domain.models import (
+    ArticleLocation,
     ArticleObservation,
     BBox,
     BeltState,
@@ -56,6 +57,9 @@ from app.domain.models import (
     Keypoint,
     Occupancy,
     OperatorGesture,
+    OverlayModelInfo,
+    OverlaySeat,
+    OverlayTrack,
     PersonObservation,
     PersonRole,
     Posture,
@@ -64,20 +68,38 @@ from app.domain.models import (
     SeatObservation,
     StationState,
     TrainObservation,
+    VisionOverlay,
 )
 from app.loose_articles.taxonomy import map_detector_label
 
-from .annotation import AnnotationBox, annotate_jpeg
+from .annotation import AnnotationBox, annotate_jpeg, apply_privacy, encode_jpeg
+from .augment import detect_articles_in_crops, merge_detections, tiled_detect, wrist_crop_regions
+from .bytetrack import TRACKER_NAME, ByteTracker, KTrack
 from .calibration import CameraCalibration, overlap_fraction, point_in_polygon
 from .detectors import PERSON_BLUR_MIN_SCORE, Detection, Detector, create_detector
+from .motion import (
+    FLAG_MIN_CONF,
+    MotionFeature,
+    ObjectRef,
+    PoseCache,
+    TrailStore,
+    combine_posture,
+    feature_flags,
+    hip_center,
+    person_features,
+    pose_anchor_in_box,
+    pts_to_keypoints,
+    to_coco17,
+)
+from .overlay import finite, provisional_seat_status
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
-from .tracking import IouTracker, TrackInput, iou_matrix
+from .tracking import TrackInput, iou_matrix
 
 log = logging.getLogger(__name__)
 
-TRACKER_VERSION = "iou-tracker/1"
+TRACKER_VERSION = TRACKER_NAME  # "bytetrack-lite/1"
 MI = EvidenceSource.MODEL_INFERENCE
 SIM_ONLY_COMMANDS = {
     "inject_fault", "clear_faults", "load_scenario", "resolve_article", "set_restraint", "add_article",
@@ -95,7 +117,41 @@ class PipelineSettings:
     # Below confidence.occupancy_min_conf (0.7) on purpose: "detector saw nobody" is weak
     # evidence of an empty seat, so the domain reports occupancy UNKNOWN (HOLD), never EMPTY.
     empty_conf: float = 0.6
-    max_pose_persons: int = 6
+    # Pose: at most this many person crops per frame, and stop once pose has used
+    # ``pose_budget_ms`` this frame (at least one crop always runs). Seated riders first,
+    # then the other confirmed persons round-robin (least recently posed first).
+    max_pose_persons: int = 8
+    pose_budget_ms: float = 55.0
+    # Cached keypoints older than this (processed frames) are not used for the seat posture...
+    posture_kp_max_age: int = 2
+    # ...or, for display / motion flags, older than this.
+    overlay_kp_max_age: int = 5
+    # ByteTrack thresholds for persons: >= high_conf is a "high" box; low_conf..high_conf
+    # boxes only continue tracks that were tracked in the previous frame; new tracks are
+    # born from boxes >= person_min_conf.
+    person_high_conf: float = 0.5
+    person_low_conf: float = 0.1
+    object_high_conf: float = 0.45
+    track_max_age: int = 10  # processed frames a confirmed track survives without a match
+    # Tiled inference for crowds (augment.py): "off" | "auto" | "on". "auto" adds a 2-tile pass
+    # while the previous frame had >= tile_min_persons person boxes (>= person_min_conf).
+    tiled_inference: str = "auto"
+    tile_cols: int = 2
+    tile_min_persons: int = 5
+    # Wrist crops for small handheld articles (phones): at most this many crops per frame
+    # (persons with a fresh pose and a visible wrist, round-robin) within the time budget.
+    hand_crops_max: int = 2
+    hand_crop_budget_ms: float = 30.0
+    # Load shedding (stay real-time instead of falling behind): when the smoothed per-frame
+    # processing time exceeds shed_high_frac of the frame period (1 / max_process_fps), the
+    # optional work is dropped step by step (level 1: no tiled pass, 1 wrist crop; 2: no
+    # wrist crops, pose 1 crop; 3: pose every other frame); it is restored below shed_low_frac.
+    # Detection, tracking, seats, blur and the observation are never shed. If even level 3 is
+    # too slow the camera health says "processing too slow" (and the freshness rule FAULTs).
+    load_shedding: bool = True
+    shed_high_frac: float = 0.85
+    shed_low_frac: float = 0.5
+    shed_target_fps: float = 10.0  # budget = 1 / min(max_process_fps, this)
     open_timeout_s: float = 5.0
     jpeg_quality: int = 75
     occlusion_block_px: int = 10
@@ -381,8 +437,36 @@ class VideoSource:
             self.source_version += "+mediapipe-pose-lite"
         self.stale_timeout_s = config.system_health.stale_frame_timeout_ms / 1000.0
 
-        self.person_tracker = IouTracker("p", iou_threshold=0.3, max_age=5, min_hits=2)
-        self.object_tracker = IouTracker("o", iou_threshold=0.2, max_age=5, min_hits=2)
+        s = self.settings
+        self.person_tracker = ByteTracker(
+            "P-", high_thresh=s.person_high_conf, low_thresh=s.person_low_conf, birth_thresh=s.person_min_conf,
+            max_age=s.track_max_age, min_hits=2,
+        )  # fmt: skip
+        self.object_tracker = ByteTracker(
+            "O-", high_thresh=s.object_high_conf, low_thresh=0.25, birth_thresh=0.3, match_iou=0.2, low_match_iou=0.3,
+            max_age=s.track_max_age, min_hits=2,
+        )  # fmt: skip
+        self._pose_cache = PoseCache()
+        self._trails = TrailStore()
+        self.latest_overlay: VisionOverlay | None = None
+        self.latest_jpeg_frame_id: int | None = None
+        self._latest_privacy: tuple[int, np.ndarray] | None = None
+        self._raw_jpeg_cache: tuple[int, bytes] | None = None
+        self._raw_lock = threading.Lock()
+        self.last_pose_ms = 0.0
+        self.last_pose_attempts = self.last_pose_empty = self.last_pose_rejected = 0
+        self.last_process_ms = 0.0
+        self.last_tile_ms = 0.0
+        self.last_hand_ms = 0.0
+        self.last_tiled = False
+        self.last_hand_crops = 0
+        self._last_person_count = 0
+        self._hand_rr: dict[str, int] = {}
+        self.shed_level = 0
+        self._proc_ema: float | None = None
+        self._shed_changed_fid = 0
+        self._pose_call_ema = 0.0
+        self._hand_call_ema = 0.0
         self._calib: CameraCalibration | None = None
         self._loading_complete = False
         self._frame_id = 0
@@ -464,6 +548,8 @@ class VideoSource:
             self._loading_complete = False
             self.person_tracker.reset()
             self.object_tracker.reset()
+            self._pose_cache.reset()
+            self._trails.reset()
             return {"ok": True, "message": "Loading phase restarted; trackers reset"}
         if ctype.lower() in SIM_ONLY_COMMANDS:
             return {"ok": False, "message": f"'{ctype}' is a simulator-only command; not supported in video mode"}
@@ -554,6 +640,7 @@ class VideoSource:
         return SourceFrame(observation=obs, events=[{"type": "camera_health", "status": status.value, "message": error}])
 
     def _process(self, frame: np.ndarray, frame_ts: float, now: float, wall: float) -> SourceFrame:
+        t_start = time.perf_counter()
         s = self.settings
         h, w = frame.shape[:2]
         self._source_size = (w, h)
@@ -581,10 +668,26 @@ class VideoSource:
             dets, model_ok, model_err = [], False, f"detector error: {e}"
             events.append({"type": "model_error", "message": str(e)})
         self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
+        # Crowded scene: extra tiled pass at ~1.8x resolution (adds boxes only; augment.py).
+        self.last_tile_ms, self.last_tiled = 0.0, False
+        tiled = s.tiled_inference == "on" or (
+            s.tiled_inference == "auto" and self._last_person_count >= s.tile_min_persons and self.shed_level == 0
+        )
+        if model_ok and tiled:
+            t1 = time.perf_counter()
+            try:
+                dets = merge_detections(dets, tiled_detect(self.detector, frame, s.tile_cols))
+                self.last_tiled = True
+            except Exception as e:
+                log.warning("tiled detection failed: %s", e)
+            self.last_tile_ms = (time.perf_counter() - t1) * 1000.0
+        self._last_person_count = sum(1 for d in dets if d.label == "person" and d.confidence >= s.person_min_conf)
 
         # --- tracking
+        # ByteTrack: boxes down to person_low_conf may *continue* a track that was tracked in the
+        # previous frame; only boxes >= person_min_conf can start one.
         persons_in = [
-            TrackInput(d.bbox, d.confidence, "person") for d in dets if d.label == "person" and d.confidence >= s.person_min_conf
+            TrackInput(d.bbox, d.confidence, "person") for d in dets if d.label == "person" and d.confidence >= s.person_low_conf
         ]
         # Articles are tracked on the MAPPED ArticleClass (single taxonomy: app.loose_articles), with
         # the raw COCO label as a vote, so cup/bottle flicker on one object still confirms one track.
@@ -601,11 +704,9 @@ class VideoSource:
                         vote_label=d.label,
                     )
                 )  # fmt: skip
-        self.person_tracker.update(persons_in)
-        self.object_tracker.update(objects_in)
+        self.person_tracker.update(persons_in, frame_ts)
         persons_vis = self.person_tracker.visible(confirmed_only=False)
         confirmed = [t for t in persons_vis if t.confirmed]
-        objects_vis = self.object_tracker.visible(confirmed_only=True)
 
         # --- frame quality
         small = cv2.resize(frame, (160, max(1, int(round(160 * h / w)))), interpolation=cv2.INTER_AREA)
@@ -622,9 +723,51 @@ class VideoSource:
         seat_obs: list[SeatObservation] = []
         seat_states: dict[str, str] = {}
         annot_kps: dict[str, list[Keypoint]] = {}
-        posed = 0
         assigned_ids = {pid for pid, _ in assigned.values()}
+        seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
         occ_min = self.config.confidence.occupancy_min_conf
+
+        # --- pose: seated riders first, then other confirmed persons round-robin, time-budgeted
+        fresh_pose = self._run_pose(frame, confirmed, [p for p, _ in assigned.values()], assigned_ids, fid, frame_ts)
+
+        # --- wrist crops: small handheld articles (phones) at higher resolution, then object tracking
+        if model_ok:
+            for d in self._hand_crop_detections(frame, confirmed, fresh_pose, fid):
+                cls, mapped_conf = map_detector_label(d.label, d.confidence)
+                if cls is None:
+                    continue
+                cand = TrackInput(
+                    d.bbox, d.confidence, cls.value,
+                    {"article_class": cls, "conf": mapped_conf, "raw_label": d.label, "raw_conf": d.confidence,
+                     "via": "wrist-crop"},
+                    vote_label=d.label,
+                )  # fmt: skip
+                dup = [o for o in objects_in if o.label == cand.label and _iou(o.bbox, cand.bbox) >= 0.3]
+                if not dup:
+                    objects_in.append(cand)
+                elif cand.confidence > max(o.confidence for o in dup):
+                    objects_in[objects_in.index(dup[0])] = cand
+        self.object_tracker.update(objects_in, frame_ts)
+        objects_vis = self.object_tracker.visible(confirmed_only=True)
+
+        # --- motion features per confirmed person (keypoints + Kalman velocity + nearby objects)
+        object_refs = [
+            ObjectRef(
+                t.track_id, t.bbox, getattr(t.extra.get("article_class"), "value", str(t.extra.get("article_class"))),
+                t.voted_label, float(t.extra.get("conf", t.confidence)),
+            )
+            for t in objects_vis
+            if t.extra.get("article_class") is not None
+        ]  # fmt: skip
+        features: dict[str, dict[str, MotionFeature]] = {}
+        feature_kp_age: dict[str, int | None] = {}
+        for t in confirmed:
+            sid_t = seat_of.get(t.track_id)
+            max_age = s.posture_kp_max_age if sid_t is not None else s.overlay_kp_max_age
+            cached = self._pose_cache.get(t.track_id, t.bbox, fid, max_age)
+            feature_kp_age[t.track_id] = cached[1] if cached else None
+            poly_t = calib.seat_polygons.get(sid_t) if sid_t is not None else None
+            features[t.track_id] = person_features(t.bbox, cached[0] if cached else None, poly_t, object_refs)
         for sid in self.config.seat_ids():
             poly = calib.seat_polygons.get(sid)
             if poly is None:
@@ -666,18 +809,19 @@ class VideoSource:
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
                     seat_states[sid] = f"UNKNOWN (low-confidence rider {trk.confidence:.2f})"
                     continue
-                kps: list[Keypoint] = []
-                if self.pose.available and posed < s.max_pose_persons:
-                    posed += 1
-                    try:
-                        kps = self.pose.estimate(frame, trk.bbox)
-                    except Exception as e:
-                        log.warning("pose failed: %s", e)
-                        kps = []
+                cached = self._pose_cache.get(pid, trk.bbox, fid, s.posture_kp_max_age)
+                kps = [k for k in pts_to_keypoints(cached[0] if cached else None) if k.confidence > 0.0]
                 annot_kps[pid] = kps
                 posture, p_conf, p_detail = classify_posture(
                     trk.bbox, poly, kps, method=self.pose.method if kps else "bbox-heuristic"
                 )
+                feats = features.get(pid)
+                if feats:
+                    posture, p_conf, extra_detail = combine_posture(posture, p_conf, feats)
+                    p_detail.update(extra_detail)
+                    p_detail["motion_features"] = {k: f.as_dict() for k, f in feats.items()}
+                p_detail["keypoints_age_frames"] = cached[1] if cached else None
+                p_detail["speed_px_s"] = round(float(np.hypot(*trk.velocity)), 1) if isinstance(trk, KTrack) else None
                 detail.update(p_detail)
                 detail["seat_overlap"] = round(overlap, 3)
                 seat_obs.append(
@@ -737,11 +881,25 @@ class VideoSource:
         ]
 
         # --- loose-article candidates
+        # "In hand" from the wrist-object heuristic (conf <= 0.6). HAND is an UNSECURED location,
+        # so this can only make the loose-article check stricter, and below secured_min_conf the
+        # engine ignores the claim and derives the location from zones / seats as before.
+        held: dict[str, float] = {}
+        for feats in features.values():
+            ho = feats.get("hand_object")
+            if ho is not None and ho.value is True and ho.conf >= FLAG_MIN_CONF:
+                oid = str(ho.detail.get("object_track_id"))
+                held[oid] = max(held.get(oid, 0.0), ho.conf)
         articles = []
         for t in objects_vis:
             cls = t.extra.get("article_class")
             if cls is None:
                 continue
+            hand_kw: dict[str, Any] = (
+                {"observed_location": ArticleLocation.HAND, "containment_conf": round(held[t.track_id], 3)}
+                if t.track_id in held
+                else {}
+            )
             articles.append(
                 ArticleObservation(
                     observation_id=f"f{fid}-{t.track_id}",
@@ -752,6 +910,7 @@ class VideoSource:
                     confidence=round(float(t.extra.get("conf", t.confidence)), 4),
                     bbox=self._bbox(t.bbox),
                     source=MI,
+                    **hand_kw,
                 )
             )
 
@@ -763,6 +922,10 @@ class VideoSource:
         if light < hc.min_lighting_score or global_occ > hc.max_global_occlusion or fps < hc.min_fps or calib_mismatch:
             status = CameraStatus.DEGRADED
         notes = list(getattr(self.detector, "notes", None) or [])
+        slow = self._too_slow_message()
+        if slow:
+            notes.append(slow)
+            status = CameraStatus.DEGRADED if status == CameraStatus.OK else status
         health = CameraHealth(
             camera_id=self.camera_id,
             status=status,
@@ -798,6 +961,11 @@ class VideoSource:
         )
 
         # --- annotation (frame pixel space)
+        for t in confirmed:  # display keypoints for non-seated persons too (cached up to overlay_kp_max_age)
+            if t.track_id not in annot_kps:
+                c = self._pose_cache.get(t.track_id, t.bbox, fid, s.overlay_kp_max_age)
+                if c is not None:
+                    annot_kps[t.track_id] = [k for k in pts_to_keypoints(c[0]) if k.confidence > 0.0]
         boxes = [
             AnnotationBox(
                 t.bbox, "person", t.confidence, t.track_id, "person", annot_kps.get(t.track_id, []),
@@ -807,7 +975,13 @@ class VideoSource:
         ]  # fmt: skip
         boxes += [AnnotationBox(t.bbox, t.voted_label, t.confidence, t.track_id, "object") for t in objects_vis]
         face_blur = self.config.privacy.face_blur
-        blur_boxes = self._blur_boxes(dets, annot_kps) if face_blur and model_ok else []
+        # Blur placement uses only keypoints from a pose that ran on THIS frame; cached (shifted)
+        # keypoints could put the blur next to the face, so those tracks get the box-top region.
+        blur_kps = {tid: [k for k in pts_to_keypoints(pts) if k.confidence > 0.0] for tid, pts in fresh_pose.items()}
+        blur_boxes = self._blur_boxes(dets, blur_kps) if face_blur and model_ok else []
+        full_frame_privacy = face_blur and not model_ok
+        privacy = apply_privacy(frame, blur_boxes, face_blur, full_frame_privacy)
+        self._latest_privacy = (fid, privacy[0])  # graphics-free blurred frame (annotate=0)
         hud = [
             f"{self.detector.name} {self.detector.version}" + ("" if model_ok else " UNAVAILABLE"),
             f"infer {self.last_latency_ms:.0f} ms | {fps:.1f} fps | lost {self.dropped_frames} | budget-skipped {self.skipped_frames}",
@@ -821,22 +995,292 @@ class VideoSource:
             jpeg = annotate_jpeg(
                 frame, calib, boxes, seat_states=seat_states, hud_lines=hud,
                 face_blur=face_blur, quality=s.jpeg_quality,
-                blur_boxes=blur_boxes, full_frame_privacy=face_blur and not model_ok,
+                blur_boxes=blur_boxes, full_frame_privacy=full_frame_privacy, privacy=privacy,
             )  # fmt: skip
         except Exception as e:  # pragma: no cover - annotation must never take the pipeline down
             log.warning("annotation failed: %s", e)
             jpeg = None
         self.latest_jpeg = jpeg
+        self.latest_jpeg_frame_id = fid if jpeg is not None else None
+
+        # --- structured overlay for client-side rendering (VIDEO mode WebSocket "vision" message)
+        self.last_process_ms = (time.perf_counter() - t_start) * 1000.0
+        self._update_shedding(fid)
+        try:
+            self.latest_overlay = self._build_overlay(
+                fid, frame_ts, now, w, h, fps, calib, seat_states, assigned, features, feature_kp_age,
+                model_ok, privacy[1], len(confirmed), len(fresh_pose),
+            )  # fmt: skip
+        except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
+            log.warning("overlay failed: %s", e)
+            self.latest_overlay = None
         return SourceFrame(observation=obs, annotated_jpeg=jpeg, events=events)
+
+    # ------------------------------------------------------------------ pose / overlay
+
+    def _update_shedding(self, fid: int) -> None:
+        """Adapt the optional work to the CPU (see PipelineSettings.load_shedding)."""
+        ms = self.last_process_ms
+        self._proc_ema = ms if self._proc_ema is None else 0.7 * self._proc_ema + 0.3 * ms
+        s = self.settings
+        if not s.load_shedding:
+            return
+        period = self._frame_budget_ms()
+        since = fid - self._shed_changed_fid
+        if self._proc_ema > s.shed_high_frac * period and self.shed_level < 3 and since >= 3:
+            self.shed_level += 1
+            self._shed_changed_fid = fid
+        elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= 20:
+            self.shed_level -= 1
+            self._shed_changed_fid = fid
+
+    def _frame_budget_ms(self) -> float:
+        """Per-frame time budget: the processing period, but never shorter than 1 / shed_target_fps."""
+        s = self.settings
+        return 1000.0 / max(1e-6, min(s.max_process_fps, s.shed_target_fps))
+
+    def _too_slow_message(self) -> str | None:
+        s = self.settings
+        period = self._frame_budget_ms()
+        ema = self._proc_ema
+        if ema is None or ema <= 1.5 * period or (s.load_shedding and self.shed_level < 3):
+            return None
+        return (
+            f"processing too slow: {ema:.0f} ms/frame for a {period:.0f} ms budget "
+            f"({1000.0 / ema:.1f} fps possible on this CPU; optional work already shed)"
+        )
+
+    def _hand_crop_detections(self, frame: np.ndarray, confirmed: list, fresh_pose: dict, fid: int) -> list[Detection]:
+        """Detector on crops around the wrists of persons posed this frame (round-robin, capped)."""
+        s = self.settings
+        self.last_hand_ms, self.last_hand_crops = 0.0, 0
+        max_crops = 0 if self.shed_level >= 2 else (min(1, s.hand_crops_max) if self.shed_level == 1 else s.hand_crops_max)
+        if max_crops <= 0 or not fresh_pose:
+            return []
+        h, w = frame.shape[:2]
+        by_id = {t.track_id: t for t in confirmed}
+        cands = [(tid, by_id[tid].bbox, pts) for tid, pts in fresh_pose.items() if tid in by_id]
+        regions = wrist_crop_regions(cands, (w, h))
+        regions.sort(key=lambda r: self._hand_rr.get(r[0], -1))
+        t0 = time.perf_counter()
+        out: list[Detection] = []
+        for i, region in enumerate(regions[:max_crops]):
+            if i and (time.perf_counter() - t0) * 1000.0 + self._hand_call_ema > s.hand_crop_budget_ms:
+                break
+            tc = time.perf_counter()
+            self._hand_rr[region[0]] = fid
+            try:
+                out += detect_articles_in_crops(self.detector, frame, [region])
+            except Exception as e:
+                log.warning("wrist-crop detection failed: %s", e)
+            self.last_hand_crops += 1
+            call_ms = (time.perf_counter() - tc) * 1000.0
+            self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
+        live = {t.track_id for t in self.person_tracker.live()}
+        self._hand_rr = {k: v for k, v in self._hand_rr.items() if k in live}
+        self.last_hand_ms = (time.perf_counter() - t0) * 1000.0
+        return out
+
+    def _run_pose(
+        self, frame: np.ndarray, confirmed: list, priority: list[str], seated: set[str], fid: int, t: float
+    ) -> dict[str, list[tuple[float, float, float]]]:
+        """Pose on confirmed person crops: seated riders first, then round-robin, at most
+        ``max_pose_persons`` crops and ``pose_budget_ms`` per frame. Returns the keypoints
+        (COCO-17, smoothed) of the tracks posed on this frame. Without a pose model nothing
+        runs and every track's keypoints stay None (never fabricated)."""
+        s = self.settings
+        live_ids = {x.track_id for x in self.person_tracker.live()}
+        self._pose_cache.prune(live_ids)
+        self.last_pose_ms = 0.0
+        self.last_pose_attempts = self.last_pose_empty = self.last_pose_rejected = 0
+        if not self.pose.available or not confirmed:
+            return {}
+        if self.shed_level >= 3 and fid % 2:
+            return {}  # load shedding: pose every other frame
+        max_n = 1 if self.shed_level >= 2 else s.max_pose_persons
+        by_id = {x.track_id: x for x in confirmed}
+        order = self._pose_cache.schedule(list(by_id), priority, max_n)
+        t0 = time.perf_counter()
+        fresh: dict[str, list[tuple[float, float, float]]] = {}
+        for i, tid in enumerate(order):
+            # stop before a crop that would (by the running average) overrun the budget
+            if i and (time.perf_counter() - t0) * 1000.0 + self._pose_call_ema > s.pose_budget_ms:
+                break
+            tc = time.perf_counter()
+            trk = by_id[tid]
+            self._pose_cache.mark_attempt(tid, fid)
+            # Non-seated persons get a wider crop (+15 % per side; MediaPipe's own person detector
+            # misses small, tightly cropped people: 0/4 -> 4/4 poses on cc_ttd_prestage). Seated
+            # riders keep the tight crop because neighbours sit right next to them.
+            box = trk.bbox if tid in seated else _expand(trk.bbox, 0.15, frame.shape[1], frame.shape[0])
+            try:
+                raw = self.pose.estimate(frame, box)
+            except Exception as e:
+                log.warning("pose failed: %s", e)
+                raw = []
+            pts = to_coco17(raw)
+            self.last_pose_attempts += 1
+            self.last_pose_empty += int(pts is None)
+            # Seated riders are checked against their seat polygon in classify_posture; anyone
+            # else must at least have the pose anchored inside their own box.
+            if pts is not None and tid not in seated and not pose_anchor_in_box(pts, trk.bbox):
+                pts = None
+                self.last_pose_rejected += 1
+            self._pose_cache.put(tid, pts, trk.bbox, fid, t)
+            call_ms = (time.perf_counter() - tc) * 1000.0
+            self._pose_call_ema = call_ms if not self._pose_call_ema else 0.7 * self._pose_call_ema + 0.3 * call_ms
+            if pts is not None:
+                fresh[tid] = self._pose_cache.entries[tid].pts
+        self.last_pose_ms = (time.perf_counter() - t0) * 1000.0
+        return fresh
+
+    def _build_overlay(
+        self, fid: int, frame_ts: float, now: float, w: int, h: int, fps: float, calib: CameraCalibration,
+        seat_states: dict[str, str], assigned: dict, features: dict[str, dict[str, MotionFeature]],
+        feature_kp_age: dict[str, int | None], model_ok: bool, privacy_text: str, n_persons: int, n_posed: int,
+    ) -> VisionOverlay:  # fmt: skip
+        s = self.settings
+        seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
+
+        def clip(b) -> tuple[float, float, float, float]:
+            x1, y1, x2, y2 = (finite(v) for v in b)
+            return (min(max(x1, 0.0), w), min(max(y1, 0.0), h), min(max(x2, 0.0), w), min(max(y2, 0.0), h))
+
+        def seat_at(b) -> str | None:
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            for sid, poly in calib.seat_polygons.items():
+                if point_in_polygon((cx, cy), poly):
+                    return sid
+            return None
+
+        tracks: list[OverlayTrack] = []
+        for kind, tracker in (("person", self.person_tracker), ("object", self.object_tracker)):
+            for t in tracker.live():
+                lost = t.time_since_update > 0
+                if lost and not t.confirmed:
+                    continue  # a tentative box that vanished is not worth drawing
+                box = clip(t.predicted_bbox if lost and isinstance(t, KTrack) else t.bbox)
+                pts = None
+                if kind == "person" and not lost and t.confirmed:
+                    c = self._pose_cache.get(t.track_id, t.bbox, fid, s.overlay_kp_max_age)
+                    pts = c[0] if c else None
+                if not lost:
+                    hx, hy = hip_center(t.bbox, pts) if kind == "person" else ((t.bbox[0] + t.bbox[2]) / 2, (t.bbox[1] + t.bbox[3]) / 2)
+                    self._trails.add(t.track_id, frame_ts, hx, hy)
+                flags = []
+                if not t.confirmed:
+                    flags.append("new")
+                if lost:
+                    flags.append("lost")
+                if kind == "person" and not lost:
+                    flags += feature_flags(features.get(t.track_id, {}))
+                vx, vy = t.velocity if isinstance(t, KTrack) else (0.0, 0.0)
+                cls = t.extra.get("article_class")
+                tracks.append(
+                    OverlayTrack(
+                        track_id=t.track_id,
+                        kind=kind,  # type: ignore[arg-type]
+                        label="person" if kind == "person" else t.voted_label,
+                        article_class=None if cls is None else getattr(cls, "value", str(cls)),
+                        bbox=box,
+                        conf=finite(t.confidence, 3),
+                        velocity=(finite(vx), finite(vy)),
+                        trail=self._trails.get(t.track_id)[-40:],
+                        keypoints=[(finite(x), finite(y), finite(sc, 3)) for x, y, sc in pts] if pts else None,
+                        seat_id=seat_of.get(t.track_id) if kind == "person" else seat_at(t.bbox),
+                        flags=flags,
+                        age_frames=int(t.age),
+                    )
+                )
+        live_ids = {x.track_id for x in self.person_tracker.live()} | {x.track_id for x in self.object_tracker.live()}
+        self._trails.prune(live_ids)
+
+        seats = [
+            OverlaySeat(
+                seat_id=sid,
+                polygon=[(finite(x), finite(y)) for x, y in poly.tolist()],
+                status=provisional_seat_status(seat_states.get(sid, "UNKNOWN")),  # type: ignore[arg-type]
+                occupant=assigned[sid][0] if sid in assigned else None,
+            )
+            for sid, poly in calib.seat_polygons.items()
+        ]
+        notes = [f"restraint: {self.restraint.name} (no trained restraint model: UNKNOWN)"]
+        if not model_ok:
+            notes.append(f"person detector unavailable: {self._model_error() or 'model error'}")
+        if not self.pose.available:
+            notes.append(f"pose unavailable ({getattr(self.pose, 'error', None) or 'no model'}): keypoints null")
+        elif n_persons:
+            notes.append(
+                f"pose: {n_posed}/{n_persons} persons posed this frame (round-robin, {self.last_pose_ms:.0f} ms); "
+                f"keypoints up to {s.overlay_kp_max_age} frames old are shifted with the box"
+            )
+        if self.shed_level:
+            notes.append(
+                f"load shedding level {self.shed_level}/3 (processing {self._proc_ema or 0:.0f} ms/frame): "
+                + ["", "no tiled pass, 1 wrist crop", "no tiled pass / wrist crops, pose 1 crop per frame",
+                   "no tiled pass / wrist crops, pose 1 crop every other frame"][self.shed_level]
+            )  # fmt: skip
+        if self.last_tiled:
+            notes.append(f"crowd: {s.tile_cols}-tile detection pass ({self.last_tile_ms:.0f} ms)")
+        if self.last_hand_crops:
+            notes.append(f"wrist crops: {self.last_hand_crops} small-object detection crop(s) ({self.last_hand_ms:.0f} ms)")
+        notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
+        if privacy_text:
+            notes.append(privacy_text)
+        latency_ms = max(0.0, (now - frame_ts) * 1000.0) + self.last_process_ms
+        return VisionOverlay(
+            camera_id=self.camera_id,
+            frame_id=fid,
+            t=finite(frame_ts, 3),
+            width=int(w),
+            height=int(h),
+            fps=finite(fps, 2),
+            latency_ms=finite(latency_ms, 1),
+            model=OverlayModelInfo(
+                detector=f"{self.detector.name}/{self.detector.version}" + ("" if model_ok else " (unavailable)"),
+                pose=self.pose.name if self.pose.available else None,
+                tracker=TRACKER_NAME,
+            ),
+            tracks=tracks,
+            seats=seats,
+            notes=notes,
+        )
+
+    def latest_raw_jpeg(self) -> tuple[int, bytes] | None:
+        """(frame_id, JPEG) of the latest processed frame after the privacy step (face blur /
+        full-frame pixelation) but WITHOUT any burned-in graphics. Encoded lazily, once per frame."""
+        latest = self._latest_privacy
+        if latest is None:
+            return None
+        fid, img = latest
+        with self._raw_lock:
+            cached = self._raw_jpeg_cache
+            if cached is not None and cached[0] == fid:
+                return cached
+            out = (fid, encode_jpeg(img, self.settings.jpeg_quality))
+            self._raw_jpeg_cache = out
+            return out
+
+    def latest_annotated_jpeg(self) -> tuple[int, bytes] | None:
+        jpeg, fid = self.latest_jpeg, self.latest_jpeg_frame_id
+        if jpeg is None or fid is None:
+            return None
+        return fid, jpeg
 
     def _blur_boxes(self, dets: list[Detection], annot_kps: dict[str, list[Keypoint]]) -> list[AnnotationBox]:
         """Regions to obscure: every LIVE person track (including tracks not re-detected this
-        frame, at their last bbox, up to max_age frames) plus raw person detections down to
-        ``blur_person_min_conf`` that do not duplicate a track. Used for blur only."""
+        frame: at their last bbox AND at their Kalman-predicted box, up to max_age frames) plus
+        raw person detections down to ``blur_person_min_conf`` that do not duplicate a track.
+        Used for blur only."""
         live = self.person_tracker.live()
         out = [
             AnnotationBox(t.bbox, "person", t.confidence, t.track_id, "person", annot_kps.get(t.track_id, []))
             for t in live
+        ]
+        out += [
+            AnnotationBox(t.predicted_bbox, "person", t.confidence, t.track_id, "person")
+            for t in live
+            if t.time_since_update > 0 and isinstance(t, KTrack)
         ]
         raw = [d for d in dets if d.label == "person" and d.confidence >= self.settings.blur_person_min_conf]
         if raw:
@@ -877,6 +1321,16 @@ class VideoSource:
         if not total:
             return 1.0, False  # no grid block centre inside the seat: fail safe, treat as occluded
         return inside / total, True
+
+
+def _expand(b, frac: float, w: int, h: int) -> tuple[float, float, float, float]:
+    x1, y1, x2, y2 = b
+    dx, dy = (x2 - x1) * frac, (y2 - y1) * frac
+    return (max(0.0, x1 - dx), max(0.0, y1 - dy), min(float(w), x2 + dx), min(float(h), y2 + dy))
+
+
+def _iou(a, b) -> float:
+    return float(iou_matrix(np.array([a], np.float32), np.array([b], np.float32))[0, 0])
 
 
 def calib_overlap(calib: CameraCalibration, bbox, poly) -> float:

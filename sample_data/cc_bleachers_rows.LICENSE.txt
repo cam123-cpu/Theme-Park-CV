@@ -1,0 +1,22 @@
+People Sitting on the Bleachers
+===============================
+
+Author / creator : Kelly (https://www.pexels.com/@kelly/)
+Source page      : https://www.pexels.com/video/people-sitting-on-the-bleachers-7353399/
+Original file    : https://videos.pexels.com/video-files/7353399/7353399-hd_1920_1080_24fps.mp4
+Original sha256  : 02bae373ef8148c6428078627a59bfae3b78aa6cb4fd3ad765c9575310732274
+License          : Pexels License  <https://www.pexels.com/license/>
+Retrieved        : 2026-12-13
+
+Attribution line : "People Sitting on the Bleachers" by Kelly on Pexels, Pexels License (scaled, re-encoded).
+
+CHANGES MADE (this is a modified version of the original):
+  - trimmed to 0.00-7.25 s of the original
+  - scaled to 1280x720, 24.00 fps, re-encoded (mp4v), audio removed
+  - no other edits. ClearToDispatch may additionally blur faces and draw overlays at display time.
+
+Pexels License: free to use and modify, attribution not required (given anyway).
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

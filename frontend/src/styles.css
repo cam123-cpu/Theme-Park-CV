@@ -2726,3 +2726,435 @@ b {
   font-size: 14px;
   line-height: 1.5;
 }
+
+/* ------------------------------------------------------------------ live cv */
+.sv-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+}
+.sv-source.src-syn {
+  color: #c9b98a;
+}
+.livecv {
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 8px;
+  min-height: 0;
+}
+.lcv-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 6px;
+}
+.lcv-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.lcv-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  border: 1px solid var(--hair-2);
+  background: transparent;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.lcv-toggle:hover {
+  color: var(--fg);
+}
+.lcv-toggle.is-on {
+  color: var(--fg);
+  background: var(--surface-3);
+}
+.lcv-toggle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+.lcv-toggle.is-on .lcv-toggle-dot {
+  background: currentColor;
+}
+.lcv-edit-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-dim);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lcv-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r);
+  background: #050607;
+  overflow: hidden;
+}
+.lcv-frame {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #07090b;
+}
+.lcv-video,
+.lcv-overlay,
+.lcv-calib {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+img.lcv-video {
+  object-fit: fill;
+}
+.lcv-novideo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--fg-faint);
+}
+.lcv-overlay.is-editing {
+  pointer-events: none;
+}
+.is-stale .lcv-video {
+  filter: grayscale(1) brightness(0.55);
+}
+.lcv-hud {
+  position: absolute;
+  pointer-events: none;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #c9d2dc;
+}
+.lcv-hud-tl {
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  padding: 5px 9px 6px;
+  font-size: 10px;
+  line-height: 1.45;
+  border-radius: 6px;
+  background: rgba(8, 10, 12, 0.66);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  max-width: 46%;
+}
+.lcv-hud-tl > span {
+  color: #9aa4ae;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lcv-hud-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--fg);
+  margin-bottom: 2px;
+}
+.lcv-hud-cam,
+.lcv-hud-frame {
+  letter-spacing: 0;
+  font-weight: 400;
+  color: #9aa4ae;
+}
+.lcv-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--info);
+  box-shadow: 0 0 0 3px rgba(106, 162, 255, 0.18);
+}
+.lcv-hud-tr {
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 50%;
+}
+.lcv-badges {
+  display: flex;
+  gap: 6px;
+}
+.lcv-hud-model {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(8, 10, 12, 0.6);
+  color: #8c96a1;
+  font-size: 10px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lcv-hud-model:empty {
+  display: none;
+}
+.lcv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: rgba(8, 10, 12, 0.72);
+  border: 1px solid var(--hair-2);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  pointer-events: auto;
+}
+.lcv-badge[hidden] {
+  display: none;
+}
+.lcv-badge-syn {
+  color: #e3d3a4;
+  border-color: rgba(227, 211, 164, 0.35);
+}
+.lcv-badge-stale {
+  color: var(--muted-fg);
+  border-style: dashed;
+}
+.lcv-hud-bl {
+  left: 10px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(8, 10, 12, 0.66);
+  color: #aab3bd;
+}
+.lcv-hud-bl[hidden] {
+  display: none;
+}
+.lcv-calib-seat polygon {
+  fill: rgba(106, 162, 255, 0.08);
+  stroke: var(--info);
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+.lcv-calib-seat.is-active polygon {
+  fill: rgba(106, 162, 255, 0.16);
+  stroke-dasharray: none;
+}
+.lcv-calib-seat text {
+  fill: #dbe6ff;
+  font-family: var(--mono);
+  font-weight: 600;
+  pointer-events: none;
+}
+.lcv-vertex {
+  fill: #0b0c0e;
+  stroke: #fff;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+  touch-action: none;
+}
+.lcv-vertex:hover,
+.lcv-vertex:focus-visible {
+  fill: var(--info);
+  outline: none;
+}
+.lcv-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.lcv-side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 10px 12px 6px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.lcv-side-head .muted {
+  font-weight: 400;
+  font-size: 11px;
+}
+.lcv-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+}
+.lcv-side-sub {
+  padding: 8px 6px 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+}
+.lcv-side-empty {
+  padding: 0 12px;
+  font-size: 12px;
+}
+.lcv-side-note {
+  margin: 0;
+  padding: 8px 12px 10px;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  border-top: 1px solid var(--hair);
+}
+.lcv-tracks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lcv-track {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.lcv-track:hover {
+  background: var(--surface-3);
+}
+.lcv-track.is-sel {
+  background: var(--surface-3);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.lcv-track.is-lost {
+  opacity: 0.5;
+}
+.lcv-track-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+.lcv-track-id {
+  font-weight: 600;
+  color: var(--fg);
+}
+.lcv-track-name {
+  color: var(--fg-dim);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lcv-track-speed {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+.lcv-track-mid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lcv-spark-line {
+  fill: none;
+  stroke: #9fc7f0;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.lcv-spark-fill {
+  fill: rgba(159, 199, 240, 0.1);
+  stroke: none;
+}
+.lcv-seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--tone, var(--fg-dim));
+}
+.lcv-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.lcv-flag {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--hair-2);
+  color: var(--fg);
+}
+.lcv-flag-new,
+.lcv-flag-lost {
+  color: var(--fg-faint);
+  border-style: dashed;
+}
+.lcv-yaml-modal {
+  width: min(640px, 92vw);
+}
+.lcv-yaml {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--hair-2);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lcv-live-dot {
+    box-shadow: none;
+  }
+}
+.lcv-side-note p {
+  margin: 0;
+}
+.lcv-notes {
+  margin: 0 0 6px;
+  padding: 0 0 0 14px;
+  color: var(--fg-dim);
+}
+.lcv-notes-box {
+  margin-bottom: 6px;
+}
+.lcv-notes-box summary {
+  cursor: pointer;
+  color: var(--fg-dim);
+}
+.lcv-notes-box .lcv-notes {
+  margin-top: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}

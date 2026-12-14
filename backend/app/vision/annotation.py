@@ -108,10 +108,15 @@ def _obscure(img: np.ndarray, region: BoxT) -> None:
     if x2 - x1 < 2 or y2 - y1 < 2:
         return
     roi = img[y1:y2, x1:x2]
-    # Pixelate then blur: harder to reverse than a light gaussian.
-    small = cv2.resize(roi, (max(1, (x2 - x1) // 12), max(1, (y2 - y1) // 12)), interpolation=cv2.INTER_AREA)
+    # Pixelate then blur: harder to reverse than a light gaussian. The blur runs on the 1/12
+    # pixelated image (same information, ~144x cheaper than a large kernel at full size: a
+    # 300-px head region took ~20 ms per region), then is upscaled back.
+    sw, sh = max(1, (x2 - x1) // 12), max(1, (y2 - y1) // 12)
+    small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_AREA)
+    ks = max(3, (min(sw, sh) // 4) | 1)
+    small = cv2.GaussianBlur(small, (ks, ks), 0, borderType=cv2.BORDER_REPLICATE)
     pix = cv2.resize(small, (x2 - x1, y2 - y1), interpolation=cv2.INTER_NEAREST)
-    k = max(3, ((min(x2 - x1, y2 - y1) // 4) | 1))
+    k = max(3, ((min(x2 - x1, y2 - y1) // 24) | 1))  # soften block edges only
     img[y1:y2, x1:x2] = cv2.GaussianBlur(pix, (k, k), 0)
 
 
@@ -127,6 +132,10 @@ def blur_faces_counted(frame_bgr: np.ndarray, persons: list[AnnotationBox]) -> t
             n += 1
     for p in persons:
         _obscure(out, head_region(p))
+        if p.keypoints:
+            # Keypoints can be wrong (neighbour, odd crop): always obscure the box-top head
+            # region as well, so a bad pose can only add blur, never move it off the face.
+            _obscure(out, head_region(AnnotationBox(p.bbox, p.label, p.confidence, p.track_id, p.kind)))
         n += 1
     return out, n
 
@@ -145,6 +154,24 @@ def pixelate_full_frame(frame_bgr: np.ndarray, pixels_across: int = FULL_FRAME_P
     return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
+def apply_privacy(
+    frame_bgr: np.ndarray, persons: list[AnnotationBox], face_blur: bool = True, full_frame_privacy: bool = False
+) -> tuple[np.ndarray, str]:
+    """The privacy step on its own: (new frame with faces obscured, description of what was done).
+
+    Used for the annotated evidence frame and for the graphics-free frame served with
+    ``annotate=0``, so both always get exactly the same blur."""
+    if face_blur and full_frame_privacy:
+        return pixelate_full_frame(frame_bgr), FULL_FRAME_PRIVACY_TEXT
+    if face_blur:
+        img, n = blur_faces_counted(frame_bgr, persons)
+        return img, (
+            f"{face_blur_backend()} blur: {n} region{'' if n == 1 else 's'} "
+            "(detected persons only; undetected people are NOT blurred)"
+        )
+    return frame_bgr.copy(), ""
+
+
 def _put(img, text, org, color=(255, 255, 255), scale=0.5, thick=1, bg=(0, 0, 0)):
     (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
     x, y = int(org[0]), int(org[1])
@@ -161,27 +188,22 @@ def render_annotated(
     face_blur: bool = True,
     blur_boxes: list[AnnotationBox] | None = None,
     full_frame_privacy: bool = False,
+    privacy: tuple[np.ndarray, str] | None = None,
 ) -> np.ndarray:
     """Render the evidence frame.
 
     ``blur_boxes``: person regions to obscure (not drawn). If None, the person boxes in
     ``boxes`` are used. ``full_frame_privacy``: with face_blur on, pixelate the whole frame
-    (no person detector, so no way to know where faces are).
+    (no person detector, so no way to know where faces are). ``privacy``: an already
+    privacy-filtered frame and its text from ``apply_privacy`` (used instead of filtering
+    again; it is copied, never modified).
     """
     seat_states = seat_states or {}
-    privacy_text = ""
-    if face_blur and full_frame_privacy:
-        img = pixelate_full_frame(frame_bgr)
-        privacy_text = FULL_FRAME_PRIVACY_TEXT
-    elif face_blur:
-        persons = blur_boxes if blur_boxes is not None else [b for b in boxes if b.kind == "person"]
-        img, n = blur_faces_counted(frame_bgr, persons)
-        privacy_text = (
-            f"{face_blur_backend()} blur: {n} region{'' if n == 1 else 's'} "
-            "(detected persons only; undetected people are NOT blurred)"
-        )
+    if privacy is not None:
+        img, privacy_text = privacy[0].copy(), privacy[1]
     else:
-        img = frame_bgr.copy()
+        persons = blur_boxes if blur_boxes is not None else [b for b in boxes if b.kind == "person"]
+        img, privacy_text = apply_privacy(frame_bgr, persons, face_blur, full_frame_privacy)
 
     if calibration is not None:
         overlay = img.copy()

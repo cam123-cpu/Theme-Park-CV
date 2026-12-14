@@ -1,0 +1,17 @@
+People Riding A Tram (San Francisco cable car)
+==============================================
+
+Author / creator : Ricky Esquivel (https://www.pexels.com/@rickyesquivel/)
+Source page      : https://www.pexels.com/video/people-riding-a-tram-3062907/
+Original file    : https://videos.pexels.com/video-files/3062907/3062907-hd_1920_1080_24fps.mp4
+Original sha256  : 46863aa17a075f0528c014c10ea72fe8f4da56c76a73fa9b7a6b3e66ca32e7b4
+License          : Pexels License  <https://www.pexels.com/license/>
+Retrieved        : 2026-12-13
+
+Attribution line : "People Riding A Tram" by Ricky Esquivel on Pexels, Pexels License (trimmed, scaled, re-encoded).
+
+Pexels License: free to use and modify, attribution not required (given anyway). Don't imply endorsement by the people shown; don't sell unaltered copies.
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

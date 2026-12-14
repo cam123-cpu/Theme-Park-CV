@@ -248,7 +248,7 @@ def test_m2_cup_bottle_flicker_confirms_one_track(ride_config):
         for i in range(4):
             arts = vs._process(_noise(seed=i), i / 10, i / 10, time.monotonic()).observation.articles
         (a,) = arts
-        assert a.article_class == ArticleClass.BOTTLE and a.track_hint == "o1"
+        assert a.article_class == ArticleClass.BOTTLE and a.track_hint == "O-1"
         assert a.raw_label == "cup"  # confidence-weighted vote: cup 1.4 vs bottle 1.2
         assert a.raw_confidence == pytest.approx(0.6)  # this frame's raw detection
         assert a.confidence == pytest.approx(map_detector_label("bottle", 0.6)[1])

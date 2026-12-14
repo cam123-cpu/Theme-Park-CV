@@ -66,7 +66,7 @@ def vision_status(directory: Path | None = None) -> dict:
         "posture_conf_cap": 0.6,
         "restraint_model": f"onnx:{RESTRAINT_MODEL_FILE}" if restraint_trained else "placeholder-unknown",
         "belt_model": "none",
-        "tracker": "iou-tracker/1",
+        "tracker": "bytetrack-lite/1",
         "error": "; ".join(errors) or None,
         "setup_instructions": SETUP_INSTRUCTIONS,
         "notes": [

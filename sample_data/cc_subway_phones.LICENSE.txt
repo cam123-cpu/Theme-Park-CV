@@ -1,0 +1,22 @@
+People Using The Train For Public Transportation
+================================================
+
+Author / creator : Eno Eltora (https://www.pexels.com/@enoeltora/)
+Source page      : https://www.pexels.com/video/people-using-the-train-for-public-transportation-3335296/
+Original file    : https://videos.pexels.com/video-files/3335296/3335296-hd_1920_1080_30fps.mp4
+Original sha256  : c38e853f828f86c666cf5f70f6be7993aab2e326e6e99a680570ddb858fca06f
+License          : Pexels License  <https://www.pexels.com/license/>
+Retrieved        : 2026-12-13
+
+Attribution line : "People Using The Train For Public Transportation" by Eno Eltora on Pexels, Pexels License (scaled, re-encoded).
+
+CHANGES MADE (this is a modified version of the original):
+  - trimmed to 0.00-6.17 s of the original
+  - scaled to 1280x720, 29.97 fps, re-encoded (mp4v), audio removed
+  - no other edits. ClearToDispatch may additionally blur faces and draw overlays at display time.
+
+Pexels License: free to use and modify, attribution not required (given anyway). Don't imply endorsement by the people shown.
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

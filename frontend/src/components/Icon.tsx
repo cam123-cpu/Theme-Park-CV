@@ -1,7 +1,7 @@
 import type { IconName } from "../lib/status";
 
 /** Inline SVG icons (24x24 grid, stroke-based). No external assets. */
-const PATHS: Record<IconName, string> = {
+export const ICON_PATHS: Record<IconName, string> = {
   check: "M4 12.5l5 5L20 6.5",
   warn: "M12 3L2 21h20L12 3z M12 10v5 M12 17.5v.5",
   stop: "M8 2h8l6 6v8l-6 6H8l-6-6V8z M7 12h10",
@@ -73,9 +73,9 @@ export function Icon({ name, size = 16, className, title, strokeWidth = 2.2, x, 
       aria-label={title}
       focusable="false"
     >
-      <path d={PATHS[name]} />
+      <path d={ICON_PATHS[name]} />
     </svg>
   );
 }
 
-export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+export const ICON_NAMES = Object.keys(ICON_PATHS) as IconName[];

@@ -1,4 +1,11 @@
-"""WebSocket /ws/stream: snapshot on connect, then snapshots (<=10 Hz) and audit events."""
+"""WebSocket /ws/stream: snapshot on connect, then snapshots (<=10 Hz) and audit events.
+
+VIDEO mode also sends ``{"type": "vision", "data": VisionOverlay}`` (<= 15 Hz): the
+structured tracks / keypoints / seats of the newest processed frame, for client-side
+drawing (sync with ``GET /api/video/frame.jpg?annotate=0`` via ``frame_id``). Like
+snapshots, vision messages are latest-only per client (never queued behind a slow
+consumer, never counted toward the backlog limit); see ``app.runtime.stream``.
+"""
 
 from __future__ import annotations
 

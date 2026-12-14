@@ -55,7 +55,7 @@ def test_video_source_implements_frame_source(ride_config, test_video, fake_dete
     try:
         assert isinstance(src, FrameSource)
         assert src.mode == RunMode.VIDEO
-        assert src.source_version == "fake-detector/test+iou-tracker/1"
+        assert src.source_version == "fake-detector/test+bytetrack-lite/1"
     finally:
         src.close()
 
@@ -72,7 +72,7 @@ def test_pipeline_produces_model_inference_observation(ride_config, test_video, 
         assert set(seats) == {"C1-R1-S1", "C1-R1-S2", "C1-R2-S1", "C1-R2-S2"}  # only calibrated seats
         s1 = seats["C1-R1-S1"]
         assert s1.occupancy_conf == pytest.approx(0.9)
-        assert s1.rider_track_id == "p1"
+        assert s1.rider_track_id == "P-1"
         # geometry is reported in CameraConfig space (1280x720), frame was 640x360
         assert s1.rider_bbox.x1 == pytest.approx(60) and s1.rider_bbox.y2 == pytest.approx(600)
         assert s1.restraint == RestraintState.UNKNOWN and s1.restraint_conf == 0.0
@@ -87,7 +87,7 @@ def test_pipeline_produces_model_inference_observation(ride_config, test_video, 
         # article mapped with raw label preserved, track id as hint
         (art,) = obs.articles
         assert art.article_class == ArticleClass.PHONE and art.raw_label == "cell phone"
-        assert art.raw_confidence == pytest.approx(0.8) and art.track_hint == "o1"
+        assert art.raw_confidence == pytest.approx(0.8) and art.track_hint == "O-1"
         assert art.bbox.x1 == pytest.approx(400)
         assert obs.gates == []
         # L4: the train is not observed by this camera -> not asserted present.

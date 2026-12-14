@@ -43,6 +43,7 @@ Publisher = Callable[[dict[str, Any]], None]
 TRANSIENT_FAULTS = ("tick", "action")
 TICK_ERROR_REPORT_INTERVAL_S = 10.0
 TAIL_ANCHOR_INTERVAL_S = 1.0
+VISION_MAX_HZ = 15.0  # VIDEO mode: max rate of {"type": "vision"} overlay messages
 
 
 def new_run_id(wall: float | None = None) -> str:
@@ -115,6 +116,8 @@ class Run:
         self._persist_recovered = False
         self._in_health_record = False
         self._tail_written_at = 0.0
+        self._vision_frame_id: int | None = None
+        self._vision_sent: deque[float] = deque(maxlen=int(VISION_MAX_HZ))  # send times, last second
         self.audit = AuditLog(
             run_id,
             config_hash,
@@ -502,6 +505,34 @@ class Run:
         if frame is not None and frame.events:
             self._handle_frame_events(frame.events, now)
         self.refresh_snapshot(now)
+        if frame is not None:
+            self._publish_vision()
+
+    def _publish_vision(self) -> None:
+        """VIDEO mode: publish the source's structured overlay for the newest processed frame
+        as {"type": "vision", "data": VisionOverlay}: at most VISION_MAX_HZ messages in any
+        1-second window (a sliding window, so two frames processed back-to-back after a slow
+        tick are both sent); the hub keeps only the newest pending one per client. Never
+        allowed to break the tick."""
+        if self.mode != RunMode.VIDEO or self._stream_clients() <= 0:
+            return
+        overlay = getattr(self.source, "latest_overlay", None)
+        if overlay is None or getattr(overlay, "frame_id", None) == self._vision_frame_id:
+            return
+        mono = time.monotonic()
+        sent = self._vision_sent
+        if len(sent) == sent.maxlen and mono - sent[0] < 1.0:
+            return
+        try:
+            from app.vision.overlay import vision_message  # lazy: simulator runs never import vision
+
+            msg = vision_message(overlay, self.last_result)
+        except Exception:
+            log.exception("vision overlay message failed")
+            return
+        self._vision_frame_id = overlay.frame_id
+        sent.append(mono)
+        self._publish(msg)
 
     def _evaluate(self, obs: FrameObservation, now: float) -> EvaluationResult:
         if self.runtime_faults:

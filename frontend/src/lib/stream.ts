@@ -27,6 +27,8 @@ export interface StreamHandlers {
   onSnapshot(s: StationSnapshot): void;
   onEvent(e: AuditEvent): void;
   onStatus(info: StreamStatusInfo): void;
+  /** Optional structured overlay (VIDEO mode, `{"type":"vision"}`); raw payload, validated by the consumer. */
+  onVision?(data: unknown): void;
 }
 
 /** Minimal WebSocket surface so tests can inject a fake. */
@@ -208,6 +210,9 @@ export class StreamClient {
     if (m.type === "snapshot" && m.data) {
       this.setStatus({ status: "live", lastSnapshotAt: this.deps.now(), attempts: 0, error: null });
       this.h.onSnapshot(m.data as StationSnapshot);
+    } else if (m.type === "vision" && m.data) {
+      // Overlays do not count as snapshots for liveness: safety state freshness comes from snapshots only.
+      this.h.onVision?.(m.data);
     } else if (m.type === "event" && m.data) {
       this.h.onEvent(m.data as AuditEvent);
     } else if (m.type === "idle") {

@@ -149,6 +149,40 @@ and was re-checked for empty, occupied and mixed bench seats. Video mode's job i
 inference contributes and how it fails safe, not to clear a train. See
 [docs/CV_PIPELINE.md](docs/CV_PIPELINE.md).
 
+### Live CV view (real footage, motion tracking)
+
+In video mode the dashboard shows a **Live CV** view. The backend streams structured tracking data
+(`{"type":"vision"}` over the WebSocket, at most 15 Hz). The browser draws the graphics over the
+face-blurred frames:
+
+- tracking boxes with stable per-run IDs from a ByteTrack-style tracker;
+- body skeletons (17 keypoints, smoothed; no face landmarks);
+- motion trails, velocity arrows and seat zones;
+- motion flags (arm raised, leaning out, standing, phone in hand);
+- a per-track speed sparkline and an optional activity heatmap;
+- an editor to drag seat-zone vertices and copy the resulting YAML.
+
+Track IDs are never stored or matched across runs. Motion flags are unevaluated heuristics capped at
+confidence 0.6, so they can only make a decision stricter.
+
+**Real footage.** `python scripts/fetch_clips.py` downloads 7 openly licensed clips (CC BY 3.0,
+CC BY-SA 4.0 and the Pexels License). Each is checked against a pinned SHA-256 and trimmed, then
+installed as `sample:cc_*`: coaster load stations, a train dispatch, cable-car boarding and seated
+riders using phones. Attribution travels with each file (`*.LICENSE.txt`), is shown in the video
+view and is listed in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). The clips are not committed to
+git. `config/rides/clip_cc_i305_station.yaml` is an approximate seat calibration for the load-station
+clip.
+
+**Measured on an idle laptop CPU at 960 px, with automatic load shedding:**
+
+| Clip | Overlay rate | Median latency | People tracked (median) |
+|---|---|---|---|
+| `cc_i305_station` | 8.3 Hz | 101 ms | 13 |
+| `cc_sf_cablecar_boarding` | 7.8 Hz | 118 ms | 17 |
+
+Camera freshness held, with no FAULT. If processing cannot keep up, the camera health says
+"processing too slow" and freshness faults the station. The safety bounds are not relaxed.
+
 ---
 
 ## Scenarios

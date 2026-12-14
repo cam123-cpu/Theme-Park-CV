@@ -213,7 +213,7 @@ class YoloxOnnxDetector:
         score_threshold: float = 0.3,
         nms_threshold: float = 0.45,
         keep_labels: frozenset[str] | None = STATION_LABELS,
-        num_threads: int = 2,
+        num_threads: int = 4,
         version: str | None = None,
         person_score_threshold: float = PERSON_BLUR_MIN_SCORE,
     ) -> None:

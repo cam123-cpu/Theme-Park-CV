@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "description": "Openly licensed real-world demo clips for ClearToDispatch video mode. Fetched and prepared by scripts/fetch_clips.py; attribution table in docs/DATA_SOURCES.md. Originals land in data/clips/ (gitignored), derived clips in sample_data/<id>.mp4 (gitignored) and play as video_source 'sample:<id>'.",
+  "clips": [
+    {
+      "id": "cc_ttd_prestage",
+      "title": "Top Thrill Dragster Off-Ride Footage, Cedar Point Strata Coaster",
+      "author": "Canobie Coaster",
+      "author_url": "https://www.youtube.com/channel/UCp8lkxr2Oncfako8CpQ3GAA",
+      "source": "wikimedia_commons",
+      "source_page_url": "https://commons.wikimedia.org/wiki/File:Top_Thrill_Dragster_Cedar_Point_Strata_Coaster_Off-Ride_Footage.webm",
+      "file_url": "https://upload.wikimedia.org/wikipedia/commons/c/c4/Top_Thrill_Dragster_Cedar_Point_Strata_Coaster_Off-Ride_Footage.webm",
+      "license": {
+        "name": "CC BY 3.0",
+        "url": "https://creativecommons.org/licenses/by/3.0/"
+      },
+      "license_notes": "Commons license template {{YouTube CC-BY|Canobie Coaster}}, verified by a Commons license reviewer ({{YouTubeReview}}, IronGargoyle, 2022-06-05). Downloaded from Wikimedia Commons, not from YouTube.",
+      "attribution": "\"Top Thrill Dragster Off-Ride Footage, Cedar Point Strata Coaster\" by Canobie Coaster, via Wikimedia Commons, CC BY 3.0 (trimmed, scaled, re-encoded).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "size": 53929870,
+        "sha1": "633f2b1a0bf30587089d7f85c9569598b1ef3621",
+        "sha256": "3852b88d6d8e4f52aa3e664a9ff4a05caf698aa85881b551731fee8bd115ebf8"
+      },
+      "original": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 59.94,
+        "duration_s": 149.44
+      },
+      "process": {
+        "start_s": 0.0,
+        "end_s": 15.0
+      },
+      "suitability": "Fixed shot of a full coaster train (3-across rows, about 8 rows) held at the launch pre-stage with every seat occupied, lap bars down, riders seated. Faces are small (side/rear three-quarter view). The best 'loaded train at the station' clip found.",
+      "caveats": [
+        "Spectators on bleachers in the background.",
+        "The train creeps forward slowly during the shot."
+      ]
+    },
+    {
+      "id": "cc_i305_station",
+      "title": "Intimidator 305 Off-Ride Footage, Kings Dominion Intamin Giga Coaster",
+      "author": "Canobie Coaster",
+      "author_url": "https://www.youtube.com/channel/UCp8lkxr2Oncfako8CpQ3GAA",
+      "source": "wikimedia_commons",
+      "source_page_url": "https://commons.wikimedia.org/wiki/File:Intimidator_305_Kings_Dominion_Intamin_Giga_Coaster_Off-Ride_Footage.webm",
+      "file_url": "https://upload.wikimedia.org/wikipedia/commons/b/bd/Intimidator_305_Kings_Dominion_Intamin_Giga_Coaster_Off-Ride_Footage.webm",
+      "license": {
+        "name": "CC BY 3.0",
+        "url": "https://creativecommons.org/licenses/by/3.0/"
+      },
+      "license_notes": "Commons license template {{YouTube CC-BY|Canobie Coaster}}, verified by a Commons license reviewer ({{YouTubeReview}}, IronGargoyle, 2022-06-05). Downloaded from Wikimedia Commons, not from YouTube. The ride is now called Pantherian.",
+      "attribution": "\"Intimidator 305 Off-Ride Footage, Kings Dominion Intamin Giga Coaster\" by Canobie Coaster, via Wikimedia Commons, CC BY 3.0 (trimmed, scaled, re-encoded).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "size": 99794219,
+        "sha1": "fafbc796cd6a0aeaba0f2922375bd6149b351ab6",
+        "sha256": "1d7e7dd0b30e91011f0c4fff864aa04bb557876d18c1a3a5875d04dbfd82a89f"
+      },
+      "original": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 59.94,
+        "duration_s": 271.62
+      },
+      "process": {
+        "start_s": 214.0,
+        "end_s": 254.0
+      },
+      "suitability": "Load station from the platform: riders seated 2-across with restraints closed while an attendant checks them (214-227 s), then a fixed tripod shot down the platform (from about 227 s): loaded train departs, empty station, next train arrives with seated riders. The closest real footage to the product's camera viewpoint.",
+      "caveats": [
+        "The first ~13 s are handheld and close, so faces there are larger (blurred at runtime).",
+        "Contains cuts; seat zones only fit the fixed part, see config/rides/clip_cc_i305_station.yaml."
+      ]
+    },
+    {
+      "id": "cc_gatekeeper_dispatch",
+      "title": "Cedar Point GateKeeper first hill (1964)",
+      "author": "Gregory Varnum",
+      "author_url": "https://commons.wikimedia.org/wiki/User:Varnent",
+      "source": "wikimedia_commons",
+      "source_page_url": "https://commons.wikimedia.org/wiki/File:Cedar_Point_GateKeeper_first_hill_(1964).ogv",
+      "file_url": "https://upload.wikimedia.org/wikipedia/commons/6/63/Cedar_Point_GateKeeper_first_hill_%281964%29.ogv",
+      "license": {
+        "name": "CC BY-SA 4.0",
+        "url": "https://creativecommons.org/licenses/by-sa/4.0/"
+      },
+      "license_notes": "Own work of the uploader ({{self|cc-by-sa-4.0}}). The Commons page also carries {{personality rights}}: identifiable people appear, and their consent is not covered by the copyright license. ShareAlike: the derived clip is also licensed CC BY-SA 4.0.",
+      "attribution": "\"Cedar Point GateKeeper first hill\" by Gregory Varnum, via Wikimedia Commons, CC BY-SA 4.0 (trimmed, scaled, re-encoded; derived clip CC BY-SA 4.0).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "size": 88839799,
+        "sha1": "3ea00e36fd9ff62c7fb4c67be28f5d5e4ff6e88e",
+        "sha256": "ba1bfeb4f8052140bd794284557206e65c53d2fca94ecc1b51ddaf5c21b07767"
+      },
+      "original": {
+        "width": 3840,
+        "height": 2160,
+        "fps": 30.0,
+        "duration_s": 32.55
+      },
+      "process": {
+        "start_s": 0.0,
+        "end_s": 16.0
+      },
+      "suitability": "Shot from the station: a winged coaster train leaves with riders seated 2 per side in over-the-shoulder restraints, then climbs the lift hill (riders get small and distant). Covers dispatch and the near/far scale range.",
+      "caveats": [
+        "The camera pans to follow the train, so there is no fixed calibration.",
+        "Riders close to the lens in the first ~8 s; teenagers and adults, no young children prominent."
+      ]
+    },
+    {
+      "id": "cc_sf_cablecar_boarding",
+      "title": "People Riding A Tram (San Francisco cable car)",
+      "author": "Ricky Esquivel",
+      "author_url": "https://www.pexels.com/@rickyesquivel/",
+      "source": "pexels",
+      "source_page_url": "https://www.pexels.com/video/people-riding-a-tram-3062907/",
+      "file_url": "https://videos.pexels.com/video-files/3062907/3062907-hd_1920_1080_24fps.mp4",
+      "license": {
+        "name": "Pexels License",
+        "url": "https://www.pexels.com/license/"
+      },
+      "license_notes": "Pexels License: free to use and modify, attribution not required (given anyway). Don't imply endorsement by the people shown; don't sell unaltered copies.",
+      "attribution": "\"People Riding A Tram\" by Ricky Esquivel on Pexels, Pexels License (trimmed, scaled, re-encoded).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "sha256": "46863aa17a075f0528c014c10ea72fe8f4da56c76a73fa9b7a6b3e66ca32e7b4",
+        "size": 45911995
+      },
+      "max_bytes": 157286400,
+      "original": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 23.976,
+        "duration_s": 64.4
+      },
+      "process": {
+        "start_s": 0.0,
+        "end_s": 60.0
+      },
+      "suitability": "Fixed camera, side-on view of a stopped open-sided cable car (a vehicle with bench rows): passengers boarding and getting off, people seated on the outward benches and standing on the running boards. Faces are small. The best boarding/unboarding clip.",
+      "caveats": [
+        "Busy street: pedestrians and a passing car in the foreground.",
+        "Some children are visible in the crowd, small and not featured."
+      ]
+    },
+    {
+      "id": "cc_subway_phones",
+      "title": "People Using The Train For Public Transportation",
+      "author": "Eno Eltora",
+      "author_url": "https://www.pexels.com/@enoeltora/",
+      "source": "pexels",
+      "source_page_url": "https://www.pexels.com/video/people-using-the-train-for-public-transportation-3335296/",
+      "file_url": "https://videos.pexels.com/video-files/3335296/3335296-hd_1920_1080_30fps.mp4",
+      "license": {
+        "name": "Pexels License",
+        "url": "https://www.pexels.com/license/"
+      },
+      "license_notes": "Pexels License: free to use and modify, attribution not required (given anyway). Don't imply endorsement by the people shown.",
+      "attribution": "\"People Using The Train For Public Transportation\" by Eno Eltora on Pexels, Pexels License (scaled, re-encoded).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "sha256": "c38e853f828f86c666cf5f70f6be7993aab2e326e6e99a680570ddb858fca06f",
+        "size": 4079510
+      },
+      "max_bytes": 104857600,
+      "original": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 29.97,
+        "duration_s": 6.2
+      },
+      "process": {
+        "start_s": 0.0
+      },
+      "suitability": "Adults seated in a row on a metro bench, several holding and using phones, one person standing with a phone. Nearly static camera. Exercises the 'phone in hand while seated' loose-article path on real footage.",
+      "caveats": [
+        "Short (6 s), loops.",
+        "Mid-distance faces (blurred at runtime)."
+      ]
+    },
+    {
+      "id": "cc_phone_in_hand",
+      "title": "Crowded subway with people using smartphones",
+      "author": "Daneswara Eka",
+      "author_url": "https://www.pexels.com/@daneswara-eka-2157956675/",
+      "source": "pexels",
+      "source_page_url": "https://www.pexels.com/video/crowded-subway-with-people-using-smartphones-37689041/",
+      "file_url": "https://videos.pexels.com/video-files/37689041/15979750_1080_1920_50fps.mp4",
+      "license": {
+        "name": "Pexels License",
+        "url": "https://www.pexels.com/license/"
+      },
+      "license_notes": "Pexels License: free to use and modify, attribution not required (given anyway).",
+      "attribution": "\"Crowded subway with people using smartphones\" by Daneswara Eka on Pexels, Pexels License (scaled, frame-rate reduced, re-encoded).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "sha256": "44dd155fcd6c074fada2317c5ea7f942500a70c4d908310b63989cc9c5e1f39c",
+        "size": 6125642
+      },
+      "max_bytes": 157286400,
+      "original": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 50.0,
+        "duration_s": 15.4
+      },
+      "process": {
+        "start_s": 0.0
+      },
+      "suitability": "Close-up of a seated passenger's hands holding and using a phone on the lap, with standing commuters behind. Almost no faces. A clean test that the detector finds 'cell phone' in a seated person's hands.",
+      "caveats": [
+        "Portrait (9:16). No bundled ride config matches this aspect, so use it for detector checks."
+      ]
+    },
+    {
+      "id": "cc_bleachers_rows",
+      "title": "People Sitting on the Bleachers",
+      "author": "Kelly",
+      "author_url": "https://www.pexels.com/@kelly/",
+      "source": "pexels",
+      "source_page_url": "https://www.pexels.com/video/people-sitting-on-the-bleachers-7353399/",
+      "file_url": "https://videos.pexels.com/video-files/7353399/7353399-hd_1920_1080_24fps.mp4",
+      "license": {
+        "name": "Pexels License",
+        "url": "https://www.pexels.com/license/"
+      },
+      "license_notes": "Pexels License: free to use and modify, attribution not required (given anyway).",
+      "attribution": "\"People Sitting on the Bleachers\" by Kelly on Pexels, Pexels License (scaled, re-encoded).",
+      "retrieved": "2026-12-13",
+      "expected": {
+        "sha256": "02bae373ef8148c6428078627a59bfae3b78aa6cb4fd3ad765c9575310732274",
+        "size": 4581599
+      },
+      "max_bytes": 52428800,
+      "original": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 24.0,
+        "duration_s": 7.2
+      },
+      "process": {
+        "start_s": 0.0
+      },
+      "suitability": "Fallback for 'many people seated in rows': a static shot of a full bleacher section, dozens of seated spectators, small faces. Stress-tests detection density.",
+      "caveats": [
+        "Not a ride. Families in the crowd, so some children are present, but none is featured.",
+        "Warm color grade, slightly dim."
+      ]
+    }
+  ],
+  "pinned_on": "2026-12-13"
+}

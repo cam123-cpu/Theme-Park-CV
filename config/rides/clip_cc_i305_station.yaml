@@ -1,0 +1,135 @@
+# ClearToDispatch clip calibration: APPROXIMATE, DEMO ONLY. Not a certified safety configuration.
+# For the derived clip sample_data/cc_i305_station.mp4 (1280x720; see data/clips/manifest.json and
+# docs/DATA_SOURCES.md; footage "Intimidator 305 Off-Ride Footage" by Canobie Coaster, CC BY 3.0).
+#   CTD_RIDE_CONFIG=config/rides/clip_cc_i305_station.yaml   video_source: "sample:cc_i305_station"
+#
+# Seat polygons were drawn by eye (then nudged to YOLOX-Nano person boxes) on ONE frame (clip time ~18 s: silver train stopped at the load
+# platform, tripod shot) and only cover the three rows nearest the camera (2 seats per row; S2 = the
+# platform-side seat nearest the lens, S1 = the far seat, mostly hidden behind the near rider).
+# They roughly fit clip time ~15-22 s. The second train (~33-40 s) stops about 30-40 px further
+# left and up, so the fit there is worse. The first ~13 s (handheld close-up) and the departure in
+# between do not match at all, so expect UNKNOWN/HOLD there, which is the correct, conservative output.
+# The far seats are heavily occluded and will often read UNKNOWN. Re-draw the polygons before
+# using this for anything beyond a visual demo.
+config_version: clip_cc_i305_station-0.1.0-approx
+ride_name: "Real-footage demo (I305 load station clip, approximate calibration)"
+station_name: Load platform
+layout: {cars: 1, rows_per_car: 3, seats_per_row: 2}
+cameras:
+- camera_id: sim_clip
+  name: Simulated overhead camera (required by the loader; mirrors the 1x3x2 layout)
+  kind: simulated
+  width: 1280
+  height: 720
+  seat_regions:
+    C1-R1-S1: [[340, 285], [470, 285], [470, 365], [340, 365]]
+    C1-R1-S2: [[340, 375], [470, 375], [470, 455], [340, 455]]
+    C1-R2-S1: [[490, 285], [620, 285], [620, 365], [490, 365]]
+    C1-R2-S2: [[490, 375], [620, 375], [620, 455], [490, 455]]
+    C1-R3-S1: [[640, 285], [770, 285], [770, 365], [640, 365]]
+    C1-R3-S2: [[640, 375], [770, 375], [770, 455], [640, 455]]
+  zones:
+  - zone_id: exit_platform
+    zone_type: EXIT_PATH
+    name: Exit platform
+    polygon: [[300, 110], [980, 110], [980, 255], [300, 255]]
+  - zone_id: train_bay
+    zone_type: TRAIN
+    name: Train bay
+    polygon: [[300, 262], [980, 262], [980, 470], [300, 470]]
+  - zone_id: load_platform
+    zone_type: PLATFORM
+    name: Load platform
+    polygon: [[300, 498], [980, 498], [980, 640], [300, 640]]
+  - zone_id: storage_bins
+    zone_type: STORAGE_BIN
+    name: Approved storage bins
+    polygon: [[300, 648], [980, 648], [980, 712], [300, 712]]
+  - zone_id: dispatch_envelope
+    zone_type: RESTRICTED
+    name: Dispatch envelope (track ahead)
+    polygon: [[988, 262], [1092, 262], [1092, 470], [988, 470]]
+  gates:
+  - gate_id: G1
+    name: Air gate 1 (row 1)
+    polygon: [[355, 478], [455, 478], [455, 494], [355, 494]]
+  - gate_id: G2
+    name: Air gate 2 (row 2)
+    polygon: [[505, 478], [605, 478], [605, 494], [505, 494]]
+  - gate_id: G3
+    name: Air gate 3 (row 3)
+    polygon: [[655, 478], [755, 478], [755, 494], [655, 494]]
+- camera_id: clip_i305_platform
+  name: "I305 load-platform clip (APPROXIMATE seat zones, frame ~18 s)"
+  kind: video
+  width: 1280
+  height: 720
+  seat_regions:
+    # Row 1 = nearest the camera (bottom-left of the frame).
+    C1-R1-S1: [[195, 315], [380, 315], [380, 632], [195, 632]]
+    C1-R1-S2: [[0, 420], [320, 420], [320, 720], [0, 720]]
+    C1-R2-S1: [[585, 330], [700, 330], [700, 525], [585, 525]]
+    C1-R2-S2: [[400, 300], [620, 300], [620, 645], [400, 645]]
+    C1-R3-S1: [[730, 300], [835, 300], [835, 545], [730, 545]]
+    C1-R3-S2: [[805, 290], [905, 290], [905, 505], [805, 505]]
+  zones:
+  - zone_id: train_bay
+    zone_type: TRAIN
+    name: Train (left of the platform edge)
+    polygon: [[0, 290], [1120, 270], [1120, 385], [760, 625], [0, 720]]
+  - zone_id: load_platform
+    zone_type: PLATFORM
+    name: Load platform floor (right)
+    polygon: [[765, 630], [1125, 390], [1250, 390], [1250, 720], [700, 720]]
+  - zone_id: dispatch_envelope
+    zone_type: RESTRICTED
+    name: Lift hill / track ahead (upper right)
+    polygon: [[1000, 0], [1200, 0], [1200, 265], [1000, 265]]
+  - zone_id: operator_booth
+    zone_type: OPERATOR_STATION
+    name: Operator booth
+    polygon: [[720, 160], [905, 160], [905, 275], [720, 275]]
+  gates: []
+primary_camera_simulator: sim_clip
+primary_camera_video: clip_i305_platform
+seat_policy:
+  restraint_pass_states: [CLOSED, LOCKED]
+  belt_required: true
+  empty_seat_restraint_policy: WARN
+  blocking_postures: [LEANING_OUT, STANDING, SLUMPED]
+  warning_postures: [ARMS_RAISED]
+loose_articles:
+  ride_intensity: launch_coaster
+  approved_secured_locations: [STORAGE_BIN, ZIPPERED_POUCH, LOCKER]
+  classes:
+    PHONE: {action: HOLD}
+    HAT: {action: HOLD}
+    BAG: {action: HOLD}
+    BOTTLE: {action: HOLD}
+    CAMERA: {action: HOLD}
+    KEYS: {action: HOLD}
+    SUNGLASSES: {action: HOLD}
+    PLUSH: {action: HOLD}
+    FOOD_CONTAINER: {action: HOLD}
+    UMBRELLA: {action: HOLD}
+    CLOTHING: {action: HOLD}
+    UNKNOWN_HANDHELD: {action: HOLD}
+  platform_objects_block: true
+  ambiguous_blocks: true
+  thresholds: {detect_min_conf: 0.25, immediate_hold_conf: 0.75, escalate_after_frames: 3, clear_stable_frames: 8, secured_min_conf: 0.7,
+    association_max_distance_px: 140, association_ambiguity_ratio: 0.8, track_max_missed_frames: 5, track_iou_match: 0.2}
+station_policy:
+  gate_ids: [G1, G2, G3]
+  require_operator_visual_check: true
+  operator_confirmation_required: true
+  require_train_alignment: true
+stability: {pass_stable_frames: 5, immediate_hold_min_conf: 0.6}
+confidence: {pass_min_conf: 0.8, occupancy_min_conf: 0.7, max_occlusion_fraction: 0.35}
+system_health: {stale_frame_timeout_ms: 500, min_fps: 5, min_lighting_score: 0.45, max_global_occlusion: 0.4}
+cycle: {dispatching_s: 2.0, cycle_running_s: 8.0, unloading_s: 4.0}
+audit:
+  retention_runs: 50
+  export_formats: [json, html]
+  hash_chain: true
+privacy: {face_blur: true}
+policy_version: policy-1.0.0

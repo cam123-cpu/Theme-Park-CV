@@ -16,14 +16,20 @@ Code: `backend/app/vision/`. Entry points: `VideoSource(config, camera_id, sourc
  ─────────────────────────                    ─────────────────────────────────────────────────────
  cv2.VideoCapture(file | webcam)              latest unprocessed frame? no ─▶ None (or STALE/FAILED health obs)
  file: paced at native fps, loops             downscale to <= 960 px wide
- keeps only the latest frame ───────────────▶ YOLOX-Nano ONNX (onnxruntime CPU, 2 threads)
- counts frames, measures capture fps          ├─ persons ─▶ IoU tracker "p*" ─▶ seat assignment (calibration)
-                                              │                                 ├─ MediaPipe pose (seated riders only)
-                                              │                                 ├─ posture heuristics
-                                              │                                 └─ restraint classifier (placeholder ⇒ UNKNOWN)
-                                              ├─ articles ─▶ COCO→ArticleClass ─▶ IoU tracker "o*" keyed on class (raw label voted)
+ keeps only the latest frame ───────────────▶ YOLOX-Nano ONNX (onnxruntime CPU, 4 threads)
+ counts frames, measures capture fps          │   (+ 2-tile pass when crowded, augment.py)
+                                              ├─ persons ─▶ ByteTrack-style tracker "P-n" (Kalman, 2-stage) ─▶ seat assignment
+                                              │     ├─ MediaPipe pose on person crops (riders first, round-robin, time budget)
+                                              │     │     → COCO-17 keypoints, One-Euro smoothed, cached with age
+                                              │     ├─ wrist crops ─▶ YOLOX again (small handheld articles)
+                                              │     ├─ motion features (arm_raised, leaning_out, standing, hand_object)
+                                              │     ├─ posture heuristics (+ features, fail-safe direction only)
+                                              │     └─ restraint classifier (placeholder ⇒ UNKNOWN)
+                                              ├─ articles ─▶ COCO→ArticleClass ─▶ tracker "O-n" keyed on class (raw label voted)
                                               ├─ frame quality: lighting, near-uniform-block occlusion
-                                              └─ FrameObservation (camera-config pixel space) + annotated JPEG
+                                              ├─ privacy step (face blur) ─▶ graphics-free frame (annotate=0) + annotated JPEG
+                                              ├─ FrameObservation (camera-config pixel space)
+                                              └─ VisionOverlay (frame pixel space) ─▶ WebSocket {"type":"vision"} (§1b)
 ```
 
 Capture-side input bounds (decompression-bomb guard, pen test): right after `cv2.VideoCapture` opens, the
@@ -52,7 +58,12 @@ Module map:
 | `detectors.py` | `Detector` protocol, `YoloxOnnxDetector`, `UnavailableDetector`, letterbox / grid decode / NMS, model registry with verification + fallback |
 | `model_table.py` | pinned model table (URL, size, SHA-256, name, version), shared with `scripts/download_models.py` |
 | `taxonomy_map.py` | thin re-export; the single COCO → `ArticleClass` mapping is `app.loose_articles.taxonomy.map_detector_label` |
-| `tracking.py` | greedy, label-aware IoU tracker (`max_age`, `min_hits`, ids `p1`, `o3`, confidence-weighted raw-label vote) |
+| `tracking.py` | `Track` / `TrackInput`, `iou_matrix`, the legacy greedy `IouTracker` (kept for reference/tests; no longer used by the pipeline) |
+| `bytetrack.py` | ByteTrack-style tracker used by the pipeline: Kalman per track, two-stage association, pure-Python Hungarian, ids `P-12` / `O-7` (§1b) |
+| `smoothing.py` | One-Euro filter for keypoints |
+| `motion.py` | COCO-17 mapping, pose cache + round-robin scheduling, trails, motion features, posture combination (§1b) |
+| `augment.py` | tiled detection pass for crowds, wrist-crop detection for small handheld articles (§1b) |
+| `overlay.py` | `VisionOverlay` seat status from the evaluator, WebSocket message (§1b) |
 | `calibration.py` | seat/zone/gate polygons scaled to the frame, point-in-polygon, foot point, overlap, seat assignment |
 | `pose.py` | `PoseEstimator` protocol, `MediaPipePose`, `BBoxHeuristicPose`, `classify_posture` |
 | `restraint.py` | `RestraintClassifier` protocol, `PlaceholderRestraintClassifier`, `OnnxRestraintClassifier` reference loader |
@@ -192,10 +203,15 @@ stores as evidence) is only produced after that step. With `privacy.face_blur: t
   say where people are, so the **entire frame is heavily pixelated** (24 px across) and labelled
   "PRIVACY: full-frame pixelation - no person detector".
 * **Detector available**: a head region is obscured for (a) **every live person track**, including tracks not
-  re-detected this frame (at their last bbox, for up to `max_age` = 5 processed frames), and (b) every raw person
-  detection with score ≥ **0.1** (`PipelineSettings.blur_person_min_conf`; these low-score boxes are used for blur
-  only, never tracked or reported) that does not duplicate a track (IoU < 0.5). Head region = head keypoints
-  (nose/eyes/ears/mouth) when pose ran, else the top 32 % of the box. The OpenCV Haar cascade adds face boxes
+  re-detected this frame (at their last bbox **and** at their Kalman-predicted box, for up to `track_max_age` = 10
+  processed frames), and (b) every raw person detection with score ≥ **0.1** (`PipelineSettings.blur_person_min_conf`)
+  that does not duplicate a track (IoU < 0.5); these low-score boxes can only *continue* an existing track
+  (ByteTrack stage 2), they never start one. Head region = the top 32 % of the box, **plus** the region around the
+  head keypoints (nose/eyes/ears) when pose ran on this very frame (cached keypoints are never used to place the
+  blur, and a wrong pose can only add blur, not move it). The pixelate + blur step blurs the 1/12-resolution image
+  and upscales it (same information as before; the old full-size large-kernel Gaussian cost ~20 ms per large head
+  region and dominated close-up clips). The graphics-free `annotate=0` frame goes through exactly the same
+  privacy step (`annotation.apply_privacy`). The OpenCV Haar cascade adds face boxes
   **if the installed OpenCV ships it** — `opencv-python-headless` 5.x on this machine has neither
   `cv2.CascadeClassifier` nor the cascade XML files, so this path is inactive here.
 * The frame states what was done, e.g. "head-region blur: 3 regions (detected persons only; undetected people
@@ -206,6 +222,102 @@ pose, poor light) is **not blurred**; a person who moved after their track stopp
 their old position only; a head outside the top 32 % of a box (lying down, bending) may be missed. The blur
 reduces exposure, it does not guarantee anonymity. Do not record bystanders. Detection only; no recognition,
 no embeddings, nothing stored about identity.
+
+## 1b. Motion tracking, vision overlay and raw frames (video mode)
+
+### Tracker (`bytetrack.py`, own implementation, no AGPL code)
+* Constant-velocity Kalman filter per track on (cx, cy, w, h), time step = real frame interval, so velocities are
+  **px/s** of the processed frame. Noise scales with box height.
+* Association on Kalman-predicted boxes, Hungarian assignment (pure Python; scipy/lap are not installed), cost
+  `1 − IoU + 0.3·centre distance / box size`, label-aware:
+  1. boxes ≥ `high_thresh` (persons 0.5) vs confirmed tracks (tracked + lost; a lost track may also be re-acquired
+     by centre distance < 0.6 box sizes);
+  2. boxes `low_thresh`..`high_thresh` (persons 0.1..0.5) vs confirmed tracks tracked in the previous frame (keeps a
+     partially occluded person's id through a confidence dip);
+  2b. low boxes ≥ `birth_thresh` (0.3) vs lost tracks (instead of spawning a duplicate);
+  3. leftover boxes ≥ `birth_thresh` vs tentative tracks.
+* Birth/death hysteresis: tentative until 2 hits, a tentative track dies after 2 misses, a confirmed track is
+  "lost" (predicted forward with velocity damped ×0.85 per missed frame) and removed after `track_max_age` = 10
+  processed frames (~1 s).
+* Ids `P-12` / `O-7`, per run, reset by BEGIN_LOADING / reset. **Session-ephemeral**: no appearance features, no
+  embeddings, no re-identification after a gap > `track_max_age`, nothing matched across runs or stored.
+* `Track.bbox` stays the detector's box (observations still carry real model output); the filtered / predicted box
+  is only used for matching, lost-track overlay boxes and extra blur.
+* Synthetic tests (`tests/vision/test_vision_bytetrack.py`): crossing paths (0 switches), 0.6 s occlusion gap (same
+  id; the old IoU tracker gave a new id), 6 targets × 80 frames × 8 seeds with jitter, 10 % misses and low-confidence
+  dips: **3 id switches in 3460 matched detections** (old `IouTracker` on the same data: 33). Not measured on
+  labelled real footage.
+
+### Pose per person track
+* MediaPipe Pose Landmarker lite, `num_poses=1`, on each **confirmed** person crop (not only seated riders).
+  Seated riders first, the stalest non-seated person always gets the second slot (no starvation), then
+  round-robin; at most `max_pose_persons` = 8 crops and `pose_budget_ms` = 55 ms per frame (at least one).
+* Crop: seated riders keep the tight 5 % pad (neighbours); other persons get +15 % per side (MediaPipe's own
+  person detector misses small, tightly cropped people: 0/4 → 4/4 on sampled `cc_ttd_prestage` boxes, but 3/50 on
+  the `cc_phone_in_hand` close-ups regardless of pad).
+* 33 landmarks → **17 COCO keypoints** (face mesh, hands, feet dropped). Nose/eyes/ears are kept only as posture
+  geometry and for blur placement; no face crop is ever stored or rendered.
+* One-Euro smoothing per track and keypoint (min_cutoff 1 Hz, beta 0.03); points with score < 0.3 are not smoothed.
+* Keypoints are cached per track with their age. For the seat posture only keypoints ≤ `posture_kp_max_age` = 2
+  frames old are used (else the bbox heuristic, labelled); for display / flags ≤ `overlay_kp_max_age` = 5. Cached
+  keypoints are shifted by the box-centre displacement (an approximation, stated in the overlay notes).
+* Neighbour guard: non-seated persons' keypoints are rejected unless the hip (or shoulder) midpoint lies in the
+  track box (+10 %); seated riders keep the seat-polygon guard of `classify_posture`.
+* No pose model → keypoints `null`, never fabricated.
+
+### Motion features (`motion.py`; unevaluated heuristics, every confidence ≤ 0.6)
+| Feature | Rule | Unknown when |
+|---|---|---|
+| speed | Kalman velocity magnitude (px/s) | - |
+| trail | last 2 s (≤ 40 pts) of the hip midpoint (keypoints) or a box point 55 % down | - |
+| arm_raised | a wrist > 5 % of box height above its shoulder | no shoulder+wrist pair visible |
+| leaning_out | torso (shoulder-mid → hip-mid) > 30° from vertical, or a shoulder outside the seat polygon (seated) | neither measurable |
+| standing | thigh within 35° of vertical and longer than half the torso; fallback box h/w ≥ 2.6 (conf 0.35) | ambiguous geometry |
+| hand_object | nearest confirmed article box within max(20 px, 12 % box height) of a visible wrist → flag `phone_in_hand` (PHONE) or `object_in_hand` | no wrist visible |
+
+Wiring, fail-safe direction only: for a seated rider whose rule posture is UPRIGHT, a blocking feature
+(standing > leaning_out > arm_raised) at conf ≥ 0.45 turns it into that posture; a weaker one turns it into
+UNKNOWN (0.0); unknown / False features change nothing (absence is never a PASS); a blocking rule posture is never
+weakened. `seat.detail.motion_features`, `keypoints_age_frames` and `speed_px_s` record the inputs. `hand_object`
+sets the article's `observed_location = HAND` with `containment_conf` ≤ 0.6: HAND is an UNSECURED location, and
+below `secured_min_conf` (0.7) the engine ignores the claim, so it can only make the check stricter.
+
+### Extra detector passes (`augment.py`; add boxes only, thresholds unchanged)
+* **Tiled pass for crowds** (`tiled_inference="auto"`, default): when the previous frame had ≥ 5 person boxes
+  (≥ 0.3), the processed frame is also run as 2 overlapping vertical tiles (~1.8× resolution). Tile boxes that
+  duplicate a full-frame box (IoU ≥ 0.5, or ≥ 70 % contained, e.g. a person cut at the tile edge) are dropped.
+  `"off"` / `"on"` force it.
+* **Wrist crops for small articles**: for up to 2 persons per frame posed on this frame with a visible wrist
+  (round-robin, 30 ms budget), a square crop (45 % of the person's height) around the wrists goes through YOLOX,
+  which letterboxes it up to 416 px; only article classes are kept, de-duplicated against full-frame boxes. A weak
+  phone hit stays weak (taxonomy confidence, PENDING / UNKNOWN in the loose-article engine), never a clear.
+* More boxes can only add blur, tracks, UNKNOWN seats or article HOLDs.
+
+### Overlay contract (`app.domain.models.VisionOverlay`, additive)
+Published over `/ws/stream` as `{"type": "vision", "data": VisionOverlay}` in VIDEO runs only, once per newly
+processed frame, at most 15 Hz (in practice ≤ 10 Hz: the run loop ticks at 10 Hz), only while a client is
+connected. Like snapshots, vision messages are **latest-only** per client (a slow client never queues them; they do
+not count toward the backlog limit; the existing slow-consumer close still applies). Geometry is in **processed
+frame pixels** (`width` × `height`, ≤ 960 px wide), the same space as the raw / annotated JPEGs, *not* camera-config
+space. Seat `status` comes from the evaluator's result for the same `frame_id` (PASS/WARN/HOLD/UNKNOWN; FAULT →
+HOLD; an EMPTY seat → EMPTY); without one it is the pipeline's provisional value (UNKNOWN, or EMPTY only if
+`empty_conf` ≥ `occupancy_min_conf`). `keypoints` = 17 × `[x, y, score]` in COCO order (`COCO17_KEYPOINTS`; indices
+0-4 are head points: posture geometry only, do not draw a face) or `null`. Flags: `new` (tentative), `lost`
+(not matched this frame; bbox = Kalman prediction), `arm_raised`, `leaning_out`, `standing`, `phone_in_hand`,
+`object_in_hand`. `latency_ms` = frame capture → overlay ready; `fps` = measured processed-frame rate.
+
+### Raw (graphics-free) frames
+* `GET /api/video/stream.mjpg?annotate=0` — MJPEG of the privacy-filtered frame **without** burned-in graphics;
+  `annotate=1` (default) unchanged. Every part carries an `X-Frame-Id: <frame_id>` header (both modes).
+* `GET /api/video/frame.jpg?annotate=0|1` — the latest frame as one JPEG with `X-Frame-Id` (sync with
+  `VisionOverlay.frame_id`), `Cache-Control: no-store`; 503 `NO_FRAME_YET` before the first frame; 404 outside VIDEO.
+* `annotate=0` is refused (409 `RAW_FRAMES_UNAVAILABLE`) for a source without graphics-free frames, and never falls
+  back to the annotated frame. Blur is applied either way (tested: `test_raw_frame_is_blurred_but_has_no_graphics`,
+  `test_frame_jpg_and_mjpeg_annotate_0`); without a detector the raw frame is fully pixelated too.
+
+### Webcam
+Unchanged: `webcam:<idx>` sources need `CTD_ALLOW_WEBCAM=1` (default off). The same tracker / pose / overlay path
+runs on webcam frames. Not measured on a webcam here (no camera attached to this machine).
 
 ## 2. Models and licenses
 
@@ -230,9 +342,10 @@ as the cap is passed, and nothing is written.
 | Real (actual model output / measurement) | Heuristic (labelled) | Placeholder / not observed |
 |---|---|---|
 | person and article detections, confidences | posture rules on keypoints / boxes (unevaluated, conf ≤ 0.6) | restraint (UNKNOWN 0.0) |
-| IoU track ids | EMPTY confidence 0.6 (below occupancy threshold) | belt (NOT_VISIBLE) |
-| MediaPipe keypoints | lighting and occlusion scores | gates, train alignment, operator gesture |
+| track ids, Kalman velocities (px/s) | EMPTY confidence 0.6 (below occupancy threshold) | belt (NOT_VISIBLE) |
+| MediaPipe keypoints (smoothed; cached ones shifted with the box, age reported) | lighting and occlusion scores | gates, train alignment, operator gesture |
 | fps, latency, dropped frames, stale/failed detection | head-region face obscuring | |
+| tiled / wrist-crop detections (same detector) | motion features + flags (unevaluated, conf ≤ 0.6) | |
 
 **Evidence-source badge.** Every check derived from a video frame carries `MODEL_INFERENCE`, including the
 placeholder / unobserved ones in the right-hand column above. For those the check is UNKNOWN, its explanation
@@ -263,8 +376,8 @@ while other agents were also using the machine (so treat as indicative):
 
 | Stage | Median | p90 |
 |---|---|---|
-| YOLOX-Nano detect (letterbox + inference + decode + NMS), 2 threads (pipeline default) | 13.9 ms | 15.2 ms |
-| YOLOX-Nano detect, 4 threads | 10.7 ms | 12.6 ms |
+| YOLOX-Nano detect (letterbox + inference + decode + NMS), 2 threads (old default) | 13.9 ms | 15.2 ms |
+| YOLOX-Nano detect, 4 threads (pipeline default now) | 10.7 ms | 12.6 ms |
 | YOLOX-S detect (640×640), 2 threads | 378 ms | 410 ms |
 | MediaPipe pose lite, one rider crop | 24.0 ms | 34.4 ms |
 | Whole `next_frame` (nano + tracking + quality + annotation + JPEG, no riders found) | ~31–38 ms | - |
@@ -273,10 +386,57 @@ The eval CV bench (`eval/lib/cv_bench.py`) runs on the synthetic clip, where no 
 pipeline timing does **not** include pose; it says so (`pose: "... NOT exercised ..."`, `pose_invocations: 0`).
 The pose figure above was measured separately on a single crop.
 
-The pipeline processes at most 10 fps (`PipelineSettings.max_process_fps`) and observed ~9.7 fps on the
-15-fps synthetic clip. Pose costs ~24 ms per seated rider (capped at 6 riders/frame), so a fully loaded
-4-seat camera is roughly 14 + 4×24 + ~15 ≈ 125 ms/frame, i.e. ~8 fps. YOLOX-S is too slow for the
-10 Hz loop on this CPU.
+The pipeline processes at most 10 fps (`PipelineSettings.max_process_fps`; the run loop also ticks at 10 Hz).
+The figures above are from an earlier, quieter session. The YOLOX session now uses **4 intra-op threads** (was 2).
+
+### Motion-tracking measurements (2026-12-13, later session)
+The machine was **never idle** during this session (other agents' processes; 13-28 % total CPU with none of mine
+running), and stage costs were ~2x the table above: re-measured in isolation, YOLOX-Nano at 960 px = 52.6 / 29.8 /
+**23.0** / 57.4 ms with 1 / 2 / 4 / 6 threads, MediaPipe pose = 36-47 ms per crop, JPEG encode (960 px) = 4 ms.
+Treat every number below as "loaded machine"; an idle-machine re-run is still to do.
+
+**Live VIDEO run** (real `RunManager` + `DefaultRunFactory`, real capture pacing, ticked like the 10 Hz loop,
+12 s after 2 s warm-up; measured with 2 detector threads, *before* the sliding-window publish limiter and the
+thread change):
+
+| Clip (config) | overlay Hz | overlay latency median / p90 | reported fps | process ms (EMA) | shed level | freshness | station |
+|---|---|---|---|---|---|---|---|
+| cc_i305_station (clip_cc_i305_station.yaml), 14 persons | 6.7 | 118 / 151 ms | 8.75 | 91 | 3 | PASS 92/92 ticks | LOADING (no FAULT) |
+| cc_sf_cablecar_boarding (demo_coaster), 14 persons | 7.1 | 120 / 155 ms | 9.07 | 82 | 3 | PASS 89/89 ticks | LOADING (no FAULT) |
+
+The overlay rate was below the processed rate because the old limiter (one message per 1/15 s) dropped the
+second of two frames processed back-to-back after a slow tick; it is now a sliding window (<= 15 messages in any
+1 s), so overlay Hz should match the processed fps (~9 on these clips). **Not re-measured** after that change:
+the full per-clip / per-variant live run (with and without pose and tiling, all 9 clips) was started and then
+stopped by the host because the system ran low on memory; it has not been re-run.
+
+**Offline per-frame cost** (`VideoSource._process` on frames sub-sampled to 10 fps, 87 frames per clip,
+tiling and wrist crops off, no load shedding, 2 detector threads, loaded machine): median 124-225 ms/frame on
+the real clips (synthetic clip 26 ms), of which detector 35-51 ms and pose 66-86 ms (pose ran on ~1.3 crops per
+frame inside the 55 ms budget; MediaPipe returned nothing for 15-93 % of the crops, worst on the close-up
+`cc_phone_in_hand`). Before the blur fix, the face blur alone cost ~180 ms/frame on `cc_phone_in_hand`
+(1080x1920 portrait: large head regions); now ~2 ms.
+
+**Why the frontend saw FAULT.** The freshness rule (unchanged) FAULTs when the evaluated frame is older than
+`stale_frame_timeout_ms` (500 ms) or the processed rate is below `min_fps` (5). Processing of 450-750 ms per frame
+(the old large-kernel blur on big head regions plus pose on a loaded CPU) violates both. The fix is to make the
+pipeline cheaper and keep it real-time, not to relax the rule:
+* the blur runs at 1/12 resolution (§Privacy);
+* only the newest frame is ever processed (single-slot capture, unchanged); frames that arrive during processing
+  are counted as budget-skipped, never queued;
+* **load shedding** (`PipelineSettings.load_shedding`, on by default): when the smoothed processing time exceeds
+  85 % of the frame budget (100 ms at 10 fps) the optional work is dropped step by step: level 1 no tiled pass and
+  one wrist crop; level 2 no wrist crops and one pose crop per frame (seated riders first); level 3 pose every
+  other frame. It steps back down below 50 %. Detection, tracking, seats, blur and the observation are never shed.
+  The overlay notes state the level;
+* the pose and wrist-crop budgets are predictive (a crop that would overrun the budget by the running average is
+  not started);
+* if processing is still slower than 1.5x the budget at level 3, `CameraHealth.error` says **"processing too slow:
+  N ms/frame for a 100 ms budget (X fps possible on this CPU; optional work already shed)"**, the camera is
+  DEGRADED, and if fps falls below `min_fps` / frames age past 500 ms the freshness check FAULTs as it should.
+
+Target was >= 8 Hz overlay at 960 px with pose on <= 4 people: the two live runs above reached 8.75-9.1 processed
+fps (6.7-7.1 Hz overlay with the old limiter) with 14 people, at shed level 3, on a loaded machine.
 
 ## 6. Limitations (read before demoing)
 * **No restraint model** ⇒ video mode holds on every seat's restraint check, and it cannot be overridden. This is
@@ -288,7 +448,23 @@ The pipeline processes at most 10 fps (`PipelineSettings.max_process_fps`) and o
 * COCO was not trained on ride vehicles, restraints or overhead station views. Accuracy on real station footage
   is unknown; no accuracy is claimed. Small articles (phones, keys) at platform-camera distances are often missed.
 * COCO has no hat, keys, sunglasses, camera or clothing class.
-* The tracker is IoU-only: fast motion or long occlusions create new ids; ids never encode identity.
+* The tracker is motion-only (Kalman + IoU, no appearance): occlusions longer than ~1 s (`track_max_age`), people
+  crossing while one of them is missed, or very fast motion between frames create new ids or swap ids. Ids never
+  encode identity and are not re-identified (by design).
+* **Phones are rarely detected.** YOLOX-Nano's "cell phone" barely fires at these distances (data-agent survey: 2 hits
+  over all clips, close-up only). Wrist crops (§1b) help only when MediaPipe finds the wrist, which fails on most
+  close-up / partial-body crops (3/50 sampled boxes on `cc_phone_in_hand`). So `phone_in_hand` is rare and its
+  absence means nothing (the feature is unknown, never "no phone").
+* **False article HOLDs on ride hardware.** On `cc_i305_station` restraints / seat hardware are detected as
+  "suitcase" (data-agent count: 92) and become loose-article HOLDs. This is a known false-hold limitation and is
+  deliberately **not** suppressed: a static-object filter could also hide a real bag left on a seat. False holds
+  are acceptable; false clears are not. A per-camera mask of fixed hardware drawn during calibration would be the
+  right fix, once someone can verify it.
+* **Crowds are under-counted** at 960 px (e.g. `cc_bleachers_rows`). The automatic 2-tile pass (§1b) adds small
+  people when ≥ 5 are already seen; it cannot help when the full frame finds fewer than 5, and it costs one more
+  detector run per tile.
+* Pose is per crop with `num_poses=1`: overlapping people can get one person's skeleton (guards in §1b), and
+  MediaPipe often returns nothing for small, partial or unusual-viewpoint people; their keypoints are then `null`.
 * Occlusion metric = near-uniform blocks. A plain wall reads as "occluded", a textured blocker does not.
 * The posture heuristics have hand-picked thresholds and no evaluation data; their confidence is therefore capped
   at 0.6 so they can never produce a PASS.

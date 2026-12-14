@@ -1,4 +1,11 @@
-"""Video upload and annotated MJPEG stream."""
+"""Video upload, MJPEG stream and latest-frame JPEG.
+
+Frames are always privacy-filtered (face blur, or full-frame pixelation without a
+person detector). ``annotate=1`` (default) serves the evidence frame with burned-in
+graphics; ``annotate=0`` serves the same blurred frame WITHOUT graphics, so the
+client can draw the structured ``vision`` WebSocket overlay itself. Every frame
+carries its pipeline frame id (``X-Frame-Id``) to sync with ``VisionOverlay.frame_id``.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +21,7 @@ from typing import Annotated, Any
 from urllib.parse import unquote_to_bytes
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 try:
     from python_multipart.multipart import MultipartParseError, MultipartParser, parse_options_header
@@ -419,36 +426,94 @@ async def _receive_upload(
     }
 
 
+AnnotateQ = Annotated[
+    int,
+    Query(ge=0, le=1, description="1 = burned-in graphics (default); 0 = face-blurred frame without graphics"),
+]
+
+
+def _video_run(ctx: AppContext) -> Any:
+    run = ctx.manager.run
+    if run is None or run.mode != RunMode.VIDEO:
+        raise RuntimeApiError(404, "NOT_VIDEO_MODE", "Video frames are only available during a VIDEO run.")
+    return run
+
+
+def _latest_frame(run: Any, annotate: bool) -> tuple[int | None, bytes] | None:
+    """(frame id, JPEG) of the newest frame, or None. annotate=0 never falls back to the
+    annotated frame (a client asking for raw frames would draw its graphics twice)."""
+    source = run.source
+    if not annotate:
+        getter = getattr(source, "latest_raw_jpeg", None)
+        return getter() if callable(getter) else None
+    getter = getattr(source, "latest_annotated_jpeg", None)
+    if callable(getter):
+        got = getter()
+        if got is not None:
+            return got
+    jpeg = getattr(source, "latest_jpeg", None)
+    if jpeg is None and run.last_frame is not None:
+        jpeg = run.last_frame.annotated_jpeg
+    return (run.frame_id, jpeg) if jpeg is not None else None
+
+
+def _require_raw_support(run: Any) -> None:
+    if not callable(getattr(run.source, "latest_raw_jpeg", None)):
+        raise RuntimeApiError(
+            409, "RAW_FRAMES_UNAVAILABLE", "This video source does not provide graphics-free frames (annotate=0)."
+        )
+
+
+@router.get("/frame.jpg")
+async def frame_jpg(ctx: Ctx, annotate: AnnotateQ = 1) -> Response:
+    """Latest processed frame as one JPEG with ``X-Frame-Id`` (privacy-filtered either way)."""
+    run = _video_run(ctx)
+    if not annotate:
+        _require_raw_support(run)
+    got = await asyncio.to_thread(_latest_frame, run, bool(annotate))
+    if got is None:
+        raise RuntimeApiError(503, "NO_FRAME_YET", "No processed frame is available yet; retry shortly.")
+    fid, jpeg = got
+    headers = {"Cache-Control": "no-cache, no-store"}
+    if fid is not None:
+        headers["X-Frame-Id"] = str(fid)
+    return Response(content=jpeg, media_type="image/jpeg", headers=headers)
+
+
 @router.get("/stream.mjpg")
 async def stream(
     ctx: Ctx,
     max_frames: Annotated[int | None, Query(ge=1, le=1_000_000, description="stop after N frames (testing)")] = None,
+    annotate: AnnotateQ = 1,
 ) -> StreamingResponse:
-    run = ctx.manager.run
-    if run is None or run.mode != RunMode.VIDEO:
-        raise RuntimeApiError(404, "NOT_VIDEO_MODE", "The MJPEG stream is only available during a VIDEO run.")
+    run = _video_run(ctx)
+    if not annotate:
+        _require_raw_support(run)
     run_id = run.run_id
 
     async def frames() -> AsyncIterator[bytes]:
         sent = 0
-        last: bytes | None = None
+        last: tuple[int | None, int] | None = None
         while True:
             current = ctx.manager.run
             if current is None or current.run_id != run_id:
                 return
-            jpeg = getattr(current.source, "latest_jpeg", None)
-            if jpeg is None and current.last_frame is not None:
-                jpeg = current.last_frame.annotated_jpeg
-            if jpeg is not None and jpeg is not last:
-                last = jpeg
-                yield (
-                    f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n".encode()
-                    + jpeg
-                    + b"\r\n"
-                )
-                sent += 1
-                if max_frames is not None and sent >= max_frames:
-                    return
+            got = await asyncio.to_thread(_latest_frame, current, bool(annotate)) if not annotate else _latest_frame(current, True)
+            if got is not None:
+                fid, jpeg = got
+                key = (fid, id(jpeg))
+                if key != last:
+                    last = key
+                    fid_header = f"X-Frame-Id: {fid}\r\n" if fid is not None else ""
+                    yield (
+                        f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n"
+                        f"{fid_header}\r\n".encode()
+                        + jpeg
+                        + b"\r\n"
+                    )
+                    sent += 1
+                    if max_frames is not None and sent >= max_frames:
+                        return
             await asyncio.sleep(0.05)
 
     return StreamingResponse(

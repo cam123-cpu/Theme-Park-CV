@@ -6,6 +6,8 @@ import type { AuditEvent, OperatorActionResult } from "./contracts";
 import { ACTION_LABELS, EventBackfill, Store, type AppState, type Selection } from "./store";
 import { StreamClient, wsUrlFromLocation, type StreamHandlers } from "./stream";
 import { MockBackend, MockStream } from "../fixtures/mockBackend";
+import { SyntheticVisionFeed } from "../fixtures/syntheticVision";
+import { VisionStore } from "./vision";
 
 export interface Catalog {
   config: ConfigInfo | null;
@@ -24,6 +26,8 @@ interface StreamLike {
 export interface AppController {
   store: Store;
   api: Api;
+  /** Live CV overlays (imperative; not part of the React store). Synthetic in mock mode. */
+  vision: VisionStore;
   catalog: Catalog;
   reloadCatalog(): void;
   select(sel: Selection, openDrawer?: boolean): void;
@@ -50,6 +54,12 @@ export function AppProvider({ api, store: injected, connect = true, children }: 
   const storeRef = useRef<Store>(injected ?? new Store());
   const store = storeRef.current;
   const streamRef = useRef<StreamLike | null>(null);
+  const [vision] = useState<VisionStore>(() => {
+    const extra = typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("cvload") ?? 0) : 0;
+    return new VisionStore(
+      api instanceof MockBackend ? new SyntheticVisionFeed({ extraWalkers: Math.max(0, Math.min(40, extra || 0)) }) : null,
+    );
+  });
   const [catalog, setCatalog] = useState<Catalog>({
     config: null,
     scenarios: [],
@@ -96,6 +106,7 @@ export function AppProvider({ api, store: injected, connect = true, children }: 
     const handlers: StreamHandlers = {
       onSnapshot: (s) => backfill.onSnapshot(s),
       onEvent: (e: AuditEvent) => backfill.onEvent(e),
+      onVision: (data) => vision.pushRaw(data),
       onStatus: (info) => {
         store.dispatch({ type: "stream", info });
         if (info.status === "live" && lastStatus !== null && lastStatus !== "live") {
@@ -111,7 +122,7 @@ export function AppProvider({ api, store: injected, connect = true, children }: 
     streamRef.current = stream;
     stream.start();
     return () => stream.stop();
-  }, [api, connect, store]);
+  }, [api, connect, store, vision]);
 
   const feedback = useCallback(
     (ok: boolean, label: string, message: string) =>
@@ -123,6 +134,7 @@ export function AppProvider({ api, store: injected, connect = true, children }: 
     () => ({
       store,
       api,
+      vision,
       catalog,
       reloadCatalog: () => setCatalogNonce((n) => n + 1),
       select: (sel, openDrawer = true) => store.dispatch({ type: "select", selection: sel, openDrawer }),
@@ -161,7 +173,7 @@ export function AppProvider({ api, store: injected, connect = true, children }: 
       },
       reconnect: () => streamRef.current?.reconnectNow(),
     }),
-    [store, api, catalog, feedback],
+    [store, api, vision, catalog, feedback],
   );
 
   return <Ctx.Provider value={controller}>{children}</Ctx.Provider>;

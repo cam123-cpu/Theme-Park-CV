@@ -1,0 +1,17 @@
+Crowded subway with people using smartphones
+============================================
+
+Author / creator : Daneswara Eka (https://www.pexels.com/@daneswara-eka-2157956675/)
+Source page      : https://www.pexels.com/video/crowded-subway-with-people-using-smartphones-37689041/
+Original file    : https://videos.pexels.com/video-files/37689041/15979750_1080_1920_50fps.mp4
+Original sha256  : 44dd155fcd6c074fada2317c5ea7f942500a70c4d908310b63989cc9c5e1f39c
+License          : Pexels License  <https://www.pexels.com/license/>
+Retrieved        : 2026-12-13
+
+Attribution line : "Crowded subway with people using smartphones" by Daneswara Eka on Pexels, Pexels License (scaled, frame-rate reduced, re-encoded).
+
+Pexels License: free to use and modify, attribution not required (given anyway).
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

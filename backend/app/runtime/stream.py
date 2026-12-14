@@ -1,7 +1,9 @@
 """In-process fan-out of snapshots and audit events to WebSocket clients.
 
 Audit events are never dropped: each client has an unbounded-in-practice FIFO of
-events. Snapshots are coalesced: a client only ever has the newest snapshot pending.
+events. Snapshots and VIDEO-mode ``vision`` overlays are coalesced ("drop-latest"): a
+client only ever has the newest message of each of those types pending, they never
+count toward the backlog limit, and a slow client therefore never queues them up.
 If a client falls hopelessly behind (``max_backlog`` events queued) it is marked
 ``overflowed`` and the WebSocket handler closes it, so the client reconnects and
 backfills from ``GET /api/runs/{id}/events`` instead of silently missing events.
@@ -13,11 +15,14 @@ import asyncio
 from collections import deque
 from typing import Any
 
+#: Message types where only the newest pending message matters (latest-only, never queued).
+COALESCED_TYPES = frozenset({"snapshot", "vision"})
+
 
 class StreamClient:
     def __init__(self, max_backlog: int) -> None:
         self._items: deque[dict[str, Any]] = deque()
-        self._snapshot_pending = False
+        self._pending: set[str] = set()  # coalesced types currently queued
         self._event = asyncio.Event()
         self._max_backlog = max_backlog
         self.overflowed = False
@@ -28,21 +33,30 @@ class StreamClient:
     def put(self, message: dict[str, Any]) -> None:
         if self.overflowed:
             return
-        if message.get("type") == "snapshot":
-            if self._snapshot_pending:
-                # Coalesce: drop the stale pending snapshot, keep ordering relative to events.
+        mtype = message.get("type")
+        if mtype in COALESCED_TYPES:
+            if mtype in self._pending:
+                # Coalesce: drop the stale pending message of this type, keep ordering relative to events.
                 for i in range(len(self._items) - 1, -1, -1):
-                    if self._items[i].get("type") == "snapshot":
+                    if self._items[i].get("type") == mtype:
                         del self._items[i]
                         break
-            self._snapshot_pending = True
-        elif len(self._items) >= self._max_backlog:
+            self._pending.add(mtype)  # type: ignore[arg-type]
+        elif self._backlog() >= self._max_backlog:
             self.overflowed = True
             self._items.clear()
-            self._snapshot_pending = False
+            self._pending.clear()
         if not self.overflowed:
             self._items.append(message)
         self._event.set()
+
+    def _backlog(self) -> int:
+        """Queued messages that count toward the overflow limit (coalesced types do not)."""
+        return len(self._items) - len(self._pending)
+
+    def _popped(self, msg: dict[str, Any]) -> dict[str, Any]:
+        self._pending.discard(msg.get("type"))  # type: ignore[arg-type]
+        return msg
 
     async def get(self) -> dict[str, Any]:
         """Next message; raises ``OverflowError`` once the client has overflowed."""
@@ -50,20 +64,14 @@ class StreamClient:
             if self.overflowed:
                 raise OverflowError("stream client fell too far behind")
             if self._items:
-                msg = self._items.popleft()
-                if msg.get("type") == "snapshot":
-                    self._snapshot_pending = False
-                return msg
+                return self._popped(self._items.popleft())
             self._event.clear()
             await self._event.wait()
 
     def get_nowait(self) -> dict[str, Any]:
         if not self._items:
             raise asyncio.QueueEmpty
-        msg = self._items.popleft()
-        if msg.get("type") == "snapshot":
-            self._snapshot_pending = False
-        return msg
+        return self._popped(self._items.popleft())
 
 
 class StreamHub:
@@ -86,7 +94,8 @@ class StreamHub:
         self._clients.discard(client)
 
     def publish(self, message: dict[str, Any]) -> None:
-        """Non-blocking and thread-safe. Events are kept in order; snapshots are coalesced."""
+        """Non-blocking and thread-safe. Events are kept in order; snapshots and vision
+        overlays are coalesced (newest only)."""
         if not self._clients:
             return
         loop = self._loop

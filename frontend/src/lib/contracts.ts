@@ -592,3 +592,74 @@ export function parseSeatId(value: string): [number, number, number] | null {
   if (!m) return null;
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
+
+// ---------------------------------------------------------------- vision overlay (VIDEO mode, optional)
+//
+// Structured per-frame tracking data pushed over the stream as {"type":"vision","data":VisionOverlay}
+// (≤15 Hz). Every field is treated as optional by the UI: see lib/vision.ts normalizeOverlay().
+// The overlay is display data only — seat `status` is the backend's per-seat verdict, rendered as-is.
+
+export type OverlayTrackKind = "person" | "object";
+export type OverlaySeatStatus = "PASS" | "WARN" | "HOLD" | "UNKNOWN" | "EMPTY";
+export type OverlayFlag = "arm_raised" | "leaning_out" | "standing" | "phone_in_hand" | "new" | "lost";
+
+/** [x, y, score] in frame pixels; 17 entries in COCO order. */
+export type OverlayKeypoint = [number, number, number];
+
+export interface OverlayTrack {
+  /** Tracker id, e.g. "P12" (numbers from older producers are stringified). */
+  track_id: string;
+  kind: OverlayTrackKind;
+  label: string;
+  article_class: string | null;
+  /** [x1, y1, x2, y2] in frame pixels. */
+  bbox: [number, number, number, number];
+  conf: number;
+  /** px/s in frame coordinates. */
+  velocity: [number, number];
+  trail: Point[];
+  keypoints: OverlayKeypoint[] | null;
+  seat_id: string | null;
+  /** Known flags plus any future strings (rendered as text). */
+  flags: string[];
+  age_frames: number;
+}
+
+export interface OverlaySeat {
+  seat_id: string;
+  polygon: Polygon;
+  status: OverlaySeatStatus;
+  /** Person track id of the occupant. */
+  occupant: string | null;
+}
+
+export interface OverlayModel {
+  detector: string;
+  pose: string | null;
+  tracker: string;
+}
+
+export interface FootageAttribution {
+  title: string;
+  author: string | null;
+  license: string | null;
+  url: string | null;
+}
+
+export interface VisionOverlay {
+  camera_id: string;
+  frame_id: number;
+  t: number;
+  width: number;
+  height: number;
+  fps: number;
+  latency_ms: number;
+  model: OverlayModel;
+  tracks: OverlayTrack[];
+  seats: OverlaySeat[];
+  notes: string[];
+  /** Optional clip attribution (data/clips/manifest.json via the backend), if provided. */
+  attribution?: FootageAttribution | null;
+  /** UI-only marker set by the in-browser synthetic generator (never sent by the backend). */
+  synthetic?: boolean;
+}

@@ -1,0 +1,17 @@
+Intimidator 305 Off-Ride Footage, Kings Dominion Intamin Giga Coaster
+=====================================================================
+
+Author / creator : Canobie Coaster (https://www.youtube.com/channel/UCp8lkxr2Oncfako8CpQ3GAA)
+Source page      : https://commons.wikimedia.org/wiki/File:Intimidator_305_Kings_Dominion_Intamin_Giga_Coaster_Off-Ride_Footage.webm
+Original file    : https://upload.wikimedia.org/wikipedia/commons/b/bd/Intimidator_305_Kings_Dominion_Intamin_Giga_Coaster_Off-Ride_Footage.webm
+Original sha256  : 1d7e7dd0b30e91011f0c4fff864aa04bb557876d18c1a3a5875d04dbfd82a89f
+License          : CC BY 3.0  <https://creativecommons.org/licenses/by/3.0/>
+Retrieved        : 2026-12-13
+
+Attribution line : "Intimidator 305 Off-Ride Footage, Kings Dominion Intamin Giga Coaster" by Canobie Coaster, via Wikimedia Commons, CC BY 3.0 (trimmed, scaled, re-encoded).
+
+Commons license template {{YouTube CC-BY|Canobie Coaster}}, verified by a Commons license reviewer ({{YouTubeReview}}, IronGargoyle, 2022-06-05). Downloaded from Wikimedia Commons, not from YouTube. The ride is now called Pantherian.
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

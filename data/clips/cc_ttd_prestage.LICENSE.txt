@@ -1,0 +1,17 @@
+Top Thrill Dragster Off-Ride Footage, Cedar Point Strata Coaster
+================================================================
+
+Author / creator : Canobie Coaster (https://www.youtube.com/channel/UCp8lkxr2Oncfako8CpQ3GAA)
+Source page      : https://commons.wikimedia.org/wiki/File:Top_Thrill_Dragster_Cedar_Point_Strata_Coaster_Off-Ride_Footage.webm
+Original file    : https://upload.wikimedia.org/wikipedia/commons/c/c4/Top_Thrill_Dragster_Cedar_Point_Strata_Coaster_Off-Ride_Footage.webm
+Original sha256  : 3852b88d6d8e4f52aa3e664a9ff4a05caf698aa85881b551731fee8bd115ebf8
+License          : CC BY 3.0  <https://creativecommons.org/licenses/by/3.0/>
+Retrieved        : 2026-12-13
+
+Attribution line : "Top Thrill Dragster Off-Ride Footage, Cedar Point Strata Coaster" by Canobie Coaster, via Wikimedia Commons, CC BY 3.0 (trimmed, scaled, re-encoded).
+
+Commons license template {{YouTube CC-BY|Canobie Coaster}}, verified by a Commons license reviewer ({{YouTubeReview}}, IronGargoyle, 2022-06-05). Downloaded from Wikimedia Commons, not from YouTube.
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

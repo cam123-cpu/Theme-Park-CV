@@ -9,7 +9,16 @@ frontend/test-results/
 frontend/playwright-report/
 models/*
 !models/README.md
-data/
+data/*
+!data/clips/
+data/clips/*
+!data/clips/manifest.json
+!data/clips/*.LICENSE.txt
+# Openly licensed demo clips (scripts/fetch_clips.py): videos are fetched, never committed;
+# their LICENSE/attribution files are committed alongside the manifest.
+sample_data/cc_*.mp4
+sample_data/*.part.mp4
+data/clips/*.part
 *.sqlite3
 *.db
 eval/reports/*.json

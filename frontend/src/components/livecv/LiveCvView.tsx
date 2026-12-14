@@ -1,0 +1,470 @@
+/**
+ * Live CV view (VIDEO mode, or SYNTHETIC in mock/preview): a video layer plus a high-DPI canvas
+ * overlay drawn at requestAnimationFrame rate from the imperative VisionStore. React renders
+ * the chrome (toolbar, track list, editor); per-frame drawing never goes through React.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useApp } from "../../lib/AppContext";
+import type { CameraConfig, Polygon, StationSnapshot, VisionOverlay } from "../../lib/contracts";
+import { attributionText, nowMs } from "../../lib/vision";
+import { SyntheticVisionFeed } from "../../fixtures/syntheticVision";
+import { clipAttribution } from "../../fixtures/clipAttribution";
+import type { FootageAttribution } from "../../lib/contracts";
+import { Icon } from "../Icon";
+import { CalibrationLayer, YamlDialog } from "./CalibrationLayer";
+import { clonePolygons, seatRegionsYaml } from "./calibration";
+import { DEFAULT_LAYERS, drawOverlay, type Layers } from "./draw";
+import { Heatmap } from "./heatmap";
+import { TrackAnimator } from "./interp";
+import { TrackList } from "./TrackList";
+
+const LAYER_LABELS: [keyof Layers, string][] = [
+  ["boxes", "Boxes"],
+  ["skeletons", "Skeletons"],
+  ["trails", "Trails"],
+  ["seats", "Seats"],
+  ["labels", "Labels"],
+  ["heatmap", "Heatmap"],
+];
+
+function withRawParam(url: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}annotate=0`;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
+}
+
+interface Hud {
+  cam: HTMLSpanElement | null;
+  frame: HTMLSpanElement | null;
+  rate: HTMLSpanElement | null;
+  model: HTMLSpanElement | null;
+  counts: HTMLSpanElement | null;
+  footage: HTMLDivElement | null;
+  stale: HTMLSpanElement | null;
+}
+
+export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; camera: CameraConfig | null }) {
+  const { vision, api } = useApp();
+  const synthetic = vision.synthetic;
+  const feed = vision.onDemand instanceof SyntheticVisionFeed ? vision.onDemand : null;
+
+  const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<string, Polygon> | null>(null);
+  const [yaml, setYaml] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [hasBackendOverlay, setHasBackendOverlay] = useState(vision.backendCount > 0);
+  const [imgError, setImgError] = useState(false);
+
+  const layersRef = useRef(layers);
+  const selectedRef = useRef(selected);
+  const editingRef = useRef(editing);
+  useEffect(() => {
+    layersRef.current = layers;
+    selectedRef.current = selected;
+    editingRef.current = editing;
+  }, [layers, selected, editing]);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const videoCanvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const hud = useRef<Hud>({
+    cam: null,
+    frame: null,
+    rate: null,
+    model: null,
+    counts: null,
+    footage: null,
+    stale: null,
+  });
+  const animRef = useRef<TrackAnimator | null>(null);
+  const hoverRef = useRef<string | null>(null);
+  const dimsRef = useRef({ w: camera?.width ?? 1280, h: camera?.height ?? 720 });
+
+  // Clip attribution for the run's video source (overlay attribution, if any, wins).
+  const clipRef = useRef<FootageAttribution | null>(null);
+  const runId = snapshot.run_id;
+  useEffect(() => {
+    if (synthetic) return;
+    let cancelled = false;
+    api
+      .runs()
+      .then((runs) => {
+        if (!cancelled) clipRef.current = clipAttribution(runs.find((r) => r.run_id === runId)?.video_source);
+      })
+      .catch(() => {
+        /* attribution is optional */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, runId, synthetic]);
+
+  // Hold the vision source (starts the synthetic feed in mock mode).
+  useEffect(() => vision.acquire(), [vision]);
+
+  useEffect(() => {
+    if (hasBackendOverlay) return;
+    return vision.subscribe((o) => {
+      if (!o.synthetic) setHasBackendOverlay(true);
+    });
+  }, [vision, hasBackendOverlay]);
+
+  // ------------------------------------------------------------ render loop (imperative)
+  useEffect(() => {
+    const anim = new TrackAnimator();
+    animRef.current = anim;
+    const heat = new Heatmap();
+    let reduced = prefersReducedMotion();
+    anim.reduced = reduced;
+    const mq =
+      typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    const onMq = () => {
+      reduced = mq?.matches ?? false;
+      anim.reduced = reduced;
+    };
+    mq?.addEventListener?.("change", onMq);
+
+    const ingest = (o: VisionOverlay, at: number) => {
+      anim.ingest(o, at);
+      for (const t of o.tracks) {
+        if (t.kind !== "person") continue;
+        const k = t.keypoints;
+        if (k && k.length >= 13 && k[11][2] > 0.3 && k[12][2] > 0.3)
+          heat.add((k[11][0] + k[12][0]) / 2, (k[11][1] + k[12][1]) / 2, o.width, o.height);
+        else heat.add((t.bbox[0] + t.bbox[2]) / 2, t.bbox[1] * 0.4 + t.bbox[3] * 0.6, o.width, o.height);
+      }
+    };
+    if (vision.latest) ingest(vision.latest, vision.recvAt);
+    const unsub = vision.subscribe(ingest);
+
+    let vpW = 0;
+    let vpH = 0;
+    let laid = "";
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            const vp = viewportRef.current;
+            if (!vp) return;
+            vpW = vp.clientWidth;
+            vpH = vp.clientHeight;
+          })
+        : null;
+    if (viewportRef.current) {
+      ro?.observe(viewportRef.current);
+      vpW = viewportRef.current.clientWidth;
+      vpH = viewportRef.current.clientHeight;
+    }
+
+    let k = 1; // css px per frame px
+    const layout = () => {
+      const { w, h } = dimsRef.current;
+      const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      const key = `${vpW}x${vpH}:${w}x${h}:${dpr}`;
+      if (key === laid || vpW <= 0 || vpH <= 0) return;
+      laid = key;
+      k = Math.min(vpW / w, vpH / h);
+      const cw = Math.floor(w * k);
+      const ch = Math.floor(h * k);
+      const fr = frameRef.current;
+      if (fr) {
+        fr.style.width = `${cw}px`;
+        fr.style.height = `${ch}px`;
+        fr.style.left = `${Math.floor((vpW - cw) / 2)}px`;
+        fr.style.top = `${Math.floor((vpH - ch) / 2)}px`;
+      }
+      for (const c of [overlayRef.current, videoCanvasRef.current]) {
+        if (!c) continue;
+        c.width = Math.round(cw * dpr);
+        c.height = Math.round(ch * dpr);
+      }
+    };
+
+    let raf = 0;
+    let last = nowMs();
+    let fpsEma = 60;
+    let lastHud = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const now = nowMs();
+      const dt = now - last;
+      last = now;
+      if (dt > 0) fpsEma = fpsEma * 0.92 + (1000 / dt) * 0.08;
+      const o = vision.latest;
+      if (o) dimsRef.current = { w: o.width, h: o.height };
+      layout();
+      const { w, h } = dimsRef.current;
+      const dpr = overlayRef.current ? overlayRef.current.width / Math.max(1, w * k) : 1;
+      anim.step(now);
+      heat.decay(dt / 1000);
+
+      const vc = videoCanvasRef.current;
+      if (vc && feed) {
+        const vctx = vc.getContext("2d");
+        if (vctx) {
+          vctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+          feed.paintFrame(vctx, now);
+        }
+      }
+      const oc = overlayRef.current;
+      const ctx = oc?.getContext("2d");
+      const stale = vision.isStale(now);
+      if (ctx) {
+        ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+        drawOverlay(
+          ctx,
+          {
+            anim,
+            seats: o?.seats ?? [],
+            editing: editingRef.current,
+            selected: selectedRef.current,
+            hovered: hoverRef.current,
+            reduced,
+            stale,
+            now,
+            u: 1 / k,
+            width: w,
+            height: h,
+            heatmap: heat,
+          },
+          layersRef.current,
+        );
+      }
+      if (now - lastHud > 250) {
+        lastHud = now;
+        const H = hud.current;
+        if (o) {
+          if (H.cam) H.cam.textContent = o.camera_id;
+          if (H.frame) H.frame.textContent = `#${o.frame_id}`;
+          if (H.rate)
+            H.rate.textContent = `SRC ${o.fps.toFixed(1)} fps · LAT ${Math.round(o.latency_ms)} ms · DRAW ${Math.round(fpsEma)} fps`;
+          if (H.model)
+            H.model.textContent = `DET ${o.model.detector} · POSE ${o.model.pose ?? "none"} · TRK ${o.model.tracker}`;
+          const people = o.tracks.filter((t) => t.kind === "person").length;
+          if (H.counts) H.counts.textContent = `TRACKS ${people} people · ${o.tracks.length - people} obj`;
+          const foot = attributionText(o) ?? attributionText({ attribution: clipRef.current, notes: [] });
+          if (H.footage) {
+            H.footage.textContent = foot ?? "";
+            H.footage.hidden = !foot;
+          }
+        }
+        if (H.stale) H.stale.hidden = !stale || !o;
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      unsub();
+      ro?.disconnect();
+      mq?.removeEventListener?.("change", onMq);
+      animRef.current = null;
+    };
+  }, [vision, feed]);
+
+  // ------------------------------------------------------------ canvas pointer (select / hover)
+  const toFrame = (e: React.PointerEvent | React.MouseEvent): [number, number] | null => {
+    const c = overlayRef.current;
+    if (!c) return null;
+    const r = c.getBoundingClientRect();
+    const { w, h } = dimsRef.current;
+    return [((e.clientX - r.left) / r.width) * w, ((e.clientY - r.top) / r.height) * h];
+  };
+
+  // ------------------------------------------------------------ calibration
+  const sourcePolygons = useCallback((): Record<string, Polygon> => {
+    const o = vision.latest;
+    if (o && o.seats.length) return Object.fromEntries(o.seats.map((s) => [s.seat_id, s.polygon]));
+    return camera?.seat_regions ?? {};
+  }, [vision, camera]);
+
+  const startEdit = () => {
+    if (!draft) setDraft(clonePolygons(sourcePolygons()));
+    setEditing(true);
+    setSelected(null);
+  };
+  const cameraId = vision.latest?.camera_id ?? camera?.camera_id ?? "camera";
+  const copyYaml = async () => {
+    if (!draft) return;
+    const text = seatRegionsYaml(cameraId, draft, { width: dimsRef.current.w, height: dimsRef.current.h });
+    setYaml(text);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("Copied to clipboard.");
+    } catch {
+      setCopied("Clipboard unavailable — select the text and copy it manually.");
+    }
+  };
+
+  const videoUrl = snapshot.video_stream_url;
+  const imgSrc = useMemo(
+    () => (videoUrl ? (hasBackendOverlay ? withRawParam(videoUrl) : videoUrl) : null),
+    [videoUrl, hasBackendOverlay],
+  );
+  const fw = vision.latest?.width ?? camera?.width ?? 1280;
+  const fh = vision.latest?.height ?? camera?.height ?? 720;
+
+  return (
+    <div
+      className="livecv"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && selected !== null && !yaml) setSelected(null);
+      }}
+    >
+      <div className="lcv-main">
+        <div className="lcv-toolbar" role="toolbar" aria-label="Live CV layers">
+          {!editing ? (
+            <>
+              {LAYER_LABELS.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`lcv-toggle ${layers[key] ? "is-on" : ""}`}
+                  aria-pressed={layers[key]}
+                  onClick={() => setLayers((l) => ({ ...l, [key]: !l[key] }))}
+                >
+                  <span className="lcv-toggle-dot" aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+              <span className="sv-spacer" />
+              <button type="button" className="btn btn-xs btn-quiet" onClick={startEdit}>
+                <Icon name="zone" size={13} /> Edit seat zones
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="lcv-edit-hint">
+                <Icon name="zone" size={13} /> Editing seat zones — drag a vertex, or focus one and use the
+                arrow keys. Not saved to the backend.
+              </span>
+              <span className="sv-spacer" />
+              <button type="button" className="btn btn-xs" onClick={() => void copyYaml()}>
+                <Icon name="file" size={13} /> Copy YAML
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-quiet"
+                onClick={() => setDraft(clonePolygons(sourcePolygons()))}
+              >
+                Reset
+              </button>
+              <button type="button" className="btn btn-xs btn-on" onClick={() => setEditing(false)}>
+                Done
+              </button>
+            </>
+          )}
+        </div>
+        <div className="lcv-viewport" ref={viewportRef}>
+          <div className="lcv-frame" ref={frameRef}>
+            {feed ? (
+              <canvas ref={videoCanvasRef} className="lcv-video" aria-hidden="true" />
+            ) : imgSrc && !imgError ? (
+              <img
+                src={imgSrc}
+                className="lcv-video"
+                alt={
+                  hasBackendOverlay
+                    ? "Camera stream (face-blurred, no burned-in graphics)"
+                    : "Annotated camera stream (model inference)"
+                }
+                onError={() => setImgError(true)}
+              />
+            ) : (
+              <div className="lcv-video lcv-novideo">
+                <Icon name="video" size={28} />
+                <span>
+                  {imgSrc
+                    ? "Video stream unavailable — check the backend video source."
+                    : "No video stream URL in snapshot."}
+                </span>
+              </div>
+            )}
+            <canvas
+              ref={overlayRef}
+              className={`lcv-overlay ${editing ? "is-editing" : ""}`}
+              data-testid="livecv-canvas"
+              role="img"
+              aria-label="Live CV overlay: tracked people, skeletons, trails and seat zones. The track list beside it has the same data as text."
+              onPointerMove={(e) => {
+                const p = toFrame(e);
+                const hit = p && animRef.current ? animRef.current.hitTest(p[0], p[1]) : null;
+                hoverRef.current = hit?.id ?? null;
+                e.currentTarget.style.cursor = hit ? "pointer" : "default";
+              }}
+              onPointerLeave={() => (hoverRef.current = null)}
+              onClick={(e) => {
+                const p = toFrame(e);
+                const hit = p && animRef.current ? animRef.current.hitTest(p[0], p[1]) : null;
+                setSelected(hit && hit.id !== selected ? hit.id : null);
+              }}
+            />
+            {editing && draft && (
+              <CalibrationLayer width={fw} height={fh} polygons={draft} onChange={setDraft} />
+            )}
+          </div>
+          <div className="lcv-hud lcv-hud-tl" aria-label="Live CV status">
+            <div className="lcv-hud-title">
+              <span className="lcv-live-dot" aria-hidden="true" />
+              LIVE CV
+              <span className="lcv-hud-cam mono" ref={(el) => void (hud.current.cam = el)}>
+                {camera?.camera_id ?? "—"}
+              </span>
+              <span className="lcv-hud-frame mono tnum" ref={(el) => void (hud.current.frame = el)} />
+            </div>
+            <span className="mono tnum" ref={(el) => void (hud.current.rate = el)}>
+              waiting for overlay…
+            </span>
+            <span className="mono tnum" ref={(el) => void (hud.current.counts = el)} />
+          </div>
+          <div className="lcv-hud lcv-hud-tr">
+            <div className="lcv-badges">
+              {synthetic && (
+                <span
+                  className="lcv-badge lcv-badge-syn"
+                  title="Generated in the browser from a scripted scene. Not camera footage, not model output, not linked to the station decision."
+                >
+                  <Icon name="sim" size={12} /> SYNTHETIC
+                </span>
+              )}
+              {!synthetic && !hasBackendOverlay && (
+                <span
+                  className="lcv-badge"
+                  title="The backend has not sent structured overlay data yet; the video shows its burned-in annotations."
+                >
+                  <Icon name="question" size={12} /> NO STRUCTURED OVERLAY
+                </span>
+              )}
+              <span className="lcv-badge lcv-badge-stale" hidden ref={(el) => void (hud.current.stale = el)}>
+                <Icon name="hourglass" size={12} /> OVERLAY STALE
+              </span>
+            </div>
+            <div className="lcv-hud-model mono" ref={(el) => void (hud.current.model = el)} />
+          </div>
+          <div
+            className="lcv-hud lcv-hud-bl lcv-footage"
+            hidden
+            ref={(el) => void (hud.current.footage = el)}
+          />
+        </div>
+      </div>
+      <TrackList vision={vision} selected={selected} onSelect={setSelected} />
+      {yaml !== null && (
+        <YamlDialog
+          yaml={yaml}
+          copied={copied}
+          onCopy={() => void copyYaml()}
+          onClose={() => {
+            setYaml(null);
+            setCopied(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import { formatTime } from "../lib/format";
 import { computeHighlight } from "../lib/highlight";
 import { CHECK_STATUS_META, simPhaseLabel } from "../lib/status";
 import { Icon } from "./Icon";
+import { LiveCvView } from "./livecv/LiveCvView";
 import { SimScene } from "./SimScene";
 import { useHoldPulse } from "./useHoldPulse";
 
@@ -81,8 +82,19 @@ function VideoView({
   );
 }
 
+type ViewTab = "scene" | "cv";
+
+function initialTab(): ViewTab {
+  try {
+    return new URLSearchParams(window.location.search).get("view") === "cv" ? "cv" : "scene";
+  } catch {
+    return "scene";
+  }
+}
+
 export function StationView() {
-  const { catalog, select } = useApp();
+  const { catalog, select, vision } = useApp();
+  const [tab, setTab] = useState<ViewTab>(initialTab);
   const live = useAppState((s) => s.live);
   const replay = useAppState((s) => s.replay);
   const selection = useAppState((s) => s.selection);
@@ -102,6 +114,9 @@ export function StationView() {
   const isVideo = snapshot?.mode === "VIDEO";
 
   const cameras = snapshot?.camera_ids ?? [];
+  // Live CV: real overlay in VIDEO mode; a clearly labelled synthetic one in mock / preview.
+  const synthetic = vision.synthetic;
+  const showLiveCv = !!snapshot && !replay && (isVideo || (synthetic && tab === "cv"));
 
   return (
     <section
@@ -114,6 +129,8 @@ export function StationView() {
             <Icon name="signal" size={28} />
             <p>Waiting for the first snapshot…</p>
           </div>
+        ) : showLiveCv ? (
+          <LiveCvView snapshot={snapshot} camera={videoCamera} />
         ) : isVideo ? (
           <VideoView snapshot={snapshot} camera={videoCamera} calibration={calibration} />
         ) : snapshot.scene ? (
@@ -131,6 +148,37 @@ export function StationView() {
       </div>
       {snapshot && (
         <div className="sv-caption">
+          {synthetic && !isVideo && (
+            <span className="sv-tabs" role="group" aria-label="Station view mode">
+              <button
+                type="button"
+                className={`btn btn-xs btn-quiet ${tab === "scene" ? "btn-on" : ""}`}
+                aria-pressed={tab === "scene"}
+                onClick={() => setTab("scene")}
+              >
+                Scene
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs btn-quiet ${tab === "cv" ? "btn-on" : ""}`}
+                aria-pressed={tab === "cv"}
+                onClick={() => setTab("cv")}
+                disabled={!!replay}
+                title={replay ? "Live CV is not available in replay" : "Synthetic Live CV overlay (no camera, no model)"}
+              >
+                Live CV (synthetic)
+              </button>
+            </span>
+          )}
+          {showLiveCv && !isVideo ? (
+            <span
+              className="sv-source src-syn"
+              title="Generated in the browser from a scripted scene. Not camera footage, not model output, and not linked to the station decision shown above."
+            >
+              <Icon name="sim" size={12} />
+              SYNTHETIC CV OVERLAY · NOT LINKED TO THE DECISION
+            </span>
+          ) : (
           <span
             className={`sv-source ${isVideo ? "src-model" : "src-sim"}`}
             title={
@@ -144,6 +192,7 @@ export function StationView() {
               ? `MODEL INFERENCE · ${snapshot.source_version}`
               : `SIMULATED GROUND TRUTH · ${snapshot.source_version}`}
           </span>
+          )}
           {cameras.length > 1 && (
             <span className="sv-cams" title={cameras.join(", ")}>
               <Icon name="camera" size={12} /> {cameras.length} cameras
@@ -155,7 +204,7 @@ export function StationView() {
           ) : null}
           <span className="tnum">Frame {snapshot.frame_id}</span>
           <span className="tnum sv-time">{formatTime(snapshot.timestamp)}</span>
-          {isVideo && (
+          {isVideo && !showLiveCv && (
             <button
               type="button"
               className={`btn btn-xs btn-quiet ${calibration ? "btn-on" : ""}`}

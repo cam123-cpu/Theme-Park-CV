@@ -1,0 +1,22 @@
+Cedar Point GateKeeper first hill (1964)
+========================================
+
+Author / creator : Gregory Varnum (https://commons.wikimedia.org/wiki/User:Varnent)
+Source page      : https://commons.wikimedia.org/wiki/File:Cedar_Point_GateKeeper_first_hill_(1964).ogv
+Original file    : https://upload.wikimedia.org/wikipedia/commons/6/63/Cedar_Point_GateKeeper_first_hill_%281964%29.ogv
+Original sha256  : ba1bfeb4f8052140bd794284557206e65c53d2fca94ecc1b51ddaf5c21b07767
+License          : CC BY-SA 4.0  <https://creativecommons.org/licenses/by-sa/4.0/>
+Retrieved        : 2026-12-13
+
+Attribution line : "Cedar Point GateKeeper first hill" by Gregory Varnum, via Wikimedia Commons, CC BY-SA 4.0 (trimmed, scaled, re-encoded; derived clip CC BY-SA 4.0).
+
+CHANGES MADE (this is a modified version of the original):
+  - trimmed to 0.00-16.03 s of the original
+  - scaled to 1280x720, 30.00 fps, re-encoded (mp4v), audio removed
+  - no other edits. ClearToDispatch may additionally blur faces and draw overlays at display time.
+
+Own work of the uploader ({{self|cc-by-sa-4.0}}). The Commons page also carries {{personality rights}}: identifiable people appear, and their consent is not covered by the copyright license. ShareAlike: the derived clip is also licensed CC BY-SA 4.0.
+
+The people, venues and brands shown have not endorsed ClearToDispatch. Personality and
+trademark rights are not covered by the copyright license. Used here only as demo input for a
+decision-support prototype (no facial recognition; faces are blurred in the UI).

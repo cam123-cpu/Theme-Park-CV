@@ -1018,3 +1018,68 @@ def seat_id(car: int, row: int, seat: int) -> str:
 def parse_seat_id(value: str) -> tuple[int, int, int]:
     c, r, s = value.split("-")
     return int(c[1:]), int(r[1:]), int(s[1:])
+
+
+# --------------------------------------------------------------------------
+# Vision overlay (VIDEO mode only; additive). Structured per-frame tracking data
+# published over the WebSocket as {"type": "vision", "data": VisionOverlay} so the
+# client can draw graphics itself. Geometry is in PROCESSED-FRAME pixels
+# (``width`` x ``height``), i.e. the same space as GET /api/video/frame.jpg and the
+# MJPEG stream, NOT camera-config space. Track ids are session-ephemeral tracker ids
+# ("P-12", "O-7"): they never encode or persist identity.
+# --------------------------------------------------------------------------
+
+#: COCO-17 keypoint order used by ``OverlayTrack.keypoints`` (indices 0-4 are head
+#: points, kept for posture geometry only).
+COCO17_KEYPOINTS: tuple[str, ...] = (
+    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
+    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+    "left_wrist", "right_wrist", "left_hip", "right_hip",
+    "left_knee", "right_knee", "left_ankle", "right_ankle",
+)  # fmt: skip
+
+OverlayTrackKind = Literal["person", "object"]
+OverlaySeatStatus = Literal["PASS", "WARN", "HOLD", "UNKNOWN", "EMPTY"]
+
+
+class OverlayModelInfo(Contract):
+    detector: str
+    pose: str | None = None
+    tracker: str
+
+
+class OverlayTrack(Contract):
+    track_id: str
+    kind: OverlayTrackKind
+    label: str  # COCO label, or "person"
+    article_class: str | None = None
+    bbox: tuple[float, float, float, float]  # x1, y1, x2, y2 (frame pixels)
+    conf: float
+    velocity: tuple[float, float] = (0.0, 0.0)  # px/s (Kalman)
+    trail: list[tuple[float, float]] = Field(default_factory=list, max_length=40)
+    # 17 x [x, y, score] in COCO17_KEYPOINTS order, or None (no pose model / not posed / rejected).
+    keypoints: list[tuple[float, float, float]] | None = Field(default=None, min_length=17, max_length=17)
+    seat_id: str | None = None
+    flags: list[str] = Field(default_factory=list)
+    age_frames: int = 0
+
+
+class OverlaySeat(Contract):
+    seat_id: str
+    polygon: list[tuple[float, float]]
+    status: OverlaySeatStatus
+    occupant: str | None = None  # person track id
+
+
+class VisionOverlay(Contract):
+    camera_id: str
+    frame_id: int
+    t: float  # frame timestamp (run clock)
+    width: int
+    height: int
+    fps: float  # measured processed-frame rate
+    latency_ms: float  # frame capture -> overlay ready
+    model: OverlayModelInfo
+    tracks: list[OverlayTrack] = Field(default_factory=list)
+    seats: list[OverlaySeat] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
