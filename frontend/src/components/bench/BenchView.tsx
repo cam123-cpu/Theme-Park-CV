@@ -48,7 +48,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
       <div className="bench-body">
         <div className={`bench-video ${stale || !o ? "is-stale" : ""}`}>
           {video.url && !video.failed ? (
-            <img key={video.url} src={video.url} alt="Annotated camera stream" onError={video.onError} />
+            <img key={video.url} ref={video.ref} src={video.url} alt="Annotated camera stream" onError={video.onError} />
           ) : (
             <div className="video-empty">
               <Icon name="video" size={28} />

@@ -161,6 +161,7 @@ class PipelineSettings:
     # Webcam: consecutive failed reads tolerated before the capture is declared FAILED.
     webcam_read_retries: int = 30
     webcam_retry_wait_s: float = 0.05
+    webcam_give_up_s: float = 2.0  # a Mac waits 1 s in every failed read, so counting tries is not enough
     # After that, the webcam is opened again this often until it delivers a frame (camera health stays FAILED
     # meanwhile, and checks must be started again afterwards). None = never.
     webcam_reconnect_s: float | None = 2.0
@@ -228,6 +229,7 @@ class _Capture(threading.Thread):
         max_pixels: int = 4096 * 2160,
         decode_threads: int = 0,
         reconnect_s: float | None = None,
+        give_up_s: float = 2.0,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
@@ -235,6 +237,9 @@ class _Capture(threading.Thread):
         self.kind, self.target, self.loop, self.clock = kind, target, loop, clock
         self.read_retries = max(0, int(read_retries))
         self.retry_wait_s = retry_wait_s
+        self.give_up_s = give_up_s
+        self._delivered = False
+        self._failed_reads = 0
         self.join_timeout_s = join_timeout_s
         self.reconnect_s = reconnect_s
         self.failed = False  # no working capture (exception or webcam retries exhausted), until a frame arrives again
@@ -353,20 +358,25 @@ class _Capture(threading.Thread):
 
     def _read_webcam_with_retry(self, cap: cv2.VideoCapture) -> tuple[bool, np.ndarray | None]:
         """Webcams drop the odd read (USB hiccup, driver re-sync): retry before giving up."""
+        started = self.clock()
         ok, frame = cap.read()
         tries = 0
         while (not ok or frame is None) and tries < self.read_retries and not self.stop_event.is_set():
+            if self._delivered and self.clock() - started > self.give_up_s:
+                break  # not while it is still waking up: that can take longer
             tries += 1
             self.stop_event.wait(self.retry_wait_s)
             ok, frame = cap.read()
         if ok and frame is not None and tries:
             self.transient_failures += tries
+        self._failed_reads = tries + 1
         return ok, frame
 
     def _loop(self, cap: cv2.VideoCapture) -> None:
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
         self.nominal_fps = float(fps) if 1.0 <= fps <= 240.0 else (30.0 if self.kind == "webcam" else 25.0)
         self.opened = True
+        self._delivered = False  # has this opened camera sent a picture yet?
         period = 1.0 / self.nominal_fps
         next_due = self.clock()
         while not self.stop_event.is_set():
@@ -384,7 +394,7 @@ class _Capture(threading.Thread):
                     if self.kind == "file":
                         self.ended = True
                     else:
-                        self.error = f"webcam stopped delivering frames ({self.read_retries + 1} consecutive failed reads)"
+                        self.error = f"webcam stopped delivering frames ({self._failed_reads} consecutive failed reads)"
                         self.failed = self.lost = True
                     break
             # Headers can lie: check every decoded frame too. Drop it (never published to the
@@ -396,6 +406,7 @@ class _Capture(threading.Thread):
                 self.failed = True
                 self.lost = False  # a picture this size is refused for good
                 break
+            self._delivered = True
             now = self.clock()
             # Single-slot hand-off: only the newest frame is kept, so frames never accumulate.
             with self.lock:
@@ -531,7 +542,7 @@ class VideoSource:
             self._capture = _Capture(
                 kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s,
                 max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
-                decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s,
+                decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s, give_up_s=s.webcam_give_up_s,
             )  # fmt: skip
             self._capture.start()
         self.kind = kind
@@ -559,7 +570,9 @@ class VideoSource:
             return None
         if cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
             self._seen_reconnects = cap.reconnects
-            self._restart_loading()
+            # The article engine still remembers the old ids: reusing one would hand a dismissed
+            # "false detection" to a different, real object.
+            self._restart_loading(restart_ids=False)
             self._loading_restarted = True
         self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
@@ -588,11 +601,11 @@ class VideoSource:
             return {"ok": False, "message": f"'{ctype}' is a simulator-only command; not supported in video mode"}
         return {"ok": False, "message": f"unsupported video-mode command: {ctype or command!r}"}
 
-    def _restart_loading(self) -> None:
+    def _restart_loading(self, restart_ids: bool = True) -> None:
         """Forget who is on screen; the operator must begin checks again."""
         self._loading_complete = False
-        self.person_tracker.reset()
-        self.object_tracker.reset()
+        self.person_tracker.reset(restart_ids=restart_ids)
+        self.object_tracker.reset(restart_ids=restart_ids)
         self._pose_cache.reset()
         self._trails.reset()
 
@@ -699,7 +712,8 @@ class VideoSource:
         events: list[dict[str, Any]] = []
         if self._loading_restarted:
             self._loading_restarted = False
-            events.append({"type": "loading_restarted", "message": "webcam reconnected: checks must be started again"})
+            events.append({"type": "loading_restarted", "message": "Webcam is back. Check that it is the right camera and still points at the seats, "
+                           "then begin checks again"})
 
         # --- detection
         t0 = time.perf_counter()
