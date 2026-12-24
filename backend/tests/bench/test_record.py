@@ -92,3 +92,37 @@ def test_ctrl_c_during_the_countdown_is_calm(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(record.time, "monotonic", ctrl_c)
     assert record.main(["day1_setup01_bar-up"]) == 1
     assert "Nothing was saved" in capsys.readouterr().err and cam.released and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("light", "busy", "problem"),
+    [(120, True, None), (120, False, "wall behind is too plain"), (10, True, "too dark"), (254, False, "too bright")],
+)
+def test_warns_before_and_after_filming_something_the_demo_cannot_read(tmp_path, monkeypatch, capsys, light, busy, problem):
+    pattern = (np.indices((240, 320)).sum(0) // 8 % 2 * 60 - 30) * (light / 120) if busy else 0
+    picture = np.repeat(np.clip(np.full((240, 320), light) + pattern, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+
+    class Still(Camera):
+        def read(self):
+            super().read()
+            return True, picture
+
+    cam = Still()
+    monkeypatch.setattr(record, "FOLDER", tmp_path)
+    monkeypatch.setattr(record.bench, "open_camera", lambda n: cam)
+    monkeypatch.setattr(record.time, "monotonic", cam.clock)
+    monkeypatch.setattr(record.record, "__defaults__", (cam.clock,))
+    assert record.main(["day1_setup01_bar-up", "--seconds", "2", "--wait", "1"]) == 0  # the clip is kept either way
+    warnings = [line for line in capsys.readouterr().err.splitlines() if line.startswith("WARNING")]
+    assert len(warnings) == (2 if problem else 0) and all(problem in w for w in warnings)
+
+
+def test_a_view_that_goes_dark_halfway_is_noticed(tmp_path):
+    busy = np.repeat((np.indices((240, 320)).sum(0) // 8 % 2 * 200 + 20).astype(np.uint8)[..., None], 3, axis=2)
+    out = cv2.VideoWriter(str(tmp_path / "c.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), record.FPS, (320, 240))
+    for i in range(40):
+        out.write(busy if i < 25 else busy // 20)
+    out.release()
+    assert record.clip_problem(tmp_path / "c.mp4") == "picture too dark or too bright (at 3 s)"
+    (tmp_path / "empty.mp4").write_bytes(b"")
+    assert "cannot be read" in record.clip_problem(tmp_path / "empty.mp4")

@@ -211,6 +211,16 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
     return g.std(axis=(1, 3)) < std_threshold
 
 
+def picture_quality(frame: np.ndarray, s: PipelineSettings) -> tuple[np.ndarray, float, np.ndarray, int]:
+    """(small gray picture, light score, grid of near-uniform blocks, block size). scripts/record.py uses it too,
+    so a clip is judged by the same rule as the live picture."""
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (160, max(1, int(round(160 * h / w)))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    block = max(4, int(round(s.occlusion_block_px)))
+    return gray, lighting_score(gray), uniform_block_map(gray, block, s.occlusion_std_threshold), block
+
+
 class _Capture(threading.Thread):
     """Background reader that keeps only the most recent frame."""
 
@@ -767,11 +777,7 @@ class VideoSource:
         confirmed = [t for t in persons_vis if t.confirmed]
 
         # --- frame quality
-        small = cv2.resize(frame, (160, max(1, int(round(160 * h / w)))), interpolation=cv2.INTER_AREA)
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        light = lighting_score(gray)
-        block = max(4, int(round(s.occlusion_block_px)))
-        umap = uniform_block_map(gray, block, s.occlusion_std_threshold)
+        gray, light, umap, block = picture_quality(frame, s)
         global_occ = float(umap.mean())
         small_scale = gray.shape[1] / w
 

@@ -11,6 +11,7 @@ Import a clip with training/data/import_footage.py and the same seats.json as th
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import sys
 import time
@@ -65,6 +66,40 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic) -> tuple[int, 
     return count, size
 
 
+@functools.cache
+def limits():
+    from app.config import load_ride_config
+
+    return load_ride_config(bench.REPO / "config" / "rides" / "webcam_bench.yaml").config.system_health
+
+
+def picture_problem(frame) -> str | None:
+    """What the demo would say about this picture ("camera looks covered, ..."), or None when it is fine."""
+    from app.vision.overlay import view_problem
+    from app.vision.pipeline import PipelineSettings, picture_quality
+
+    _, light, smooth, _ = picture_quality(frame, PipelineSettings())
+    return view_problem(light, limits().min_lighting_score, float(smooth.mean()), limits().max_global_occlusion)
+
+
+def clip_problem(path: Path) -> str | None:
+    """The first problem in the saved clip, looking at one picture a second."""
+    import cv2
+
+    clip = cv2.VideoCapture(str(path))
+    try:
+        n = 0
+        while clip.grab():
+            if n % FPS == 0:
+                ok, frame = clip.retrieve()
+                if ok and (why := picture_problem(frame)):
+                    return f"{why} (at {n // FPS} s)"
+            n += 1
+        return None if n else "the saved clip cannot be read"
+    finally:
+        clip.release()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Film one training clip with the demo's webcam.")
     ap.add_argument("name", help="like day1_setup03_bar-up or day1_setup03_bar-down_belt-off. Never a person's name")
@@ -93,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
                 end = time.monotonic() + 1
                 while time.monotonic() < end:
                     cap.read()  # keeps old pictures from piling up in the camera
+            ok, frame = cap.read()
+            if ok and frame is not None and (why := picture_problem(frame)):
+                print(f"WARNING: {why}. Press Ctrl+C to stop and fix it.", file=sys.stderr, flush=True)
             print(f"RECORDING for {a.seconds:.0f} seconds. Hold still.", flush=True)
             count, size = record(cap, path, a.seconds)
         except KeyboardInterrupt:
@@ -104,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         cap.release()
     print(f"Saved {path} ({count / FPS:.0f} s, {size[0]}x{size[1]}). Watch it before you film the next one.")
+    if why := clip_problem(path):
+        print(f"WARNING: {why}. The demo cannot read such a picture. Fix it, delete this clip and film it again.", file=sys.stderr)
     return 0
 
 

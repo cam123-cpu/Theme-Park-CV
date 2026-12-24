@@ -71,7 +71,8 @@ Best training pictures come from the camera and seat map the demo itself uses. S
 .venv/bin/python scripts/record.py day1_setup01_bar-up
 ```
 It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the clips with
-the same `seats.json`, as long as nobody moved the camera. Never put a person's name in the clip name.
+the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
+or has too plain a wall: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
