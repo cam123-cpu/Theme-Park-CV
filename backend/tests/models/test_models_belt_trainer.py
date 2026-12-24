@@ -36,6 +36,7 @@ M = _load("ctd_metrics_under_test", TRAINING / "eval" / "metrics.py")
 GOOD = ([-9, 9, 0], [0, 0, 0])
 SWAPPED = ([9, -9, 0], [0, 0, 0])
 DARK, BRIGHT = 10, 245
+MID = 115  # reads NOT_VISIBLE or unsure, never BUCKLED at 0.9
 
 
 # ------------------------------------------------------------------ class table and limit
@@ -124,15 +125,16 @@ def _app_gate(ev, monkeypatch, model):
 
 
 VAL = (3, DARK, "UNBUCKLED", "val")
+HIDDEN = (2, MID, "no_belt_visible", "test")  # the gate needs some
 
 
 def test_good_model_on_enough_human_crops_passes_here_and_in_the_app(ev, monkeypatch, capsys):
     m = _model(ev.dir / "m.onnx", *GOOD)
-    _crops(ev, VAL, (200, DARK, "UNBUCKLED", "test"), (3, BRIGHT, "BUCKLED", "test"), (2, BRIGHT, "no_belt_visible", "test"))
+    _crops(ev, VAL, (200, DARK, "UNBUCKLED", "test"), (3, BRIGHT, "BUCKLED", "test"), HIDDEN)
     e = _gate(ev, monkeypatch, m)
     assert e["passed"] and _app_gate(ev, monkeypatch, m).passed
     assert (e["n_human_test"], e["n_human_unbuckled"], e["false_buckled_human"], e["threshold"]) == (205, 200, 0, 0.9)
-    assert e["not_visible_called_buckled_human"] == 2 and e["n_human_unbuckled_groups"] == 200
+    assert (e["n_human_not_visible"], e["not_visible_called_buckled_human"], e["refused_because"]) == (2, 0, []) and e["n_human_unbuckled_groups"] == 200
     assert e["model_sha256"] == ev.C.sha256_file(m) and e["manifest_sha256"] and e["per_crop_results_sha256"]
     out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("belt ")]  # after the loader's file counts
     assert out[0] == ("FALSE BUCKLED, real test, human labels: 0 of 200 crops, up to 1.49%; "
@@ -212,7 +214,7 @@ def test_no_data_is_not_zero_percent(ev, monkeypatch, capsys):
     r = json.loads((ev.dir / "reports" / "belt_t_val.json").read_text())
     assert "called NO crop" not in out and r["threshold"] == 0.95 and r["overall"] == {"n": 0}
     _crops(ev, VAL)
-    _run(ev, monkeypatch, m)
+    _run(ev, monkeypatch, m, "--name", "t2")
     assert "called NO crop BUCKLED" in capsys.readouterr().out
     e = _gate(ev, monkeypatch, m)
     assert not e["passed"] and e["n_human_test"] == 0 and e["false_buckled_upper95"] is None
@@ -231,7 +233,7 @@ def test_default_run_does_not_open_test_pictures(ev, monkeypatch):
 
 def test_model_changed_after_evaluation_is_not_gated(ev, monkeypatch):
     m = _model(ev.dir / "m.onnx", *GOOD)
-    _crops(ev, VAL, (200, DARK, "UNBUCKLED", "test"))
+    _crops(ev, VAL, (200, DARK, "UNBUCKLED", "test"), HIDDEN)
     real, scored = ev.C.onnx_scores, ev.C.sha256_file(m)
 
     def score_then_swap(*a):
@@ -289,7 +291,8 @@ def test_synthetic_scores_are_named_synthetic(ev, monkeypatch, capsys):
     rows = []
     for i, (v, label, mode) in enumerate([(DARK, "UNBUCKLED", "draped"), (BRIGHT, "UNBUCKLED", "near_miss"), (BRIGHT, "BUCKLED", "buckled")]):
         (d / f"{i}.png").write_bytes(_png(v, i))
-        rows.append({"path": f"{i}.png", "idx": i, "class": T["belt"].classes.index(label), "label": label, "belt_mode": mode})
+        rows.append({"path": f"{i}.png", "idx": i, "class": T["belt"].classes.index(label), "label": label, "belt_mode": mode,
+                     "sha256": ev.C.sha256_file(d / f"{i}.png")})
     (d / "labels.jsonl").write_text("\n".join(map(json.dumps, rows)))
     _run(ev, monkeypatch, _model(ev.dir / "m.onnx", *GOOD), "--synth", str(d))
     out = capsys.readouterr().out.splitlines()

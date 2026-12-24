@@ -48,8 +48,7 @@ def main() -> None:
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.P_CLASSES)
-    out = C.RUNS / a.name
-    out.mkdir(parents=True, exist_ok=True)
+    out = C.new_run_dir(a.name)
     stats: dict = {}
     real = C.load_real("phone", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
@@ -61,7 +60,7 @@ def main() -> None:
     # selection = mean of balanced accuracy on all real val and on the wrist-style (runtime-like) val crops
     val_wrist = [s for s in val if s.crop and ("wrist" in s.crop or "0.45*person" in s.crop)]
     model = C.make_model(k)
-    init_sha = None
+    init_sha = C.IMAGENET_SHA256
     if a.init is not None:
         model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
         init_sha = a.init_sha256 or C.sha256_file(a.init)
@@ -94,11 +93,12 @@ def main() -> None:
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
             loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            step_loss = C.finite_loss(loss)
             opt.zero_grad()
             loss.backward()
             opt.step()
             sched.step()
-            tot += loss.item() * len(y)
+            tot += step_loss * len(y)
             n += len(y)
         ev = evaluate(model, val, k, task="phone")
         evw = evaluate(model, val_wrist, k, task="phone") if val_wrist else ev
@@ -132,7 +132,7 @@ def main() -> None:
                         "ece_cal": ece(y, p)[0], "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k))},
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_score", "temperature", "calibration")}))
 

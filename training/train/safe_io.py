@@ -18,6 +18,9 @@ _DEVICE = re.compile(r"(CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
+#: Limits for one crop. The largest real crop is 61 KB and 1,111 px; a 572 KB PNG can decode to 561 MB.
+MAX_FILE_BYTES = 20 * 2**20
+MAX_SIDE = 4096
 
 
 class UnsafeData(ValueError):
@@ -74,9 +77,44 @@ def check_sha256(data: bytes, sha256: str, name: str) -> None:
 def read_verified(path: Path, sha256: str | None = None) -> bytes:
     """The bytes of a JPEG or PNG file, read once; with ``sha256`` they must match it."""
     path = Path(path)
-    data = path.read_bytes()
+    with path.open("rb") as f:
+        data = f.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise UnsafeData(f"{path.name}: larger than {MAX_FILE_BYTES // 2**20} MiB")
     if sha256 is not None:
         check_sha256(data, sha256, path.name)
     if not data.startswith(_IMAGE_MAGIC):
         raise UnsafeData(f"{path.name}: not a JPEG or PNG file")
     return data
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    i = 2
+    while i + 9 <= len(data) and data[i] == 0xFF:
+        m = data[i + 1]
+        if m == 0xFF:  # padding
+            i += 1
+            continue
+        length = int.from_bytes(data[i + 2 : i + 4], "big")
+        # Markers without a length are skipped by the decoder; reading them as a segment would jump over the real size.
+        if m <= 0x01 or 0xD0 <= m <= 0xDA or length < 2:
+            return None
+        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+            return int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big")
+        i += 2 + length
+    return None
+
+
+def picture_size(data: bytes) -> tuple[int, int]:
+    """(width, height) from the header of a JPEG or PNG. Call it BEFORE decoding: the memory a decoder takes depends
+    on these numbers, not on the size of the file. A header that is odd or over MAX_SIDE is refused."""
+    if data.startswith(_IMAGE_MAGIC[1]):
+        ok = data[12:16] == b"IHDR" and len(data) >= 24
+        size = (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) if ok else None
+    else:
+        size = _jpeg_size(data)
+    if size is None:
+        raise UnsafeData("unreadable picture header")
+    if not all(1 <= v <= MAX_SIDE for v in size):
+        raise UnsafeData(f"picture is {size[0]} x {size[1]} pixels; the limit is {MAX_SIDE} a side")
+    return size

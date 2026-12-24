@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -41,15 +42,17 @@ def onnx_probs(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray
 
 
 def require_gate_data(stats: dict, real: dict[str, list[C.Sample]]) -> None:
-    """--write-gate only: every listed val and test picture is there, and no two are the same picture saved twice."""
-    missing = {s: stats[s]["missing"] for s in ("val", "test") if stats[s]["missing"]}
+    """--write-gate only: every listed picture is there, and no val or test picture is a second copy of another one or
+    of a train picture (compared after decoding, because a picture saved again has another file hash)."""
+    missing = {s: stats[s]["missing"] for s in C.SPLITS if stats[s]["missing"]}
     if missing:
         raise SystemExit(f"--write-gate refused: listed pictures are not on this disk: {missing}")
     seen: dict[str, str] = {}
-    for s in real["val"] + real["test"]:
+    n_train = len(real["train"])
+    for i, s in enumerate(real["train"] + real["val"] + real["test"]):
         img = C.read_image(s)
         key = hashlib.sha256(repr(img.shape).encode() + img.tobytes()).hexdigest()
-        if key in seen:
+        if key in seen and i >= n_train:  # two copies inside train do not touch the evidence
             raise SystemExit(f"--write-gate refused: records {seen[key]!r} and {s.rid!r} are the same picture")
         seen[key] = s.rid
 
@@ -58,6 +61,7 @@ def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray) -> dict:
     """What a reviewer needs to repeat the run: the manifest, the counts and a hash of every per-crop result."""
     rows = "".join(f"{s.rid}\t{s.sha256}\t{s.y}\t{np.round(q, 4).tolist()}\n" for s, q in zip(samples, p, strict=True))
     return {"manifest_sha256": stats.get("manifest", {}).get("sha256"), "val_files": stats["val"], "test_files": stats["test"],
+            "left_out": stats.get("manifest", {}).get("skipped_by_split"),  # records nobody scored, and why
             "per_crop_results_sha256": hashlib.sha256(rows.encode()).hexdigest()}
 
 
@@ -106,7 +110,7 @@ def main() -> None:
     a = ap.parse_args()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
-    real = C.load_real("restraint", splits=("val", "test"), stats=stats)
+    real = C.load_real("restraint", splits=C.SPLITS if a.write_gate else ("val", "test"), stats=stats)
     if a.write_gate:
         require_gate_data(stats, real)
     net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
@@ -191,13 +195,38 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
     }
 
 
+LOCK_WAIT_S = 20.0
+
+
 def write_gate(filename: str, entry: dict) -> None:
+    """Replace one entry of gate.json. One writer at a time, and the file is swapped in whole, so neither a second
+    evaluation nor a crash can lose or damage reviewed evidence."""
+    lock, tmp = GATE.with_name(GATE.name + ".lock"), GATE.with_name(f"{GATE.name}.{os.getpid()}.tmp")
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            lock.open("x").close()
+            break
+        except (FileExistsError, PermissionError):  # Windows: PermissionError while the other writer removes it
+            if time.monotonic() > deadline:
+                raise SystemExit(f"{lock.name} exists: another evaluation is writing gate.json. If none is running, "
+                                 "delete that file and run this again") from None
+            time.sleep(0.05)
+    try:
+        _write_gate(filename, entry, tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+        lock.unlink(missing_ok=True)
+
+
+def _write_gate(filename: str, entry: dict, tmp: Path) -> None:
     data = json.loads(GATE.read_text(encoding="utf-8")) if GATE.is_file() else {"schema": 1, "models": {}}
     data["models"][filename] = entry
     data["description"] = ("Safety-gate evidence written by training/eval/eval_*.py --write-gate. A model may certify "
                            "(restraint CLOSED/LOCKED, or uncapped phone evidence) only if the backend's re-check of "
                            "these HUMAN-label counts passes for the exact file sha256.")
-    GATE.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
+    tmp.write_text(json.dumps(data, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, GATE)
 
 
 if __name__ == "__main__":

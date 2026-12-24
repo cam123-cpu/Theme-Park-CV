@@ -79,8 +79,7 @@ def main() -> None:
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.R_CLASSES)
-    out = C.RUNS / a.name
-    out.mkdir(parents=True, exist_ok=True)
+    out = C.new_run_dir(a.name)
 
     syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
     stats: dict = {}
@@ -110,7 +109,7 @@ def main() -> None:
           flush=True)
 
     model = C.make_model(k)
-    init_sha = None
+    init_sha = C.IMAGENET_SHA256
     if a.init is not None:
         model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
         init_sha = a.init_sha256 or C.sha256_file(a.init)
@@ -130,11 +129,12 @@ def main() -> None:
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
             loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            step_loss = C.finite_loss(loss)
             opt.zero_grad()
             loss.backward()
             opt.step()
             sched.step()
-            tot += loss.item() * len(y)
+            tot += step_loss * len(y)
             n += len(y)
         ev_sel = evaluate(model, sel_set, k)
         ev_syn = evaluate(model, syn_va[:600], k) if use_real_val else ev_sel
@@ -179,7 +179,7 @@ def main() -> None:
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
         "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha,
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))
 
@@ -194,9 +194,9 @@ def onnx_parity(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) 
             x = pre(C.read_image(s))
             a = m(torch.from_numpy(x)).numpy()
             b = net.session.run(None, {net.input: x})[0]
-            worst = max(worst, float(np.abs(a - b).max()))
-    if worst > 1e-4:
-        raise SystemExit(f"ONNX parity failed: max abs diff {worst}")
+            worst = max(worst, C.prob_gap(a, b))
+    if not samples or not worst <= 1e-4:
+        raise SystemExit(f"ONNX parity failed: max abs diff {worst} on {len(samples)} crops")
     return worst
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -91,13 +92,18 @@ def choose_selection(val_counts: np.ndarray, min_real_val: int) -> str:
 
 
 def false_buckled(y: np.ndarray, p: np.ndarray, thr: float) -> dict:
-    """Truly UNBUCKLED crops the app would call BUCKLED at ``thr`` if the model were gated."""
+    """Truly UNBUCKLED crops the app would call BUCKLED at ``thr`` if the model were gated. Beside it, how many
+    fastened belts it accepts (a model that never says BUCKLED makes no such mistake either) and how many hidden belts
+    it calls BUCKLED."""
     from app.vision.belt import GateDecision, decide
 
+    if not np.isfinite(p).all():
+        raise SystemExit("the model's probabilities are not finite: they are not counted as 'not buckled'")
     gate = GateDecision(True, thr, "evaluation")
-    unb = p[np.isin(y, C.B_UNSAFE)]
-    k = sum(decide(q, gate)[0].value == "BUCKLED" for q in unb)
-    return {"threshold": thr, "false_buckled": k, "n_unbuckled": len(unb), "upper95": upper95(k, len(unb))}
+    called = np.array([decide(q, gate)[0].value == "BUCKLED" for q in p], bool)
+    (k, n), (acc, n_b), (hid, n_h) = ((int(called[m].sum()), int(m.sum())) for m in (y == i for i in range(K)))
+    return {"threshold": thr, "false_buckled": k, "n_unbuckled": n, "upper95": upper95(k, n), "buckled_accepted": acc,
+            "n_buckled": n_b, "hidden_called_buckled": hid, "n_hidden": n_h}
 
 
 def evaluate(model, samples: list[C.Sample]) -> dict:
@@ -129,20 +135,26 @@ def main() -> None:
     ap.add_argument("--min-real-val", type=int, default=30)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
     a = ap.parse_args()
     if a.samples_per_epoch < a.bs or a.bs < 2 or a.epochs < 1:
         raise SystemExit("need --epochs >= 1, --bs >= 2 and --samples-per-epoch >= --bs")
     if not 0 < a.synth_val_frac < 1 or not 0 < a.real_frac < 1:
         raise SystemExit("--synth-val-frac and --real-frac must be between 0 and 1")
+    if not (math.isfinite(a.lr) and a.lr > 0):
+        raise SystemExit("--lr must be a positive number")
     C.seed_all(a.seed)
-    out = C.RUNS / a.name
 
-    syn_tr, syn_va = C.load_synth([C.REPO / d for d in a.synth], val_frac=a.synth_val_frac, classes=C.B_CLASSES)
+    synth_dirs = [C.REPO / d for d in a.synth]
+    syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=a.synth_val_frac, classes=C.B_CLASSES, need_sha256=True)
     stats: dict = {}
     real = C.load_real(TASK, splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
     if "manifest" not in stats:
         print("no belt_manifest.jsonl yet: no real belt crops", flush=True)
+    files = {s: stats[s] for s in ("train", "val")}
+    if any(f["missing"] for f in files.values()) and not a.allow_missing:
+        raise SystemExit(f"listed pictures are missing on this disk: {files}. Get them, or give --allow-missing")
     train = syn_tr + (real["train"] if a.real else [])
     counts = require_every_class(train)
     real_frac = (a.real_frac if syn_tr else 1.0) if (a.real and real["train"]) else 0.0
@@ -153,20 +165,25 @@ def main() -> None:
     sel_syn, sel_real = ([] if use_real_val else syn_va), (real["val"] if selection != "synthetic" else [])
     if not sel_syn and not sel_real:
         raise SystemExit("not enough data: no val crops to choose the best epoch on")
+    if not any(s.y in C.B_UNSAFE for s in sel_syn + sel_real):
+        raise SystemExit("not enough data: the val crops contain no UNBUCKLED belt, so the best epoch would be chosen "
+                         "without the dangerous case. Add some, or give --synth folders")
+    if selection == "mixed" and not sel_syn:
+        selection = "real only"  # too few real val crops for "real", and no synthetic ones to add
     print(f"train {dict(zip(C.B_CLASSES, counts.tolist(), strict=True))} (synth={len(syn_tr)} "
           f"real={len(real['train']) if a.real else 0}, real_frac={real_frac}) | real val={len(real['val'])} "
           f"{rv_counts.tolist()} | synth val={len(syn_va)} | test listed={n_test} (not opened) | selection: {selection}",
           flush=True)
 
     model = C.make_model(K, pretrained=not a.no_pretrained and a.init is None)
-    init_sha = None
+    init_sha = None if a.no_pretrained else C.IMAGENET_SHA256
     if a.init is not None:
         ck = C.load_init(a.init, a.init_sha256)
         if tuple(ck.get("classes", ())) != C.B_CLASSES:
             raise SystemExit(f"--init {a.init.name} has classes {ck.get('classes')}, not {C.B_CLASSES}")
         model.load_state_dict(ck["state_dict"])
         init_sha = a.init_sha256 or C.sha256_file(a.init)
-    out.mkdir(parents=True, exist_ok=True)
+    out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     ds = BeltDataset(train, TASK, train=True, seed=a.seed)
     w = sampler_weights(train, real_frac, K)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -182,11 +199,12 @@ def main() -> None:
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
             loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            step_loss = C.finite_loss(loss)
             opt.zero_grad()
             loss.backward()
             opt.step()
             sched.step()
-            tot += loss.item() * len(y)
+            tot += step_loss * len(y)
             n += len(y)
         ev_syn, ev_real = evaluate(model, sel_syn), evaluate(model, sel_real)
         score = float(np.mean([e["bal_acc"] for e in (ev_syn, ev_real) if e["n"]]))
@@ -218,10 +236,11 @@ def main() -> None:
            (("real_val", np.arange(len(y)) < len(sel_real)), ("synthetic_val", np.arange(len(y)) >= len(sel_real)))}
     summary = {
         "task": TASK, "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
+        "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth],
+                 "synth_labels_sha256": [C.sha256_file(d / "labels.jsonl") for d in synth_dirs], "n_synth_train": len(syn_tr),
                  "n_synth_val": len(syn_va), "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
                  "train_class_counts": counts.tolist(), "n_real_val": len(real["val"]), "n_real_test": n_test,
-                 "manifest": stats.get("manifest")},
+                 "files": files, "manifest": stats.get("manifest")},
         "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
         "val_false_buckled@0.9": val,  # on the crops that also chose the epoch, so it flatters the model
         "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs, "temperature": T, "calibration": final,
@@ -229,11 +248,15 @@ def main() -> None:
         "init": C.public_path(a.init, C.REPO) if a.init else ("random" if a.no_pretrained else "imagenet"),
         "init_sha256": init_sha,
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     for name, v in val.items():
         limit = "no data" if v["upper95"] is None else f"up to {v['upper95']:.2%}"
         print(f"false buckled, {name}: {v['false_buckled']} of {v['n_unbuckled']} UNBUCKLED crops, {limit}")
+        print(f"  BUCKLED accepted: {v['buckled_accepted']} of {v['n_buckled']}; "
+              f"hidden called BUCKLED: {v['hidden_called_buckled']} of {v['n_hidden']}")
+        if v["n_unbuckled"] and not v["buckled_accepted"]:
+            print("  NOTE: no fastened belt was accepted, so few false buckled say nothing good about this model")
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration",
                                                  "onnx", "onnx_parity_max_abs")}))
 

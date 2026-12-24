@@ -145,6 +145,7 @@ def test_load_real_counts_and_only_opens_requested_splits(common, tmp_path, caps
     assert stats == {"train": {"listed": 1, "found": 1, "missing": 0}, "val": {"listed": 2, "found": 1, "missing": 1}}
     assert manifest == {"sha256": _sha((tmp_path / "restraint_manifest.jsonl").read_bytes()),
                         "skipped": {"excluded": 0, "unlabelled": 0, "unsure": 0, "staged": 1},
+                        "skipped_by_split": {"train": {}, "val": {"staged": 1}, "test": {}, "no split": {}},
                         "usable": {"train": 1, "val": 2, "test": 1}}
     assert "restraint val: listed=2 found=1 missing=1" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="sha256"):
@@ -161,12 +162,10 @@ def test_swapped_picture_stops_training(common, tmp_path, split):
         common.load_real("restraint")
 
 
-def test_missing_hash_is_only_allowed_in_train(common, tmp_path):
-    _manifest(tmp_path, _rec(tmp_path, "a.jpg", "train", sha256=None))
-    assert len(common.load_real("restraint")["train"]) == 1
-    for split in ("val", "test"):
+def test_missing_hash_is_refused_in_every_split(common, tmp_path):
+    for split in ("train", "val", "test"):
         _manifest(tmp_path, _rec(tmp_path, "a.jpg", split, sha256=None))
-        with pytest.raises(SystemExit, match="no sha256"):
+        with pytest.raises(SystemExit, match="bad sha256"):
             common.load_real("restraint")
 
 
@@ -222,10 +221,9 @@ def test_one_file_reached_by_two_paths_is_refused(common, tmp_path):
     real = tmp_path / "data" / "train" / "real"
     real.mkdir()
     _link_dir(tmp_path / "data" / "train" / "link", real)
-    # no hash, so only the resolved path can show that it is one file
-    _manifest(tmp_path, _rec(tmp_path, "real/a.jpg", "train", sha256=None),
-              _rec(tmp_path, "link/a.jpg", "train", write=False, sha256=None))
-    with pytest.raises(SystemExit, match="same file"):
+    # one file has one hash, so it is refused before anything is opened
+    _manifest(tmp_path, _rec(tmp_path, "real/a.jpg", "train"), _rec(tmp_path, "link/a.jpg", "train", write=False, data=JPG + b"real/a.jpg"))
+    with pytest.raises(SystemExit, match="same sha256"):
         common.load_real("restraint")
 
 
