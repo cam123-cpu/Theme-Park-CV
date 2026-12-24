@@ -9,7 +9,6 @@ from __future__ import annotations
 import ast
 import sys
 import types
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -235,9 +234,8 @@ def test_val_noise_reads_only_the_val_split():
 
 def test_losses_and_lpft():
     torch = pytest.importorskip("torch")
-    import torch.nn.functional as F
-
     import losses as L
+    import torch.nn.functional as F
 
     g = torch.Generator().manual_seed(0)
     logits = torch.randn(16, 5, generator=g)

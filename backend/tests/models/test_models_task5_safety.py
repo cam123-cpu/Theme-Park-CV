@@ -97,8 +97,9 @@ def test_val_compare_reads_a_logits_model_like_the_app(ev):  # noqa: F811
 
 
 def test_false_secure_counts_what_the_app_would_certify():
-    from app.vision.restraint import RESTRAINT_CLASSES_V2, SECURE_STATES, GateDecision, decide
     from eval.metrics import false_secure
+
+    from app.vision.restraint import RESTRAINT_CLASSES_V2, SECURE_STATES, GateDecision, decide
 
     p = np.random.default_rng(0).dirichlet([0.2, 0.2, 1.5, 0.2, 0.2], 2000)
     app = sum(decide(q, RESTRAINT_CLASSES_V2, GateDecision(True, 0.9, "t"))[0] in SECURE_STATES for q in p)
