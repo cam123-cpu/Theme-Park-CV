@@ -19,6 +19,7 @@ import argparse
 import copy
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -252,9 +253,13 @@ def main(argv: list[str] | None = None) -> int:
 
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1"}
     base = f"http://localhost:{a.port}"
+    # Closing the terminal must also stop the app, or it would keep the camera and the port.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.default_int_handler)
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(a.port),
-         "--no-proxy-headers", "--log-level", "warning"], cwd=REPO / "backend", env=env)  # fmt: skip
+         "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2"], cwd=REPO / "backend", env=env)  # fmt: skip
     try:
         if not wait_ready(base, server):
             print("The app did not start. Its error is above.", file=sys.stderr)

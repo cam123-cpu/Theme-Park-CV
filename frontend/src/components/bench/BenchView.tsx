@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
+import { useVideoStream } from "../../lib/useVideoStream";
 import { Icon } from "../Icon";
 import { beltReading, phoneReading, restraintReading, type Reading } from "./readings";
 
@@ -30,10 +31,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
     o: vision.latest,
     stale: vision.isStale(),
   }));
-  const [imgError, setImgError] = useState(false);
-
-  const url = snapshot.video_stream_url;
-  useEffect(() => setImgError(false), [url]);
+  const video = useVideoStream(snapshot);
 
   // Overlays arrive at up to 15 Hz; 5 Hz is plenty to read, and the timer also notices a dead stream.
   useEffect(() => {
@@ -48,9 +46,9 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
         {BENCH_BANNER}
       </div>
       <div className="bench-body">
-        <div className="bench-video">
-          {url && !imgError ? (
-            <img src={url} alt="Annotated camera stream" onError={() => setImgError(true)} />
+        <div className={`bench-video ${stale || !o ? "is-stale" : ""}`}>
+          {video.url && !video.failed ? (
+            <img key={video.url} src={video.url} alt="Annotated camera stream" onError={video.onError} />
           ) : (
             <div className="video-empty">
               <Icon name="video" size={28} />

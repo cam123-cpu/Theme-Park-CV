@@ -3194,6 +3194,10 @@ img.lcv-video {
   max-width: 100%;
   max-height: 100%;
 }
+/* the last picture stays up when the camera is lost: it must not look live */
+.bench-video.is-stale img {
+  opacity: 0.25;
+}
 .bench-seats {
   overflow-y: auto;
   display: flex;
