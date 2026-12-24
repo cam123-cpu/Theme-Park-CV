@@ -78,7 +78,7 @@ def view_problem(light: float, min_light: float, covered: float, max_covered: fl
     if light < min_light:
         return "picture too dark or too bright"
     if covered > max_covered:
-        return "camera looks covered"
+        return "camera looks covered, or the wall behind is too plain"
     return None
 
 

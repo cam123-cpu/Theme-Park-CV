@@ -96,7 +96,7 @@ def _source(ride_config, detector):
                        pose=FakePose(), settings=s)  # fmt: skip
 
 
-@pytest.mark.parametrize(("level", "reason"), [(0, "too dark"), (255, "too dark or too bright"), (120, "looks covered")])
+@pytest.mark.parametrize(("level", "reason"), [(0, "too dark"), (255, "too dark or too bright"), (120, "looks covered, or the wall behind is too plain")])
 def test_a_covered_camera_shows_no_scores(ride_config, fake_detector, level, reason):
     src = _source(ride_config, fake_detector())
     try:
