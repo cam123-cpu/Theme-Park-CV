@@ -47,14 +47,16 @@ def process(task: str, dup_dist: int, group_dist: int) -> None:
         return
     live = []
     for r in recs:
+        if r["source"] == "own_footage":
+            continue  # split is pinned per filming day by import_footage.py
         p = REPO / r["path"]
         if not p.is_file():
             r["excluded"] = r.get("excluded") or "missing_file"
             continue
         if not r.get("phash"):
             r["phash"] = f"{phash(p):016x}"
-        if r.get("excluded", "").startswith("near_duplicate_of:"):
-            r.pop("excluded")  # recomputed below
+        if r.get("excluded", "").startswith(("near_duplicate_of:", "missing_file")):
+            r.pop("excluded")  # recomputed below (or a missing file that is back)
         if not r.get("excluded"):
             live.append(r)
     n = len(live)

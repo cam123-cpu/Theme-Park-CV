@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,6 +54,9 @@ def public_path(path: str | Path | None) -> str | None:
         return None
     from app.config.loader import REPO_ROOT
 
+    win = PureWindowsPath(path)
+    if win.drive and not Path(path).is_absolute():  # Windows path on Linux/macOS: Path keeps it whole
+        return win.name
     p = Path(path)
     try:
         return p.resolve().relative_to(Path(REPO_ROOT).resolve()).as_posix()

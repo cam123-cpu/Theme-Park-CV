@@ -43,7 +43,8 @@ RESTRAINT_TO_TRAIN_CLASS = {
     "no_restraint_visible": "NOT_VISIBLE",
 }  # fmt: skip
 PHONE_LABELS = ("phone", "no_phone", "unsure")
-LABEL_SOURCES = ("open_images_bbox", "ai_assisted", "human", None)
+# "staged" = label suggested at import (import_footage.py --state); not trainable until a human confirms it.
+LABEL_SOURCES = ("open_images_bbox", "ai_assisted", "human", "staged", None)
 
 MANIFEST_KEYS = (
     "id", "path", "task", "label", "label_source", "source", "source_url", "image_url", "author",

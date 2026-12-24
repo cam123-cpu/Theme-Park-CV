@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ClearToDispatch seat mapper</title>
+<style>
+ body { font: 15px system-ui, sans-serif; margin: 16px; max-width: 1300px; background: #f6f7f9; color: #1a1f29; }
+ canvas { max-width: 100%; background: #222; cursor: crosshair; display: block; margin-top: 12px; }
+ label { margin-right: 12px; } button, input { font: inherit; padding: 4px 8px; }
+</style></head><body>
+<h1>Seat mapper</h1>
+<p>1. Choose your video (it stays on this computer). 2. Move the slider to a frame where the train is parked.
+ 3. Type a seat name, then click the 4 corners around that seat, including the whole lap bar. 4. Repeat, then download.</p>
+<label>Video <input type="file" id="file" accept="video/*"></label>
+<label>Time <input type="range" id="time" min="0" max="0" step="0.1" value="0"></label>
+<label>Seat <input id="seat" value="C1-R1-S1" size="10" pattern="[A-Za-z0-9\-]+"></label>
+<button id="undo">Undo</button> <button id="save">Download seats.json</button>
+<p id="msg" role="status">Choose a video to start.</p>
+<canvas id="c" width="960" height="540"></canvas><video id="v" muted playsinline hidden></video>
+<script>
+const $ = (i) => document.getElementById(i), v = $("v"), c = $("c"), g = c.getContext("2d");
+let seats = {}, pts = [];
+function draw() {
+  if (!v.videoWidth) return;
+  g.drawImage(v, 0, 0, c.width, c.height);
+  g.lineWidth = Math.max(2, c.width / 500); g.font = `${Math.round(c.width / 50)}px sans-serif`;
+  const path = (p, col) => { g.strokeStyle = g.fillStyle = col; g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+    if (p.length === 4) g.closePath(); g.stroke(); p.forEach(([x, y]) => g.fillRect(x - 4, y - 4, 8, 8)); };
+  for (const [n, p] of Object.entries(seats)) { path(p, "#3f6"); g.fillText(n, p[0][0] + 6, p[0][1] - 6); }
+  path(pts, "#fc3");
+}
+$("file").onchange = (e) => { const f = e.target.files[0]; if (f) { seats = {}; pts = []; v.src = URL.createObjectURL(f); } };
+v.onloadeddata = () => { c.width = v.videoWidth; c.height = v.videoHeight; $("time").max = v.duration; $("msg").textContent = "Click 4 corners around the first seat."; draw(); };
+v.onseeked = draw;
+v.onerror = () => { $("msg").textContent = "This browser cannot play that video. Film in 'Most Compatible' (H.264) format."; };
+$("time").oninput = () => { v.currentTime = +$("time").value; };
+c.onclick = (e) => {
+  if (!v.videoWidth) return;
+  const name = $("seat").value.trim();
+  if (!/^[A-Za-z0-9-]{1,40}$/.test(name) || seats[name]) { $("msg").textContent = "Type a new seat name (letters, digits, -) first."; return; }
+  const r = c.getBoundingClientRect();
+  pts.push([Math.round((e.clientX - r.left) * c.width / r.width), Math.round((e.clientY - r.top) * c.height / r.height)]);
+  if (pts.length === 4) {
+    seats[name] = pts; pts = [];
+    $("seat").value = name.replace(/\d+$/, (n) => +n + 1);
+    $("msg").textContent = `${name} saved. ${Object.keys(seats).length} seat(s) drawn.`;
+  }
+  draw();
+};
+$("undo").onclick = () => { if (pts.length) pts.pop(); else delete seats[Object.keys(seats).pop()]; draw(); };
+$("save").onclick = () => {
+  if (!Object.keys(seats).length) { $("msg").textContent = "Draw at least one seat first."; return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ width: c.width, height: c.height, seats }, null, 1)], { type: "application/json" }));
+  a.download = "seats.json"; a.click();
+};
+</script></body></html>

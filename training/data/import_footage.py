@@ -1,0 +1,163 @@
+"""Turn YOUR OWN consented ride footage into restraint crops ready for labelling and training.
+
+    .venv/bin/python training/data/import_footage.py clip.mp4 --seats seats.json \
+        --ride mock-seat --day 2027-01-05 --camera cam1 --split train \
+        --consent-ref consent-2027-01-05 [--state OPEN] [--start 5 --end 40]
+
+(Windows: .venv\\Scripts\\python.) Draw seats.json with training/label_tool/seats.html, or pass
+a ride config (config/rides/*.yaml) as --seats and its camera id as --config-camera.
+
+What it guarantees:
+  * Crops are cut by the live pipeline's own code (960 px downscale, calibration, ``_crop``) and stored
+    as unscaled PNG, so the model trains on what it will see in the app.
+  * One filming day of one ride is one group, and a group lives in exactly ONE split. You choose it;
+    a second import of that day into another split is refused (it would leak test data into training).
+  * Nothing is trainable until a person confirms it. ``--state`` only pre-fills a suggestion
+    (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
+
+Only metadata goes into the committed manifest; crops stay under data/train/ (gitignored). Do not put
+people's names in --ride, --camera or --consent-ref.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from datetime import date
+from pathlib import Path
+
+import common as C
+import cv2
+
+SOURCE = "own_footage"
+STATES = ("LOCKED", "CLOSED_UNVERIFIED", "PARTIAL", "OPEN", "no_restraint_visible")
+MAX_FPS = 2.0  # docs/DATA_LABELING_GUIDE.md 2.1: denser sampling only adds near-copies
+SMALL_PX = 48
+SAFE = re.compile(r"[A-Za-z0-9-]{1,40}")
+
+
+def load_camera(path: Path, camera_id: str | None):
+    """CameraConfig from a seats.json (seats.html) or from one camera of a ride config."""
+    from app.domain.models import CameraConfig
+
+    if path.suffix.lower() == ".json":
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return CameraConfig(camera_id="own", name="own footage", kind="video", width=d["width"], height=d["height"],
+                            seat_regions=d["seats"], zones=[], gates=[])  # fmt: skip
+    import yaml
+
+    cams = yaml.safe_load(path.read_text(encoding="utf-8"))["cameras"]
+    cam = next((c for c in cams if c["camera_id"] == camera_id), None)
+    if cam is None:
+        raise SystemExit(f"--config-camera must be one of {[c['camera_id'] for c in cams]}")
+    return CameraConfig(**cam)
+
+
+def check_split(group: str, split: str) -> None:
+    for r in C.read_manifest("restraint"):
+        if r.get("group_id") == group and r.get("split") != split:
+            raise SystemExit(f"{group} is already in split '{r.get('split')}'. A filming day cannot be in two splits.")
+
+
+def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, split: str, consent_ref: str,
+                state: str | None = None, fps: float = 1.0, start: float = 0.0, end: float | None = None) -> list[dict]:  # fmt: skip
+    from app.vision.calibration import CameraCalibration
+    from app.vision.pipeline import PipelineSettings, VideoSource
+
+    for name, v in (("--ride", ride), ("--camera", camera_name), ("--consent-ref", consent_ref)):
+        if not SAFE.fullmatch(v):
+            raise SystemExit(f"{name} may only use letters, digits and '-' (max 40)")
+    date.fromisoformat(day)
+    if not 0 < fps <= MAX_FPS:
+        raise SystemExit(f"--fps must be above 0 and at most {MAX_FPS:g}")
+    if not camera.seat_regions:
+        raise SystemExit("no seats defined")
+    if bad := [s for s in camera.seat_regions if not SAFE.fullmatch(s)]:
+        raise SystemExit(f"seat names may only use letters, digits and '-': {bad}")
+    group = f"own:{ride}:{day}"
+    check_split(group, split)
+
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        raise SystemExit(f"cannot open {video} (iPhone: Settings > Camera > Formats > Most Compatible)")
+    src_fps = cap.get(cv2.CAP_PROP_FPS)
+    if not 1 <= src_fps <= 1000:
+        src_fps = 30.0
+    clip = C.sha256_bytes(video.read_bytes())[:10]
+    max_w = PipelineSettings().max_width
+    recs: list[dict] = []
+    small: set[str] = set()
+    fi, next_t = 0, start
+    try:
+        while True:
+            if not cap.grab():  # sequential: seeking is unreliable on phone (variable frame rate) video
+                break
+            t = fi / src_fps
+            fi += 1
+            if end is not None and t > end:
+                break
+            if t + 1e-6 < next_t:
+                continue
+            next_t += 1.0 / fps
+            ok, frame = cap.retrieve()
+            if not ok:
+                continue
+            h, w = frame.shape[:2]
+            if w > max_w:  # same downscale as VideoSource._process
+                frame = cv2.resize(frame, (max_w, int(round(h * max_w / w))), interpolation=cv2.INTER_AREA)
+            calib = CameraCalibration(camera, frame.shape[1], frame.shape[0])
+            if calib.aspect_mismatch:
+                raise SystemExit(calib.mismatch_message((w, h)) + "; redraw the seats on a frame of this video")
+            for seat, poly in calib.seat_polygons.items():
+                crop = VideoSource._crop(frame, poly)
+                if crop.size == 0:
+                    raise SystemExit(f"seat {seat} lies outside the picture")
+                if min(crop.shape[:2]) < SMALL_PX:
+                    small.add(seat)
+                rid = f"own_{ride}_{day}_{camera_name}_{clip}_f{fi - 1:06d}_{seat}"
+                rel = f"data/train/restraint/own/{ride}_{day}/{rid}.png"
+                png = cv2.imencode(".png", crop)[1].tobytes()
+                out = C.REPO / rel
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(png)
+                recs.append(C.make_record(
+                    id=rid, path=rel, task="restraint", label=state, label_source="staged" if state else None,
+                    source=SOURCE, license="own footage, consented", split=split, sha256=C.sha256_bytes(png),
+                    parent_image_id=group, group_id=group, split_reason="chosen at import (whole filming day)",
+                    ride_id=ride, capture_day=day, camera_id=camera_name, clip_id=clip, clip_time_s=round(t, 2),
+                    seat_id=seat, consent_ref=consent_ref, crop_method="app.vision.pipeline.VideoSource._crop"))  # fmt: skip
+    finally:
+        cap.release()
+    if not recs:
+        raise SystemExit("no frames in that time range")
+    C.merge_records("restraint", recs)
+    if small:
+        C.log(f"WARNING: seats {sorted(small)} are under {SMALL_PX} px in the processed frame. Move the camera closer.")
+    return recs
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("video", type=Path)
+    ap.add_argument("--seats", type=Path, required=True, help="seats.json from seats.html, or a ride config YAML")
+    ap.add_argument("--config-camera", help="camera_id inside a ride config YAML")
+    ap.add_argument("--ride", required=True)
+    ap.add_argument("--day", required=True, help="filming day, YYYY-MM-DD")
+    ap.add_argument("--camera", required=True)
+    ap.add_argument("--split", choices=("train", "val", "test"), required=True)
+    ap.add_argument("--consent-ref", required=True, help="id of the signed consent forms, never a name")
+    ap.add_argument("--state", choices=STATES, help="suggest one label for EVERY seat in this time range")
+    ap.add_argument("--fps", type=float, default=1.0)
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--end", type=float)
+    a = ap.parse_args()
+    C.add_backend_to_path()
+    recs = import_clip(a.video, load_camera(a.seats, a.config_camera), ride=a.ride, day=a.day, camera_name=a.camera,
+                       split=a.split, consent_ref=a.consent_ref, state=a.state, fps=a.fps, start=a.start, end=a.end)  # fmt: skip
+    C.log(f"imported {len(recs)} crops into '{a.split}'. Next: {sys.executable} training/label_tool/server.py")
+
+
+if __name__ == "__main__":
+    main()

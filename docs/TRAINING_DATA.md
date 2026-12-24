@@ -27,6 +27,7 @@ the image store under `data/train/` (gitignored) with the commands below.
 | `training/data/commons_manual_crops.json` | Hand-drawn seat boxes for Commons photos of empty trains, where the detector finds no rider |
 | `training/data/fetch_open_images.py` | Open Images V7: streamed annotation filtering, selection, download, hand/wrist crops, coaster rider crops |
 | `training/data/extract_clips.py` | Crops from the 7 licensed demo clips (YOLOX riders, i305 seat polygons, MediaPipe wrist crops) |
+| `training/data/import_footage.py` | Your own footage to crops; see [OWN_FOOTAGE.md](OWN_FOOTAGE.md) |
 | `training/data/dedupe_split.py` | Perceptual-hash near-duplicate removal, then group-aware splits |
 | `training/data/ai_label.py` | Contact sheets for batch viewing, and `apply` for AI-assisted labels |
 | `training/data/stats.py` | Prints the count tables in this file |
