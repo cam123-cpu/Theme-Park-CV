@@ -34,3 +34,25 @@ audit-anchors.jsonl
 data/train/
 training/data/*.tmp
 training/data/__pycache__/
+# This repo is public: videos, photos, consent forms, models and keys never go in, wherever they are saved.
+# [mM] and so on: an iPhone names its clips IMG_1234.MOV. The exceptions are drawn or measured, not people.
+*.[mM][pP]4
+*.[mM]4[vV]
+*.[mM][oO][vV]
+*.[aA][vV][iI]
+*.[mM][kK][vV]
+*.[wW][eE][bB][mM]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[hH][eE][iI][cC]
+*.[pP][nN][gG]
+*.[pP][dD][fF]
+*.[oO][nN][nN][xX]
+*.[pP][tT]
+*.[tT][aA][sS][kK]
+!sample_data/synthetic_station.mp4
+!docs/img/*.png
+!training/eval/**/*.png
+*.sqlite3-*
+.env.*
+!.env.example
