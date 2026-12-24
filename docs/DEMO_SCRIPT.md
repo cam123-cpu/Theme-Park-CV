@@ -1,5 +1,34 @@
 # ClearToDispatch: Demo script
 
+**Showing the two-chair webcam demo? Use the bench script right below.** The rest of this page is for the simulator, which is
+also your backup if the webcam fails.
+
+## Bench demo script (two chairs and a webcam)
+
+**Before:** run `scripts/run_bench.sh`, load your seat map, and rehearse every row twice with the real chairs, light and people.
+Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` running in another window as the backup.
+**Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
+
+| # | Do | The seat should show | Say |
+|---|---|---|---|
+| 1 | Point at the yellow banner | BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION | "This is a prototype and a second pair of eyes. It never decides that a ride is safe." |
+| 2 | One person sits down | Person in seat | "It works out who is in which seat." |
+| 3 | Bar up, then halfway | Bar up, Bar halfway | "It spots a bar that is not down." |
+| 4 | Bar down | Bar looks down | "It says *looks* down. The operator and the ride's own sensors still decide." |
+| 5 | Belt off, then on | Belt off, Belt looks buckled | "Same for the belt." |
+| 6 | Hold up a phone, then put it away | Phone seen or Phone in hand, then No phone detected | "Loose items matter on a ride." |
+| 7 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
+| 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
+
+The big banner at the top never gives an all-clear here. That is correct: a webcam cannot see gates or the train.
+
+**If they ask how accurate it is:** give the number from the model card and how many images it came from. If there is no test on
+our own footage yet, say "we have not measured that yet".
+
+---
+
+## Simulator scripts
+
 There are two presenter scripts: a **3-minute** version (the core story) and a **7-minute** version
 (the full tour). Both use exact UI labels and fault-preset labels. Preset ids come from
 `backend/app/simulator/faults.py`; UI text comes from `frontend/src/components/`. Q&A prep is at the end.

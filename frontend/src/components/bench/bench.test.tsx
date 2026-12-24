@@ -90,6 +90,13 @@ describe("bench screen", () => {
     const seat = within(screen.getByRole("region", { name: "Seat A" }));
     expect(seat.getByText("Bar up")).toBeInTheDocument();
     expect(seat.getByText("No model yet")).toBeInTheDocument();
+    latest.seats[0].readings!.blocked = "camera looks covered";
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.queryByText("Bar up")).toBeNull();
+    expect(screen.queryByText("Person in seat")).toBeNull();
+    latest.seats[0].readings!.blocked = null;
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByText("Person in seat")).toBeInTheDocument();
     stale = true;
     act(() => void vi.advanceTimersByTime(250));
     expect(screen.queryByText("Bar up")).toBeNull();

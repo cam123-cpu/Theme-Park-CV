@@ -70,7 +70,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
               <section key={s.seat_id} className="bench-seat" aria-label={`Seat ${s.seat_id}`}>
                 <h3>
                   {s.seat_id}
-                  <span>{s.occupant ? "Person in seat" : "No person detected"}</span>
+                  <span>{s.readings?.blocked ? "Can't see" : s.occupant ? "Person in seat" : "No person detected"}</span>
                 </h3>
                 <dl>
                   <Row label="Lap bar" r={restraintReading(s)} />

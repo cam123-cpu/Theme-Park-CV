@@ -93,6 +93,7 @@ the ride manufacturer's involvement and independent safety validation (see [Safe
 | Windows (PowerShell) | `scripts\run_demo.ps1` (if scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1`) |
 | Linux / macOS / Git Bash | `scripts/run_demo.sh` |
 | With make | `make demo` |
+| **Two chairs and a webcam** | `scripts/run_bench.sh` (Windows: `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`), see [JOSEPH.md](docs/team/JOSEPH.md) |
 
 Then open **http://localhost:8000**.
 
@@ -567,8 +568,8 @@ every check and on the audit export.
 `run_demo` scripts start uvicorn from `backend/`.
 
 ```bash
-CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts/run_demo.sh    # 1 car x 1 row x 2 seats, webcam:0
-# PowerShell: $env:CTD_RIDE_CONFIG = "$PWD\config\rides\webcam_bench.yaml"; scripts\run_demo.ps1
+CTD_ALLOW_WEBCAM=1 CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts/run_demo.sh    # 1 car x 1 row x 2 seats, webcam:0
+# PowerShell: $env:CTD_ALLOW_WEBCAM = "1"; $env:CTD_RIDE_CONFIG = "$PWD\config\rides\webcam_bench.yaml"; scripts\run_demo.ps1
 ```
 
 `config/rides/webcam_bench.yaml` is a two-chair bench for webcam experiments. Its simulator layout has
@@ -612,7 +613,8 @@ python scripts/download_models.py --all     # + YOLOX-S ONNX (~36 MB) + MediaPip
 python scripts/download_models.py --check   # verify size + SHA-256 of what is present
 ```
 
-Optional pose support (not installed by `setup.sh` / `setup.ps1`; without it the bbox heuristic is used):
+Optional pose support (without it the bbox heuristic is used): `scripts/setup.sh --with-pose` or `scripts\setup.ps1 -WithPose`.
+`run_bench` does this for you. By hand:
 
 ```bash
 pip install --no-deps mediapipe && pip install absl-py flatbuffers matplotlib sounddevice

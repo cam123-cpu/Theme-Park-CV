@@ -1,10 +1,26 @@
-# Joseph: live demo app and merging
+# Joseph: the live demo and merging
 
-**Your goal:** point a webcam at two chairs and see, per seat, what the AI thinks about the lap bar, belt and phone.
+**Your goal:** a webcam pointed at two chairs shows, for each seat, what the AI thinks about the lap bar, belt and phone.
 
-**Your files:** the app, screen, config and scripts. Not `training/`, and not Cam's five files in `backend/app/vision/`.
+**Your files:** the app, screen, config and scripts: everything that is not listed for Cam or Ryan in
+[CONTRACTS.md](CONTRACTS.md).
 
-## First steps
+## Where your list stands
+
+| Task | Status |
+|---|---|
+| 1. Two-chair camera | Built and tested with a pretend webcam. **You:** try it with a real one |
+| 2. Hand finder (pose) | Built. `run_bench` installs it |
+| 3. Bench screen | Built. Lap bar and belt say "No model yet" until Cam's models arrive |
+| 4. Seat map | Built. Draw seats in the app, download, load with one command |
+| 5. Phone on the right seat | Tested with fake detections. Real phones are often missed until Cam's phone model is trained |
+| 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
+| 7. Put Cam's models in | Waiting for Cam |
+
+## What only you can do
+
+### Step 1. Try the webcam
+Use the **Terminal** app, not your AI, the first time: a Mac asks for camera permission there. One line at a time:
 ```bash
 git clone https://github.com/cam123-cpu/Theme-Park-CV.git
 ```
@@ -15,43 +31,61 @@ cd Theme-Park-CV
 python3 scripts/team.py setup joseph
 ```
 ```bash
-git switch -c joseph/work origin/main
+scripts/run_bench.sh
 ```
-(Windows: type `python` instead of `python3`.) If your agent makes its own branch, tell it to use a name starting with `joseph/`.
+(Windows: `python scripts\team.py setup joseph`, then `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`.)
 
-Then paste this to your agent:
+The first run installs things. Allow the camera when asked. Your browser opens on the bench screen.
+You need Git, Python 3.11 or newer, and Node 20 or newer. Stop it with Ctrl+C.
 
-> Read AGENTS.md, docs/team/JOSEPH.md and docs/team/CONTRACTS.md. I am Joseph. Run scripts/setup.sh (Windows:
-> scripts\setup.ps1), run the tests, then start task 1. Do one task at a time and explain each change to me in plain English.
+**It works when:**
+1. you sit in the left half of the picture and one seat says "Person in seat"
+2. you cover the camera and every line says "Can't see"
+3. you uncover it and the readings come back
 
-## Tasks, in order
+### Step 2. Fit the seats to your chairs
+1. Put two chairs in view. Click **Live CV**, then **Edit seat zones**.
+2. Drag the corners so each box fits one chair, then click **Download seats.json**.
+3. Stop the app with Ctrl+C and run:
+```bash
+scripts/run_bench.sh --seats ~/Downloads/seats.json
+```
+It remembers the seats. Do this again whenever the camera moves.
 
-**1. Two-chair camera works.** Run the app with `config/rides/webcam_bench.yaml` on your own computer (a cloud session has
-no webcam). Fix what blocks it. Webcam access is off by default; keep it opt-in.
-*Done when:* the live picture shows both seats and says a seat has a person when someone sits down.
+### Step 3. The people jobs
+- Make a private shared folder for videos, consent forms and model files.
+- Pick three filming days, and who brings the chairs, bars, belts and tripod.
+- Ask Cam to protect `main` ("Repo settings" in [CAM.md](CAM.md)).
 
-**2. Pose installed.** The phone model only runs on wrist crops, and wrists need MediaPipe pose. Follow "Model setup" in the
-README, then make it an opt-in flag of the setup scripts. On Linux it also needs `apt-get install libegl1 libgles2`.
-*Done when:* `/api/health` shows `"pose_available": true`.
+### Step 4. When Cam sends models
+1. Put the model files in the `models/` folder. Never commit them.
+2. Run `scripts/run_bench.sh`. "No model yet" turns into readings.
+3. Move each bar and belt, and hold up a phone. Tell Cam and Ryan what it gets wrong.
 
-**3. Bench screen.** Add a "Bench demo" view for video mode. For each seat show the lap bar, belt and phone readings with
-their scores, from contract 4. Show "no model yet" when a key is missing. A fixed banner says
-**BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION**.
-*Done when:* tests with made-up `restraint_probs` and `belt_probs` show the right text, and a test proves these scores
-cannot change the station decision. You do not need Cam's models for this.
+## If something goes wrong
 
-**4. Seat map import.** Load `seats.json` from Ryan's seat mapper into a two-seat ride config with one command.
-*Done when:* a new camera position is running without editing YAML by hand.
+| You see | Do this |
+|---|---|
+| "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
+| "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
+| "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
+| "Can't see" with nothing in the way | Add light. If it stays, put something patterned on the seat |
+| "hand check paused: this computer is too slow" | Close other apps |
 
-**5. Phone alert.** A phone in a hand shows on the bench screen for the right seat, and clears when it is gone.
-*Done when:* it works on webcam, and a test covers it using fake detections.
+No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
 
-**6. Rehearsal script.** Rewrite `docs/DEMO_SCRIPT.md` for the bench: bar up, bar down, belt off, belt on, phone out, camera
-covered (must go to UNKNOWN or FAULT, never "fine").
+## Merging (every pull request)
 
-## Also yours: merging
-Review each pull request before merging: checks green, only that person's files, tests explained. Use **Create a merge
-commit**, not squash, so teammates' branches stay easy to update. After merging, tell the others to run
-`git fetch origin && git merge origin/main`.
+Paste this into your agent with the link:
 
-**Not now:** the Figma redesign (after the demo works), gates, train position.
+> I'm Joseph. Review this pull request before I merge it: <link>. Explain it in simple English. Check that it only touches
+> that person's files, that the tests really test the change, that no safety limit was lowered, and that no videos, photos,
+> names or model files are in it. Tell me "merge" or "do not merge", and why.
+
+Then, on GitHub: both checks green, **Create a merge commit** (not squash). Afterwards tell the others:
+`git fetch origin && git merge origin/main`. Cam approves your pull requests, because GitHub does not let you approve your own.
+
+## Later
+
+After real footage and models: tune the screen with what you learn, then the Figma redesign.
+Not now: gates, train position.
