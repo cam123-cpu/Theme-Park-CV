@@ -153,6 +153,10 @@ def test_real_video_begin_checks_and_latest_jpeg(loaded_config, db):
         pump(1.0)
         assert m.run.last_frame is not None
         assert m.run.sm.state in (StationState.LOADING, StationState.FAULT)
+        for _ in range(28):  # a busy computer starts in FAULT (stale video), which rightly refuses the button
+            if m.run.sm.state is StationState.LOADING:
+                break
+            pump(0.5)
         res = m.operator_action(OperatorAction(action_type=OperatorActionType.BEGIN_CHECKS, timestamp=0))
         assert res.accepted, res.message
         pump(1.5)
