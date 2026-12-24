@@ -11,7 +11,7 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 ## How this file works
 
 1. Do **First steps** once.
-2. Then do the numbered tasks in order, one at a time. Each says **why**, **what to do**, **done when**.
+2. Then do the numbered tasks in order, one at a time. Each says what to do, and most say **why** and **done when**.
 3. Each day, open the project in Claude Code and paste the **daily message**.
 
 You do not need to understand the code. Your job is to read your AI's explanations, run what it asks, and question anything

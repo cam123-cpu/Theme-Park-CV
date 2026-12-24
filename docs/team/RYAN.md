@@ -12,7 +12,7 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 ## How this file works
 
 1. Do **First steps** once.
-2. Then do the numbered tasks in order, one at a time. Each says **why**, **what to do**, **done when**.
+2. Then do the numbered tasks in order, one at a time. Each says what to do, and most say **why** and **done when**.
 3. Each day, open the project in Claude Code and paste the **daily message**.
 
 You do not need to understand the code. Your job is to read your AI's explanations, run what it asks, and question anything
@@ -136,6 +136,7 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 ## Stage B: get ready to film
 
 ### Task 5. The filming guide
+**Why:** we only get three filming days, so nobody should be deciding what to film on the day.
 **What to do:** write `docs/FILMING.md`, one page we can hold while filming:
 1. a shot list: 3 separate days, 10 setups per day, 20 seconds per state (bar up, halfway, down; belt off, on; phone in hand,
    no phone)
