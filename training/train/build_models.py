@@ -20,8 +20,8 @@ table and gate.json are updated with a fresh evaluation.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -46,12 +46,12 @@ def parity_reference(run_dir: Path, task: str, dest: Path, n: int = 16) -> None:
     summ = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     k = len(C.R_CLASSES) if task == "restraint" else len(C.P_CLASSES)
     net = C.make_model(k, pretrained=False)
-    net.load_state_dict(torch.load(run_dir / "best.pt", map_location="cpu")["state_dict"])
+    net.load_state_dict(C.load_ckpt(run_dir / "best.pt")["state_dict"])
     m = C.Calibrated(net, summ["temperature"]).eval()
-    real = C.load_real(task)
-    pool = (real["val"] + real["test"])[:: max(1, len(real["val"] + real["test"]) // n)][:n]
+    val = C.load_real(task, splits=("val",))["val"]  # never test
+    pool = val[:: max(1, len(val) // n)][:n]
     pre = C.preprocess_restraint_crop if task == "restraint" else C.preprocess_phone_crop
-    crops = np.stack([cv2.resize(cv2.imread(s.path), (96, 96), interpolation=cv2.INTER_AREA) for s in pool])
+    crops = np.stack([cv2.resize(C.read_image(s), (96, 96), interpolation=cv2.INTER_AREA) for s in pool])
     inputs = np.concatenate([pre(c) for c in crops])
     with torch.no_grad():
         probs = m(torch.from_numpy(inputs)).numpy()
@@ -77,10 +77,15 @@ def main() -> None:
                                   ("phone", recipe["phone_final_run"], "phone_classifier.onnx")):
         src = C.RUNS / run_name / fname
         dst = models / fname
-        shutil.copyfile(src, dst)
+        data = src.read_bytes()
+        dst.write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
         parity_reference(C.RUNS / run_name, task, dst.with_suffix(".parity.npz"))
         run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name", f"final_{task}", "--write-gate")
-        lines.append(f'    ModelSpec("{fname}", "", {dst.stat().st_size:_}, "{C.sha256_file(dst)}", ...)')
+        gate = json.loads((C.REPO / "training" / "eval" / "gate.json").read_text(encoding="utf-8"))["models"][fname]
+        if gate["model_sha256"] != sha or C.sha256_file(dst) != sha:
+            raise SystemExit(f"{fname} changed while it was being evaluated; run this again")
+        lines.append(f'    ModelSpec("{fname}", "", {len(data):_}, "{sha}", ...)')
     print("model_table.LOCAL_MODELS entries:\n" + "\n".join(lines))
 
 

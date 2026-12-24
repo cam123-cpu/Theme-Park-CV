@@ -29,6 +29,9 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "backend"))
+sys.path.insert(0, str(REPO / "training"))
+
+from train.safe_io import public_path, run_name  # noqa: E402
 
 from app.vision.detectors import YoloxOnnxDetector  # noqa: E402
 from app.vision.restraint import OnnxRestraintClassifier  # noqa: E402
@@ -90,12 +93,12 @@ def classify(clf: OnnxRestraintClassifier, crop: np.ndarray) -> tuple[str, str, 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, default=REPO / "models" / "restraint_classifier.onnx")
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", type=run_name, required=True)
     ap.add_argument("--fps", type=float, default=2.0)
     a = ap.parse_args()
     clf = OnnxRestraintClassifier(a.model if a.model.is_absolute() else REPO / a.model)
     det = YoloxOnnxDetector(REPO / "models" / "yolox_nano.onnx", score_threshold=0.4, num_threads=4)
-    report = {"name": a.name, "model": str(a.model), "gate": clf.gate.reason, "gated": clf.gate.passed, "fps": a.fps, "clips": {}}
+    report = {"name": a.name, "model": public_path(a.model), "gate": clf.gate.reason, "gated": clf.gate.passed, "fps": a.fps, "clips": {}}
     for clip in sorted((REPO / "sample_data").glob("cc_*.mp4")):
         seat_seqs: dict[str, list] = {}
         rider_seqs: dict[str, list] = {}

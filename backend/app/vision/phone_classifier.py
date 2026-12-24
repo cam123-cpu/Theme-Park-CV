@@ -11,6 +11,11 @@ Expected ONNX IO:
   output float32 [1, 2] logits or probabilities, class order (no_phone, phone)
 Validated at load with a dummy inference (exactly 2 finite values) else unavailable.
 
+A crop the model cannot judge (not an HxWx3 uint8 image, an inference error, or anything other than 2
+finite scores) is **unknown, not "no phone"**: ``phone_probability`` returns NaN, which no comparison
+accepts as a low or a high score, ``evidence`` returns None (adds nothing, so the detector's own findings
+stand exactly as they would without this classifier), the reason is logged and kept in ``read_error``.
+
 Confidence: UNGATED (the default) a positive is capped at ``UNGATED_CONF_CAP`` (0.6). The cap is
 lifted only if the committed gate file (``training/eval/gate.json``) has an entry for this exact
 file (sha256, pinned in ``model_table.LOCAL_MODELS``) measured on >= 200 HUMAN-labelled real test
@@ -20,6 +25,7 @@ from the raw counts). Even gated, the classifier only ever ADDS evidence.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,9 +34,17 @@ import cv2
 import numpy as np
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import load_checked_onnx
+from .onnx_guard import check_classifier_ops, load_checked_onnx
 from .paths import models_dir
-from .restraint import GATE_MIN_HUMAN_TEST, UNGATED_CONF_CAP, _gate_entry, _int
+from .restraint import (
+    GATE_MIN_HUMAN_TEST,
+    UNGATED_CONF_CAP,
+    _gate_entry,
+    _int,
+    _threshold_ok,
+    _to_probs,
+    usable_crop,
+)
 
 log = logging.getLogger(__name__)
 
@@ -57,11 +71,12 @@ class PhoneGate:
     reason: str
 
 
-def phone_gate(model_path: Path, gate_path: Path | None = None) -> PhoneGate:
+def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str | None = None) -> PhoneGate:
+    """Re-check the committed gate evidence for ``model_path`` (module docstring, "Confidence")."""
     model_path = Path(model_path)
     spec = LOCAL_BY_FILENAME.get(model_path.name)
     try:
-        sha = sha256_of(model_path)
+        sha = file_sha256 or sha256_of(model_path)
     except OSError as e:
         return PhoneGate(False, DEFAULT_THRESHOLD, f"cannot hash model: {e}")
     if spec is None or sha != spec.sha256:
@@ -70,8 +85,9 @@ def phone_gate(model_path: Path, gate_path: Path | None = None) -> PhoneGate:
     if isinstance(entry, str):
         return PhoneGate(False, DEFAULT_THRESHOLD, entry)
     thr = entry.get("threshold")
-    thr_ok = isinstance(thr, (int, float)) and 0.5 <= thr < 1.0
-    threshold = float(thr) if thr_ok else DEFAULT_THRESHOLD
+    thr_ok = _threshold_ok(thr) and thr < 1.0
+    # Until the entry passes, its threshold may only add evidence: a high one would silence the classifier.
+    threshold = min(float(thr), DEFAULT_THRESHOLD) if thr_ok else DEFAULT_THRESHOLD
     if entry.get("model_sha256") != sha:
         return PhoneGate(False, threshold, "gate.json was measured on a different model file (sha256 mismatch)")
     n_test, n_pos, tp, fp = (_int(entry.get(k)) for k in ("n_human_test", "n_human_positive", "tp_human", "fp_human"))
@@ -82,7 +98,7 @@ def phone_gate(model_path: Path, gate_path: Path | None = None) -> PhoneGate:
     prec = tp / (tp + fp) if tp + fp else 0.0
     if prec < GATE_MIN_PRECISION:
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
-    return PhoneGate(True, threshold, f"gated: precision {prec:.1%} on {n_test} human test crops at {threshold:.2f}")
+    return PhoneGate(True, float(thr), f"gated: precision {prec:.1%} on {n_test} human test crops at {thr:.2f}")
 
 
 class OnnxPhoneClassifier:
@@ -91,6 +107,7 @@ class OnnxPhoneClassifier:
 
         self.model_path = Path(model_path)
         model_bytes = load_checked_onnx(self.model_path)
+        check_classifier_ops(model_bytes)  # no endless loops
         opts = None
         if hasattr(ort, "SessionOptions"):
             opts = ort.SessionOptions()
@@ -102,22 +119,38 @@ class OnnxPhoneClassifier:
         out = np.asarray(self._session.run(None, {self._input: preprocess_phone_crop(np.full((64, 64, 3), 128, np.uint8))})[0])
         if out.size != len(PHONE_CLASSES) or not np.all(np.isfinite(out)):
             raise ValueError(f"phone model output has shape {tuple(out.shape)}; expected 2 finite scores (no_phone, phone)")
-        self.gate = phone_gate(self.model_path, Path(gate_path) if gate_path is not None else None)
+        # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
+        self.gate = phone_gate(
+            self.model_path,
+            Path(gate_path) if gate_path is not None else None,
+            file_sha256=hashlib.sha256(model_bytes).hexdigest(),
+        )
+        self.read_error: str | None = None  # why the last crop could not be judged; None = it was judged
 
     def phone_probability(self, crop_bgr: np.ndarray) -> float:
-        if crop_bgr is None or crop_bgr.size == 0 or min(crop_bgr.shape[:2]) < 2:
-            return 0.0
-        v = np.asarray(self._session.run(None, {self._input: preprocess_phone_crop(crop_bgr)})[0], np.float64).reshape(-1)
-        if not (np.all(v >= 0) and abs(v.sum() - 1.0) < 1e-3):
-            e = np.exp(v - v.max())
-            v = e / e.sum()
-        p = float(v[1])
-        return p if np.isfinite(p) else 0.0
+        """P(phone), or NaN when the crop could not be judged ("unknown", never "no phone"). Never raises."""
+        if not usable_crop(crop_bgr):
+            return self._unknown("unusable crop (needs an HxWx3 uint8 image)")
+        try:
+            out = self._session.run(None, {self._input: preprocess_phone_crop(crop_bgr)})[0]
+            v = _to_probs(out, len(PHONE_CLASSES))
+        except Exception as e:  # one bad frame must not stop the station
+            return self._unknown(f"inference failed: {e}")
+        if v is None:
+            return self._unknown(f"model output is not {len(PHONE_CLASSES)} finite scores")
+        self.read_error = None
+        return float(v[1])
+
+    def _unknown(self, reason: str) -> float:
+        if reason != self.read_error:  # once per run of identical failures, not once per frame
+            log.warning("phone classifier: %s; crop is unknown, using the detector only", reason)
+        self.read_error = reason
+        return float("nan")
 
     def evidence(self, crop_bgr: np.ndarray) -> float | None:
         """Confidence to report for a phone in this crop, or None (adds nothing)."""
         p = self.phone_probability(crop_bgr)
-        if p < self.gate.threshold:
+        if not p >= self.gate.threshold:  # also true for NaN (unknown)
             return None
         return p if self.gate.passed else min(p, UNGATED_CONF_CAP)
 
@@ -131,10 +164,10 @@ def get_phone_classifier(directory: Path | None = None) -> OnnxPhoneClassifier |
     key = str(path)
     if key not in _cache:
         clf = None
-        if path.is_file():
-            try:
+        try:
+            if path.is_file():
                 clf = OnnxPhoneClassifier(path)
-            except Exception as e:
-                log.warning("phone classifier %s failed to load (%s); wrist crops use the detector only", path, e)
+        except Exception as e:
+            log.warning("phone classifier %s failed to load (%s); wrist crops use the detector only", path, e)
         _cache[key] = clf
     return _cache[key]

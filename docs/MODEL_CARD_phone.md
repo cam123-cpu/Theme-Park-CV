@@ -27,7 +27,12 @@ is `min(P, 0.6)`. The loose-article engine treats it like any other phone eviden
 
 Gate criteria (re-computed by the backend from raw counts, for the exact pinned file): ≥ 200 HUMAN-labelled
 real test crops, ≥ 50 of them positive, phone precision ≥ 95 % at the threshold. Only then is the 0.6 cap
-lifted. Even gated, the classifier only ever adds evidence.
+lifted. Even gated, the classifier only ever adds evidence. A gate entry that has not passed can lower the 0.9 threshold
+(more evidence) but never raise it.
+
+**What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
+it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. To check an entry, run the eval script again and compare `manifest_sha256`, `model_sha256` and
+`per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
 
 ## Data
 From `training/data/phone_manifest.jsonl` (built by the data agent; "unsure" and unlabelled crops excluded,
