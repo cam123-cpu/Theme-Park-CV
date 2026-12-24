@@ -126,17 +126,31 @@ def verify(path: Path, spec: ModelSpec) -> str | None:
     return None
 
 
-_cache: dict[tuple[str, int, int], str | None] = {}
+def verify_bytes(data: bytes, spec: ModelSpec) -> str | None:
+    """``verify`` for bytes already in memory: use it on the exact bytes handed to the runtime, so the
+    file cannot be swapped between the check and the load."""
+    if len(data) != spec.size:
+        return f"size {len(data)} != expected {spec.size}"
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != spec.sha256:
+        return f"sha256 {digest[:16]}... != expected {spec.sha256[:16]}..."
+    return None
+
+
+_cache: dict[tuple, str | None] = {}
 
 
 def verify_cached(path: Path, spec: ModelSpec) -> str | None:
-    """``verify`` memoised on (path, size, mtime) so status endpoints can call it cheaply."""
+    """``verify`` memoised on the file's identity and times so status endpoints can call it cheaply.
+
+    For display only. The file id and ctime catch a swapped-in file with a copied size and mtime, but an
+    in-place rewrite with a restored mtime is not visible on Windows: loaders should use ``verify_bytes``."""
     path = Path(path)
     try:
         st = path.stat()
     except OSError:
         return "missing"
-    key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    key = (str(path.resolve()), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_dev, st.st_ino)
     if key not in _cache:
         _cache[key] = verify(path, spec)
     return _cache[key]

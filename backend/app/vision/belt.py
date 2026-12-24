@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
 from typing import Protocol
 
@@ -49,9 +50,9 @@ import numpy as np
 from app.domain.models import BeltState
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import load_checked_onnx
+from .onnx_guard import check_classifier_ops, load_checked_onnx
 from .paths import models_dir
-from .restraint import CROP_SIZE, GateDecision, _gate_entry, _int, preprocess_restraint_crop
+from .restraint import CROP_SIZE, GATE_FILE_ENV, GateDecision, _gate_entry, _int, preprocess_restraint_crop
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +189,7 @@ class OnnxBeltClassifier:
         self.model_path = Path(model_path)
         # Refused if the model uses external data (onnx_guard); load the checked bytes.
         model_bytes = load_checked_onnx(self.model_path)
+        check_classifier_ops(model_bytes)  # no endless loops
         opts = None
         if hasattr(ort, "SessionOptions"):
             opts = ort.SessionOptions()
@@ -249,6 +251,8 @@ class OnnxBeltClassifier:
             "belt_gate": "passed" if self.gate.passed else "not passed",
             "belt_gate_reason": self.gate.reason,
         }
+        if os.environ.get(GATE_FILE_ENV):  # the evidence is not the reviewed training/eval/gate.json
+            d["belt_gate_file_override"] = GATE_FILE_ENV
         if not self.gate.passed:
             d["belt_conf_cap"] = UNGATED_CONF_CAP
             d["belt_mode"] = "strictness-only (ungated: can raise UNBUCKLED, never reports BUCKLED)"

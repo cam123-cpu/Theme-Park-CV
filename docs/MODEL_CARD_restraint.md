@@ -28,6 +28,13 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
    the reading an overridable "degraded" observation (the evaluator refuses overrides below 0.2). The model must
    not loosen video mode compared with having no model.
 
+**What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
+it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
+reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again and compare `manifest_sha256`, `model_sha256` and
+`per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
+The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
+that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
+
 `detail.restraint_probs` shows the raw probabilities. `detail.restraint_gate` / `restraint_gate_reason` show
 why the model is ungated. A rebuilt file has a different SHA-256, so it is not the pinned file and stays
 ungated until it is re-evaluated and re-pinned.

@@ -32,22 +32,23 @@ from eval.metrics import confusion  # noqa: E402
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, required=True)
-    ap.add_argument("--name", required=True)
-    ap.add_argument("--split", default="train")
+    ap.add_argument("--name", type=C.run_name, required=True)
+    ap.add_argument("--split", choices=C.SPLITS, default="train")
     ap.add_argument("--synth", type=Path, default=C.REPO / "data" / "synth" / "restraint" / "r1")
     a = ap.parse_args()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
+    net = C.load_onnx(model)
     out: dict = {"name": a.name, "real_split": a.split}
-    real = C.load_real("restraint")[a.split]
+    real = C.load_real("restraint", splits=(a.split,))[a.split]
     if real:
         y = np.array([s.y for s in real])
-        p = onnx_probs(model, real)
+        p = onnx_probs(net, real)
         pred = p.argmax(1)
         out["real_confusion"] = confusion(y, pred, len(C.R_CLASSES)).tolist()
         bad = [i for i in np.argsort(-p.max(1)) if pred[i] != y[i]][:60]
         tiles = []
         for i in bad:
-            t = cv2.resize(cv2.imread(real[i].path), (128, 128))
+            t = cv2.resize(C.read_image(real[i]), (128, 128))
             cv2.putText(t, f"{C.R_CLASSES[y[i]][:4]}>{C.R_CLASSES[pred[i]][:4]} {p[i].max():.2f}", (2, 12), 0, 0.38, (0, 255, 255), 1)
             tiles.append(t)
         if tiles:
@@ -60,7 +61,7 @@ def main() -> None:
     syn_va = syn_va[:1000]
     meta = {json.loads(x)["path"]: json.loads(x) for x in (Path(syn_va[0].path).parent / "labels.jsonl").read_text().splitlines()} if syn_va else {}
     if syn_va:
-        ps = onnx_probs(model, syn_va)
+        ps = onnx_probs(net, syn_va)
         err = ps.argmax(1) != np.array([s.y for s in syn_va])
         by: dict[str, list] = defaultdict(list)
         for s, e in zip(syn_va, err, strict=False):
