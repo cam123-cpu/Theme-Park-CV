@@ -147,7 +147,9 @@ def _gate_entry(gate_path: Path | None, filename: str) -> dict | str:
         return f"no gate file ({p.name})"
     except (OSError, ValueError) as e:
         return f"gate file unreadable: {e}"
-    entry = data.get("models", {}).get(filename) if isinstance(data, dict) else None
+    models = data.get("models") if isinstance(data, dict) else None
+    # A garbled gate file ("models": [] / "x" / null) is "no evidence", never an exception.
+    entry = models.get(filename) if isinstance(models, dict) else None
     return entry if isinstance(entry, dict) else f"gate file has no entry for {filename}"
 
 

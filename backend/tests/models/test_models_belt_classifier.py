@@ -483,3 +483,35 @@ def test_real_onnx_belt_model_through_the_pipeline(tmp_path, ort, ride_config):
             assert seat_value_observed(s, "belt") is (want[1] > 0)
         assert msg and all(m["readings"]["belt_gate"] == "not passed" for m in msg)
         assert all(m["readings"]["belt_probs"]["BUCKLED"] == pytest.approx(scores[1], abs=1e-3) for m in msg)
+
+
+# ------------------------------------------------------------------ pen-test: malformed gate.json
+
+
+@pytest.mark.parametrize("models", [[], "x", 5, None])
+def test_gate_file_with_non_dict_models_is_not_passed_and_keeps_the_hazard_model(tmp_path, ort, monkeypatch, models):
+    """A tampered/garbled gate.json ("models": [] etc.) must give "not passed", not an exception that
+    silently swaps a working (ungated, strictness-only) model for the placeholder."""
+    m = _write_model(tmp_path, [5.0, -2.0, 0.0])  # UNBUCKLED dominant
+    _pin(monkeypatch, m)
+    g = tmp_path / "gate.json"
+    g.write_text(json.dumps({"models": models}), encoding="utf-8")
+    d = B.belt_gate(m, g)
+    assert not d.passed and d.threshold is None
+    monkeypatch.setenv("CTD_MODEL_GATE_FILE", str(g))
+    clf = B.create_belt_classifier(tmp_path)
+    assert isinstance(clf, B.OnnxBeltClassifier) and clf.gate.passed is False
+    assert clf.classify(CROP) == (BS.UNBUCKLED, pytest.approx(0.6))
+
+
+@pytest.mark.parametrize("models", [[], "x", 5])
+def test_restraint_gate_file_with_non_dict_models_is_not_passed(tmp_path, monkeypatch, models):
+    from app.vision import restraint as R
+
+    m = tmp_path / "restraint_classifier.onnx"
+    m.write_bytes(b"stub")
+    sha = hashlib.sha256(b"stub").hexdigest()
+    monkeypatch.setattr(R, "LOCAL_BY_FILENAME", {m.name: ModelSpec(m.name, "", 4, sha, "test", False, "test", "local")})
+    g = tmp_path / "gate.json"
+    g.write_text(json.dumps({"models": models}), encoding="utf-8")
+    assert R.restraint_gate(m, g).passed is False
