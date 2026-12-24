@@ -49,7 +49,20 @@ describe("bench readings", () => {
     expect(at([rider]).text).toBe("Phone in hand");
     expect(at([{ ...phone, seat_id: "B" }]).text).toBe("No phone detected");
     expect(at([{ ...phone, flags: ["lost"] }]).text).toBe("No phone detected");
+    expect(at([{ ...phone, flags: ["new"] }]).text).toBe("No phone detected");
     expect(at([], null).note).toContain("pose model not installed");
+    const slow = { ...overlay(undefined), notes: ["load shedding level 2/3 (processing 300 ms/frame): x"] };
+    expect(phoneReading(slow.seats[0], slow).note).toContain("too slow");
+    const off = overlay(undefined);
+    off.model.detector = "yolox/1 (unavailable)";
+    expect(phoneReading(off.seats[0], off).text).toBe("Can't check");
+  });
+
+  it("never says anything reassuring when the camera is covered", () => {
+    const o = overlay({ blocked: "camera looks covered", restraint_gate: "passed", belt_gate: "passed" }, [phone]);
+    const s = o.seats[0];
+    for (const r of [restraintReading(s), beltReading(s), phoneReading(s, o)])
+      expect(r).toEqual({ text: "Can't see", tone: "none", score: null, note: "camera looks covered" });
   });
 });
 

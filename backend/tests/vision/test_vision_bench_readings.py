@@ -7,11 +7,13 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
+from _overlay_fakes import PHONE_IN_A_HAND, RIDER_A, RIDER_B, FakePose, textured_frame
 
-from app.domain.models import BeltState
+from app.domain.models import BeltState, RestraintState
 from app.vision.overlay import seat_readings, vision_message
-from app.vision.pipeline import VideoSource
+from app.vision.pipeline import PipelineSettings, VideoSource
 
 OPEN = {"OPEN": 0.97, "PARTIAL": 0.01, "CLOSED": 0.01, "LOCKED": 0.0, "UNKNOWN": 0.01}
 LOCKED = {"OPEN": 0.0, "PARTIAL": 0.0, "CLOSED": 0.01, "LOCKED": 0.99, "UNKNOWN": 0.0}
@@ -74,3 +76,60 @@ def test_raw_scores_cannot_change_the_station_decision(ride_config, probs, unsaf
         return out
 
     assert decide(raw) == decide({})
+
+
+class Watching:
+    """A lap-bar model that is always sure the bar is locked, even when it is shown a black picture."""
+
+    name, trained = "fake", True
+
+    def classify(self, crop):
+        return RestraintState.UNKNOWN, 0.0
+
+    def detail(self):
+        return {"restraint_model": "fake", "restraint_gate": "not passed", "restraint_probs": dict(LOCKED)}
+
+
+def _source(ride_config, detector):
+    s = PipelineSettings(max_process_fps=200.0, hand_crops_max=0, tiled_inference="off", load_shedding=False)
+    return VideoSource(ride_config, "platform_cam_1", "sample:..", detector=detector, restraint=Watching(),
+                       pose=FakePose(), settings=s)  # fmt: skip
+
+
+@pytest.mark.parametrize(("level", "reason"), [(0, "too dark"), (255, "too dark or too bright"), (120, "looks covered")])
+def test_a_covered_camera_shows_no_scores(ride_config, fake_detector, level, reason):
+    src = _source(ride_config, fake_detector())
+    try:
+        src._process(textured_frame(seed=0), 0.0, 0.0, time.monotonic())
+        assert src.latest_overlay.seats[0].readings.restraint_probs == LOCKED
+        src._process(np.full((360, 640, 3), level, np.uint8), 0.1, 0.1, time.monotonic())
+        seats = src.latest_overlay.seats
+    finally:
+        src.close()
+    assert seats and all(s.readings.restraint_probs is None and reason in s.readings.blocked for s in seats)
+
+
+def test_a_phone_lands_on_the_right_seat_and_clears_when_it_is_gone(ride_config):
+    frames = [[RIDER_A, RIDER_B, PHONE_IN_A_HAND]] * 6 + [[RIDER_A, RIDER_B]] * 4
+
+    class Script:
+        name, version, available, error = "script", "1", True, None
+
+        def __init__(self):
+            self.n = 0
+
+        def detect(self, frame):
+            self.n += 1
+            return list(frames[min(self.n, len(frames)) - 1])
+
+    src = _source(ride_config, Script())
+    shown = []
+    try:
+        for i in range(len(frames)):
+            src._process(textured_frame(seed=0), i / 10, i / 10, time.monotonic())
+            shown.append({t.seat_id for t in src.latest_overlay.tracks
+                          if t.article_class == "PHONE" and not {"lost", "new"} & set(t.flags)})  # fmt: skip
+    finally:
+        src.close()
+    assert shown[5] == {"C1-R1-S1"}  # rider A's seat, not rider B's
+    assert shown[-1] == set()

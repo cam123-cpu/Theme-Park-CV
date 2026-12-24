@@ -123,6 +123,29 @@ ensure_frontend_build() {
   (cd "$FRONTEND_DIR" && npm run build)
 }
 
+# Optional MediaPipe pose. --no-deps because its opencv-contrib-python clashes with
+# opencv-python-headless (DECISIONS #4); the rest is what it needs at run time. Non-fatal.
+MEDIAPIPE_SPEC="mediapipe==1.5.0"
+pose_works() {
+  (cd "$BACKEND_DIR" && "$VPY" -c '
+import numpy as np
+from app.vision.paths import models_dir
+from app.vision.pose import POSE_MODEL_FILE, MediaPipePose
+p = MediaPipePose(models_dir() / POSE_MODEL_FILE)
+p.estimate(np.zeros((300, 300, 3), np.uint8), (0, 0, 300, 300))
+p.close()') >/dev/null 2>&1
+}
+ensure_pose() {
+  if pose_works; then info "pose model works"; return 0; fi
+  info "installing pose ($MEDIAPIPE_SPEC)"
+  "$VPY" -m pip install --no-deps "$MEDIAPIPE_SPEC" \
+    && "$VPY" -m pip install absl-py flatbuffers matplotlib sounddevice \
+    && "$VPY" "$REPO/scripts/download_models.py" --only pose_landmarker_lite.task \
+    || { warn "pose install failed; the phone check will be weaker"; return 0; }
+  if pose_works; then info "pose model works"
+  else warn "pose is installed but does not start; the phone check will be weaker (Linux: apt-get install libegl1 libgles2)"; fi
+}
+
 ensure_models() {
   info "checking CV models (optional; only video mode needs them)"
   "$VPY" "$REPO/scripts/download_models.py" \

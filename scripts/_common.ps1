@@ -136,6 +136,15 @@ function Build-Frontend([switch]$Force) {
     try { return (Invoke-Native 'npm' @('run', 'build')) } finally { Pop-Location }
 }
 
+# Optional MediaPipe pose; same versions and reasons as ensure_pose in _common.sh. Non-fatal.
+function Install-Pose([string]$Py) {
+    Write-Info 'installing pose (mediapipe==1.5.0)'
+    $ok = (Invoke-Native $Py @('-m', 'pip', 'install', '--no-deps', 'mediapipe==1.5.0')) -and
+        (Invoke-Native $Py @('-m', 'pip', 'install', 'absl-py', 'flatbuffers', 'matplotlib', 'sounddevice')) -and
+        (Invoke-Native $Py @((Join-Path $Repo 'scripts\download_models.py'), '--only', 'pose_landmarker_lite.task'))
+    if (-not $ok) { Write-Warn 'pose install failed; the phone check will be weaker' }
+}
+
 function Install-Models([string]$Py) {
     Write-Info 'checking CV models (optional; only video mode needs them)'
     if (-not (Invoke-Native $Py @((Join-Path $Repo 'scripts\download_models.py')))) {

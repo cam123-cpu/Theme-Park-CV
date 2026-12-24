@@ -91,7 +91,7 @@ from .motion import (
     pts_to_keypoints,
     to_coco17,
 )
-from .overlay import finite, provisional_seat_status, with_readings
+from .overlay import finite, provisional_seat_status, view_problem, with_readings
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
@@ -1015,7 +1015,8 @@ class VideoSource:
                 fid, frame_ts, now, w, h, fps, calib, seat_states, assigned, features, feature_kp_age,
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
-            self.latest_overlay = with_readings(overlay, seat_obs)
+            problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
+            self.latest_overlay = with_readings(overlay, seat_obs, problem)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None

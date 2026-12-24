@@ -8,6 +8,7 @@
   3. npm ci/install in frontend/ when package-lock.json changed
   4. npm run build when frontend/dist is missing or older than the sources
   5. download CV models if missing (non-fatal; the app runs without them)
+  -WithPose also installs MediaPipe pose (finds hands; the phone check needs it).
   Env: PYTHON (base interpreter), CTD_SKIP_FRONTEND=1, CTD_SKIP_MODELS=1, CTD_NO_LOCK=1.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -NoModels
@@ -17,7 +18,8 @@ param(
     [switch]$NoFrontend,
     [switch]$NoBuild,
     [switch]$NoModels,
-    [switch]$ForceBuild
+    [switch]$ForceBuild,
+    [switch]$WithPose
 )
 . (Join-Path $PSScriptRoot '_common.ps1')
 
@@ -34,5 +36,6 @@ if (-not $NoFrontend) {
     }
 }
 if (-not $NoModels) { Install-Models $py }
+if ($WithPose) { Install-Pose $py }
 Write-Info 'setup complete'
 exit 0

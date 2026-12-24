@@ -1072,6 +1072,7 @@ class SeatReadings(Contract):
     restraint_gate: str | None = None
     belt_probs: dict[str, float] | None = None
     belt_gate: str | None = None
+    blocked: str | None = None  # why this seat cannot be read on this frame; its scores are then left out
 
 
 class OverlaySeat(Contract):

@@ -12,7 +12,7 @@ import { clipAttribution } from "../../fixtures/clipAttribution";
 import type { FootageAttribution } from "../../lib/contracts";
 import { Icon } from "../Icon";
 import { CalibrationLayer, YamlDialog } from "./CalibrationLayer";
-import { clonePolygons, seatRegionsYaml } from "./calibration";
+import { clonePolygons, seatRegionsYaml, seatsJson } from "./calibration";
 import { DEFAULT_LAYERS, drawOverlay, type Layers } from "./draw";
 import { Heatmap } from "./heatmap";
 import { TrackAnimator } from "./interp";
@@ -301,6 +301,17 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
     }
   };
 
+  const downloadSeats = () => {
+    if (!draft) return;
+    const text = seatsJson(draft, { width: dimsRef.current.w, height: dimsRef.current.h });
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "seats.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const videoUrl = snapshot.video_stream_url;
   const imgSrc = useMemo(
     () => (videoUrl ? (hasBackendOverlay ? withRawParam(videoUrl) : videoUrl) : null),
@@ -346,6 +357,14 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
               <span className="sv-spacer" />
               <button type="button" className="btn btn-xs" onClick={() => void copyYaml()}>
                 <Icon name="file" size={13} /> Copy YAML
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={downloadSeats}
+                title="Then run: scripts/run_bench.sh --seats ~/Downloads/seats.json"
+              >
+                <Icon name="file" size={13} /> Download seats.json
               </button>
               <button
                 type="button"

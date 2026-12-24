@@ -73,10 +73,21 @@ def _probs(value: Any) -> dict[str, float] | None:
     return out or None
 
 
-def seat_readings(detail: dict[str, Any]) -> SeatReadings:
+def view_problem(light: float, min_light: float, covered: float, max_covered: float) -> str | None:
+    """Why the whole picture cannot be read (same limits as the camera health check), or None."""
+    if light < min_light:
+        return "picture too dark or too bright"
+    if covered > max_covered:
+        return "camera looks covered"
+    return None
+
+
+def seat_readings(detail: dict[str, Any], blocked: str | None = None) -> SeatReadings:
     """Raw scores from ``SeatObservation.detail`` (docs/team/CONTRACTS.md, contract 4), for display only.
-    A seat map that does not fit the frame crops the wrong pixels, so its scores are not shown."""
-    fits = "calibration" not in detail
+    A model gives confident scores for a black picture too, so a seat that cannot be seen shows none."""
+    if "calibration" in detail:
+        blocked = "seat map does not fit this camera"
+    fits = blocked is None
 
     def gate(key: str) -> str | None:
         v = detail.get(key)
@@ -87,12 +98,18 @@ def seat_readings(detail: dict[str, Any]) -> SeatReadings:
         restraint_gate=gate("restraint_gate"),
         belt_probs=_probs(detail.get("belt_probs")) if fits else None,
         belt_gate=gate("belt_gate"),
+        blocked=blocked,
     )
 
 
-def with_readings(overlay: VisionOverlay, observations: list[SeatObservation]) -> VisionOverlay:
-    """Copy of ``overlay`` carrying each observed seat's raw scores."""
-    by_id = {o.seat_id: seat_readings(o.detail) for o in observations}
+def with_readings(
+    overlay: VisionOverlay, observations: list[SeatObservation], problem: str | None = None
+) -> VisionOverlay:
+    """Copy of ``overlay`` carrying each observed seat's raw scores; ``problem`` blanks every seat."""
+    by_id = {
+        o.seat_id: seat_readings(o.detail, problem or ("seat blocked from view" if o.occluded else None))
+        for o in observations
+    }
     return overlay.model_copy(
         update={"seats": [s.model_copy(update={"readings": by_id.get(s.seat_id)}) for s in overlay.seats]}
     )
