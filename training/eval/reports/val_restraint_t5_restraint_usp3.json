@@ -1,0 +1,159 @@
+{
+ "task": "restraint",
+ "name": "t5_restraint_usp3",
+ "split": "real val only",
+ "time": "2026-12-24T04:51:43",
+ "model_sha256": "67b9b51e069f1bdea50de5da8ad6d7ac2e85a4223d4e72232f733082891ca957",
+ "real_val": {
+  "n": 233,
+  "class_support": {
+   "OPEN": 3,
+   "PARTIAL": 0,
+   "CLOSED": 10,
+   "LOCKED": 0,
+   "NOT_VISIBLE": 220
+  },
+  "acc": 0.9699570815450643,
+  "bal_acc_present_classes": 0.6287878787878788,
+  "confusion": [
+   [
+    0,
+    0,
+    1,
+    0,
+    2
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    9,
+    0,
+    1
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    3,
+    0,
+    217
+   ]
+  ],
+  "ece": 0.024679882076165248,
+  "false_secure@0.9": {
+   "threshold": 0.9,
+   "n_unsafe": 3,
+   "false_secure": 1,
+   "false_secure_rate": 0.3333333333333333,
+   "n_claimed_secure": 6,
+   "secure_coverage": 0.5
+  },
+  "false_secure@0.5": {
+   "threshold": 0.5,
+   "n_unsafe": 3,
+   "false_secure": 1,
+   "false_secure_rate": 0.3333333333333333,
+   "n_claimed_secure": 13,
+   "secure_coverage": 0.9
+  },
+  "unsafe_called_hazard": 0,
+  "n_unsafe": 3,
+  "secure_called_hazard": 0,
+  "n_secure": 10,
+  "closed_recall": 0.9,
+  "not_visible_called_secure": 3
+ },
+ "val_threshold": 0.92,
+ "val_threshold_rule": "smallest threshold >= 0.90 with zero false-secure on real val",
+ "synth_val": {
+  "n": 1500,
+  "class_support": {
+   "OPEN": 250,
+   "PARTIAL": 304,
+   "CLOSED": 287,
+   "LOCKED": 277,
+   "NOT_VISIBLE": 382
+  },
+  "acc": 0.748,
+  "bal_acc_present_classes": 0.7495930357862393,
+  "confusion": [
+   [
+    203,
+    22,
+    0,
+    1,
+    24
+   ],
+   [
+    12,
+    265,
+    8,
+    2,
+    17
+   ],
+   [
+    14,
+    39,
+    174,
+    32,
+    28
+   ],
+   [
+    7,
+    11,
+    46,
+    203,
+    10
+   ],
+   [
+    36,
+    37,
+    18,
+    14,
+    277
+   ]
+  ],
+  "ece": 0.04175204132000603,
+  "false_secure@0.9": {
+   "threshold": 0.9,
+   "n_unsafe": 554,
+   "false_secure": 0,
+   "false_secure_rate": 0.0,
+   "n_claimed_secure": 305,
+   "secure_coverage": 0.5372340425531915
+  },
+  "false_secure@0.5": {
+   "threshold": 0.5,
+   "n_unsafe": 554,
+   "false_secure": 9,
+   "false_secure_rate": 0.016245487364620937,
+   "n_claimed_secure": 480,
+   "secure_coverage": 0.7872340425531915
+  },
+  "unsafe_called_hazard": 501,
+  "n_unsafe": 554,
+  "secure_called_hazard": 58,
+  "n_secure": 564,
+  "closed_recall": 0.6062717770034843,
+  "not_visible_called_secure": 32,
+  "dirs": [
+   "data\\synth\\restraint\\r1",
+   "data\\synth\\restraint\\r2",
+   "data\\synth\\restraint\\r3"
+  ]
+ },
+ "mixed_score": 0.8597750586656518
+}
