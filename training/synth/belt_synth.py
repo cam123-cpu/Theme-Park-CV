@@ -803,6 +803,9 @@ def contact_sheet(out: Path, path: Path, n: int = 100, cols: int = 10) -> list[d
     shown: list[dict] = []
     for c, q in zip(CLASSES, quota, strict=True):
         shown += [r for r in recs if r["label"] == c][:q]
+    used = {r["idx"] for r in shown}  # a scarce class leaves room: fill it with more crops of the others
+    shown += [r for r in recs if r["idx"] not in used][: n - len(shown)]
+    shown.sort(key=lambda r: (CLASSES.index(r["label"]), r["idx"]))
     t = 128
     tiles = []
     for r in shown:

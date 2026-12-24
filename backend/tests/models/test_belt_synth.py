@@ -96,8 +96,9 @@ def test_contact_sheet_shows_100_labelled_tiles(B, tmp_path):
     shown = B.contact_sheet(out, tmp_path / "sheet.png")
     recs = [json.loads(x) for x in (out / "labels.jsonl").read_text(encoding="utf-8").splitlines()]
     quota = {"UNBUCKLED": 34, "BUCKLED": 33, "NOT_VISIBLE": 33}
-    assert len(shown) == sum(min(q, sum(r["label"] == c for r in recs)) for c, q in quota.items())
-    assert len(shown) <= 100
+    assert len(shown) == len({r["idx"] for r in shown}) == 100  # also when a class has fewer crops than its share
+    for c, q in quota.items():
+        assert sum(r["label"] == c for r in shown) >= min(q, sum(r["label"] == c for r in recs)), c
     labels = [r["label"] for r in shown]
     assert labels == sorted(labels, key=B.CLASSES.index)  # grouped in contract order
     sheet = cv2.imread(str(tmp_path / "sheet.png"))
