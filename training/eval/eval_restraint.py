@@ -18,12 +18,12 @@ the backend re-checks the gate criteria from those counts (backend/app/vision/re
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
@@ -36,12 +36,29 @@ REPORTS = C.REPO / "training" / "eval" / "reports"
 SOURCES = ("human", "ai_assisted", "open_images_bbox")
 
 
-def onnx_probs(model: Path, samples: list[C.Sample]) -> np.ndarray:
-    import onnxruntime as ort
+def onnx_probs(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray:
+    return C.onnx_scores(model, samples, C.preprocess_restraint_crop, len(C.R_CLASSES))
 
-    sess = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
-    out = [sess.run(None, {"input": C.preprocess_restraint_crop(cv2.imread(s.path))})[0][0] for s in samples]
-    return np.array(out, np.float64).reshape(len(samples), -1) if out else np.zeros((0, len(C.R_CLASSES)))
+
+def require_gate_data(stats: dict, real: dict[str, list[C.Sample]]) -> None:
+    """--write-gate only: every listed val and test picture is there, and no two are the same picture saved twice."""
+    missing = {s: stats[s]["missing"] for s in ("val", "test") if stats[s]["missing"]}
+    if missing:
+        raise SystemExit(f"--write-gate refused: listed pictures are not on this disk: {missing}")
+    seen: dict[str, str] = {}
+    for s in real["val"] + real["test"]:
+        img = C.read_image(s)
+        key = hashlib.sha256(repr(img.shape).encode() + img.tobytes()).hexdigest()
+        if key in seen:
+            raise SystemExit(f"--write-gate refused: records {seen[key]!r} and {s.rid!r} are the same picture")
+        seen[key] = s.rid
+
+
+def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray) -> dict:
+    """What a reviewer needs to repeat the run: the manifest, the counts and a hash of every per-crop result."""
+    rows = "".join(f"{s.rid}\t{s.sha256}\t{s.y}\t{np.round(q, 4).tolist()}\n" for s, q in zip(samples, p, strict=True))
+    return {"manifest_sha256": stats.get("manifest", {}).get("sha256"), "val_files": stats["val"], "test_files": stats["test"],
+            "per_crop_results_sha256": hashlib.sha256(rows.encode()).hexdigest()}
 
 
 def choose_threshold(y: np.ndarray, p: np.ndarray) -> tuple[float, str]:
@@ -83,24 +100,27 @@ def block(y: np.ndarray, p: np.ndarray, thr: float) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, required=True)
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", type=C.run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--write-gate", action="store_true")
     a = ap.parse_args()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
-    real = C.load_real("restraint")
+    stats: dict = {}
+    real = C.load_real("restraint", splits=("val", "test"), stats=stats)
+    if a.write_gate:
+        require_gate_data(stats, real)
+    net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
     yv = np.array([s.y for s in real["val"]], int)
-    pv = onnx_probs(model, real["val"])
+    pv = onnx_probs(net, real["val"])
     thr, why = choose_threshold(yv, pv)
     test = real["test"]
     y = np.array([s.y for s in test], int)
-    p = onnx_probs(model, test)
+    p = onnx_probs(net, test)
     srcs = np.array([s.label_source for s in test])
     origs = np.array([C.origin(s.path) for s in test])
     report = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "model": str(model.relative_to(C.REPO)) if model.is_relative_to(C.REPO) else str(model),
-        "model_sha256": C.sha256_file(model),
+        "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats,
         "split": "real test (group-held-out; never synthetic)",
         "threshold": thr, "threshold_rule": why,
         "real_val": block(yv, pv, thr),
@@ -128,22 +148,40 @@ def main() -> None:
         "test_n_human": n_h, "test_label_sources": {s: int((srcs == s).sum()) for s in set(srcs)},
     })
     if a.write_gate:
-        write_gate("restraint_classifier.onnx", gate_entry(report, y, p, srcs, thr))
+        write_gate("restraint_classifier.onnx", gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "class_support", "acc", "bal_acc_present_classes", "ece", "false_secure",
                                               "secure_called_hazard", "not_visible_called_secure")}, indent=1))
 
 
 def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
-    h = srcs == "human"
-    fs = false_secure(y[h], p[h], C.R_UNSAFE, C.R_SECURE, thr) if h.any() else {"n_unsafe": 0, "false_secure": 0}
-    from app.vision.restraint import GATE_MAX_FALSE_SECURE, GATE_MIN_HUMAN_TEST, GATE_MIN_HUMAN_UNSAFE
+    from app.vision.restraint import (
+        GATE_MAX_FALSE_SECURE,
+        GATE_MIN_HUMAN_TEST,
+        GATE_MIN_HUMAN_UNSAFE,
+        RESTRAINT_CLASSES_V2,
+        SECURE_STATES,
+        GateDecision,
+        decide,
+    )
 
-    n_test, n_unsafe, n_fs = int(h.sum()), int(fs["n_unsafe"]), int(fs["false_secure"])
+    # Count what the app itself would certify at this threshold, not a second copy of its rule.
+    as_gated = GateDecision(True, thr, "evaluation")
+    h = srcs == "human"
+    secure = np.array([decide(q, RESTRAINT_CLASSES_V2, as_gated)[0] in SECURE_STATES for q in p], bool)
+    n = {c: int((h & (y == i)).sum()) for i, c in enumerate(C.R_CLASSES)}
+    called = {c: int((h & secure & (y == i)).sum()) for i, c in enumerate(C.R_CLASSES)}
+    n_test, n_unsafe, n_fs = int(h.sum()), n["OPEN"] + n["PARTIAL"], called["OPEN"] + called["PARTIAL"]
+    print(f"human test crops called secure: OPEN {called['OPEN']}/{n['OPEN']}, PARTIAL {called['PARTIAL']}/{n['PARTIAL']}, "
+          f"restraint not visible {called['NOT_VISIBLE']}/{n['NOT_VISIBLE']}")
     passed = n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
     return {
         "model_sha256": report["model_sha256"], "threshold": thr, "threshold_rule": report["threshold_rule"],
         "n_human_test": n_test, "n_human_unsafe": n_unsafe, "false_secure_human": n_fs,
+        # recorded for the reviewer; not (yet) gate conditions
+        "n_human_open": n["OPEN"], "false_secure_human_open": called["OPEN"],
+        "n_human_partial": n["PARTIAL"], "false_secure_human_partial": called["PARTIAL"],
+        "n_human_not_visible": n["NOT_VISIBLE"], "not_visible_called_secure_human": called["NOT_VISIBLE"],
         "n_ai_assisted_test": int((srcs == "ai_assisted").sum()),
         "criteria": f">= {GATE_MIN_HUMAN_TEST} human test crops, >= {GATE_MIN_HUMAN_UNSAFE} human OPEN/PARTIAL, "
                     f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%}",

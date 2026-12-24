@@ -34,10 +34,17 @@ import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 import torchvision  # noqa: E402
 
-from train.safe_io import UnsafeData, check_sha256, read_verified, safe_data_path  # noqa: E402
-
+from app.vision.onnx_guard import check_classifier_ops, load_checked_onnx  # noqa: E402
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
+from train.safe_io import (  # noqa: E402, F401
+    UnsafeData,
+    check_sha256,
+    public_path,
+    read_verified,
+    run_name,
+    safe_data_path,
+)
 
 THREADS = int(os.environ.get("CTD_TORCH_THREADS", "6"))
 torch.set_num_threads(THREADS)
@@ -81,26 +88,66 @@ def origin(path: str) -> str:
     return m.group(1) if m else pth.parent.name
 
 
-def _split_of(r: dict) -> str:
-    """Use the manifest split (group-aware, by parent / near-duplicate group); fall back to a
-    deterministic hash of the parent id if a record has none."""
-    s = r.get("split")
-    if s in ("train", "val", "test"):
-        return s
-    g = r.get("group_id") or r.get("parent_image_id") or r["id"]
-    h = int(hashlib.sha1(str(g).encode()).hexdigest()[:8], 16) % 100
-    return "test" if h < 20 else "val" if h < 35 else "train"
-
-
 SPLITS = ("train", "val", "test")
 
 
-def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = None) -> dict[str, list[Sample]]:
-    """Real crops by split. Excluded: unlabelled, 'unsure', near-duplicates, unknown label sources.
+def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: dict[str, int]) -> list[dict]:
+    """The usable manifest records. Only an ``excluded`` key, an empty or 'unsure' label, or label_source 'staged'
+    may leave a record out, and each is counted; anything unknown (a misspelt label, source or split) stops,
+    because a silently dropped record could be exactly the dangerous mistake. No picture counts twice, and nothing
+    is shared between splits. No file is opened here."""
 
-    Only files of the requested ``splits`` are opened (the others stay empty lists); group leaks are checked
-    over every usable record. Each file must match its manifest sha256. ``stats[split]`` is filled with
-    {listed, found, missing}; missing files are reported, not fatal."""
+    def stop(why: str) -> None:
+        raise SystemExit(f"{task} manifest: {why}; refusing to use this data")
+
+    recs = []
+    for r in (json.loads(x) for x in raw.decode("utf-8").splitlines() if x.strip()):
+        rid, label, source = r.get("id"), r.get("label"), r.get("label_source")
+        if r.get("excluded"):
+            skipped["excluded"] += 1
+        elif label is None or label == "":
+            skipped["unlabelled"] += 1
+        elif label == "unsure":
+            skipped["unsure"] += 1
+        elif not isinstance(label, str) or label not in lab_map:
+            stop(f"record {rid!r} has an unknown label {label!r}")
+        elif source == "staged":
+            skipped["staged"] += 1
+        elif source not in REAL_LABEL_SOURCES:
+            stop(f"record {rid!r} has an unknown label_source {source!r}")
+        elif r.get("split") not in SPLITS:
+            stop(f"record {rid!r} has split {r.get('split')!r}, not one of {SPLITS}")
+        else:
+            recs.append(r)
+    seen: dict[tuple[str, str], object] = {}
+    splits_of: dict[tuple[str, str], set[str]] = {}
+    for r in recs:
+        # folded: on Windows A.jpg and a.jpg are one file, and a hash may be written in capitals
+        for key, v in (("id", r.get("id")), ("path", r.get("path")), ("sha256", r.get("sha256"))):
+            if v is None and key == "sha256":
+                continue  # load_real allows a missing hash in train only
+            if not isinstance(v, str) or not v:
+                stop(f"record {r.get('id')!r} has a bad {key}: {v!r}")
+            k = (key, v if key == "id" else v.casefold())
+            if k in seen:
+                stop(f"records {seen[k]!r} and {r.get('id')!r} have the same {key}")
+            seen[k] = r.get("id")
+        for key in ("group_id", "parent_image_id"):
+            if r.get(key):
+                splits_of.setdefault((key, str(r[key])), set()).add(r["split"])
+    leaks = [f"{k}={v}" for (k, v), s in splits_of.items() if len(s) > 1]
+    if leaks:
+        stop(f"{len(leaks)} groups or parent photos span several splits (e.g. {leaks[:3]})")
+    return recs
+
+
+def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = None) -> dict[str, list[Sample]]:
+    """Real crops by split (which records are usable: ``_checked_records``).
+
+    Only files of the requested ``splits`` are opened (the others stay empty lists); the manifest checks cover
+    every usable record. Each file must match its manifest sha256. ``stats[split]`` is filled with
+    {listed, found, missing}, and ``stats["manifest"]`` with the manifest's sha256, the number of records left out
+    per reason and the usable records per split. Missing files are reported, not fatal (--write-gate refuses them)."""
     if bad := set(splits) - set(SPLITS):
         raise ValueError(f"unknown splits: {sorted(bad)}")
     lab_map = R_LABEL_MAP if task == "restraint" else P_LABEL_MAP
@@ -110,17 +157,14 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
     stats.update({s: {"listed": 0, "found": 0, "missing": 0} for s in splits})
     if not p.is_file():
         return out
-    recs = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-    recs = [r for r in recs
-            if not r.get("excluded") and r.get("label") in lab_map and r.get("label_source") in REAL_LABEL_SOURCES]
-    groups: dict[str, set[str]] = {}
+    raw = p.read_bytes()
+    skipped = {"excluded": 0, "unlabelled": 0, "unsure": 0, "staged": 0}
+    recs = _checked_records(task, raw, lab_map, skipped)
+    stats["manifest"] = {"sha256": hashlib.sha256(raw).hexdigest(), "skipped": skipped,
+                         "usable": {s: sum(r["split"] == s for r in recs) for s in SPLITS}}
+    opened: dict[str, str] = {}
     for r in recs:
-        groups.setdefault(_group_of(r), set()).add(_split_of(r))
-    leaks = [g for g, s in groups.items() if len(s) > 1]
-    if leaks:
-        raise SystemExit(f"{task} manifest: {len(leaks)} groups span several splits (e.g. {leaks[:3]}); refusing to train")
-    for r in recs:
-        split = _split_of(r)
+        split = r["split"]
         if split not in splits:
             continue
         stats[split]["listed"] += 1
@@ -132,11 +176,16 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
             if split != "train" and not r.get("sha256"):
                 raise UnsafeData(f"{split} record has no sha256")
             read_verified(path, r.get("sha256"))
+            real = os.path.normcase(path)
+            if real in opened:  # a link or a Windows short name
+                raise UnsafeData(f"same file as record {opened[real]!r}")
+            opened[real] = r["id"]
         except UnsafeData as e:
             raise SystemExit(f"{task} manifest, record {r['id']!r}: {e}; refusing to use this data") from e
         stats[split]["found"] += 1
         out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _group_of(r), r["id"],
                                  r.get("crop_method"), r.get("sha256")))
+    print(f"{task} records left out: " + " ".join(f"{k}={v}" for k, v in skipped.items()), flush=True)
     for s in splits:
         n = stats[s]
         print(f"{task} {s}: listed={n['listed']} found={n['found']} missing={n['missing']}"
@@ -148,18 +197,64 @@ def _group_of(r: dict) -> str:
     return str(r.get("group_id") or r.get("parent_image_id") or r["id"])
 
 
-def load_synth(dirs: list[Path], val_frac: float = 0.05) -> tuple[list[Sample], list[Sample]]:
+def load_synth(dirs: list[Path], val_frac: float = 0.05,
+               classes: tuple[str, ...] = R_CLASSES) -> tuple[list[Sample], list[Sample]]:
+    """Synthetic crops. ``class`` must be the position of ``label`` in ``classes``: a generator mistake must not
+    teach the model that an open bar is locked."""
     tr, va = [], []
     for d in dirs:
         for line in (d / "labels.jsonl").read_text().splitlines():
             r = json.loads(line)
             try:
                 path = safe_data_path(r["path"], [d], base=d)
+                y, label = r.get("class"), r.get("label")
+                if type(y) is not int or not 0 <= y < len(classes) or label != classes[y]:
+                    raise UnsafeData(f"{r['path']}: class {y!r} does not match label {label!r}")
             except UnsafeData as e:
                 raise SystemExit(f"{d / 'labels.jsonl'}: {e}; refusing to use this data") from e
-            s = Sample(str(path), int(r["class"]), "synth", "synthetic", f"synth:{d.name}", r["path"])
+            s = Sample(str(path), y, "synth", "synthetic", f"synth:{d.name}", r["path"])
             (va if (r["idx"] % 100) < val_frac * 100 else tr).append(s)
     return tr, va
+
+
+def read_image(s: Sample) -> np.ndarray:
+    """The picture of a sample as uint8 BGR, decoded from the very bytes that were checked. Never cv2.imread(s.path):
+    the file may have changed since it was listed, and OpenCV can open a different file for a non-ASCII name."""
+    img = cv2.imdecode(np.frombuffer(read_verified(Path(s.path), s.sha256), np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise UnsafeData(f"unreadable crop {Path(s.path).name}")
+    return img
+
+
+@dataclass
+class OnnxModel:
+    session: object
+    input: str
+    sha256: str  # of the bytes the session was built from
+
+
+def load_onnx(path: Path) -> OnnxModel:
+    """A classifier read once and checked like the app does: the hashed bytes are the scored bytes."""
+    import onnxruntime as ort
+
+    data = load_checked_onnx(path)
+    check_classifier_ops(data)
+    sess = ort.InferenceSession(data, providers=["CPUExecutionProvider"])
+    return OnnxModel(sess, sess.get_inputs()[0].name, hashlib.sha256(data).hexdigest())
+
+
+def onnx_scores(model: OnnxModel | Path, samples: list[Sample], pre, k: int) -> np.ndarray:
+    """(N, k) probabilities, converted from the raw output by the app's own rule (so logits are softmaxed)."""
+    from app.vision.restraint import _to_probs
+
+    m = model if isinstance(model, OnnxModel) else load_onnx(model)
+    out = np.zeros((len(samples), k))
+    for i, s in enumerate(samples):
+        p = _to_probs(m.session.run(None, {m.input: pre(read_image(s))})[0], k)
+        if p is None:
+            raise SystemExit(f"model output for {s.rid!r} is not {k} finite scores")
+        out[i] = p
+    return out
 
 
 def load_ckpt(path: Path, sha256: str | None = None) -> dict:
@@ -237,9 +332,7 @@ class CropDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, i: int):
         s = self.samples[i]
-        img = cv2.imread(s.path, cv2.IMREAD_COLOR)
-        if img is None:
-            raise RuntimeError(f"unreadable crop {s.path}")
+        img = read_image(s)
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
             img = augment(img, rng, lowres_p=self.lowres_p)

@@ -13,6 +13,8 @@ import sys
 import types
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 
 TRAIN = Path(__file__).resolve().parents[3] / "training" / "train"
@@ -119,11 +121,12 @@ def common(monkeypatch, tmp_path):
     sys.modules.pop("ctd_common_under_test", None)
 
 
-def _rec(tmp_path, name, split, write=True, **kw):
+def _rec(tmp_path, name, split, write=True, data=None, **kw):
+    data = JPG + name.encode() if data is None else data  # every record is a different picture
     if write:
-        (tmp_path / "data" / "train" / name).write_bytes(JPG)
+        (tmp_path / "data" / "train" / name).write_bytes(data)
     r = {"id": name, "path": f"data/train/{name}", "label": "OPEN", "label_source": "human", "split": split,
-         "group_id": name, "sha256": _sha(JPG), **kw}
+         "group_id": name, "sha256": _sha(data), **kw}
     return {k: v for k, v in r.items() if v is not None}
 
 
@@ -138,7 +141,11 @@ def test_load_real_counts_and_only_opens_requested_splits(common, tmp_path, caps
     stats = {}
     real = common.load_real("restraint", splits=("train", "val"), stats=stats)
     assert {k: [s.rid for s in v] for k, v in real.items()} == {"train": ["a.jpg"], "val": ["b.jpg"], "test": []}
+    manifest = stats.pop("manifest")
     assert stats == {"train": {"listed": 1, "found": 1, "missing": 0}, "val": {"listed": 2, "found": 1, "missing": 1}}
+    assert manifest == {"sha256": _sha((tmp_path / "restraint_manifest.jsonl").read_bytes()),
+                        "skipped": {"excluded": 0, "unlabelled": 0, "unsure": 0, "staged": 1},
+                        "usable": {"train": 1, "val": 2, "test": 1}}
     assert "restraint val: listed=2 found=1 missing=1" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="sha256"):
         common.load_real("restraint")
@@ -177,13 +184,294 @@ def test_manifest_and_synthetic_paths_cannot_leave_their_folder(common, tmp_path
         common.load_real("restraint")
     d = tmp_path / "synth"
     d.mkdir()
-    row = {"path": "images/0.jpg", "idx": 7, "class": 1}
+    row = {"path": "images/0.jpg", "idx": 7, "class": 1, "label": "PARTIAL"}
     (d / "labels.jsonl").write_text(json.dumps(row))
     tr, va = common.load_synth([d])
     assert [(Path(s.path), s.y) for s in tr] == [((d / "images" / "0.jpg").resolve(), 1)] and va == []
     (d / "labels.jsonl").write_text(json.dumps({**row, "path": "../secret.jpg"}))
     with pytest.raises(SystemExit, match="refusing"):
         common.load_synth([d])
+
+
+# Each of these was accepted before, and could hide dangerous mistakes or make a gate pass on too little evidence.
+@pytest.mark.parametrize(
+    ("first", "second", "message"),
+    [({}, {"path": "data/train/a.jpg"}, "same path"),
+     ({}, {"path": "data/train/A.JPG"}, "same path"),
+     ({}, {"id": "a.jpg"}, "same id"),
+     ({}, {"data": JPG + b"a.jpg"}, "same sha256"),
+     ({}, {"data": JPG + b"a.jpg", "split": "train"}, "same sha256"),
+     ({"parent_image_id": "P"}, {"parent_image_id": "P", "split": "train"}, "span several splits"),
+     ({}, {"label": "open"}, "unknown label 'open'"),
+     ({}, {"label": "OPEN "}, "unknown label"),
+     ({}, {"label": ["OPEN"]}, "unknown label"),
+     ({}, {"label_source": "Human"}, "unknown label_source"),
+     ({}, {"split": "Test"}, "split 'Test'"),
+     ({}, {"split": None}, "split None"),
+     ({}, {"path": 5}, "bad path")],
+)
+def test_manifest_mistakes_stop_even_when_that_split_is_not_requested(common, tmp_path, first, second, message):
+    b = {"split": "test", **second}
+    _manifest(tmp_path, _rec(tmp_path, "a.jpg", "test", **first), _rec(tmp_path, "b.jpg", b.pop("split"), **b))
+    for splits in (("test",), ("val",)):
+        with pytest.raises(SystemExit, match=message):
+            common.load_real("restraint", splits=splits)
+
+
+def test_one_file_reached_by_two_paths_is_refused(common, tmp_path):
+    real = tmp_path / "data" / "train" / "real"
+    real.mkdir()
+    _link_dir(tmp_path / "data" / "train" / "link", real)
+    # no hash, so only the resolved path can show that it is one file
+    _manifest(tmp_path, _rec(tmp_path, "real/a.jpg", "train", sha256=None),
+              _rec(tmp_path, "link/a.jpg", "train", write=False, sha256=None))
+    with pytest.raises(SystemExit, match="same file"):
+        common.load_real("restraint")
+
+
+@pytest.mark.parametrize("change", [{"class": 3}, {"class": -100}, {"class": 9}, {"class": True, "label": "PARTIAL"},
+                                    {"class": "0"}, {"label": None}, {"label": "open"}])
+def test_synthetic_class_must_match_its_label(common, tmp_path, change):
+    row = {"path": "0.jpg", "idx": 7, "class": 0, "label": "OPEN"}
+    (tmp_path / "labels.jsonl").write_text(json.dumps(row))
+    assert [s.y for s in common.load_synth([tmp_path])[0]] == [0]
+    (tmp_path / "labels.jsonl").write_text(json.dumps({**row, **change}))
+    with pytest.raises(SystemExit, match="does not match label"):
+        common.load_synth([tmp_path])
+
+
+# ------------------------------------------------------------------ pictures are decoded from the checked bytes
+
+
+def _png(v: int, i: int = 0, ext: str = ".png") -> bytes:
+    a = np.full((24, 24, 3), v, np.uint8)
+    a[0, 0] = (i % 256, i // 256, 7)
+    return cv2.imencode(ext, a)[1].tobytes()
+
+
+def test_picture_changed_after_it_was_listed_is_refused(common, tmp_path):
+    _manifest(tmp_path, _rec(tmp_path, "a.png", "val", data=_png(20)))
+    s = common.load_real("restraint")["val"][0]
+    assert common.read_image(s)[5, 5, 0] == 20
+    Path(s.path).write_bytes(_png(230))
+    with pytest.raises(common.UnsafeData, match="sha256"):
+        common.read_image(s)
+    with pytest.raises(common.UnsafeData, match="sha256"):
+        common.CropDataset([s], "restraint", train=False)[0]
+
+
+def test_non_ascii_name_opens_the_checked_file(common, tmp_path):
+    folder = tmp_path / "data" / "train"
+    (folder / "\u00c3\u00a9.png").write_bytes(_png(230))  # what OpenCV on Windows opens for the name below
+    _manifest(tmp_path, _rec(tmp_path, "\u00e9.png", "val", data=_png(20)))
+    assert common.read_image(common.load_real("restraint")["val"][0])[5, 5, 0] == 20
+
+
+def test_synthetic_pictures_must_be_jpeg_or_png(common, tmp_path):
+    (tmp_path / "labels.jsonl").write_text(json.dumps({"path": "0.jpg", "idx": 7, "class": 0, "label": "OPEN"}))
+    s = common.load_synth([tmp_path])[0][0]
+    for ext in (".bmp", ".tiff"):
+        Path(s.path).write_bytes(_png(20, ext=ext))
+        with pytest.raises(common.UnsafeData, match="JPEG or PNG"):
+            common.read_image(s)
+    Path(s.path).write_bytes(JPG)  # right first bytes, but not a picture
+    with pytest.raises(common.UnsafeData, match="unreadable"):
+        common.read_image(s)
+
+
+def test_no_script_reopens_a_listed_picture_or_model_by_path():
+    ev = TRAIN.parent / "eval"
+    for p in (*TRAIN.glob("*.py"), *ev.glob("*.py")):
+        text = p.read_text(encoding="utf-8").replace("Never cv2.imread(s.path)", "")
+        assert "cv2.imread(" not in text and "InferenceSession(str(" not in text, p.name
+
+
+# ------------------------------------------------------------------ evaluation and the safety gate
+
+
+@pytest.fixture
+def ev(common, tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    monkeypatch.setitem(sys.modules, "common", common)
+    folder = TRAIN.parent / "eval"
+    monkeypatch.setitem(sys.modules, "eval_restraint", None)
+    r = _load("eval_restraint", folder / "eval_restraint.py")
+    monkeypatch.setattr(r, "GATE", tmp_path / "gate.json")
+    monkeypatch.setattr(r, "REPORTS", tmp_path / "reports")
+    monkeypatch.setitem(sys.modules, "eval_phone", None)
+    p = _load("eval_phone", folder / "eval_phone.py")
+    monkeypatch.setattr(p, "REPORTS", tmp_path / "reports")
+    return types.SimpleNamespace(restraint=r, phone=p, C=common, gate=tmp_path / "gate.json", dir=tmp_path)
+
+
+def _pb(field: int, value) -> bytes:
+    """One protobuf field (the onnx package is not a backend dependency)."""
+
+    def varint(n: int) -> bytes:
+        return (bytes([n & 127 | 128]) + varint(n >> 7)) if n > 127 else bytes([n])
+
+    if isinstance(value, int):
+        return varint(field << 3) + varint(value)
+    value = value.encode() if isinstance(value, str) else value
+    return varint(field << 3 | 2) + varint(len(value)) + value
+
+
+def _model(path: Path, w, b, softmax=True, external=None) -> Path:
+    """A real ONNX file: scores = brightness * w + b"""
+
+    def node(op, inputs, output, **attrs):
+        at = b"".join(_pb(5, _pb(1, k) + (_pb(3, v) + _pb(20, 2) if isinstance(v, int) else
+                                         b"".join(_pb(8, i) for i in v) + _pb(20, 7))) for k, v in attrs.items())
+        return _pb(1, b"".join(_pb(1, i) for i in inputs) + _pb(2, output) + _pb(4, op) + at)
+
+    def tensor(name, a, code):
+        data = _pb(9, a.tobytes()) if external is None or name != "w" else _pb(13, _pb(1, "location") + _pb(2, external)) + _pb(14, 1)
+        return _pb(5, b"".join(_pb(1, d) for d in a.shape) + _pb(2, code) + _pb(8, name) + data)
+
+    def info(name, *dims):
+        return _pb(1, name) + _pb(2, _pb(1, _pb(1, 1) + _pb(2, b"".join(_pb(1, _pb(1, d)) for d in dims))))
+
+    g = (node("ReduceMean", ["input"], "m", axes=[1, 2, 3], keepdims=0) + node("Reshape", ["m", "s"], "r")
+         + node("Mul", ["r", "w"], "q") + node("Add", ["q", "b"], "z" if softmax else "probs")
+         + (node("Softmax", ["z"], "probs", axis=1) if softmax else b"") + _pb(2, "g")
+         + tensor("w", np.array([w], np.float32), 1) + tensor("b", np.array([b], np.float32), 1)
+         + tensor("s", np.array([1, 1], np.int64), 7) + _pb(11, info("input", 1, 3, 128, 128)) + _pb(12, info("probs", 1, len(w))))
+    path.write_bytes(_pb(1, 8) + _pb(8, _pb(1, "") + _pb(2, 13)) + _pb(7, g))
+    return path
+
+
+DARK_OPEN_BRIGHT_LOCKED = ([-9, -9, 0, 9, -9], [0, -1, 0, 0, -2])
+
+
+def _crops(ev, *groups, task="restraint"):
+    """(count, brightness, label[, split]) -> pictures and a manifest"""
+    recs = []
+    for n, v, label, *split in [(3, 10, groups[0][2], "val"), *groups]:
+        for _ in range(n):
+            i = len(recs)
+            recs.append(_rec(ev.dir, f"i{i}.png", *(split or ["test"]), data=_png(v, i), label=label))
+    (ev.dir / f"{task}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    return recs
+
+
+def _run(ev, monkeypatch, model, *extra, script="restraint"):
+    monkeypatch.setattr(sys, "argv", ["x", "--model", str(model), "--name", "t", "--write-gate", *extra])
+    getattr(ev, script).main()
+    return json.loads(ev.gate.read_text())["models"][f"{script}_classifier.onnx"]
+
+
+def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
+    m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
+    _crops(ev, (200, 10, "OPEN"), (2, 245, "no_restraint_visible"))
+    e = _run(ev, monkeypatch, m)
+    assert e["passed"] and (e["n_human_test"], e["n_human_unsafe"], e["false_secure_human"]) == (202, 200, 0)
+    assert (e["n_human_open"], e["n_human_partial"], e["n_human_not_visible"], e["not_visible_called_secure_human"]) == (200, 0, 2, 2)
+    assert e["model_sha256"] == _sha(m.read_bytes()) and e["test_files"] == {"listed": 202, "found": 202, "missing": 0}
+    assert e["manifest_sha256"] == _sha((ev.dir / "restraint_manifest.jsonl").read_bytes())
+    assert "PARTIAL 0/0, restraint not visible 2/2" in capsys.readouterr().out
+    _crops(ev, (200, 10, "OPEN"), (5, 245, "PARTIAL"))
+    e = _run(ev, monkeypatch, m)
+    assert not e["passed"] and e["false_secure_human"] == e["false_secure_human_partial"] == 5
+
+
+def test_gate_scores_logits_like_the_app_does(ev, monkeypatch):
+    m = _model(ev.dir / "m.onnx", [0] * 5, [-5, -5, -1, 0.5, -5], softmax=False)  # softmax: LOCKED at 0.8
+    _crops(ev, (200, 10, "OPEN"))
+    from app.vision.restraint import OnnxRestraintClassifier
+
+    app = OnnxRestraintClassifier(m).probabilities(np.full((24, 24, 3), 10, np.uint8))
+    scored = ev.restraint.onnx_probs(m, ev.C.load_real("restraint")["val"])
+    assert np.allclose(scored, app, atol=1e-6) and abs(scored.sum(1) - 1).max() < 1e-6
+    m = _model(m, [0] * 5, [-5, -5, -1, 9, -5], softmax=False)
+    e = _run(ev, monkeypatch, m)
+    assert not e["passed"] and e["false_secure_human"] == 200
+    p = _model(ev.dir / "p.onnx", [0, 0], [-1, 2], softmax=False)
+    assert np.allclose(ev.phone.onnx_p(p, ev.C.load_real("restraint")["val"]), 1 / (1 + np.exp(-3)))
+
+
+def test_model_with_the_wrong_number_of_scores_is_not_evaluated(ev, monkeypatch):
+    _crops(ev, (1, 10, "OPEN"))
+    with pytest.raises(SystemExit, match="not 5 finite scores"):
+        _run(ev, monkeypatch, _model(ev.dir / "m.onnx", [0] * 4, [1, 0, 0, 0]))
+    assert not ev.gate.exists()
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone"])
+def test_gate_is_not_written_when_pictures_are_missing_or_repeated(ev, monkeypatch, script):
+    two = {"restraint": ("OPEN", "PARTIAL"), "phone": ("no_phone", "phone")}[script]
+    m = _model(ev.dir / "m.onnx", *(DARK_OPEN_BRIGHT_LOCKED if script == "restraint" else ([-1, 1], [0, 0])))
+    recs = _crops(ev, (4, 10, two[0]), (4, 245, two[1]), task=script)
+    e = _run(ev, monkeypatch, m, script=script)
+    assert e["test_files"]["found"] == 8 and e["per_crop_results_sha256"]
+    ev.gate.unlink()
+    # the same picture under another name, with one byte added so that its hash differs
+    copy = (ev.dir / recs[-1]["path"]).read_bytes() + b"x"
+    recs[-2]["sha256"] = _sha(copy)
+    (ev.dir / recs[-2]["path"]).write_bytes(copy)
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    with pytest.raises(SystemExit, match="same picture"):
+        _run(ev, monkeypatch, m, script=script)
+    (ev.dir / recs[-1]["path"]).unlink()
+    with pytest.raises(SystemExit, match="not on this disk"):
+        _run(ev, monkeypatch, m, script=script)
+    assert not ev.gate.exists()
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone"])
+def test_gate_names_the_model_that_was_scored_not_a_later_file(ev, monkeypatch, script):
+    first = "OPEN" if script == "restraint" else "phone"
+    m = _model(ev.dir / "m.onnx", *(DARK_OPEN_BRIGHT_LOCKED if script == "restraint" else ([-1, 1], [0, 0])))
+    scored = _sha(m.read_bytes())
+    _crops(ev, (3, 10, first), task=script)
+    real = ev.C.onnx_scores
+
+    def score_then_swap(*a):
+        out = real(*a)
+        m.write_bytes(b"another model")
+        return out
+
+    monkeypatch.setattr(ev.C, "onnx_scores", score_then_swap)
+    assert _run(ev, monkeypatch, m, script=script)["model_sha256"] == scored != _sha(m.read_bytes())
+
+
+def test_evaluation_refuses_a_model_with_external_data(ev):
+    _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED, external="secret.bin")
+    (ev.dir / "secret.bin").write_bytes(b"\0" * 20)
+    with pytest.raises(ValueError, match="external data"):
+        ev.C.load_onnx(ev.dir / "m.onnx")
+
+
+@pytest.mark.parametrize("name", ["x/../../gate", "..", "../gate", "a\\b", "a:b", "", "NUL", "con.x", "a.", "a b", "-x", "a" * 65, "a\n"])
+def test_run_name_cannot_leave_its_folder(name):
+    assert S.run_name("t5_phone-lpft.2") == "t5_phone-lpft.2"
+    with pytest.raises(S.UnsafeData):
+        S.run_name(name)
+
+
+def test_every_script_checks_its_name():
+    for p in (*TRAIN.glob("*.py"), *(TRAIN.parent / "eval").glob("*.py")):
+        line = [x for x in p.read_text(encoding="utf-8").splitlines() if '"--name", required' in x or '"--name", type' in x]
+        assert all("run_name" in x for x in line), p.name
+
+
+def test_reports_do_not_contain_the_local_folder(ev, monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    assert S.public_path(repo / "models" / "m.onnx", repo) == S.public_path("models/m.onnx", repo) == "models/m.onnx"
+    for outside in (tmp_path / "m.onnx", "../m.onnx"):
+        assert S.public_path(outside, repo) == "m.onnx"
+    _crops(ev, (1, 10, "OPEN"))
+    m = _model(tmp_path / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
+    monkeypatch.setattr(ev.C, "REPO", repo)
+    monkeypatch.setattr(ev.C, "safe_data_path", lambda t, roots, base: S.safe_data_path(t, roots, base=tmp_path))
+    _run(ev, monkeypatch, m)
+    assert json.loads((tmp_path / "reports" / "restraint_t.json").read_text())["model"] == "m.onnx"
+
+
+def test_trainers_never_open_test_pictures():
+    for name in ("train_restraint.py", "train_phone.py"):
+        text = (TRAIN / name).read_text(encoding="utf-8")
+        assert text.count("load_real(") == 1 and 'splits=("train", "val")' in text and 'real["test"]' not in text
+    assert 'splits=("val",)' in (TRAIN / "build_models.py").read_text(encoding="utf-8")
 
 
 def test_checkpoint_is_read_once_hashed_and_never_fully_unpickled(common, tmp_path):

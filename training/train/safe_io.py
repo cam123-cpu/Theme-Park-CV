@@ -7,6 +7,7 @@ evaluate on a picture that is not the one that was labelled.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -15,6 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 _DEVICE = re.compile(r"(CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³])", re.IGNORECASE)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
 
 
@@ -43,6 +45,21 @@ def safe_data_path(text: str, roots: Iterable[Path], base: Path = REPO) -> Path:
         if path != r and path.is_relative_to(r):
             return path
     raise UnsafeData(f"path leaves the allowed data folders: {text!r}")
+
+
+def run_name(text: str) -> str:
+    """A --name that is safe inside a file name (it becomes data/runs/<name> and reports/<task>_<name>.json)."""
+    if not _RUN_NAME.fullmatch(text) or text.endswith(".") or _DEVICE.fullmatch(text.split(".")[0]):
+        raise UnsafeData(f"name must be 1-64 letters, digits, '_', '-' or '.', starting with a letter or digit: {text!r}")
+    return text
+
+
+def public_path(path: Path | str, repo: Path = REPO) -> str:
+    """How a path is written into a report that may be committed: relative to the repo, or, outside it, only the
+    file name, because the full path contains the Windows user name."""
+    p = Path(os.path.normpath(Path(repo) / path))
+    r = Path(os.path.normpath(repo))
+    return p.relative_to(r).as_posix() if p.is_relative_to(r) else p.name
 
 
 def check_sha256(data: bytes, sha256: str, name: str) -> None:
