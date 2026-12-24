@@ -24,8 +24,9 @@ FPS = 10  # the import uses 1 or 2 pictures a second, so this is plenty
 NAME = re.compile(r"day[0-9]+_setup[0-9]+_[a-z0-9-]+(_[a-z0-9-]+)*")
 
 
-def record(cap, path: Path, seconds: float, clock=time.monotonic) -> tuple[int, tuple[int, int]]:
-    """Writes `seconds` of video at a steady FPS. Returns (pictures, size). Leaves no file behind when it fails."""
+def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) -> tuple[int, tuple[int, int]]:
+    """Writes `seconds` of video at a steady FPS. Returns (pictures, size). Leaves no file behind when it fails.
+    `look(picture, second)` sees one picture a second, before the video file makes it smoother."""
     import cv2
 
     part = path.with_name(path.stem + ".part.mp4")
@@ -54,6 +55,8 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic) -> tuple[int, 
             # A picture is due every 1/FPS s; a slow camera repeats one, so the clip keeps real time.
             while count < round(seconds * FPS) and now - start >= count / FPS:
                 writer.write(frame)
+                if look and count % FPS == 0:
+                    look(frame, count // FPS)
                 count += 1
         done = True
     finally:
@@ -70,34 +73,34 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic) -> tuple[int, 
 def limits():
     from app.config import load_ride_config
 
-    return load_ride_config(bench.REPO / "config" / "rides" / "webcam_bench.yaml").config.system_health
+    return load_ride_config(bench.REPO / "config" / "rides" / "webcam_bench.yaml").config
 
 
-def picture_problem(frame) -> str | None:
-    """What the demo would say about this picture ("camera looks covered, ..."), or None when it is fine."""
+def saved_seats(width: int, height: int) -> dict:
+    """The demo's saved seats, scaled to this camera. Raises ValueError when they do not fit it."""
+    import yaml
+
+    template = yaml.safe_load((bench.REPO / "config" / "rides" / "webcam_bench.yaml").read_text(encoding="utf-8"))
+    config = bench.build_config(template, width, height, bench.read_seats(bench.BENCH_DIR / "seats.json"))
+    return next(c for c in config["cameras"] if c["camera_id"] == bench.CAMERA_ID)["seat_regions"]
+
+
+def picture_problem(frame, seats: dict) -> str | None:
+    """Why the demo could not read this picture or one of these seats, or None when it is fine."""
+    import numpy as np
+
     from app.vision.overlay import view_problem
-    from app.vision.pipeline import PipelineSettings, picture_quality
+    from app.vision.pipeline import PipelineSettings, VideoSource, picture_quality
 
-    _, light, smooth, _ = picture_quality(frame, PipelineSettings())
-    return view_problem(light, limits().min_lighting_score, float(smooth.mean()), limits().max_global_occlusion)
-
-
-def clip_problem(path: Path) -> str | None:
-    """The first problem in the saved clip, looking at one picture a second."""
-    import cv2
-
-    clip = cv2.VideoCapture(str(path))
-    try:
-        n = 0
-        while clip.grab():
-            if n % FPS == 0:
-                ok, frame = clip.retrieve()
-                if ok and (why := picture_problem(frame)):
-                    return f"{why} (at {n // FPS} s)"
-            n += 1
-        return None if n else "the saved clip cannot be read"
-    finally:
-        clip.release()
+    health = limits().system_health
+    gray, light, smooth, block = picture_quality(frame, PipelineSettings())
+    if why := view_problem(light, health.min_lighting_score, float(smooth.mean()), health.max_global_occlusion):
+        return why
+    for name, points in seats.items():
+        share, _ = VideoSource._seat_occlusion(smooth, np.array(points), gray.shape[1] / frame.shape[1], block)
+        if share >= limits().confidence.max_occlusion_fraction:
+            return f"seat {name} is blocked from view, or it looks too plain"
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -118,10 +121,25 @@ def main(argv: list[str] | None = None) -> int:
 
     cap = bench.open_camera(a.camera)
     try:
-        if bench.first_picture(cap) is None:
+        size = bench.first_picture(cap)
+        if size is None:
             print(bench.CAMERA_HELP.format(n=a.camera, app=bench.camera_app()), file=sys.stderr)
             print("  - Is the demo still running? Stop it first.", file=sys.stderr)
             return 1
+        seats = {}
+        if (bench.BENCH_DIR / "seats.json").is_file():
+            try:
+                seats = saved_seats(*size)
+            except ValueError as e:
+                print(f"WARNING: single seats are not checked: {e}.", file=sys.stderr)
+        else:
+            print("No seat map yet, so single seats are not checked. Draw the seats in the demo first.")
+        found = []
+
+        def look(frame, second):
+            if not found and (why := picture_problem(frame, seats)):
+                found.append(f"{why} (at {second} s)")
+
         try:
             for left in range(a.wait, 0, -1):
                 print(f"Recording starts in {left} ...", flush=True)
@@ -129,10 +147,10 @@ def main(argv: list[str] | None = None) -> int:
                 while time.monotonic() < end:
                     cap.read()  # keeps old pictures from piling up in the camera
             ok, frame = cap.read()
-            if ok and frame is not None and (why := picture_problem(frame)):
+            if ok and frame is not None and (why := picture_problem(frame, seats)):
                 print(f"WARNING: {why}. Press Ctrl+C to stop and fix it.", file=sys.stderr, flush=True)
             print(f"RECORDING for {a.seconds:.0f} seconds. Hold still.", flush=True)
-            count, size = record(cap, path, a.seconds)
+            count, size = record(cap, path, a.seconds, look=look)
         except KeyboardInterrupt:
             print("\nStopped. Nothing was saved.", file=sys.stderr)
             return 1
@@ -142,8 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         cap.release()
     print(f"Saved {path} ({count / FPS:.0f} s, {size[0]}x{size[1]}). Watch it before you film the next one.")
-    if why := clip_problem(path):
-        print(f"WARNING: {why}. The demo cannot read such a picture. Fix it, delete this clip and film it again.", file=sys.stderr)
+    if found:
+        print(f"WARNING: {found[0]}. The demo cannot read such a picture. Fix it, delete this clip and film it again.", file=sys.stderr)
     return 0
 
 

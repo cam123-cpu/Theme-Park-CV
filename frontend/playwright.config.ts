@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,8 +27,19 @@ const python =
     ? path.join(repoRoot, ".venv", "Scripts", "python.exe")
     : path.join(repoRoot, ".venv", "bin", "python");
 
-function server(onPort: number, rideConfig?: string) {
+// The two-chair config, resized to the 640x360 sample clip by the same code the real launcher uses.
+const BENCH_CONFIG = `
+import sys, yaml
+sys.path.insert(0, sys.argv[1] + "/scripts")
+import bench
+template = yaml.safe_load(open(sys.argv[1] + "/config/rides/webcam_bench.yaml", encoding="utf-8"))
+yaml.safe_dump(bench.build_config(template, 640, 360), open(sys.argv[2], "w", encoding="utf-8"))
+`;
+
+function server(onPort: number, twoChairs = false) {
   const tmp = mkdtempSync(path.join(tmpdir(), "ctd-e2e-")); // its own database and audit key
+  const rideConfig = path.join(tmp, "bench.yaml");
+  if (twoChairs) execFileSync(python, ["-c", BENCH_CONFIG, repoRoot, rideConfig]);
   return {
     command: `"${python}" -m uvicorn app.main:app --host 127.0.0.1 --port ${onPort} --no-proxy-headers`,
     cwd: path.join(repoRoot, "backend"),
@@ -41,7 +53,7 @@ function server(onPort: number, rideConfig?: string) {
       CTD_UPLOAD_DIR: path.join(tmp, "uploads"),
       CTD_AUTOSTART: "0",
       PYTHONUNBUFFERED: "1",
-      ...(rideConfig ? { CTD_RIDE_CONFIG: path.join(repoRoot, rideConfig) } : {}),
+      ...(twoChairs ? { CTD_RIDE_CONFIG: rideConfig } : {}),
     },
   };
 }
@@ -64,5 +76,5 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
   // Two chairs need their own ride config, and the app reads that once at startup: a second app for the bench spec.
-  webServer: external ? undefined : [server(port), server(benchPort, "config/rides/webcam_bench.yaml")],
+  webServer: external ? undefined : [server(port), server(benchPort, true)],
 });

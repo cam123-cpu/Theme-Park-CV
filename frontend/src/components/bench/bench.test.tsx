@@ -140,6 +140,30 @@ describe("bench screen", () => {
     expect(screen.getByText(BENCH_BANNER)).toBeInTheDocument();
   });
 
+  it("notices a blocked view that comes and goes between two looks of the screen's timer", () => {
+    const readings = { restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" };
+    const clear = overlay(readings);
+    const covered = overlay({ ...readings, blocked: "camera looks covered" });
+    const subscribed = vi.spyOn(VisionStore.prototype, "subscribe");
+    const snap = { ...readySnapshot, mode: "VIDEO", scene: null } as StationSnapshot;
+    renderApp(<BenchView snapshot={snap} />, makeStore(snap));
+    const store = subscribed.mock.contexts[0] as VisionStore;
+    const tick = (o: typeof clear) =>
+      act(() => {
+        store.push(o);
+        vi.advanceTimersByTime(100);
+      });
+    for (let i = 0; i < 4; i++) tick(clear);
+    expect(screen.getByText("Bar up")).toBeInTheDocument();
+    for (let i = 0; i < 10; i++) {
+      tick(covered);
+      tick(clear); // the timer looks every second overlay: always a clear one
+      expect(screen.queryByText("Bar up")).toBeNull();
+    }
+    for (let i = 0; i < 12; i++) tick(clear);
+    expect(screen.getByText("Bar up")).toBeInTheDocument();
+  });
+
   it("says so when the picture stops changing, and recovers by itself", async () => {
     let frame = 1;
     let mode: "ok" | "down" | "hang" = "ok";

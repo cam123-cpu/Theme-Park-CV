@@ -281,3 +281,14 @@ def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, 
     assert bench.main(["--port", "8997", "--no-browser", "--better-phones"]) == 1
     assert started.get("CTD_DETECTOR") == wanted
     assert ("normal one is used" in capsys.readouterr().err) is not downloaded
+
+
+def test_ctrl_c_during_the_download_is_calm(monkeypatch, tmp_path, capsys):
+    def interrupted(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.subprocess, "run", interrupted)
+    assert bench.main(["--port", "8997", "--no-browser", "--better-phones"]) == 1
+    assert "Stopped." in capsys.readouterr().err

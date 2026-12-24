@@ -19,7 +19,9 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
   for (const id of ["C1-R1-S1", "C1-R1-S2"]) {
     const seat = page.getByRole("region", { name: `Seat ${id}` });
     await expect(seat.locator("dt")).toHaveText(["Lap bar", "Belt", "Phone"], { timeout: 20_000 });
-    for (const text of await seat.locator(".bench-text").allInnerTexts()) expect(text).not.toBe("");
+    // Real answers, not "Can't see" on every line. "No model yet" is normal without trained models.
+    const answers = [/^(No model yet|Bar |Not sure)/, /^(No model yet|Belt |Not sure)/, /phone/i];
+    await expect(seat.locator(".bench-text")).toHaveText(answers);
   }
 
   // The picture is shown and keeps changing.

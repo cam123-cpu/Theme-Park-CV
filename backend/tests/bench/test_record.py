@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -94,35 +95,66 @@ def test_ctrl_c_during_the_countdown_is_calm(tmp_path, monkeypatch, capsys):
     assert "Nothing was saved" in capsys.readouterr().err and cam.released and list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    ("light", "busy", "problem"),
-    [(120, True, None), (120, False, "wall behind is too plain"), (10, True, "too dark"), (254, False, "too bright")],
-)
-def test_warns_before_and_after_filming_something_the_demo_cannot_read(tmp_path, monkeypatch, capsys, light, busy, problem):
-    pattern = (np.indices((240, 320)).sum(0) // 8 % 2 * 60 - 30) * (light / 120) if busy else 0
-    picture = np.repeat(np.clip(np.full((240, 320), light) + pattern, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+def busy_picture(light=120):
+    pattern = (np.indices((480, 640)).sum(0) // 16 % 2 * 60 - 30) * (light / 120)
+    return np.repeat(np.clip(light + pattern, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
 
-    class Still(Camera):
+
+def film(monkeypatch, tmp_path, capsys, picture_at, seats=None):
+    """Runs the real command on pretend pictures. Returns the WARNING lines."""
+
+    class Scene(Camera):
         def read(self):
             super().read()
-            return True, picture
+            return True, picture_at(self.now)
 
-    cam = Still()
+    cam = Scene()
+    (tmp_path / "bench").mkdir()
+    if seats:
+        (tmp_path / "bench" / "seats.json").write_text(json.dumps(seats))
+    monkeypatch.setattr(record.bench, "BENCH_DIR", tmp_path / "bench")
     monkeypatch.setattr(record, "FOLDER", tmp_path)
     monkeypatch.setattr(record.bench, "open_camera", lambda n: cam)
     monkeypatch.setattr(record.time, "monotonic", cam.clock)
     monkeypatch.setattr(record.record, "__defaults__", (cam.clock,))
-    assert record.main(["day1_setup01_bar-up", "--seconds", "2", "--wait", "1"]) == 0  # the clip is kept either way
-    warnings = [line for line in capsys.readouterr().err.splitlines() if line.startswith("WARNING")]
+    assert record.main(["day1_setup01_bar-up", "--seconds", "4", "--wait", "1"]) == 0
+    assert (tmp_path / "day1_setup01_bar-up.mp4").is_file()  # the clip is kept either way
+    return [line for line in capsys.readouterr().err.splitlines() if line.startswith("WARNING")]
+
+
+@pytest.mark.parametrize(
+    ("picture", "problem"),
+    [
+        (busy_picture(), None),
+        (np.full((480, 640, 3), 120, np.uint8), "wall behind is too plain"),
+        (busy_picture(10), "too dark"),
+        (np.full((480, 640, 3), 254, np.uint8), "too bright"),
+    ],
+)
+def test_warns_before_and_after_filming_something_the_demo_cannot_read(tmp_path, monkeypatch, capsys, picture, problem):
+    warnings = film(monkeypatch, tmp_path, capsys, lambda now: picture)
     assert len(warnings) == (2 if problem else 0) and all(problem in w for w in warnings)
 
 
-def test_a_view_that_goes_dark_halfway_is_noticed(tmp_path):
-    busy = np.repeat((np.indices((240, 320)).sum(0) // 8 % 2 * 200 + 20).astype(np.uint8)[..., None], 3, axis=2)
-    out = cv2.VideoWriter(str(tmp_path / "c.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), record.FPS, (320, 240))
-    for i in range(40):
-        out.write(busy if i < 25 else busy // 20)
-    out.release()
-    assert record.clip_problem(tmp_path / "c.mp4") == "picture too dark or too bright (at 3 s)"
-    (tmp_path / "empty.mp4").write_bytes(b"")
-    assert "cannot be read" in record.clip_problem(tmp_path / "empty.mp4")
+def test_a_view_that_goes_dark_halfway_is_noticed(tmp_path, monkeypatch, capsys):
+    warnings = film(monkeypatch, tmp_path, capsys, lambda now: busy_picture(120 if now < 3 else 5))
+    assert len(warnings) == 1 and "too dark or too bright (at 2 s)" in warnings[0]
+
+
+LEFT, RIGHT = [[20, 80], [250, 80], [250, 440], [20, 440]], [[330, 80], [620, 80], [620, 440], [330, 440]]
+
+
+@pytest.mark.parametrize("size", [(640, 480), (1280, 960)])
+def test_a_seat_in_front_of_a_plain_wall_is_named(tmp_path, monkeypatch, capsys, size):
+    picture = busy_picture()
+    picture[:, :250] = 180  # 39% of the picture: under the limit for the whole view, but it fills the left seat
+    sx, sy = size[0] / 640, size[1] / 480  # drawn on a picture of another size: scaled
+    seats = {k: [[x * sx, y * sy] for x, y in p] for k, p in (("C1-R1-S1", LEFT), ("C1-R1-S2", RIGHT))}
+    warnings = film(monkeypatch, tmp_path, capsys, lambda now: picture, {"width": size[0], "height": size[1], "seats": seats})
+    assert len(warnings) == 2 and all("seat C1-R1-S1 is blocked from view, or it looks too plain" in w for w in warnings)
+
+
+def test_a_seat_map_from_another_camera_is_said_not_guessed(tmp_path, monkeypatch, capsys):
+    seats = {"width": 480, "height": 640, "seats": {"C1-R1-S1": LEFT, "C1-R1-S2": RIGHT}}
+    warnings = film(monkeypatch, tmp_path, capsys, lambda now: busy_picture(), seats)
+    assert len(warnings) == 1 and "single seats are not checked" in warnings[0]

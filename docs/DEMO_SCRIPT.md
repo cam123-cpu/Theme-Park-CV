@@ -6,7 +6,7 @@ also your backup if the webcam fails.
 ## Bench demo script (two chairs and a webcam)
 
 **Before:** run `scripts/run_bench.sh`, load your seat map, and rehearse every row twice with the real chairs, light and people.
-Check the background too: with a plain wall over about half the picture, the app thinks the camera is covered. Hang a patterned
+Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
 Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` running in another window as the backup.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.

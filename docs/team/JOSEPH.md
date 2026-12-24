@@ -63,7 +63,8 @@ scripts/run_bench.sh --better-phones
 ```
 It finds more phones without any training, but needs a faster computer. In the live app on one sample clip of a phone in a
 hand, the screen showed the phone in 52% of looks instead of 4%. That is one clip, not an accuracy score. If the screen
-says **FAULT, Camera fault**, your computer is too slow for it: run without `--better-phones`.
+says **FAULT, Camera fault**, first check that the camera is plugged in. If it is, your computer is too slow for it: run
+without `--better-phones`.
 
 ### Filming with the demo's webcam
 Best training pictures come from the camera and seat map the demo itself uses. Stop the demo, then for each clip:
@@ -72,7 +73,7 @@ Best training pictures come from the camera and seat map the demo itself uses. S
 ```
 It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the clips with
 the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
-or has too plain a wall: fix that, delete the clip and film it again. Never put a person's name in the clip name.
+or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
@@ -97,7 +98,7 @@ or has too plain a wall: fix that, delete the clip and film it again. Never put 
 | "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |
 | "picture too dark or too bright" | Change the light |
 | "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
-| "FAULT, Camera fault" right after starting with `--better-phones` | This computer is too slow for the larger detector: run without it |
+| "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
 
 No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
 

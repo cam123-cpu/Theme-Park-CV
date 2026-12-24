@@ -343,7 +343,12 @@ def main(argv: list[str] | None = None) -> int:
     detector = {}
     if a.better_phones:
         get = [sys.executable, str(REPO / "scripts" / "download_models.py"), "--only", LARGE_DETECTOR]
-        if subprocess.run(get).returncode == 0:
+        try:
+            got = subprocess.run(get).returncode == 0
+        except KeyboardInterrupt:
+            print("\nStopped.", file=sys.stderr)
+            return 1
+        if got:
             detector = {"CTD_DETECTOR": LARGE_DETECTOR}
         else:
             print("Could not get the larger detector, so the normal one is used. Go online and try again.", file=sys.stderr)

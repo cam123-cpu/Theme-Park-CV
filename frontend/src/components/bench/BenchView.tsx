@@ -42,6 +42,9 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
   const picture = useLivePicture(snapshot);
   const blocked = useRef<BlockedMemory>(new Map());
 
+  // Every overlay counts for "Can't see", also the ones that arrive between two looks of the timer below.
+  useEffect(() => vision.subscribe((o, at) => void holdBlocked(o.seats, blocked.current, at)), [vision]);
+
   // Overlays arrive at up to 15 Hz; 5 Hz is plenty to read, and the timer also notices a dead stream.
   useEffect(() => {
     const id = setInterval(() => {
