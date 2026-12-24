@@ -161,6 +161,9 @@ class PipelineSettings:
     # Webcam: consecutive failed reads tolerated before the capture is declared FAILED.
     webcam_read_retries: int = 30
     webcam_retry_wait_s: float = 0.05
+    # After that, the webcam is opened again this often until it delivers a frame (camera health stays FAILED
+    # meanwhile, and checks must be started again afterwards). None = never.
+    webcam_reconnect_s: float | None = 2.0
     capture_join_timeout_s: float = 3.0
     # Decompression-bomb guard (pen test: an 8000x8000 solid-colour MP4 of 1.4 MB drove
     # RSS to 2.4 GB because max_width downscaling happens only after a full decode).
@@ -224,6 +227,7 @@ class _Capture(threading.Thread):
         max_height: int = 4096,
         max_pixels: int = 4096 * 2160,
         decode_threads: int = 0,
+        reconnect_s: float | None = None,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
@@ -232,7 +236,10 @@ class _Capture(threading.Thread):
         self.read_retries = max(0, int(read_retries))
         self.retry_wait_s = retry_wait_s
         self.join_timeout_s = join_timeout_s
-        self.failed = False  # capture thread gave up (exception or webcam retries exhausted)
+        self.reconnect_s = reconnect_s
+        self.failed = False  # no working capture (exception or webcam retries exhausted), until a frame arrives again
+        self.lost = False  # failed in a way that opening the webcam again may fix
+        self.reconnects = 0  # times a lost webcam came back
         self.transient_failures = 0  # webcam reads that failed but recovered
         self._release_lock = threading.Lock()
         self._released = False
@@ -263,7 +270,7 @@ class _Capture(threading.Thread):
             if self._released or self._cap is None:
                 return
             self._released = True
-            cap = self._cap
+            cap, self._cap = self._cap, None
         try:
             cap.release()
         except Exception as e:  # pragma: no cover - best effort
@@ -319,13 +326,28 @@ class _Capture(threading.Thread):
         if cap is None:
             self.opened = False
             return
-        self._cap = cap
+        self._read_until_lost(cap)
+        while self.lost and self.reconnect_s is not None and not self.stop_event.wait(self.reconnect_s):
+            first_error = self.error
+            try:
+                cap = self._open()
+            except Exception as e:
+                log.warning("webcam %s: reopening failed: %s", self.target, e)
+                cap = None
+            self.error = first_error  # why it was lost says more than "could not open"
+            if cap is not None:
+                self._read_until_lost(cap)
+
+    def _read_until_lost(self, cap: cv2.VideoCapture) -> None:
+        with self._release_lock:
+            self._cap, self._released = cap, False
         try:
             self._loop(cap)
         except Exception as e:
             log.exception("capture thread crashed")
             self.error = f"capture thread crashed: {type(e).__name__}: {e}"
             self.failed = True
+            self.lost = self.kind == "webcam"
         finally:
             self._release()
 
@@ -363,7 +385,7 @@ class _Capture(threading.Thread):
                         self.ended = True
                     else:
                         self.error = f"webcam stopped delivering frames ({self.read_retries + 1} consecutive failed reads)"
-                        self.failed = True
+                        self.failed = self.lost = True
                     break
             # Headers can lie: check every decoded frame too. Drop it (never published to the
             # pipeline) and fail the capture.
@@ -372,6 +394,7 @@ class _Capture(threading.Thread):
                 self.error = f"video source refused: {why or f'unexpected frame shape {shape}'} (decoded frame)"
                 log.warning("capture %s: %s", self.target, self.error)
                 self.failed = True
+                self.lost = False  # a picture this size is refused for good
                 break
             now = self.clock()
             # Single-slot hand-off: only the newest frame is kept, so frames never accumulate.
@@ -379,6 +402,12 @@ class _Capture(threading.Thread):
                 self.frame = frame
                 self.seq += 1
                 self.frame_wall = now
+                if self.lost:
+                    self.reconnects += 1
+                    self.failed = self.lost = False
+                    self.error = None
+                    self._read_times.clear()
+                    log.info("webcam %s is back", self.target)
                 self._read_times.append(now)
             if self.kind == "file":  # pace files at their native rate
                 next_due += period
@@ -474,6 +503,7 @@ class VideoSource:
         self._frame_id = 0
         self._last_seq = 0
         self._last_seen_seq = 0
+        self._seen_reconnects = 0
         self.dropped_frames = 0  # LOST: captured frames overwritten before the pipeline ever saw them
         self.skipped_frames = 0  # BUDGET-SKIPPED: frames seen but not processed (max_process_fps)
         self._source_size: tuple[int, int] | None = None
@@ -500,7 +530,7 @@ class VideoSource:
             self._capture = _Capture(
                 kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s,
                 max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
-                decode_threads=s.decode_threads,
+                decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s,
             )  # fmt: skip
             self._capture.start()
         self.kind = kind
@@ -526,6 +556,9 @@ class VideoSource:
                 reason = "source ended (loop disabled)" if cap.ended else (cap.error or "no new frames")
                 return self._health_only(now, wall, CameraStatus.STALE, reason)
             return None
+        if cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
+            self._seen_reconnects = cap.reconnects
+            self._restart_loading()
         self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
             return None  # CPU budget: skip, newer frames keep arriving
@@ -547,15 +580,19 @@ class VideoSource:
             self._loading_complete = True
             return {"ok": True, "message": "Loading complete: checks begin on the next frame"}
         if ctype.lower() in ("begin_loading", "reset"):
-            self._loading_complete = False
-            self.person_tracker.reset()
-            self.object_tracker.reset()
-            self._pose_cache.reset()
-            self._trails.reset()
+            self._restart_loading()
             return {"ok": True, "message": "Loading phase restarted; trackers reset"}
         if ctype.lower() in SIM_ONLY_COMMANDS:
             return {"ok": False, "message": f"'{ctype}' is a simulator-only command; not supported in video mode"}
         return {"ok": False, "message": f"unsupported video-mode command: {ctype or command!r}"}
+
+    def _restart_loading(self) -> None:
+        """Forget who is on screen; the operator must begin checks again."""
+        self._loading_complete = False
+        self.person_tracker.reset()
+        self.object_tracker.reset()
+        self._pose_cache.reset()
+        self._trails.reset()
 
     def close(self) -> None:
         if self._closed:
