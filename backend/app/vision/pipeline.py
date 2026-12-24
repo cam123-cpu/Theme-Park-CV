@@ -504,6 +504,7 @@ class VideoSource:
         self._last_seq = 0
         self._last_seen_seq = 0
         self._seen_reconnects = 0
+        self._loading_restarted = False  # tell the station with the next frame
         self.dropped_frames = 0  # LOST: captured frames overwritten before the pipeline ever saw them
         self.skipped_frames = 0  # BUDGET-SKIPPED: frames seen but not processed (max_process_fps)
         self._source_size: tuple[int, int] | None = None
@@ -559,6 +560,7 @@ class VideoSource:
         if cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
             self._seen_reconnects = cap.reconnects
             self._restart_loading()
+            self._loading_restarted = True
         self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
             return None  # CPU budget: skip, newer frames keep arriving
@@ -579,7 +581,7 @@ class VideoSource:
         if ctype.lower() == "begin_checks" or (ctype.lower() == "operator_action" and action == "BEGIN_CHECKS"):
             self._loading_complete = True
             return {"ok": True, "message": "Loading complete: checks begin on the next frame"}
-        if ctype.lower() in ("begin_loading", "reset"):
+        if ctype.lower() in ("begin_loading", "reset", "restart"):
             self._restart_loading()
             return {"ok": True, "message": "Loading phase restarted; trackers reset"}
         if ctype.lower() in SIM_ONLY_COMMANDS:
@@ -695,6 +697,9 @@ class VideoSource:
         self._frame_id += 1
         fid = self._frame_id
         events: list[dict[str, Any]] = []
+        if self._loading_restarted:
+            self._loading_restarted = False
+            events.append({"type": "loading_restarted", "message": "webcam reconnected: checks must be started again"})
 
         # --- detection
         t0 = time.perf_counter()

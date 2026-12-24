@@ -479,6 +479,8 @@ class Run:
             self.refresh_snapshot(now)
             return
         obs = self.last_frame.observation
+        if frame is not None and any(e.get("type") == "loading_restarted" for e in frame.events):
+            self.sm.restart_loading()  # before the evaluation, so no check passes on the old BEGIN_CHECKS
         result = self._evaluate(obs, now)
         prev_result = self.last_result
         transitions = list(self.sm.on_evaluation(result, obs.loading_complete, now))
