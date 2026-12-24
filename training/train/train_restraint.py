@@ -68,6 +68,7 @@ def main() -> None:
     ap.add_argument("--real", action="store_true", help="mix real train crops in")
     ap.add_argument("--real-frac", type=float, default=0.35)
     ap.add_argument("--init", type=Path, default=None)
+    ap.add_argument("--init-sha256", default=None, help="required when --init is outside data/runs")
     ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--samples-per-epoch", type=int, default=8000)
     ap.add_argument("--bs", type=int, default=64)
@@ -109,7 +110,7 @@ def main() -> None:
 
     model = C.make_model(k)
     if a.init is not None:
-        model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
+        model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
     ds = C.CropDataset(train, "restraint", train=True, seed=a.seed)
     w = sampler_weights(train, real_frac, k)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -153,7 +154,7 @@ def main() -> None:
                 print(f"early stop at epoch {ep} (best {best_ep})", flush=True)
                 break
 
-    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu")["state_dict"])
+    model.load_state_dict(C.load_ckpt(out / "best.pt")["state_dict"])
     cal_set = real["val"] if use_real_val else (real["val"] + syn_va[:1500])
     logits = C.predict_logits(model, cal_set, "restraint")
     y = np.array([s.y for s in cal_set])

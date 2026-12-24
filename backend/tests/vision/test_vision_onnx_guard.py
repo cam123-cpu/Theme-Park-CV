@@ -200,3 +200,66 @@ def test_function_default_attribute_cannot_read_a_local_file_through_the_belt_lo
     assert "belt_probs" not in clf.detail()
     assert isinstance(clf, B.PlaceholderBeltClassifier)
     assert "external data" in clf.detail()["belt_model_error"]
+
+
+# ------------------------------------------------------------------ the same holes, with onnxruntime behind the guard
+
+
+def _secret_reading_models() -> dict[str, bytes]:
+    def vi(name, dims):
+        shape = b"".join(_ld(1, _vi(1, d)) for d in dims)
+        return _s(1, name) + _ld(2, _ld(1, _vi(1, 1) + _ld(2, shape)))
+
+    k3 = _vi(1, 1) + _vi(1, 3) + _vi(2, 1) + _s(8, "c")
+    loc = _s(1, "location") + _s(2, "local_secret.bin")
+    plain = k3 + _ld(13, loc) + _vi(14, 1)
+    hidden = k3 + _tag_hi(13, 2) + _varint(len(loc)) + loc + _tag_hi(14, 0) + _varint(1)
+    overflow = k3 + _ld(13, loc) + _vi(14, 1 + (1 << 32))
+    io = _s(2, "g") + _ld(11, vi("x", [1])) + _ld(12, vi("y", [1, 3]))
+    head = _vi(1, 8) + _ld(8, _s(1, "") + _vi(2, 13))
+
+    def init(t):
+        return head + _ld(7, _ld(1, _s(1, "c") + _s(2, "y") + _s(4, "Identity")) + _ld(5, t) + io)
+
+    def attr(t):
+        return head + _ld(7, _ld(1, _s(2, "y") + _s(4, "Constant") + _ld(5, _s(1, "value") + _vi(20, 4) + _ld(5, t))) + io)
+
+    call = _ld(1, _s(2, "y") + _s(4, "F") + _s(7, "local"))
+    function = head + _ld(8, _s(1, "local") + _vi(2, 1)) + _ld(7, call + io) + _ld(25, _function_with_default(plain))
+    return {"initializer": init(plain), "initializer-bit32": init(hidden), "attribute-bit32": attr(hidden),
+            "location-overflow": init(overflow), "function-default": function,
+            "training-info": attr(k3 + _ld(9, b"\0" * 12)) + _ld(20, _ld(1, _ld(5, plain)))}
+
+
+@pytest.mark.parametrize("level", ["ORT_ENABLE_ALL", "ORT_DISABLE_ALL"])  # the default, and no optimisation
+@pytest.mark.parametrize("hole", list(_secret_reading_models()))
+def test_no_optimisation_level_lets_a_model_read_a_local_file(tmp_path, monkeypatch, hole, level):
+    """Checked bytes are the only ones run. Without the guard, onnxruntime 1.32 returns the file's content for
+    attribute-bit32 and function-default at both levels, and for the initializer cases at ORT_DISABLE_ALL."""
+    ort = pytest.importorskip("onnxruntime")
+    import struct
+
+    import numpy as np
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "local_secret.bin").write_bytes(struct.pack("<3f", 0.01, 0.98, 0.01))
+    p = tmp_path / "m.onnx"
+    p.write_bytes(_secret_reading_models()[hole])
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = getattr(ort.GraphOptimizationLevel, level)
+    leaked = None
+    try:
+        sess = ort.InferenceSession(load_checked_onnx(p), opts, providers=["CPUExecutionProvider"])
+        leaked = sess.run(None, {"x": np.zeros(1, np.float32)})[0]
+    except OnnxRejected as e:
+        assert "external data" in str(e)
+    assert leaked is None, f"the model ran and returned {leaked}"
+
+
+def test_onnx_file_that_onnxruntime_reads_as_its_own_format_is_refused():
+    """Bytes 4..8 == "ORTM" send onnxruntime to its flatbuffer parser, though the file is also valid protobuf."""
+    polyglot = _ld(2, b"\0\0ORTM" + b"A" * 60) + _model(initializer=_tensor("w"))
+    assert polyglot[4:8] == b"ORTM"
+    with pytest.raises(OnnxRejected, match="ORT-format"):
+        check_onnx_bytes(polyglot)
+    check_onnx_bytes(_ld(2, b"\0\0\0ORTM" + b"A" * 60) + _model(initializer=_tensor("w")))  # elsewhere it is harmless

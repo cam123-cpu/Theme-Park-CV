@@ -44,6 +44,7 @@ def main() -> None:
                     help="sampling multiplier for positives from the 'phone box inside person box' rule (noisier labels)")
     ap.add_argument("--lowres-p", type=float, default=0.3, help="probability of the down/up-scale augmentation")
     ap.add_argument("--init", type=Path, default=None)
+    ap.add_argument("--init-sha256", default=None, help="required when --init is outside data/runs")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.P_CLASSES)
@@ -59,7 +60,7 @@ def main() -> None:
     val_wrist = [s for s in val if s.crop and ("wrist" in s.crop or "0.45*person" in s.crop)]
     model = C.make_model(k)
     if a.init is not None:
-        model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
+        model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
     ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p)
     w = sampler_weights(train, 1.0, k)
     wrist = np.array([bool(s.crop) and ("wrist" in s.crop or "0.45*person" in s.crop) for s in train])
@@ -109,7 +110,7 @@ def main() -> None:
             bad += 1
             if bad >= a.patience:
                 break
-    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu")["state_dict"])
+    model.load_state_dict(C.load_ckpt(out / "best.pt")["state_dict"])
     logits = C.predict_logits(model, val, "phone")
     y = np.array([s.y for s in val])
     T = fit_temperature(logits, y)

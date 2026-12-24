@@ -9,6 +9,7 @@ feeds it at inference. Augmentation only ever happens on the uint8 BGR crop BEFO
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import random
@@ -25,9 +26,15 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "training"))
 
+# torchvision unpickles its cached ImageNet weights without weights_only: force it for every torch.load.
+os.environ.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
+os.environ["TORCH_FORCE_WEIGHTS_ONLY_LOAD"] = "1"
+
 import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 import torchvision  # noqa: E402
+
+from train.safe_io import UnsafeData, check_sha256, read_verified, safe_data_path  # noqa: E402
 
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
@@ -37,6 +44,7 @@ torch.set_num_threads(THREADS)
 
 RUNS = REPO / "data" / "runs"
 MANIFESTS = REPO / "training" / "data"
+DATA_TRAIN = REPO / "data" / "train"  # may be a link: always compare resolved paths
 
 # Restraint: training class index == the backend's 5-score contract order.
 R_CLASSES = ("OPEN", "PARTIAL", "CLOSED", "LOCKED", "NOT_VISIBLE")
@@ -62,6 +70,7 @@ class Sample:
     group: str | None = None
     rid: str | None = None
     crop: str | None = None  # manifest crop_method (used to up-weight domain-matched crops)
+    sha256: str | None = None  # of the file, checked when it was listed
 
 
 def origin(path: str) -> str:
@@ -83,29 +92,60 @@ def _split_of(r: dict) -> str:
     return "test" if h < 20 else "val" if h < 35 else "train"
 
 
-def load_real(task: str) -> dict[str, list[Sample]]:
-    """Real crops by split. Excluded: unlabelled, 'unsure', near-duplicates, unknown label sources."""
+SPLITS = ("train", "val", "test")
+
+
+def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = None) -> dict[str, list[Sample]]:
+    """Real crops by split. Excluded: unlabelled, 'unsure', near-duplicates, unknown label sources.
+
+    Only files of the requested ``splits`` are opened (the others stay empty lists); group leaks are checked
+    over every usable record. Each file must match its manifest sha256. ``stats[split]`` is filled with
+    {listed, found, missing}; missing files are reported, not fatal."""
+    if bad := set(splits) - set(SPLITS):
+        raise ValueError(f"unknown splits: {sorted(bad)}")
     lab_map = R_LABEL_MAP if task == "restraint" else P_LABEL_MAP
     p = MANIFESTS / f"{task}_manifest.jsonl"
-    out: dict[str, list[Sample]] = {"train": [], "val": [], "test": []}
+    out: dict[str, list[Sample]] = {s: [] for s in SPLITS}
+    stats = {} if stats is None else stats
+    stats.update({s: {"listed": 0, "found": 0, "missing": 0} for s in splits})
     if not p.is_file():
         return out
     recs = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+    recs = [r for r in recs
+            if not r.get("excluded") and r.get("label") in lab_map and r.get("label_source") in REAL_LABEL_SOURCES]
     groups: dict[str, set[str]] = {}
     for r in recs:
-        if r.get("excluded") or r.get("label") not in lab_map or r.get("label_source") not in REAL_LABEL_SOURCES:
-            continue
-        path = REPO / r["path"]
-        if not path.is_file():
-            continue
-        split = _split_of(r)
-        g = str(r.get("group_id") or r.get("parent_image_id") or r["id"])
-        groups.setdefault(g, set()).add(split)
-        out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), g, r["id"], r.get("crop_method")))
+        groups.setdefault(_group_of(r), set()).add(_split_of(r))
     leaks = [g for g, s in groups.items() if len(s) > 1]
     if leaks:
         raise SystemExit(f"{task} manifest: {len(leaks)} groups span several splits (e.g. {leaks[:3]}); refusing to train")
+    for r in recs:
+        split = _split_of(r)
+        if split not in splits:
+            continue
+        stats[split]["listed"] += 1
+        try:
+            path = safe_data_path(r["path"], [DATA_TRAIN], base=REPO)
+            if not path.is_file():
+                stats[split]["missing"] += 1
+                continue
+            if split != "train" and not r.get("sha256"):
+                raise UnsafeData(f"{split} record has no sha256")
+            read_verified(path, r.get("sha256"))
+        except UnsafeData as e:
+            raise SystemExit(f"{task} manifest, record {r['id']!r}: {e}; refusing to use this data") from e
+        stats[split]["found"] += 1
+        out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _group_of(r), r["id"],
+                                 r.get("crop_method"), r.get("sha256")))
+    for s in splits:
+        n = stats[s]
+        print(f"{task} {s}: listed={n['listed']} found={n['found']} missing={n['missing']}"
+              + ("  WARNING: files are missing" if n["missing"] else ""), flush=True)
     return out
+
+
+def _group_of(r: dict) -> str:
+    return str(r.get("group_id") or r.get("parent_image_id") or r["id"])
 
 
 def load_synth(dirs: list[Path], val_frac: float = 0.05) -> tuple[list[Sample], list[Sample]]:
@@ -113,9 +153,32 @@ def load_synth(dirs: list[Path], val_frac: float = 0.05) -> tuple[list[Sample], 
     for d in dirs:
         for line in (d / "labels.jsonl").read_text().splitlines():
             r = json.loads(line)
-            s = Sample(str(d / r["path"]), int(r["class"]), "synth", "synthetic", f"synth:{d.name}", r["path"])
+            try:
+                path = safe_data_path(r["path"], [d], base=d)
+            except UnsafeData as e:
+                raise SystemExit(f"{d / 'labels.jsonl'}: {e}; refusing to use this data") from e
+            s = Sample(str(path), int(r["class"]), "synth", "synthetic", f"synth:{d.name}", r["path"])
             (va if (r["idx"] % 100) < val_frac * 100 else tr).append(s)
     return tr, va
+
+
+def load_ckpt(path: Path, sha256: str | None = None) -> dict:
+    """A training checkpoint, read once: the bytes that are hashed are the bytes that are loaded, and only
+    tensors and plain values are unpickled (never code)."""
+    data = Path(path).read_bytes()
+    if sha256 is not None:
+        try:
+            check_sha256(data, sha256, Path(path).name)
+        except UnsafeData as e:
+            raise SystemExit(f"checkpoint refused: {e}") from e
+    return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+
+
+def load_init(path: Path, sha256: str | None = None) -> dict:
+    """``load_ckpt`` for --init: a checkpoint from outside data/runs must come with its sha256."""
+    if sha256 is None and not Path(path).resolve().is_relative_to(RUNS.resolve()):
+        raise SystemExit(f"--init {path} is outside data/runs: give its hash with --init-sha256")
+    return load_ckpt(path, sha256)
 
 
 # --------------------------------------------------------------------------- augmentation

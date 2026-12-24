@@ -46,7 +46,7 @@ def parity_reference(run_dir: Path, task: str, dest: Path, n: int = 16) -> None:
     summ = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     k = len(C.R_CLASSES) if task == "restraint" else len(C.P_CLASSES)
     net = C.make_model(k, pretrained=False)
-    net.load_state_dict(torch.load(run_dir / "best.pt", map_location="cpu")["state_dict"])
+    net.load_state_dict(C.load_ckpt(run_dir / "best.pt")["state_dict"])
     m = C.Calibrated(net, summ["temperature"]).eval()
     real = C.load_real(task)
     pool = (real["val"] + real["test"])[:: max(1, len(real["val"] + real["test"]) // n)][:n]

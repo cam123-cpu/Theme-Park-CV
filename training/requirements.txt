@@ -13,6 +13,9 @@ onnxruntime==1.32.0
 opencv-python-headless==5.1.0.95
 numpy==2.5.4
 matplotlib==3.11.2
+setuptools>=84.1.0  # torch needs setuptools; older versions have published security advisories
+# pillow (pulled in by torchvision/matplotlib): 13.0.0 is the newest on PyPI and has an open advisory (GHSA-rr9w-vmjp-9cg9,
+# crafted TIFF + ImageMath, neither used here). Add pillow>=13.1.0 once that version is published.
 pyyaml>=6
 # scikit-learn is installed for convenience but NOT imported by the training/eval code:
 # on the build machine Windows Smart App Control blocks a SciPy DLL it needs, so the
