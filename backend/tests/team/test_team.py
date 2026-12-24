@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,7 @@ def clone(tmp_path):
     run("add", "-A")
     run("commit", "-m", "base")
     assert run("push", "-u", "origin", "main").returncode == 0
-    subprocess.run(["python3", "scripts/team.py", "setup", "cam"], cwd=work, check=True, capture_output=True)
+    subprocess.run([sys.executable, "scripts/team.py", "setup", "cam"], cwd=work, check=True, capture_output=True)
     run("switch", "-c", "cam/work")
 
     def commit(rel):
@@ -62,7 +63,7 @@ def clone(tmp_path):
     return run, commit
 
 
-pytestmark = pytest.mark.skipif(not (shutil.which("git") and shutil.which("python3")), reason="needs git and python3")
+pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 
 
 def test_own_branch_and_files_can_be_pushed(clone):
