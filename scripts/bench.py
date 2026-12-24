@@ -22,12 +22,14 @@ import copy
 import json
 import math
 import os
+import re
 import secrets
 import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -53,6 +55,12 @@ CAMERA_HELP = (
     "  - More than one camera? Try --camera 1."
 )
 PERMISSION_WAIT_S = 60.0
+# Harmless start-up chatter of the hand finder (MediaPipe): dozens of lines that hide the ones that matter.
+# Only these exact lines are left out; everything else the app says is shown.
+CHATTER = re.compile(
+    rb"WARNING: \[model_load\.cc:\d+\] Sparsity tensors may not yet be fully supported\."
+    rb"|INFO: (\[(environment|accelerator_registry|cpu_registry|compiled_model)\.cc:\d+\] .*|Created TensorFlow Lite XNNPACK delegate for CPU\.)"
+)
 
 
 def camera_app() -> str:
@@ -262,6 +270,17 @@ def wait_ready(base: str, server: subprocess.Popen, token: str, timeout_s: float
     return False
 
 
+def pass_on(source, target) -> None:
+    """Copies the app's messages line by line, without the chatter. Runs until the app ends."""
+    for line in source:
+        if not CHATTER.fullmatch(line.rstrip()):
+            try:
+                target.write(line)
+                target.flush()
+            except (OSError, ValueError):
+                pass  # the terminal is gone; keep reading, or a full pipe would freeze the app
+
+
 def start_video(base: str, source: str) -> str | None:
     """Starts video mode. Returns an error message, or None when it worked."""
     body = json.dumps({"mode": "VIDEO", "video_source": source}).encode()
@@ -293,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     import yaml
+
     from app.config import load_ride_config
     from app.config.loader import ConfigError
     from app.vision.paths import sample_data_dir
@@ -356,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     print("Trained models:", *model_report(), sep="\n", flush=True)
 
     token = secrets.token_hex(8)
-    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector}
+    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector}
     base = f"http://127.0.0.1:{a.port}"  # not "localhost": a Mac may send that to another program over IPv6
     # Closing the terminal must also stop the app, or it would keep the camera and the port.
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
@@ -364,9 +384,13 @@ def main(argv: list[str] | None = None) -> int:
             signal.signal(getattr(signal, name), signal.default_int_handler)
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(a.port),
-         "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2", "--header", f"X-Bench:{token}"], cwd=REPO / "backend", env=env)  # fmt: skip
+         "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2", "--header", f"X-Bench:{token}"], cwd=REPO / "backend", env=env,
+        stderr=subprocess.PIPE)  # fmt: skip
+    messages = threading.Thread(target=pass_on, args=(server.stderr, sys.stderr.buffer), daemon=True)
+    messages.start()
     try:
         if not wait_ready(base, server, token):
+            messages.join(1)  # so the app's own error comes first
             print("The app did not start. Its error is above.", file=sys.stderr)
             return 1
         if err := start_video(base, source):
@@ -386,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
                 server.wait(10)
             except subprocess.TimeoutExpired:
                 server.kill()
+        messages.join(1)
 
 
 if __name__ == "__main__":

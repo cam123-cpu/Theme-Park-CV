@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -270,7 +271,7 @@ def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, 
 
     def popen(_cmd, env, **_kw):
         started.update(env)
-        return SimpleNamespace(poll=lambda: 1)  # stops at once: only its settings matter here
+        return SimpleNamespace(poll=lambda: 1, stderr=io.BytesIO())  # stops at once: only its settings matter here
 
     monkeypatch.delenv("CTD_DETECTOR", raising=False)
     monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
@@ -280,6 +281,7 @@ def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, 
     monkeypatch.setattr(bench.subprocess, "Popen", popen)
     assert bench.main(["--port", "8997", "--no-browser", "--better-phones"]) == 1
     assert started.get("CTD_DETECTOR") == wanted
+    assert started["CTD_CORS_ORIGINS"] == ""  # no other site on this laptop may read the pictures
     assert ("normal one is used" in capsys.readouterr().err) is not downloaded
 
 
@@ -292,3 +294,30 @@ def test_ctrl_c_during_the_download_is_calm(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(bench.subprocess, "run", interrupted)
     assert bench.main(["--port", "8997", "--no-browser", "--better-phones"]) == 1
     assert "Stopped." in capsys.readouterr().err
+
+
+def test_only_the_known_chatter_is_hidden():
+    chatter = [
+        b"WARNING: [model_load.cc:462] Sparsity tensors may not yet be fully supported.\n",
+        b"INFO: Created TensorFlow Lite XNNPACK delegate for CPU.\n",
+        b"INFO: [environment.cc:36] Creating LiteRT environment with options\r\n",
+    ]
+    real = [
+        b"WARNING: [model_load.cc:462] the model file is damaged\n",
+        b"ERROR: [environment.cc:36] no memory\n",
+        b"Traceback (most recent call last):\n",
+        b"caf\xe9 without a line end",
+    ]
+    out = io.BytesIO()
+    bench.pass_on([*chatter, *real[:2], *chatter, *real[2:]], out)
+    assert out.getvalue() == b"".join(real)
+
+
+def test_a_closed_terminal_does_not_stop_the_reading():
+    class Closed(io.BytesIO):
+        def write(self, _):
+            raise BrokenPipeError
+
+    source = io.BytesIO(b"one\ntwo\n")
+    bench.pass_on(source, Closed())
+    assert source.read() == b""  # all of it was taken in, so the app never waits for a full pipe

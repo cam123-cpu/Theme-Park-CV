@@ -140,7 +140,9 @@ function Build-Frontend([switch]$Force) {
 function Install-Pose([string]$Py) {
     Write-Info 'installing pose (mediapipe==1.5.0)'
     $ok = (Invoke-Native $Py @('-m', 'pip', 'install', '--no-deps', 'mediapipe==1.5.0')) -and
-        (Invoke-Native $Py @('-m', 'pip', 'install', 'absl-py', 'flatbuffers', 'matplotlib', 'sounddevice')) -and
+        (Invoke-Native $Py @('-m', 'pip', 'install', 'absl-py==2.5.1', 'flatbuffers==25.12.19', 'matplotlib==3.11.2', 'sounddevice==0.5.6'))
+    if ($ok) { Write-Info 'that red ERROR about opencv-contrib-python is expected, ignore it' }
+    $ok = $ok -and
         (Invoke-Native $Py @((Join-Path $Repo 'scripts\download_models.py'), '--only', 'pose_landmarker_lite.task'))
     if (-not $ok) { Write-Warn 'pose install failed; the phone check will be weaker' }
 }

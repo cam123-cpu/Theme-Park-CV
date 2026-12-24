@@ -151,7 +151,8 @@ ensure_pose() {
   if pose_works; then info "pose model works"; return 0; fi
   info "installing pose ($MEDIAPIPE_SPEC)"
   "$VPY" -m pip install --no-deps "$MEDIAPIPE_SPEC" \
-    && "$VPY" -m pip install absl-py flatbuffers matplotlib sounddevice \
+    && "$VPY" -m pip install absl-py==2.5.1 flatbuffers==25.12.19 matplotlib==3.11.2 sounddevice==0.5.6 \
+    && info "that red ERROR about opencv-contrib-python is expected, ignore it" \
     && "$VPY" "$REPO/scripts/download_models.py" --only pose_landmarker_lite.task \
     || { warn "pose install failed; the phone check will be weaker"; return 0; }
   if pose_works; then info "pose model works"

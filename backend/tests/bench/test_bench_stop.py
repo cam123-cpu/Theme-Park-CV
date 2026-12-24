@@ -42,6 +42,7 @@ def test_an_open_video_does_not_keep_the_app_alive(tmp_path, sig):
             p.wait(9)  # it used to take more than 10 s, or never happen
         with socket.socket() as s:
             assert s.connect_ex(("127.0.0.1", port)) != 0, "the server is still running"
+        assert "Sparsity" not in log.read_text(), "the start-up chatter is back"
     finally:
         try:
             os.killpg(p.pid, signal.SIGKILL)
