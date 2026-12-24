@@ -1,7 +1,43 @@
-# Model card: belt classifier
+# Model card: belt classifier (`belt_classifier.onnx`)
 
-**There is no trained belt model yet.** This page records the limits of the synthetic crops it will start from
-(`training/synth/belt_synth.py`). Synthetic data proves the code runs; it does not prove the model works.
+**Status: SYNTHETIC ONLY. Gate not passed. Not a usable model, and none is in `models/`.** There are 0 real belt crops so
+far. Two short trial runs on drawn pictures show that the trainer, the export and the app fit together. They do not show
+that the app can read a real belt. Synthetic data proves the code runs; it does not prove the model works.
+
+| | |
+|---|---|
+| Task | belt state of ONE seat crop: `(UNBUCKLED, BUCKLED, NOT_VISIBLE)`, contract 2 order |
+| Architecture | MobileNetV3-Small (torchvision, ImageNet start), 3 outputs, 6.1 MB ONNX, opset 17 |
+| Input | float32 `[1, 3, 128, 128]`: `app.vision.belt.preprocess_belt_crop`, imported by the trainer |
+| Output | `softmax(logits / T)`: probabilities |
+| Gate | **not passed**: 0 of at least 200 human-labelled test crops, 0 of at least 200 UNBUCKLED |
+| In the app | ungated: may raise UNBUCKLED (confidence at most 0.6), never reports BUCKLED. `belt_probs` is display only |
+
+## Trial runs
+Trained on `t3_b1`: 3,000 drawn crops (269 UNBUCKLED, 236 BUCKLED, 2,495 NOT_VISIBLE; 2,550 for training, 450 for choosing
+the epoch). Classes are drawn equally often in training, because the set is lopsided. Scored on `t2_b2`: 1,000 drawn
+crops from another seed and harder settings (30 UNBUCKLED, 36 BUCKLED, 934 NOT_VISIBLE), used for nothing else.
+
+| Run | False buckled at threshold 0.95 | BUCKLED accepted at 0.95 | UNBUCKLED ranked BUCKLED (raw top score) | Balanced accuracy (guessing = 0.33) |
+|---|---|---|---|---|
+| `t3_b1` (stopped after 4 epochs, kept the 1st) | 0 of 30 crops, up to 9.50 % | 0 of 36 | 11 of 30 | 0.503 (1,000 crops) |
+| `t3_b2` (15 epochs, kept the 2nd) | 0 of 30 crops, up to 9.50 % | 0 of 36 | 9 of 30 | 0.501 (1,000 crops) |
+
+**The zero in the first column is not good news.** Neither model called any crop BUCKLED at that threshold, so neither
+could make the mistake. The raw scores show the real picture: about a third of the drawn unbuckled belts look buckled
+to the model. More epochs did not help; it memorised the few belt crops. It needs real pictures, not longer training.
+
+## Test and gate
+`training/eval/eval_belt.py` prints false buckled first (an UNBUCKLED belt the app would call BUCKLED), as a count, with
+the highest rate that still fits it (exact one-sided 95 % limit) and per filming day. It uses val unless told
+`--split test`; `--write-gate` needs test. The threshold is chosen on val: at least 0.90, or 0.95 without human-labelled
+UNBUCKLED val crops. If no threshold works on val, the gate entry gets none and the app refuses it.
+* Only `human` labels count for the gate. Repeated pictures, missing files and a filming day in two splits stop it.
+* The gate's 200 crops are a minimum: 0 mistakes in 200 still allows a true rate of 1.49 %. Proving 0.5 % takes 598
+  crops without a mistake, and more if they come from only a few days, because frames of one day look alike.
+* `gate.json` is trusted input: nothing signs it, so only code review protects it. The app also needs the file's
+  SHA-256 pinned in `model_table.LOCAL_MODELS`; no belt model is pinned.
+* A hidden or missing belt called BUCKLED is counted and shown, but it is not a gate condition today.
 
 ## Limits of the synthetic crops
 * **Side views prove nothing.** A side view is never BUCKLED (the latch cannot be checked), and in practice almost

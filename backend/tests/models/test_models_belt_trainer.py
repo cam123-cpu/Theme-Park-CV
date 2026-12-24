@@ -24,6 +24,7 @@ from test_models_training_data_safety import (  # noqa: F401 (common is a fixtur
 
 from app.domain.models import BeltState
 from app.vision import belt as B
+from app.vision.overlay import seat_readings
 from app.vision.phone_classifier import preprocess_phone_crop
 from app.vision.restraint import RESTRAINT_CLASSES_V2
 
@@ -209,8 +210,10 @@ def test_no_data_is_not_zero_percent(ev, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert out.startswith("FALSE BUCKLED, real val, human labels: no data (0 crops)") and "%" not in out.split("{")[0]
     r = json.loads((ev.dir / "reports" / "belt_t_val.json").read_text())
-    assert r["threshold"] == 0.95 and r["overall"] == {"n": 0}
+    assert "called NO crop" not in out and r["threshold"] == 0.95 and r["overall"] == {"n": 0}
     _crops(ev, VAL)
+    _run(ev, monkeypatch, m)
+    assert "called NO crop BUCKLED" in capsys.readouterr().out
     e = _gate(ev, monkeypatch, m)
     assert not e["passed"] and e["n_human_test"] == 0 and e["false_buckled_upper95"] is None
     assert not _app_gate(ev, monkeypatch, m).passed
@@ -347,3 +350,5 @@ def test_fake_pictures_in_belt_model_out_and_the_app_reports_scores(tmp_path):
     d = c.detail()
     assert set(d["belt_probs"]) == {"UNBUCKLED", "BUCKLED", "NOT_VISIBLE"} and abs(sum(d["belt_probs"].values()) - 1) < 0.01
     assert d["belt_gate"] == "not passed" and state != BeltState.BUCKLED
+    shown = seat_readings(d)  # what the bench screen receives
+    assert shown.belt_probs == d["belt_probs"] and shown.belt_gate == "not passed"

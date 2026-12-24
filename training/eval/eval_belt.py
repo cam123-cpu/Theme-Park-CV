@@ -182,6 +182,9 @@ def main() -> None:
                   for m, c in report["false_buckled_by_belt_mode"].items()]
     lines.append(f"belt not visible, called BUCKLED: {text(overall.get('not_visible_called_buckled', empty))}")
     lines.append(f"BUCKLED accepted at threshold {thr}: {text(overall.get('buckled_accepted', empty))}")
+    report["says_buckled"] = bool(called_buckled(p, thr).any())
+    if len(y) and not report["says_buckled"]:
+        lines.append("NOTE: this model called NO crop BUCKLED at this threshold, so zero false buckled says nothing good about it")
     if len(y) and not a.synth and not h.all():
         report["label_warning"] = f"{int((~h).sum())} of {len(y)} labels are NOT human-verified; they never count for the gate."
         lines.append(report["label_warning"])
