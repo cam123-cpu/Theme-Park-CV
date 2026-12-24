@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1"}
     base = f"http://localhost:{a.port}"
     # Closing the terminal must also stop the app, or it would keep the camera and the port.
-    for name in ("SIGTERM", "SIGHUP"):
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.default_int_handler)
     server = subprocess.Popen(
