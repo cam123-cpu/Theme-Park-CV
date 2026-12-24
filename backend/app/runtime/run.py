@@ -770,6 +770,8 @@ class Run:
                     source=self.obs_source,
                     data={"origin": "scenario", **{k: v for k, v in ev.items() if k != "kind"}},
                 )
+            elif kind == "loading_restarted":
+                self.record(AuditEventType.SYSTEM_HEALTH, str(ev.get("message")), now)
             elif kind == "fault_cleared":
                 self.record(
                     AuditEventType.FAULT_CLEARED,

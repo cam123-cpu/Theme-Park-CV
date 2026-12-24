@@ -251,6 +251,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
           }
         }
         if (H.stale) H.stale.hidden = !stale || !o;
+        frameRef.current?.classList.toggle("is-stale", stale && !!o); // the last picture must not look live
       }
     };
     raf = requestAnimationFrame(frame);
@@ -378,6 +379,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
             ) : video.url && !video.failed ? (
               <img
                 key={video.url}
+                ref={video.ref}
                 src={video.url}
                 className="lcv-video"
                 alt={

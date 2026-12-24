@@ -71,7 +71,7 @@ It remembers the seats. Do this again whenever the camera moves.
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
 | "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
-| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If you had clicked Begin checks, click it again |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. Check that it is the right camera (a Mac can switch to the built-in one), then click Begin checks again |
 | "IS THERE BUT DID NOT LOAD" | Get the latest `main`. If it stays, ask Cam to export that model again |
 | "Can't see" with nothing in the way | Add light. If it stays, put something patterned on the seat |
 | "hand check paused: this computer is too slow" | Close other apps |

@@ -29,6 +29,7 @@ function VideoView({
       {video.url && !video.failed ? (
         <img
           key={video.url}
+          ref={video.ref}
           src={video.url}
           alt="Annotated camera stream (model inference)"
           className="video-img"
