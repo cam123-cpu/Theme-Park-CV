@@ -20,7 +20,8 @@
 ## What only you can do
 
 ### Step 1. Try the webcam
-Use the **Terminal** app, not your AI, the first time: a Mac asks for camera permission there. One line at a time:
+Run it yourself in **Terminal** or VS Code's terminal, not through your AI, the first time: a Mac asks for camera
+permission there. One line at a time:
 ```bash
 git clone https://github.com/cam123-cpu/Theme-Park-CV.git
 ```
@@ -35,7 +36,8 @@ scripts/run_bench.sh
 ```
 (Windows: `python scripts\team.py setup joseph`, then `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`.)
 
-The first run installs things. Allow the camera when asked. Your browser opens on the bench screen.
+The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
+minute for you. Your browser opens on the bench screen.
 You need Git, Python 3.11 or newer, and Node 20 or newer. Stop it with Ctrl+C.
 
 **It works when:**

@@ -8,7 +8,7 @@ scripts/run_bench.sh (Mac, Linux) or scripts\\run_bench.ps1 (Windows), which set
     scripts/run_bench.sh --sample synthetic_station    # no camera: play a sample clip
 
 What it does: opens the camera once here, on the main thread, because macOS only shows its permission
-question there; measures the real picture size; writes a two-seat ride config that fits it to
+question there, and waits for the answer; measures the real picture size; writes a two-seat ride config that fits it to
 data/bench/ (never committed); starts the app with the webcam allowed for this run only; starts video
 mode and opens the browser. Every safety rule of config/rides/webcam_bench.yaml is kept as it is.
 """
@@ -22,6 +22,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -37,17 +38,61 @@ MAX_ASPECT_DIFF = 0.02
 CAMERA_HELP = (
     "Could not get a picture from camera {n}.\n"
     "  - Close other apps that use it (Zoom, FaceTime, Photo Booth).\n"
-    "  - Mac: System Settings > Privacy & Security > Camera, switch on Terminal, then run this again.\n"
+    "  - Mac: System Settings > Privacy & Security > Camera, switch on {app}.\n"
+    "    Then quit {app} fully (Cmd+Q), open it again, and run this again.\n"
     "  - Windows: Settings > Privacy & security > Camera, allow desktop apps, then run this again.\n"
     "  - More than one camera? Try --camera 1."
 )
+PERMISSION_WAIT_S = 60.0
+
+
+def camera_app() -> str:
+    """The app a Mac's camera switch belongs to: the one this terminal is in."""
+    names = {"vscode": "Visual Studio Code", "iTerm.app": "iTerm", "Apple_Terminal": "Terminal"}
+    return names.get(os.environ.get("TERM_PROGRAM", ""), "the app you ran this from")
+
+
+def open_logged(opener):
+    """(opener's result, what it printed to stderr). OpenCV reports camera permission only by printing it."""
+    sys.stderr.flush()
+    keep = os.dup(2)
+    with tempfile.TemporaryFile() as log:
+        os.dup2(log.fileno(), 2)
+        try:
+            result = opener()
+        finally:
+            os.dup2(keep, 2)
+            os.close(keep)
+        log.seek(0)
+        return result, log.read().decode(errors="replace")
+
+
+def open_mac_camera(opener, wait_s: float = PERMISSION_WAIT_S, poll_s: float = 1.0):
+    """Opens a camera on a Mac. OpenCV gives up while the permission question is still on screen, so keep
+    trying until it is answered. Stops at once on a No, or when the problem is not permission."""
+    end = time.monotonic() + wait_s
+    asked = False
+    while True:
+        cap, log = open_logged(opener)
+        waiting = not cap.isOpened() and "not authorized to capture video" in log
+        if not waiting or time.monotonic() >= end:
+            if log and not waiting:
+                print(log, end="", file=sys.stderr)
+            return cap
+        cap.release()
+        if not asked:
+            print(f"Your Mac is asking to use the camera. Click Allow. Waiting up to {wait_s:.0f} seconds ...", flush=True)
+            asked = True
+        time.sleep(poll_s)
 
 
 def probe(target, attempts: int = 40, wait_s: float = 0.1) -> tuple[int, int] | None:
     """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up."""
     import cv2
 
-    if isinstance(target, int):
+    if isinstance(target, int) and sys.platform == "darwin":
+        cap = open_mac_camera(lambda: cv2.VideoCapture(target, cv2.CAP_ANY))
+    elif isinstance(target, int):
         cap = cv2.VideoCapture(target, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
     else:
         cap = cv2.VideoCapture(str(target))
@@ -154,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Checking {source} ... (if your computer asks for camera access, allow it)", flush=True)
     size = probe(resolve_source(source)[1])
     if size is None:
-        print(CAMERA_HELP.format(n=a.camera) if not a.sample else f"No sample clip called {a.sample!r}.", file=sys.stderr)
+        print(CAMERA_HELP.format(n=a.camera, app=camera_app()) if not a.sample else f"No sample clip called {a.sample!r}.", file=sys.stderr)
         return 1
 
     saved = BENCH_DIR / "seats.json"

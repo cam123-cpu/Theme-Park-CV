@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,66 @@ def test_no_camera_gives_help_and_starts_nothing(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: pytest.fail("the app must not start"))
     assert bench.main(["--port", "8997", "--no-browser"]) == 1
     assert "Privacy & Security > Camera" in capsys.readouterr().err
+
+
+ASKING = "OpenCV: not authorized to capture video (status 0), requesting...\n"
+DENIED = "OpenCV: camera access has been denied. Either run 'tccutil reset Camera' ...\n"
+
+
+class FakeCamera:
+    """Opens like OpenCV on a Mac: each try prints the next message; an empty message means it opened."""
+
+    def __init__(self, *messages):
+        self.messages, self.tries = messages, 0
+
+    def __call__(self):
+        text = self.messages[min(self.tries, len(self.messages) - 1)]
+        self.tries += 1
+        os.write(2, text.encode())  # straight to the stream, as OpenCV's C++ code does
+        self.opened = not text
+        return self
+
+    def isOpened(self):  # noqa: N802 (OpenCV's name)
+        return self.opened
+
+    def release(self):
+        pass
+
+
+def test_mac_waits_until_allow_is_clicked(capfd):
+    camera = FakeCamera(ASKING, ASKING, "")
+    assert bench.open_mac_camera(camera, poll_s=0).isOpened()
+    out = capfd.readouterr()
+    assert camera.tries == 3 and out.out.count("Click Allow") == 1 and out.err == ""
+
+
+@pytest.mark.parametrize(
+    ("messages", "tries"),
+    [((ASKING, DENIED), 2), ((DENIED,), 1), (("OpenCV: out device of bound\n",), 1)],
+    ids=["clicked no", "denied before", "no such camera"],
+)
+def test_mac_stops_at_once_when_waiting_cannot_help(capfd, messages, tries):
+    camera = FakeCamera(*messages)
+    assert not bench.open_mac_camera(camera, poll_s=0).isOpened()
+    assert camera.tries == tries and messages[-1] in capfd.readouterr().err  # the real reason is still shown
+
+
+def test_mac_gives_up_when_nobody_answers():
+    camera = FakeCamera(ASKING)
+    assert not bench.open_mac_camera(camera, wait_s=0.05, poll_s=0.01).isOpened()
+    assert camera.tries > 1
+
+
+@pytest.mark.parametrize(
+    ("program", "name"),
+    [("vscode", "Visual Studio Code"), ("Apple_Terminal", "Terminal"), ("other", "the app you ran this from")],
+)
+def test_camera_help_names_the_right_app(monkeypatch, tmp_path, capsys, program, name):
+    monkeypatch.setenv("TERM_PROGRAM", program)
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path / "bench")
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: None)
+    assert bench.main(["--port", "8997", "--no-browser"]) == 1
+    assert f"switch on {name}." in capsys.readouterr().err
 
 
 def test_bad_seat_file_is_not_remembered(monkeypatch, tmp_path, capsys):
