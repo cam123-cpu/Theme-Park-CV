@@ -44,7 +44,11 @@ class _Session:
         item = self.reads[0] if len(self.reads) == 1 else self.reads.pop(0)
         if isinstance(item, Exception):
             raise item
-        return (True, np.random.default_rng(0).integers(0, 255, self.cam.shape, np.uint8)) if item else (False, None)
+        return (
+            (True, np.random.default_rng(0).integers(0, 255, self.cam.shape, np.uint8))
+            if item
+            else (False, None)
+        )
 
     def release(self):
         self.cam.released += 1
@@ -67,14 +71,18 @@ def until(check, timeout=5.0):
 
 @pytest.mark.parametrize("problem", [False, GONE], ids=["no picture", "device error"])
 def test_stays_failed_until_a_frame_arrives_then_recovers(problem):
-    cam = ScriptedWebcam([True, True, problem], [False], [True])  # lost; reopens but sends nothing; really back
+    cam = ScriptedWebcam(
+        [True, True, problem], [False], [True]
+    )  # lost; reopens but sends nothing; really back
     c = capture(cam)
     c.start()
     try:
         assert until(lambda: c.failed)
         seen = c.seq
         time.sleep(0.05)
-        assert c.failed and c.error and c.seq == seen and c.is_alive()  # still trying, still reported as failed
+        assert (
+            c.failed and c.error and c.seq == seen and c.is_alive()
+        )  # still trying, still reported as failed
         cam.go.set()
         assert until(lambda: c.seq > seen)
         assert not c.failed and c.error is None and c.reconnects == 1 and cam.opens == 3
@@ -106,7 +114,14 @@ def test_checks_must_be_started_again_after_a_gap(ride_config, monkeypatch, fake
     cam = ScriptedWebcam([True] * 200 + [GONE], [True])
     monkeypatch.setattr(_Capture, "_make_capture", cam.make)
     settings = PipelineSettings(max_process_fps=200.0, webcam_read_retries=0, webcam_reconnect_s=0.01)
-    src = VideoSource(ride_config, "platform_cam_1", "webcam:0", detector=fake_detector(), settings=settings, enable_pose=False)
+    src = VideoSource(
+        ride_config,
+        "platform_cam_1",
+        "webcam:0",
+        detector=fake_detector(),
+        settings=settings,
+        enable_pose=False,
+    )
     got = []
 
     def poll(status):
@@ -126,3 +141,21 @@ def test_checks_must_be_started_again_after_a_gap(ride_config, monkeypatch, fake
         assert until(lambda: poll(got[0].health.status)) and not got[-1].loading_complete
     finally:
         src.close()
+
+
+@pytest.mark.parametrize(("first", "tries"), [(True, 3), (False, 31)], ids=["was working", "still waking up"])
+def test_slow_failing_reads_give_up_by_the_clock_only_after_a_first_picture(first, tries):
+    """On a Mac each failed read takes a second: 31 of them would hide a lost webcam for half a minute."""
+    now, reads = [0.0], []
+
+    class SlowCap(_Session):
+        def read(self):
+            reads.append(1)
+            if first and len(reads) == 1:
+                return True, np.zeros((48, 64, 3), np.uint8)
+            now[0] += 1.0
+            return False, None
+
+    c = _Capture("webcam", 0, False, lambda: now[0], 30, 0.0)
+    c._loop(SlowCap(None, None))
+    assert c.failed and len(reads) - int(first) == tries

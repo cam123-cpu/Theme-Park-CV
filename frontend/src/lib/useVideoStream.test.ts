@@ -34,3 +34,13 @@ it("tries a failed stream again by itself", () => {
 it("has no address without a video", () => {
   expect(renderHook(() => useVideoStream(snap("run-1", null))).result.current).toMatchObject({ url: null, failed: false });
 });
+
+it("lets go of the stream when the picture is removed, so old streams do not block the buttons", () => {
+  const { ref } = renderHook(() => useVideoStream(snap("run-1"))).result.current;
+  const img = document.createElement("img");
+  img.src = "/api/video/stream.mjpg";
+  const removed = ref(img);
+  expect(img.hasAttribute("src")).toBe(true);
+  removed();
+  expect(img.hasAttribute("src")).toBe(false);
+});

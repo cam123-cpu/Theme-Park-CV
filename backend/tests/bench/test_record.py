@@ -77,3 +77,18 @@ def test_an_old_clip_is_never_overwritten_and_the_camera_is_let_go(tmp_path, mon
 
 def test_clips_land_where_git_ignores_them():
     assert record.FOLDER.relative_to(record.bench.REPO).parts[0] == "data"
+
+
+def test_ctrl_c_during_the_countdown_is_calm(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(record, "FOLDER", tmp_path)
+    cam = Camera()
+
+    def ctrl_c():
+        if cam.reads > 3:
+            raise KeyboardInterrupt
+        return cam.now
+
+    monkeypatch.setattr(record.bench, "open_camera", lambda n: cam)
+    monkeypatch.setattr(record.time, "monotonic", ctrl_c)
+    assert record.main(["day1_setup01_bar-up"]) == 1
+    assert "Nothing was saved" in capsys.readouterr().err and cam.released and list(tmp_path.iterdir()) == []
