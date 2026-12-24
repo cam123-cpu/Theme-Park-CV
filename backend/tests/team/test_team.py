@@ -109,8 +109,10 @@ def test_teammates_file_refused_even_when_moved(clone):
         ("ctd.sqlite3-wal", True),
         (".env.local", True),
         ("sample_data/synthetic_station.mp4", False),
-        ("docs/img/new.png", False),
-        ("training/eval/reports/new.png", False),
+        ("docs/img/new.png", True),
+        ("training/eval/reports/failures_r3.png", True),  # contact sheets of photos of people
+        ("training/eval/learning_curve.png", False),
+        ("docs/img/dashboard.png", False),
         ("training/data/belt_manifest.jsonl", False),
     ],
 )

@@ -35,7 +35,8 @@ data/train/
 training/data/*.tmp
 training/data/__pycache__/
 # This repo is public: videos, photos, consent forms, models and keys never go in, wherever they are saved.
-# [mM] and so on: an iPhone names its clips IMG_1234.MOV. The exceptions are drawn or measured, not people.
+# [mM] and so on: an iPhone names its clips IMG_1234.MOV. The exceptions were each opened
+# and show no real people. Name single files only: training/eval/reports/ once held sheets of photos of people.
 *.[mM][pP]4
 *.[mM]4[vV]
 *.[mM][oO][vV]
@@ -51,8 +52,9 @@ training/data/__pycache__/
 *.[pP][tT]
 *.[tT][aA][sS][kK]
 !sample_data/synthetic_station.mp4
-!docs/img/*.png
-!training/eval/**/*.png
+!docs/img/dashboard.png
+!docs/img/hold.png
+!training/eval/learning_curve.png
 *.sqlite3-*
 .env.*
 !.env.example
