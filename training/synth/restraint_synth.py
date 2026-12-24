@@ -602,6 +602,26 @@ def draw_front(cv, rng, s, cx, seat_col, bar_col, pad_col, skin, shirt, pants, h
 
 
 def finish(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None) -> tuple[np.ndarray, dict]:
+    crop, vis, dark = camera(cv, rng, meta, cond, geo)
+    meta["restraint_visible_frac"] = round(vis.get("restraint", 0.0), 3)
+    # Label consistency: a mostly hidden restraint is NOT_VISIBLE; a hidden indicator turns LOCKED into
+    # CLOSED (unverified). Labels only ever move toward the less "secure" class.
+    if meta.get("has_restraint") and meta["label"] != "NOT_VISIBLE" and vis.get("restraint", 0.0) < 0.4:
+        meta["label_changed_from"] = meta["label"]
+        meta["label"] = "NOT_VISIBLE"
+    if meta["label"] == "LOCKED" and vis.get("indicator", 0.0) < 0.5:
+        meta["label_changed_from"] = "LOCKED"
+        meta["label"] = "CLOSED"
+    out = sensor(crop, rng, meta, cond, dark)
+    meta["class"] = CLASSES.index(meta["label"])
+    return out, meta
+
+
+def camera(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None, masks_out: dict | None = None) -> tuple[np.ndarray, dict[str, float], bool]:
+    """Lighting, flip, perspective and the seat-bbox crop window. Returns the crop, the visible fraction of
+    every registered part inside the final crop (occlusion AND out-of-frame), and whether it is dark.
+    Shared with belt_synth.py; the label rules stay with each renderer. If ``masks_out`` is a dict, it receives
+    the visible mask of every registered part, aligned with the crop."""
     img = cv.img
     # cast shadow
     if rng.random() < 0.4:
@@ -669,18 +689,15 @@ def finish(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None) -> tuple[n
     vis = {}
     for k, (v, f) in masks.items():
         vw = cv2.warpPerspective(np.ascontiguousarray(v), M, (W, W), flags=cv2.INTER_NEAREST)[y0 : y0 + sh, x0 : x0 + sw]
+        if masks_out is not None:
+            masks_out[k] = vw
         fw = cv2.warpPerspective(np.ascontiguousarray(f), M, (W, W), flags=cv2.INTER_NEAREST)
         vis[k] = float(vw.sum() / max(fw.sum(), 1e-6))
-    meta["restraint_visible_frac"] = round(vis.get("restraint", 0.0), 3)
-    # Label consistency: a mostly hidden restraint is NOT_VISIBLE; a hidden indicator turns LOCKED into
-    # CLOSED (unverified). Labels only ever move toward the less "secure" class.
-    if meta.get("has_restraint") and meta["label"] != "NOT_VISIBLE" and vis.get("restraint", 0.0) < 0.4:
-        meta["label_changed_from"] = meta["label"]
-        meta["label"] = "NOT_VISIBLE"
-    if meta["label"] == "LOCKED" and vis.get("indicator", 0.0) < 0.5:
-        meta["label_changed_from"] = "LOCKED"
-        meta["label"] = "CLOSED"
-    # optics / sensor
+    return crop, vis, dark
+
+
+def sensor(crop: np.ndarray, rng, meta: dict, cond: dict, dark: bool) -> np.ndarray:
+    """Optics and sensor: blur, resolution loss, noise, JPEG, resize to OUT_SIZE."""
     if rng.random() < 0.25 * cond["blur"]:
         k = int(rng.integers(3, 10))
         ker = np.zeros((k, k), np.float32)
@@ -701,9 +718,7 @@ def finish(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None) -> tuple[n
     qj = int(rng.uniform(25, 95))
     crop = cv2.imdecode(cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, qj])[1], cv2.IMREAD_COLOR)
     meta["jpeg_q"] = qj
-    out = cv2.resize(crop, (OUT_SIZE, OUT_SIZE), interpolation=cv2.INTER_LINEAR if small < OUT_SIZE else cv2.INTER_AREA)
-    meta["class"] = CLASSES.index(meta["label"])
-    return out, meta
+    return cv2.resize(crop, (OUT_SIZE, OUT_SIZE), interpolation=cv2.INTER_LINEAR if small < OUT_SIZE else cv2.INTER_AREA)
 
 
 # --------------------------------------------------------------------------- CLI
