@@ -3,6 +3,27 @@
  "split": "real val only",
  "base": "p1",
  "base_sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405",
+ "data": {
+  "val": {
+   "listed": 1343,
+   "found": 1343,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975",
+   "skipped": {
+    "excluded": 204,
+    "unlabelled": 64,
+    "unsure": 213,
+    "staged": 0
+   },
+   "usable": {
+    "train": 6814,
+    "val": 1343,
+    "test": 1082
+   }
+  }
+ },
  "runs": {
   "p2": {
    "model_sha256": "79ab78e20a80bad8ac7c8bc38b64a7bdbdfd1098e11746df32e7c73ac834bad4",

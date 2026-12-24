@@ -107,7 +107,7 @@ The last column compares with `p1` on the same crops, resampling 592 photo group
 | **before: `p1` (shipped)** | - | 0.872 | 69 / 22 / 55 | 0.76 / 0.56 | - |
 | `p2` (earlier) | more weight on wrist crops, more low-res | 0.875 | 70 / 27 / 54 | 0.72 / 0.56 | +0.003 (-0.035 to +0.042) |
 | `p3_noisy03` (earlier) | less weight on noisy positives | 0.860 | 82 / 29 / 42 | 0.74 / 0.66 | -0.012 (-0.046 to +0.022) |
-| `t5_phone_base` | nothing: the `p1` recipe again | 0.873 | 68 / 12 / 56 | 0.85 / 0.55 | +0.001 (-0.030 to +0.033) |
+| `t5_phone_base` | no intended change (but see the epoch rule below) | 0.873 | 68 / 12 / 56 | 0.85 / 0.55 | +0.001 (-0.030 to +0.033) |
 | `t5_phone_deg` | camera degradation on half the crops (`--degrade-p 0.5`) | 0.875 | 71 / 14 / 53 | 0.84 / 0.57 | +0.003 (-0.025 to +0.031) |
 | `t5_phone_lpft` | one warm-up epoch of the last layers only (`--lpft-epochs 1`) | 0.875 | 69 / 18 / 55 | 0.79 / 0.56 | +0.003 (-0.034 to +0.042) |
 | `t5_phone_focal` | focal loss | - | - | - | **incomplete**: a Windows restart stopped it after 6 epochs; not exported or compared |
@@ -115,10 +115,11 @@ The last column compares with `p1` on the same crops, resampling 592 photo group
 
 * **No run can be told apart from `p1`.** Every interval contains 0. The largest gain (0.003) is about a tenth
   of the interval's half-width.
-* **Fewer false alarms are not a win either.** The unchanged recipe trained again went from 22 to 12 false
-  positives by chance alone: `t5_phone_base` is the same recipe and seed, but the augmentation is not fully
-  seeded. The 11 to 18 of the changed runs are in that range.
-* One repeat shows that chance matters; it does not measure its full size. No run with a different seed was made.
+* **Fewer false alarms are not a win either.** `t5_phone_base`, trained again without an intended recipe change, went from
+  22 to 12 false positives. The changed runs have 11 to 18, about the same range. This is not proven to be chance alone:
+  the seed of `p1` was not recorded, and its best epoch was chosen by the balanced accuracy on all val crops, not by
+  the score above. The augmentation is also not fully seeded. New runs record their seed.
+* One repeat does not measure how much chance matters. No run with a different seed was made.
 * These val scores are slightly too good for every run, because the best epoch was chosen on the same val set.
 * **The test set was not used**, because the final pick is still the shipped model. Its test numbers above are
   unchanged. So it is also not known whether a Task 5 run finds any of the 41 phones in our own clips.

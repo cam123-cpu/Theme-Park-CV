@@ -2,8 +2,33 @@
  "task": "phone",
  "name": "t5_phone_lpft",
  "split": "real val only",
- "time": "2026-12-24T04:45:42",
+ "time": "2026-12-24T15:27:55",
  "model_sha256": "b6c4b128963e66f299c3e097ac0271575bab0ef2873787be74457fa229559bff",
+ "data": {
+  "val": {
+   "listed": 1343,
+   "found": 1343,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975",
+   "skipped": {
+    "excluded": 204,
+    "unlabelled": 64,
+    "unsure": 213,
+    "staged": 0
+   },
+   "usable": {
+    "train": 6814,
+    "val": 1343,
+    "test": 1082
+   }
+  }
+ },
+ "label_sources": {
+  "open_images_bbox": 1343
+ },
+ "n_groups": 592,
  "real_val": {
   "n": 1343,
   "n_positive": 124,
