@@ -15,6 +15,8 @@ What it guarantees:
   * One filming day of one ride is one group, and a group lives in exactly ONE split. You choose it;
     a second import of that day into another split is refused (it would leak test data into training).
     All manifests are checked, not only the ones written here.
+  * A confirmed label never moves to a different picture: once a person has labelled or excluded a seat of a
+    clip, importing that clip again with that seat drawn differently is refused.
   * Nothing is trainable until a person confirms it. ``--state`` and ``--belt-state`` only
     pre-fill a suggestion (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
 
@@ -68,6 +70,19 @@ def check_split(group: str, split: str) -> None:
                                  "A filming day cannot be in two splits.")  # fmt: skip
 
 
+def check_seats_unchanged(group: str, camera_name: str, clip: str, polygons: dict[str, list]) -> None:
+    """Record ids name the frame and the seat, not the pixels, so redrawn seats would put old answers on new crops."""
+    for task in ALL_TASKS:
+        for r in C.read_manifest(task):
+            if (r.get("group_id"), r.get("camera_id"), r.get("clip_id")) != (group, camera_name, clip):
+                continue
+            decided = r.get("label_source") in ("human", "ai_assisted") or r.get("excluded")
+            seat = r.get("seat_id")
+            if decided and seat in polygons and r.get("seat_polygon", polygons[seat]) != polygons[seat]:
+                raise SystemExit(f"seat {seat} is drawn differently than when this clip was labelled ({task} manifest). "
+                                 "Import it with the same seats file as before.")  # fmt: skip
+
+
 def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, split: str, consent_ref: str,
                 state: str | None = None, belt_state: str | None = None, fps: float = 1.0, start: float = 0.0,
                 end: float | None = None) -> dict[str, list[dict]]:  # fmt: skip
@@ -119,6 +134,9 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
             calib = CameraCalibration(camera, frame.shape[1], frame.shape[0])
             if calib.aspect_mismatch:
                 raise SystemExit(calib.mismatch_message((w, h)) + "; redraw the seats on a frame of this video")
+            polygons = {s: [[round(float(v), 1) for v in pt] for pt in poly] for s, poly in calib.seat_polygons.items()}
+            if not recs["restraint"]:  # before the first picture is written
+                check_seats_unchanged(group, camera_name, clip, polygons)
             for seat, poly in calib.seat_polygons.items():
                 crop = VideoSource._crop(frame, poly)
                 if crop.size == 0:
@@ -137,7 +155,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
                         source=SOURCE, license="own footage, consented", split=split, sha256=C.sha256_bytes(png),
                         parent_image_id=group, group_id=group, split_reason="chosen at import (whole filming day)",
                         ride_id=ride, capture_day=day, camera_id=camera_name, clip_id=clip, clip_time_s=round(t, 2),
-                        seat_id=seat, consent_ref=consent_ref, crop_method="app.vision.pipeline.VideoSource._crop"))  # fmt: skip
+                        seat_id=seat, seat_polygon=polygons[seat], consent_ref=consent_ref, crop_method="app.vision.pipeline.VideoSource._crop"))  # fmt: skip
     finally:
         cap.release()
     if not recs["restraint"]:
