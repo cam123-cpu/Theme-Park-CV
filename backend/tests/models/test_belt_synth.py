@@ -106,8 +106,9 @@ def test_contact_sheet_shows_100_labelled_tiles(B, tmp_path):
 
 # --------------------------------------------------------------------------- label safety
 
-GOOD = {"strap_src_px": 6.0, "luma": 90.0, "strap_area_px": 400, "view": "front",
-        "contrast": {"belt": 30.0, "buckle": 30.0, "tongue": 30.0}, "washed": {}}  # fmt: skip
+GOOD = {"strap_src_px": 6.0, "luma": 90.0, "strap_area_px": 400, "view": "front", "latch_src_area": 40.0,
+        "contrast": {"belt": 30.0, "buckle": 30.0, "tongue": 30.0, "latch": 30.0, "latch_vs_strap": 30.0, "latch_vs_housing": 30.0},
+        "washed": {}}  # fmt: skip
 ALL_VIS = {"belt": 1.0, "buckle": 1.0, "latch": 1.0, "tongue": 1.0, "gap": 1.0, "lap": 1.0}
 
 
@@ -139,8 +140,8 @@ def test_strap_across_lap_with_buckle_missing_is_not_buckled(B):
         {"strap_src_px": 2.0},
         {"luma": 10.0},
         {"strap_area_px": 20},
-        {"contrast": {"belt": 5.0, "buckle": 30.0}},
-        {"contrast": {"belt": 30.0, "buckle": 5.0, "buckle_vs_strap": 5.0}},
+        {"contrast": {**GOOD["contrast"], "belt": 5.0}},
+        {"contrast": {**GOOD["contrast"], "buckle": 5.0, "buckle_vs_strap": 5.0}},
         {"washed": {"buckle": 0.8}},
         {"washed": {"belt": 0.9}},
     ],
@@ -169,10 +170,11 @@ def test_decide_label_never_produces_buckled_from_anything_else(B):
     for _ in range(3000):
         vis = {k: float(rng.uniform(0, 1)) for k in ALL_VIS if rng.random() < 0.8}
         m = {
-            "label": str(rng.choice(B.CLASSES)), "belt_mode": str(rng.choice(["buckled", "draped", "lying", "hanging", "behind", "sat_on"])),
+            "label": str(rng.choice(B.CLASSES)), "belt_mode": str(rng.choice(["buckled", "draped", "lying", "hanging", "behind", "sat_on", "near_miss"])),
             "view": str(rng.choice(["front", "side"])), "strap_src_px": float(rng.uniform(0, 10)),
             "luma": float(rng.uniform(0, 200)), "strap_area_px": int(rng.integers(0, 800)),
-            "contrast": {k: float(rng.uniform(0, 40)) for k in ("belt", "buckle", "tongue", "buckle_vs_strap", "tongue_vs_strap")},
+            "contrast": {k: float(rng.uniform(0, 40)) for k in ("belt", "buckle", "tongue", "buckle_vs_strap", "tongue_vs_strap",
+                                                                    "latch", "latch_vs_strap", "latch_vs_housing")},
             "washed": {k: float(rng.uniform(0, 0.5)) for k in ALL_VIS},
         }  # fmt: skip
         out = B.decide_label(m, vis)
@@ -187,6 +189,8 @@ def test_rendered_buckled_crops_meet_every_visibility_rule(B, batch):
             assert v["belt"] >= B.MIN_BELT_VIS and v["buckle"] >= B.MIN_BUCKLE_VIS and v["latch"] >= B.MIN_LATCH_VIS
             assert c["belt"] >= B.MIN_BELT_CONTRAST
             assert max(c["buckle"], c["buckle_vs_strap"]) >= B.MIN_BUCKLE_CONTRAST
+            assert min(c["latch"], c["latch_vs_strap"], c["latch_vs_housing"]) >= B.MIN_LATCH_CONTRAST
+            assert m["latch_src_area"] >= B.MIN_LATCH_SRC_AREA
             assert m["strap_src_px"] >= B.MIN_STRAP_PX and m["luma"] >= B.MIN_LUMA
         if "label_changed_from" in m:
             assert m["label"] == "NOT_VISIBLE"  # labels only ever move toward the less secure class

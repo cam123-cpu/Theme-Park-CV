@@ -1,18 +1,21 @@
 """Procedural 2D renderer for synthetic seat-belt crops (OpenCV + numpy only). Built on restraint_synth.py.
 
-    training/.venv/Scripts/python training/synth/belt_synth.py --n 1000 --seed 1 --out data/synth/belt/t2_b1
+    training/.venv/Scripts/python training/synth/belt_synth.py --n 1000 --seed 1 --out data/synth/belt/<new folder>
 
 Every crop is ONE seat as the pipeline would crop it, the same framing as the lap-bar crops. Labels (training
 class order = the 3 scores of contract 2, ``belt_classifier.onnx``):
 
     0 UNBUCKLED     the belt is visibly NOT fastened across the lap (sub-mode in ``belt_mode``):
                       draped   strap across the lap, tongue next to but outside the buckle (a visible gap)
+                      near_miss  the same with a gap of only 0.1-1.5 strap widths; when that gap cannot be read
+                                 the crop is NOT_VISIBLE (never BUCKLED)
                       hanging  halves hanging at the seat sides, a loose end visible
                       lying    empty seat, halves lying on the cushion with a visible gap
                       behind   fastened behind the rider's back (misuse; lap visibly empty)
                       sat_on   rider sits on the belt (misuse; strap under the thighs)
     1 BUCKLED       tongue inserted, AND the strap, the buckle and the latch junction are visible in the crop, with
-                    enough pixels, light and contrast, in a front view (from the side the latch cannot be checked)
+                    enough pixels, light and contrast (the metal tongue must stand out from its surroundings, its
+                    strap and the housing), in a front view (from the side the latch cannot be checked)
     2 NOT_VISIBLE   no belt, buckle / evidence hidden (arm, bag, jacket, lap bar, panel, out of frame), too dark,
                     or no seat at all
 
@@ -34,9 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import sys
-from multiprocessing import Pool
 from pathlib import Path
 
 import cv2
@@ -44,9 +45,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import restraint_synth as R  # noqa: E402
+import synth_io as IO  # noqa: E402
 from restraint_synth import HAIR, SKIN, Canvas, W, ik, pick, rand_color, rot  # noqa: E402
 
-REPO = R.REPO
 CLASSES = ("UNBUCKLED", "BUCKLED", "NOT_VISIBLE")  # contract 2 order
 OUT_SIZE = R.OUT_SIZE
 
@@ -59,6 +60,9 @@ MIN_STRAP_PX = 3.0  # strap width in source pixels (before the resize to OUT_SIZ
 MIN_LUMA = 30.0  # mean grey level of the final crop: darker cannot be read
 MIN_BELT_CONTRAST = 12.0  # colour difference (CIELAB delta E) strap vs its surroundings in the final crop
 MIN_BUCKLE_CONTRAST = 15.0  # the same for the buckle (vs surroundings or vs its strap), needed for BUCKLED
+MIN_LATCH_CONTRAST = 15.0  # the tongue in the buckle vs its surroundings, its strap AND the housing, for BUCKLED
+MIN_LATCH_SRC_AREA = 16.0  # visible tongue pixels in the source crop (before the resize), for BUCKLED
+MIN_GAP_SRC_PX = 3.0  # near miss: the gap in source pixels; smaller cannot be told from a closed latch
 MAX_WASHED = 0.25  # share of a deciding part's pixels blown out to white (glare): above it, it cannot be read
 MAX_WASHED_BELT = 0.4  # the same for the strap, for any belt label
 MIN_STRAP_AREA = 80  # visible strap pixels in the final 160 px crop: a sliver proves nothing
@@ -66,8 +70,10 @@ MIN_STRAP_AREA = 80  # visible strap pixels in the final 160 px crop: a sliver p
 DEFAULT_COND = {
     "dark": 1.0, "glare": 1.0, "blur": 1.0, "occluded": 1.0, "front": 1.0, "side": 0.3, "empty": 1.0,
     "unbuckled": 1.0, "buckled": 1.0, "not_visible": 1.0, "lapbar": 1.0, "bag": 1.0, "distractor": 1.0,
+    "near_miss": 1.0,  # 0 gives the images of seed 1 as first drawn (t2_b1)
     "real_texture": 0.0,
     "real_bg": 0.0,  # off: the "person-free" demo-clip patches in data/synth/bg can still contain real people
+    "bg_dir": None, "allow_eval_bg": False,  # as in restraint_synth
     "lowres": 0.5,  # a belt needs more pixels than a lap bar: fewer very small crops (they become NOT_VISIBLE)
 }  # fmt: skip
 
@@ -223,7 +229,8 @@ def _tangent(pts: np.ndarray) -> float:
 
 
 def render(seed: int, idx: int, cond: dict) -> tuple[np.ndarray, dict]:
-    cond = {**DEFAULT_COND, **cond, "real_crop_bg": 0.0}  # real no-lap-bar crops may show belts: never as bg
+    cond = {k: v for k, v in cond.items() if k != "real_crop_bg"}  # real no-lap-bar crops may show belts: never as bg
+    cond = IO.check_conditions(cond, DEFAULT_COND)
     rng = np.random.default_rng([seed, idx])
     meta: dict = {"seed": seed, "idx": idx}
     label = pick(rng, {"UNBUCKLED": 1.3 * cond["unbuckled"], "BUCKLED": 1.25 * cond["buckled"],
@@ -238,22 +245,20 @@ def render(seed: int, idx: int, cond: dict) -> tuple[np.ndarray, dict]:
     elif label == "BUCKLED":
         belt_mode = "buckled"
     elif view == "front":
-        belt_mode = pick(rng, {"draped": 1.5, "hanging": 1.0, "behind": 0.5, "sat_on": 0.4})
+        belt_mode = pick(rng, {"draped": 1.5, "hanging": 1.0, "behind": 0.5, "sat_on": 0.4, "near_miss": cond["near_miss"]})
     else:
         belt_mode = pick(rng, {"hanging": 1.0, "behind": 0.5})
     if view == "side" and belt_mode in ("draped", "sat_on", "behind"):
         belt_mode = "hanging"  # from the side these leave nothing to see; a loose end can be seen
     p_empty = 0.2 * cond["empty"] / (0.2 * cond["empty"] + 0.8)
     rider = rng.random() >= p_empty
-    if belt_mode in ("buckled", "draped", "behind", "sat_on"):
+    if belt_mode in ("buckled", "draped", "near_miss", "behind", "sat_on"):
         rider = True  # those need a rider; an empty seat only gets hanging halves or no belt
     occluded = belt_mode is not None and nv_mode is None and rng.random() < 0.12 * cond["occluded"]
     meta.update(label=label, belt_mode=belt_mode, nv_mode=nv_mode, view=view, rider=bool(rider),
                 forced_occluder=bool(occluded))
 
-    img, bgk = R.background(rng, cond)
-    meta["bg"] = bgk
-    cv = Canvas(img, rng)
+    cv = Canvas(R.background(rng, cond, meta), rng, cond)
     if nv_mode == "background":
         return finish(cv, rng, meta, cond, None)
     if nv_mode == "standing":
@@ -393,16 +398,20 @@ def draw_front(cv, rng, meta, cond, s, cx, look, rider, arm_pose, belt_mode, lap
         cv.register("belt", m)
         cv.register("buckle", bk)
         cv.register("latch", latch)
-    elif belt_mode == "draped":
-        gap = rng.uniform(1.8, 3.5) * bw
+    elif belt_mode in ("draped", "near_miss"):
+        near = belt_mode == "near_miss"
+        gap = (rng.uniform(0.1, 1.5) if near else rng.uniform(1.8, 3.5)) * bw
         cR = np.array([(aR[0] + b[0]) / 2, b[1] + rng.uniform(-0.005, 0.015) * W])
         right = bezier(b, cR, aR)[::-1]  # housing half: ends at b
         ang_h = _tangent(right)  # direction the housing half arrives at b (pointing left, toward the tongue)
         dh = np.array([math.cos(math.radians(ang_h)), math.sin(math.radians(ang_h))])
-        mouth = b + dh * 1.25 * bw
+        mouth = b + dh * (1.3 if near else 1.25) * bw
         tip = mouth + dh * gap
         pt = tip + dh * 1.2 * bw + np.array([0, rng.uniform(-0.01, 0.03) * W])
         cL = np.array([(aL[0] + pt[0]) / 2, max(aL[1], pt[1]) + rng.uniform(0.0, 0.02) * W])
+        if near:  # the tongue lines up with the housing and stops just short of it
+            pt = tip + dh * 1.2 * bw
+            cL = pt + rot(dh * 2.0 * bw, (0.0, 0.0), rng.uniform(-10, 10))
         left = bezier(aL, cL, pt)
         ang_t = _tangent(left)
         m = np.maximum(paint_strap(cv, rng, left, bw, col), paint_strap(cv, rng, right, bw, col))
@@ -412,8 +421,14 @@ def draw_front(cv, rng, meta, cond, s, cx, look, rider, arm_pose, belt_mode, lap
         cv.register("belt", m)
         cv.register("buckle", hs)
         cv.register("tongue", tg)
-        cv.register("gap", Canvas.m_caps([pt + dt * 1.2 * bw, mouth], max(2.0, 0.5 * bw)))
-        meta["gap_px"] = round(float(np.linalg.norm(pt + dt * 1.2 * bw - mouth)), 1)
+        te = pt + dt * 1.2 * bw
+        if near:  # only the space between the two ends, so its pixels can be compared with both
+            nrm = np.array([-dh[1], dh[0]]) * 0.4 * bw
+            cv.register("gap", Canvas.m_poly([te - nrm, te + nrm, mouth + nrm, mouth - nrm]))
+        else:
+            cv.register("gap", Canvas.m_caps([te, mouth], max(2.0, 0.5 * bw)))
+        meta["gap_px"] = round(float(np.linalg.norm(te - mouth)), 1)
+        meta["gap_strap_widths"] = round(meta["gap_px"] / float(bw), 2)
     elif belt_mode == "hanging":
         if rider:  # hanging down the seat sides
             eL = aL + np.array([rng.uniform(-0.03, 0.01) * W, rng.uniform(0.08, 0.17) * W])
@@ -618,6 +633,10 @@ def decide_label(meta: dict, vis: dict[str, float]) -> str:
         return "NOT_VISIBLE"  # strap blends into the clothes / seat
     if label == "BUCKLED" and max(con.get("buckle", 0.0), con.get("buckle_vs_strap", 0.0)) < MIN_BUCKLE_CONTRAST:
         return "NOT_VISIBLE"
+    if label == "BUCKLED" and min(con.get(k, 0.0) for k in ("latch", "latch_vs_strap", "latch_vs_housing")) < MIN_LATCH_CONTRAST:
+        return "NOT_VISIBLE"  # the tongue cannot be told apart: a housing on a strap looks the same unfastened
+    if label == "BUCKLED" and meta.get("latch_src_area", 0.0) < MIN_LATCH_SRC_AREA:
+        return "NOT_VISIBLE"
     if label == "BUCKLED" and meta.get("view") != "front":
         return "NOT_VISIBLE"  # side view: the buckle is seen edge-on, a fastened latch cannot be verified
     if label == "BUCKLED":
@@ -625,7 +644,7 @@ def decide_label(meta: dict, vis: dict[str, float]) -> str:
     elif label == "UNBUCKLED":
         mode = meta.get("belt_mode")
         free_end = max(vis.get("tongue", 0.0), vis.get("buckle", 0.0))  # a loose tongue or empty housing
-        if mode in ("draped", "lying"):  # the gap, both ends of it, and the strap must be seen
+        if mode in ("draped", "near_miss", "lying"):  # the gap, both ends of it, and the strap must be seen
             ok = belt >= MIN_BELT_VIS and min(vis.get(k, 0.0) for k in ("gap", "tongue", "buckle")) >= MIN_EVIDENCE_VIS
         elif mode == "hanging":  # the strap, a free end and the empty lap must be seen
             ok = belt >= MIN_BELT_VIS and free_end >= MIN_EVIDENCE_VIS and vis.get("lap", 0.0) >= MIN_EVIDENCE_VIS
@@ -639,8 +658,11 @@ def decide_label(meta: dict, vis: dict[str, float]) -> str:
         def legible(k: str) -> bool:
             return vis.get(k, 0.0) >= MIN_EVIDENCE_VIS and max(con.get(k, 0.0), con.get(f"{k}_vs_strap", 0.0)) >= MIN_BELT_CONTRAST
         mode = meta.get("belt_mode")
-        if mode in ("draped", "lying"):
+        if mode in ("draped", "near_miss", "lying"):
             ok = legible("tongue") and legible("buckle")
+            if mode == "near_miss":  # a gap this small counts only when it is clearly there
+                ok = ok and meta.get("gap_src_px", 0.0) >= MIN_GAP_SRC_PX
+                ok = ok and min(con.get("gap_vs_tongue", 0.0), con.get("gap_vs_housing", 0.0)) >= MIN_BELT_CONTRAST
         elif mode == "hanging":
             ok = legible("tongue") or legible("buckle")
         elif mode == "sat_on":
@@ -679,7 +701,7 @@ def contrast(out: np.ndarray, mask: np.ndarray | None) -> float:
 
 
 def contrast_vs_strap(out: np.ndarray, part: np.ndarray | None, strap: np.ndarray | None) -> float:
-    """CIELAB colour difference between a part (the buckle) and the strap right next to it (within ~4 px of
+    """CIELAB colour difference between a part (the buckle) and the strap (or another part) right next to it (within ~4 px of
     the final image), both as visible in the final image. 0 when either is not visible."""
     if part is None or strap is None:
         return 0.0
@@ -720,13 +742,27 @@ def finish(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None) -> tuple[n
     for k in ("buckle", "tongue"):  # a metal part is legible if it stands out from its surroundings OR its strap
         if k in masks:
             meta["contrast"][f"{k}_vs_strap"] = round(contrast_vs_strap(out, masks.get(k), masks.get("belt")), 1)
+    scale = meta["src_px"] / crop.shape[1]  # source pixels per crop pixel
+    if "latch" in masks:
+        latch = masks["latch"]
+        housing = np.clip(masks["buckle"] - latch, 0.0, 1.0)
+        bare = np.clip(masks["belt"] - masks["buckle"], 0.0, 1.0)  # the strap mask also runs on under the housing
+        meta["contrast"]["latch"] = round(contrast(out, latch), 1)
+        meta["contrast"]["latch_vs_strap"] = round(contrast_vs_strap(out, latch, bare), 1)
+        meta["contrast"]["latch_vs_housing"] = round(contrast_vs_strap(out, latch, housing), 1)
+        meta["latch_src_area"] = round(float(latch.sum()) * scale**2, 1)
+    if meta.get("belt_mode") == "near_miss" and "gap" in masks:
+        meta["contrast"]["gap_vs_tongue"] = round(contrast_vs_strap(out, masks["gap"], masks["tongue"]), 1)
+        meta["contrast"]["gap_vs_housing"] = round(contrast_vs_strap(out, masks["gap"], masks["buckle"]), 1)
+        meta["gap_src_px"] = round(meta["gap_px"] * scale, 2)
     if "belt_width_px" in meta:
-        meta["strap_src_px"] = round(meta["belt_width_px"] * meta["src_px"] / crop.shape[1], 2)
+        meta["strap_src_px"] = round(meta["belt_width_px"] * scale, 2)
     meta["luma"] = round(float(out.mean()), 1)
     new = decide_label(meta, vis)
     if new != meta["label"]:
         meta["label_changed_from"] = meta["label"]
         meta["label"] = new
+    R.record_photos(cv, meta)
     meta["class"] = CLASSES.index(meta["label"])
     return out, meta
 
@@ -736,36 +772,19 @@ def finish(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None) -> tuple[n
 
 def _work(args) -> list[dict]:
     seed, lo, hi, out, cond = args
-    R.REAL_TEXTURE_P = float(cond.get("real_texture", 0.0))
     recs = []
     for i in range(lo, hi):
         img, meta = render(seed, i, cond)
         name = f"belt_{seed}_{i:06d}.jpg"
-        cv2.imwrite(str(Path(out) / name), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
         meta["path"] = name
+        meta["sha256"] = IO.write_new_image(Path(out) / name, img)
         recs.append(meta)
     return recs
 
 
-def generate(n: int, seed: int, out: Path, cond: dict | None = None, workers: int = 6, step: int = 250) -> list[dict]:
-    cond = {**DEFAULT_COND, **(cond or {})}
-    out.mkdir(parents=True, exist_ok=True)
-    R._bg_patches()
-    jobs = [(seed, lo, min(n, lo + step), str(out), cond) for lo in range(0, n, step)]
-    recs: list[dict] = []
-    if workers <= 1 or len(jobs) == 1:
-        for j in jobs:
-            recs += _work(j)
-    else:
-        with Pool(min(workers, len(jobs))) as pool:
-            for r in pool.imap(_work, jobs):
-                recs += r
-    with (out / "labels.jsonl").open("w", encoding="utf-8", newline="\n") as f:
-        for r in recs:
-            f.write(json.dumps(r) + "\n")
-    with (out / "meta.json").open("w", encoding="utf-8", newline="\n") as f:
-        json.dump({"n": n, "seed": seed, "conditions": cond, "classes": CLASSES, "size": OUT_SIZE}, f, indent=1)
-    return recs
+def generate(n: int, seed: int, out: Path, cond: dict | None = None, workers: int = 2, step: int = 250) -> list[dict]:
+    cond = IO.check_conditions({} if cond is None else cond, DEFAULT_COND)
+    return R.run_jobs(_work, n, seed, Path(out), cond, workers, step, CLASSES)
 
 
 def caption(r: dict) -> str:
@@ -787,14 +806,14 @@ def contact_sheet(out: Path, path: Path, n: int = 100, cols: int = 10) -> list[d
     t = 128
     tiles = []
     for r in shown:
-        im = cv2.resize(cv2.imread(str(out / r["path"])), (t, t))
+        im = cv2.resize(IO.load_record_image(out, r), (t, t))
         bar = np.zeros((18, t, 3), np.uint8)
         colr = {"UNBUCKLED": (80, 80, 255), "BUCKLED": (80, 255, 80), "NOT_VISIBLE": (220, 220, 220)}[r["label"]]
         cv2.putText(bar, caption(r)[:20], (2, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.36, colr, 1, cv2.LINE_AA)
         tiles.append(np.vstack([im, bar]))
     tiles += [np.zeros((t + 18, t, 3), np.uint8)] * ((-len(tiles)) % cols)
     rows = [np.hstack(tiles[i : i + cols]) for i in range(0, len(tiles), cols)]
-    cv2.imwrite(str(path), np.vstack(rows))
+    Path(path).write_bytes(IO.encode(np.vstack(rows), ".png"))
     return shown
 
 
@@ -802,9 +821,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--out", type=Path, default=REPO / "data" / "synth" / "belt" / "t2_b1")
+    ap.add_argument("--out", type=Path, required=True, help="a new or empty folder")
     ap.add_argument("--conditions", type=str, default="{}")
-    ap.add_argument("--workers", type=int, default=min(6, os.cpu_count() or 1))
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--sheet", type=Path, default=None)
     a = ap.parse_args()
     recs = generate(a.n, a.seed, a.out, json.loads(a.conditions), a.workers)

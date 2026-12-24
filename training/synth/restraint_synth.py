@@ -19,11 +19,12 @@ randomisation: seat / bar colours and materials (flat, gradient, glossy, texture
 shape, clothing, skin tones, hair, arm pose (on bar, raised, lap, holding phone, at side),
 camera angle (perspective warp, rotation, crop jitter), lighting (gradients, gamma, colour cast,
 cast shadows, glare), motion blur, defocus, resolution loss, sensor noise, JPEG artefacts,
-occlusion by neighbours / operator arms, and backgrounds from procedural textures or real
-person-free patches of the demo clips (data/synth/bg, from bg_patches.py).
+occlusion by neighbours / operator arms, and procedural backgrounds. Photo backgrounds and textures
+(bg_patches.py) are off by default and never come from a clip we test on, unless "allow_eval_bg" is set.
 
 Deterministic: crop i of a run with seed s is rendered from np.random.default_rng([s, i]) and does
-not depend on worker count. Labels and render parameters go to <out>/labels.jsonl.
+not depend on worker count. Labels and render parameters go to <out>/labels.jsonl, written last; <out> must
+be a new or empty folder.
 """
 
 from __future__ import annotations
@@ -31,12 +32,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
+import sys
 from multiprocessing import Pool
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import synth_io as IO  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 BG_DIR = REPO / "data" / "synth" / "bg"
@@ -44,29 +48,33 @@ BG_DIR = REPO / "data" / "synth" / "bg"
 CLASSES = ("OPEN", "PARTIAL", "CLOSED", "LOCKED", "NOT_VISIBLE")
 W = 320  # scene canvas (px); the crop window is cut from it and resized to --size
 OUT_SIZE = 160
-REAL_TEXTURE_P = float(os.environ.get("CTD_SYNTH_REAL_TEXTURE", "0.0"))  # overridden per run by conditions["real_texture"]
 
 # Default sampling weights of the conditions (hard-negative mining multiplies these).
 DEFAULT_COND = {
     "dark": 1.0, "glare": 1.0, "blur": 1.0, "lowres": 1.0, "occluded": 1.0, "otsr": 1.0, "lapbar": 1.0,
-    "front": 1.0, "side": 1.0, "empty": 1.0, "hands_on_bar": 1.0, "phone": 1.0, "real_bg": 1.0,
+    "front": 1.0, "side": 1.0, "empty": 1.0, "hands_on_bar": 1.0, "phone": 1.0,
     "partial": 1.0, "open": 1.0, "closed": 1.0, "locked": 1.0, "not_visible": 1.0,
     "real_texture": 0.0,  # probability that a part gets a real-photo luminance texture (round 3+)
     "real_crop_bg": 0.0,  # probability of a real TRAIN no-restraint crop as background (round 4+)
+    "real_bg": 0.0,  # photo backgrounds. Was 1.0 up to r4, with patches of clips that are also in the test split
+    "bg_dir": None,  # folder made by bg_patches.py (default: BG_DIR)
+    "allow_eval_bg": False,  # accept patches of test clips: only to rebuild the old sets
 }  # fmt: skip
 
 SKIN = [(60, 85, 125), (75, 110, 160), (95, 135, 190), (120, 160, 215), (140, 180, 230), (45, 60, 90), (35, 48, 70)]
 HAIR = [(20, 20, 25), (30, 40, 60), (40, 70, 110), (90, 140, 190), (160, 160, 160), (15, 15, 15), (60, 50, 140)]
 
-_BG_CACHE: list[np.ndarray] | None = None
+_BG_CACHE: dict[tuple[str, bool], tuple[list[tuple[str, np.ndarray]], dict]] = {}
 _YY, _XX = np.mgrid[0:W, 0:W].astype(np.float32) / W
 
 
-def _bg_patches() -> list[np.ndarray]:
-    global _BG_CACHE
-    if _BG_CACHE is None:
-        _BG_CACHE = [im for p in sorted(BG_DIR.glob("*.jpg")) if (im := cv2.imread(str(p))) is not None]
-    return _BG_CACHE
+def _bg_patches(cond: dict) -> tuple[list[tuple[str, np.ndarray]], dict]:
+    """(patches, description) for these conditions; read only when they are needed, and an error if missing."""
+    folder = REPO / cond["bg_dir"] if cond.get("bg_dir") else BG_DIR
+    key = (str(folder), bool(cond.get("allow_eval_bg", False)))
+    if key not in _BG_CACHE:
+        _BG_CACHE[key] = IO.load_patches(folder, key[1])
+    return _BG_CACHE[key]
 
 
 # --------------------------------------------------------------------------- drawing helpers
@@ -80,8 +88,10 @@ def rand_color(rng: np.random.Generator, sat: float | None = None, val: tuple[fl
     return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0].astype(np.float32)
 
 
-def material(rng: np.random.Generator, color: np.ndarray, mask: np.ndarray, xx: np.ndarray, yy: np.ndarray) -> np.ndarray:
-    """Per-pixel colour field for a part: gradient + optional texture + optional specular band."""
+def material(rng: np.random.Generator, color: np.ndarray, mask: np.ndarray, xx: np.ndarray, yy: np.ndarray,
+             tex_p: float = 0.0, pats: list | None = None, used: list | None = None) -> np.ndarray:
+    """Per-pixel colour field for a part: gradient + optional texture + optional specular band. With probability
+    ``tex_p`` the texture comes from a photo patch, whose name is added to ``used``."""
     ang = rng.uniform(0, 2 * np.pi)
     g = xx * math.cos(ang) + yy * math.sin(ang)
     sel = mask > 0
@@ -89,10 +99,10 @@ def material(rng: np.random.Generator, color: np.ndarray, mask: np.ndarray, xx: 
     field = color[None, None, :] * (1.0 + rng.uniform(0.2, 1.4) * g[..., None])
     style = rng.random()
     h, w = mask.shape
-    pats = _bg_patches() if REAL_TEXTURE_P > 0 else []
-    if pats and rng.random() < REAL_TEXTURE_P:
-        # photo texture: luminance detail of a real person-free patch, tinted to the part colour
-        pt = pats[int(rng.integers(len(pats)))]
+    if tex_p > 0 and rng.random() < tex_p:
+        # photo texture: luminance detail of a real patch, tinted to the part colour
+        name, pt = pats[int(rng.integers(len(pats)))]
+        used.append(name)
         pt = cv2.resize(pt, (max(w, 8) * 2, max(h, 8) * 2)) if min(pt.shape[:2]) < 2 * max(h, w) else pt
         y0, x0 = int(rng.integers(0, pt.shape[0] - h + 1)), int(rng.integers(0, pt.shape[1] - w + 1))
         lum = pt[y0 : y0 + h, x0 : x0 + w].astype(np.float32).mean(2)
@@ -117,8 +127,11 @@ class Canvas:
     """Scene canvas. ``register`` marks pixels of a tracked part (restraint, indicator); every later
     ``paint`` occludes tracked parts, so visibility of the label-deciding parts is measured, not assumed."""
 
-    def __init__(self, img: np.ndarray, rng: np.random.Generator) -> None:
+    def __init__(self, img: np.ndarray, rng: np.random.Generator, cond: dict | None = None) -> None:
         self.img = img.astype(np.float32)
+        self.tex_p = float((cond or {}).get("real_texture", 0.0))
+        self.tex_pats = _bg_patches(cond)[0] if self.tex_p > 0 else None
+        self.tex_used: list[str] = []
         self.rng = rng
         self.vis: dict[str, np.ndarray] = {}
         self.full: dict[str, np.ndarray] = {}
@@ -140,7 +153,8 @@ class Canvas:
         x0, y0, x1, y1 = max(0, x - 2), max(0, y - 2), min(W, x + w + 2), min(W, y + h + 2)
         ms = mask[y0:y1, x0:x1]
         a = cv2.GaussianBlur(ms.astype(np.float32) / 255.0, (3, 3), 0)
-        field = material(self.rng, color, ms, _XX[y0:y1, x0:x1], _YY[y0:y1, x0:x1])
+        field = material(self.rng, color, ms, _XX[y0:y1, x0:x1], _YY[y0:y1, x0:x1],
+                         self.tex_p, self.tex_pats, self.tex_used)
         if outline and self.rng.random() < 0.6:
             edge = cv2.morphologyEx(ms, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).astype(np.float32) / 255.0
             field = field * (1 - 0.5 * edge[..., None])
@@ -200,35 +214,48 @@ def ik(sh, hand, l1: float, l2: float, bend: float) -> np.ndarray:
 # --------------------------------------------------------------------------- background
 
 
-_REALBG_CACHE: list[str] | None = None
+_REALBG_CACHE: list[tuple[str, str]] | None = None
 
 
-def _real_train_negatives() -> list[str]:
-    """Paths of REAL TRAIN-split restraint crops labelled no_restraint_visible (never val/test), used
+def _real_train_negatives() -> list[tuple[str, str]]:
+    """(path, sha256) of REAL TRAIN-split restraint crops labelled no_restraint_visible (never val/test), used
     as photo backgrounds behind rendered seats (round 4+): breaks the "photo => never a hazard"
     shortcut without any label conflict (those crops contain no restraint)."""
     global _REALBG_CACHE
     if _REALBG_CACHE is None:
         man = REPO / "training" / "data" / "restraint_manifest.jsonl"
         recs = [json.loads(x) for x in man.read_text(encoding="utf-8").splitlines() if x.strip()] if man.is_file() else []
-        _REALBG_CACHE = sorted(str(REPO / r["path"]) for r in recs
-                               if r.get("split") == "train" and r.get("label") == "no_restraint_visible" and not r.get("excluded"))
+        sel = [r for r in recs if r.get("split") == "train" and r.get("label") == "no_restraint_visible" and not r.get("excluded")]
+        for r in sel:  # judged as text: data/train may itself be a link
+            parts = str(r["path"]).split("/")
+            if parts[:2] != ["data", "train"] or len(parts) < 3 or not r.get("sha256"):
+                raise IO.SynthError(f"restraint manifest: path outside data/train, or no sha256: {r['path']!r}")
+            for part in parts:
+                IO.plain_name(part)
+        if not sel:
+            raise IO.SynthError("real_crop_bg is on, but the restraint manifest lists no usable train crops")
+        _REALBG_CACHE = sorted((r["path"], r["sha256"]) for r in sel)
     return _REALBG_CACHE
 
 
-def background(rng: np.random.Generator, cond: dict) -> tuple[np.ndarray, str]:
+def background(rng: np.random.Generator, cond: dict, meta: dict) -> np.ndarray:
+    """The scene background; what it was made from is recorded in ``meta``. The random draws do not depend on
+    which files exist: missing pictures are an error, never a silent switch to another image."""
     if cond.get("real_crop_bg", 0.0) > 0 and rng.random() < cond["real_crop_bg"]:
         negs = _real_train_negatives()
-        im = cv2.imread(negs[int(rng.integers(len(negs)))]) if negs else None
-        if im is not None:
-            return cv2.resize(im, (W, W), interpolation=cv2.INTER_LINEAR).astype(np.float32), "real_train_negative"
-    pats = _bg_patches()
-    if pats and rng.random() < 0.55 * cond["real_bg"] / (0.55 * cond["real_bg"] + 0.45):
-        p = pats[int(rng.integers(len(pats)))]
+        path, sha = negs[int(rng.integers(len(negs)))]
+        im = IO.read_image(REPO / path, sha)
+        meta.update(bg="real_train_negative", bg_source=path)
+        return cv2.resize(im, (W, W), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    if rng.random() < 0.55 * cond["real_bg"] / (0.55 * cond["real_bg"] + 0.45):  # always draws, also at 0
+        pats = _bg_patches(cond)[0]
+        name, p = pats[int(rng.integers(len(pats)))]
+        meta.update(bg="real", bg_source=name)
         img = cv2.resize(p, (W, W), interpolation=cv2.INTER_LINEAR)
         if rng.random() < 0.5:
             img = img[:, ::-1]
-        return np.ascontiguousarray(img).astype(np.float32), "real"
+        return np.ascontiguousarray(img).astype(np.float32)
+    meta["bg"] = "procedural"
     kind = rng.integers(4)
     base = rand_color(rng, val=(30, 220))
     img = np.ones((W, W, 3), np.float32) * base
@@ -247,7 +274,7 @@ def background(rng: np.random.Generator, cond: dict) -> tuple[np.ndarray, str]:
         n = rng.normal(0, 1, (8, 8)).astype(np.float32)
         img = img * (1 + 0.25 * cv2.resize(n, (W, W), interpolation=cv2.INTER_CUBIC))[..., None]
     img += rng.normal(0, rng.uniform(2, 10), img.shape).astype(np.float32)
-    return np.clip(img, 0, 255), "procedural"
+    return np.clip(img, 0, 255)
 
 
 # --------------------------------------------------------------------------- scene
@@ -260,6 +287,7 @@ def pick(rng: np.random.Generator, opts: dict[str, float]) -> str:
 
 
 def render(seed: int, idx: int, cond: dict) -> tuple[np.ndarray, dict]:
+    cond = IO.check_conditions(cond, DEFAULT_COND)
     rng = np.random.default_rng([seed, idx])
     meta: dict = {"seed": seed, "idx": idx}
     label = pick(rng, {"OPEN": 1.0 * cond["open"], "PARTIAL": 1.0 * cond["partial"], "CLOSED": 1.0 * cond["closed"],
@@ -273,9 +301,7 @@ def render(seed: int, idx: int, cond: dict) -> tuple[np.ndarray, dict]:
     rider = rng.random() >= p_empty
     meta.update(label=label, nv_mode=nv_mode, restraint=rtype, view=view, rider=bool(rider))
 
-    img, bgk = background(rng, cond)
-    meta["bg"] = bgk
-    cv = Canvas(img, rng)
+    cv = Canvas(background(rng, cond, meta), rng, cond)
 
     if nv_mode == "background":
         meta["restraint"] = "none"
@@ -613,8 +639,16 @@ def finish(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None) -> tuple[n
         meta["label_changed_from"] = "LOCKED"
         meta["label"] = "CLOSED"
     out = sensor(crop, rng, meta, cond, dark)
+    record_photos(cv, meta)
     meta["class"] = CLASSES.index(meta["label"])
     return out, meta
+
+
+def record_photos(cv: Canvas, meta: dict) -> None:
+    """``photo_content`` says whether ANY pixel comes from a photo, so a set without photos can be proven."""
+    if cv.tex_used:
+        meta["texture_sources"] = sorted(set(cv.tex_used))
+    meta["photo_content"] = bool(cv.tex_used) or meta["bg"] != "procedural"
 
 
 def camera(cv: Canvas, rng, meta: dict, cond: dict, geo: dict | None, masks_out: dict | None = None) -> tuple[np.ndarray, dict[str, float], bool]:
@@ -726,61 +760,64 @@ def sensor(crop: np.ndarray, rng, meta: dict, cond: dict, dark: bool) -> np.ndar
 
 def _work(args) -> list[dict]:
     seed, lo, hi, out, cond = args
-    global REAL_TEXTURE_P
-    REAL_TEXTURE_P = float(cond.get("real_texture", 0.0))
     recs = []
     for i in range(lo, hi):
         img, meta = render(seed, i, cond)
         name = f"{seed}_{i:06d}.jpg"
-        cv2.imwrite(str(Path(out) / name), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
         meta["path"] = name
+        meta["sha256"] = IO.write_new_image(Path(out) / name, img)
         recs.append(meta)
     return recs
 
 
-def generate(n: int, seed: int, out: Path, cond: dict | None = None, workers: int = 6) -> list[dict]:
-    cond = {**DEFAULT_COND, **(cond or {})}
-    out.mkdir(parents=True, exist_ok=True)
-    _bg_patches()
-    step = 250
+def generate(n: int, seed: int, out: Path, cond: dict | None = None, workers: int = 2) -> list[dict]:
+    cond = IO.check_conditions({} if cond is None else cond, DEFAULT_COND)
+    if cond["real_crop_bg"] > 0:
+        _real_train_negatives()  # missing or unsafe: stop before anything is written
+    return run_jobs(_work, n, seed, Path(out), cond, workers, 250, CLASSES)
+
+
+def run_jobs(work, n: int, seed: int, out: Path, cond: dict, workers: int, step: int, classes: tuple) -> list[dict]:
+    """Render crops 0..n-1 into a new folder. labels.jsonl appears only after every picture is written."""
+    if n < 1:
+        raise IO.SynthError(f"n must be at least 1, not {n}")
+    photos = _bg_patches(cond)[1] if cond["real_bg"] > 0 or cond["real_texture"] > 0 else None
+    IO.start_output(out)
     jobs = [(seed, lo, min(n, lo + step), str(out), cond) for lo in range(0, n, step)]
     recs: list[dict] = []
-    if workers <= 1:
+    if workers <= 1 or len(jobs) == 1:
         for j in jobs:
-            recs += _work(j)
+            recs += work(j)
     else:
-        with Pool(workers) as pool:
-            for r in pool.imap(_work, jobs):
+        with Pool(min(workers, len(jobs))) as pool:
+            for r in pool.imap(work, jobs):
                 recs += r
-    with (out / "labels.jsonl").open("w", encoding="utf-8", newline="\n") as f:
-        for r in recs:
-            f.write(json.dumps(r) + "\n")
-    with (out / "meta.json").open("w", encoding="utf-8", newline="\n") as f:
-        json.dump({"n": n, "seed": seed, "conditions": cond, "classes": CLASSES, "size": OUT_SIZE}, f, indent=1)
+    IO.finish_output(out, recs, n, {"n": n, "seed": seed, "conditions": cond, "classes": classes, "size": OUT_SIZE,
+                                    "background_photos": photos})
     return recs
 
 
 def contact_sheet(out: Path, path: Path, per_class: int = 12) -> None:
-    recs = [json.loads(x) for x in (out / "labels.jsonl").read_text().splitlines()]
+    recs = [json.loads(x) for x in (out / "labels.jsonl").read_text(encoding="utf-8").splitlines()]
     rows = []
     for c in CLASSES:
         sel = [r for r in recs if r["label"] == c][:per_class]
-        tiles = [cv2.resize(cv2.imread(str(out / r["path"])), (112, 112)) for r in sel]
+        tiles = [cv2.resize(IO.load_record_image(out, r), (112, 112)) for r in sel]
         tiles += [np.zeros((112, 112, 3), np.uint8)] * (per_class - len(tiles))
         row = np.hstack(tiles)
         lab = np.zeros((112, 130, 3), np.uint8)
         cv2.putText(lab, c, (4, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
         rows.append(np.hstack([lab, row]))
-    cv2.imwrite(str(path), np.vstack(rows))
+    Path(path).write_bytes(IO.encode(np.vstack(rows), ".png"))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=20000)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--out", type=Path, default=REPO / "data" / "synth" / "restraint" / "r1")
+    ap.add_argument("--out", type=Path, required=True, help="a new or empty folder")
     ap.add_argument("--conditions", type=str, default="{}")
-    ap.add_argument("--workers", type=int, default=min(6, os.cpu_count() or 1))
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--sheet", type=Path, default=None)
     a = ap.parse_args()
     recs = generate(a.n, a.seed, a.out, json.loads(a.conditions), a.workers)
