@@ -37,7 +37,7 @@ Three people, three separate jobs, each with their own AI agent. **Read your own
 |---|---|---|
 | Joseph | Live demo app; reviews and merges everything | [docs/team/JOSEPH.md](docs/team/JOSEPH.md) |
 | Cam | The CNN models: lap bar, belt, phone; repo settings | [docs/team/CAM.md](docs/team/CAM.md) |
-| Ryan | Data: import, labelling, filming kit | [docs/team/RYAN.md](docs/team/RYAN.md) |
+| Ryan | Data: mock seat, import, labelling, filming kit | [docs/team/RYAN.md](docs/team/RYAN.md) |
 
 **Goal, about 2 weeks:** a webcam on a two-seat mock ride shows, live and per seat, whether the lap bar is down, the belt is
 buckled and a phone is out, using models trained on our own footage.
@@ -47,8 +47,8 @@ is reliable on a real seat, and there is no belt model at all.
 
 | Days | What happens |
 |---|---|
-| 1-5 | Everyone builds their track on synthetic data (tasks 1 to 4) |
-| 6 | Merge all three and run the whole chain once |
+| 1-5 | Everyone builds their track on synthetic data (tasks 1 to 4); Ryan also builds the mock seat |
+| 6 | Merge all three and run the whole chain once; mock seat ready and test clip checked |
 | 7-9 | Everyone films the mock seat: 3 separate days for training, tuning and testing |
 | 10-11 | Ryan finishes labels, Cam trains and tests |
 | 12-14 | Joseph puts the models in the bench screen; fix, rehearse, demo |
