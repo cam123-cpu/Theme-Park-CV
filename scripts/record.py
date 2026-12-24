@@ -87,13 +87,13 @@ def main(argv: list[str] | None = None) -> int:
             print(bench.CAMERA_HELP.format(n=a.camera, app=bench.camera_app()), file=sys.stderr)
             print("  - Is the demo still running? Stop it first.", file=sys.stderr)
             return 1
-        for left in range(a.wait, 0, -1):
-            print(f"Recording starts in {left} ...", flush=True)
-            end = time.monotonic() + 1
-            while time.monotonic() < end:
-                cap.read()  # keeps old pictures from piling up in the camera
-        print(f"RECORDING for {a.seconds:.0f} seconds. Hold still.", flush=True)
         try:
+            for left in range(a.wait, 0, -1):
+                print(f"Recording starts in {left} ...", flush=True)
+                end = time.monotonic() + 1
+                while time.monotonic() < end:
+                    cap.read()  # keeps old pictures from piling up in the camera
+            print(f"RECORDING for {a.seconds:.0f} seconds. Hold still.", flush=True)
             count, size = record(cap, path, a.seconds)
         except KeyboardInterrupt:
             print("\nStopped. Nothing was saved.", file=sys.stderr)
