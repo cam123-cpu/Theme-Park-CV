@@ -634,6 +634,7 @@ export interface SeatReadings {
   belt_gate: string | null;
   /** Why this seat cannot be read on this frame, or null. */
   blocked: string | null;
+  unsure: string | null;
 }
 
 export interface OverlaySeat {

@@ -48,11 +48,21 @@ export const restraintReading = (s: OverlaySeat): Reading =>
 export const beltReading = (s: OverlaySeat): Reading =>
   cannotSee(s) ?? fromProbs(s.readings?.belt_probs, s.readings?.belt_gate, BELT);
 
+const detectorOff = (o: Pick<VisionOverlay, "model">) => o.model.detector.endsWith("(unavailable)");
+
+/** "No person detected" only when the app really looked and saw nobody. */
+export function personText(s: OverlaySeat, o: Pick<VisionOverlay, "model">): string {
+  if (s.readings?.blocked) return "Can't see";
+  if (detectorOff(o)) return "Can't check for people";
+  if (s.occupant) return "Person in seat";
+  return s.readings?.unsure ? "Not sure if someone is here" : "No person detected";
+}
+
 /** Phones are normal object detections: this seat's phone object, or its rider flagged as holding one. */
 export function phoneReading(s: OverlaySeat, o: Pick<VisionOverlay, "tracks" | "model" | "notes">): Reading {
   const hidden = cannotSee(s);
   if (hidden) return hidden;
-  if (o.model.detector.endsWith("(unavailable)"))
+  if (detectorOff(o))
     return { text: "Can't check", tone: "none", score: null, note: "object detector not running" };
   // "new" boxes are one-frame guesses; "lost" ones are no longer in the picture.
   const live = o.tracks.filter((t) => !t.flags.includes("lost") && !t.flags.includes("new"));

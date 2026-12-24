@@ -93,12 +93,14 @@ def seat_readings(detail: dict[str, Any], blocked: str | None = None) -> SeatRea
         v = detail.get(key)
         return v if isinstance(v, str) else None
 
+    reason = detail.get("reason")
     return SeatReadings(
         restraint_probs=_probs(detail.get("restraint_probs")) if fits else None,
         restraint_gate=gate("restraint_gate"),
         belt_probs=_probs(detail.get("belt_probs")) if fits else None,
         belt_gate=gate("belt_gate"),
         blocked=blocked,
+        unsure=reason if isinstance(reason, str) else None,
     )
 
 

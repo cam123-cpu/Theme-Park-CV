@@ -38,7 +38,7 @@ scripts/run_bench.sh
 
 The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
 minute for you. Your browser opens on the bench screen.
-You need Git, Python 3.11 or newer, and Node 20 or newer. Stop it with Ctrl+C.
+You need Git, Python 3.12 or 3.13, and Node 20 or newer. Stop it with Ctrl+C.
 
 **It works when:**
 1. you sit in the left half of the picture and one seat says "Person in seat"
@@ -50,8 +50,9 @@ You need Git, Python 3.11 or newer, and Node 20 or newer. Stop it with Ctrl+C.
 2. Drag the corners so each box fits one chair, then click **Download seats.json**.
 3. Stop the app with Ctrl+C and run:
 ```bash
-scripts/run_bench.sh --seats ~/Downloads/seats.json
+scripts/run_bench.sh --seats
 ```
+It picks the seat map you downloaded last and prints when it was drawn, so check that time.
 It remembers the seats. Do this again whenever the camera moves.
 
 ### Filming with the demo's webcam
@@ -85,6 +86,14 @@ the same `seats.json`, as long as nobody moved the camera. Never put a person's 
 | "hand check paused: this computer is too slow" | Close other apps |
 
 No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
+
+## Pictures the demo keeps
+While it runs, the demo saves small pictures of what the camera saw, with the heads of detected people blurred, in
+`data/ctd.sqlite3` on your computer. A person the detector misses is not blurred. Say this in the consent form. To delete
+them all, together with the event log, stop the demo and run:
+```bash
+rm data/ctd.sqlite3*
+```
 
 ## Merging (every pull request)
 

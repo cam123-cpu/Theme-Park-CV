@@ -1077,6 +1077,7 @@ class SeatReadings(Contract):
     belt_probs: dict[str, float] | None = None
     belt_gate: str | None = None
     blocked: str | None = None  # why this seat cannot be read on this frame; its scores are then left out
+    unsure: str | None = None  # why nobody can say whether a person is in this seat
 
 
 class OverlaySeat(Contract):

@@ -10,6 +10,7 @@ import pytest
 from app.config import load_ride_config
 from app.domain.models import Occupancy
 from app.vision.detectors import Detection
+from app.vision.overlay import seat_readings
 from app.vision.pipeline import VideoSource
 
 REPO = Path(__file__).resolve().parents[3]
@@ -43,6 +44,11 @@ def test_the_bench_sees_a_seated_person_whose_legs_hang_below_the_chair_outline(
 
 def test_a_ride_camera_never_takes_that_person_for_a_rider_but_does_not_call_the_seat_empty(fake_detector):
     assert occupancy(fake_detector, "feet", SEATED)[0] is Occupancy.UNKNOWN
+
+
+def test_the_screen_is_told_when_it_is_not_sure():
+    unsure = seat_readings({"reason": "unconfirmed or non-seated person overlaps seat"})
+    assert "overlaps seat" in unsure.unsure and seat_readings({}).unsure is None
 
 
 def test_someone_between_the_chairs_is_in_neither(fake_detector):

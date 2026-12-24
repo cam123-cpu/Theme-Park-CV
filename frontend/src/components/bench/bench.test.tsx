@@ -6,7 +6,7 @@ import { VisionStore, normalizeOverlay } from "../../lib/vision";
 import { makeStore, renderApp } from "../../test/helpers";
 import { StationView } from "../StationView";
 import { BENCH_BANNER } from "./BenchView";
-import { beltReading, phoneReading, restraintReading } from "./readings";
+import { beltReading, personText, phoneReading, restraintReading } from "./readings";
 
 const poly = [[0, 0], [10, 0], [10, 10]];
 function overlay(readings: unknown, tracks: unknown[] = [], pose: string | null = "mediapipe") {
@@ -56,6 +56,19 @@ describe("bench readings", () => {
     const off = overlay(undefined);
     off.model.detector = "yolox/1 (unavailable)";
     expect(phoneReading(off.seats[0], off).text).toBe("Can't check");
+  });
+
+  it("says nobody is there only when it really looked and saw nobody", () => {
+    const at = (occupant: string | null, readings: unknown = {}, detector = "d") => {
+      const o = overlay(readings);
+      o.model.detector = detector;
+      return personText({ ...o.seats[0], occupant }, o);
+    };
+    expect(at("P-1")).toBe("Person in seat");
+    expect(at(null)).toBe("No person detected");
+    expect(at(null, { unsure: "person overlaps seat" })).toBe("Not sure if someone is here");
+    expect(at(null, {}, "yolox/1 (unavailable)")).toBe("Can't check for people");
+    expect(at("P-1", { blocked: "camera looks covered" })).toBe("Can't see");
   });
 
   it("never says anything reassuring when the camera is covered", () => {

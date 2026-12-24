@@ -337,7 +337,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
                 </button>
               ))}
               <span className="sv-spacer" />
-              <button type="button" className="btn btn-xs btn-quiet" onClick={startEdit}>
+              <button type="button" className="btn btn-xs btn-quiet" onClick={startEdit} disabled={!feed && !vision.latest}>
                 <Icon name="zone" size={13} /> Edit seat zones
               </button>
             </>
@@ -355,7 +355,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
                 type="button"
                 className="btn btn-xs"
                 onClick={downloadSeats}
-                title="Then run: scripts/run_bench.sh --seats ~/Downloads/seats.json"
+                title="Then run: scripts/run_bench.sh --seats"
               >
                 <Icon name="file" size={13} /> Download seats.json
               </button>

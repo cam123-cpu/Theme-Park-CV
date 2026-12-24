@@ -7,7 +7,7 @@ import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
 import { useVideoStream } from "../../lib/useVideoStream";
 import { Icon } from "../Icon";
-import { beltReading, phoneReading, restraintReading, type Reading } from "./readings";
+import { beltReading, personText, phoneReading, restraintReading, type Reading } from "./readings";
 
 export const BENCH_BANNER = "BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION";
 const REFRESH_MS = 200;
@@ -68,7 +68,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
               <section key={s.seat_id} className="bench-seat" aria-label={`Seat ${s.seat_id}`}>
                 <h3>
                   {s.seat_id}
-                  <span>{s.readings?.blocked ? "Can't see" : s.occupant ? "Person in seat" : "No person detected"}</span>
+                  <span>{personText(s, o)}</span>
                 </h3>
                 <dl>
                   <Row label="Lap bar" r={restraintReading(s)} />

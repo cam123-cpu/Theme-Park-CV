@@ -55,7 +55,9 @@ file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[
 ensure_backend_deps() {
   local req="$BACKEND_DIR/requirements.txt" lock="$BACKEND_DIR/requirements.lock"
   local stamp="$VENV_DIR/.ctd-requirements.sha256" want have="" use_lock=0
-  if [[ -f "$lock" && "${CTD_NO_LOCK:-0}" != "1" ]]; then
+  if [[ "$(uname -s) $(uname -m)" == "Darwin x86_64" ]]; then
+    warn "Intel Mac: some pinned versions do not exist for it; installing the UNPINNED requirements.txt"
+  elif [[ -f "$lock" && "${CTD_NO_LOCK:-0}" != "1" ]]; then
     if "$VPY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
       use_lock=1
     else

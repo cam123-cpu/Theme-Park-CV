@@ -19,8 +19,8 @@ bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
 
 TEMPLATE = yaml.safe_load(bench.TEMPLATE.read_text(encoding="utf-8"))
-LEFT = [[10, 10], [300, 10], [300, 400], [10, 400]]
-RIGHT = [[340, 10], [630, 10], [630, 400], [340, 400]]
+LEFT = [[10, 10], [300, 10], [300, 350], [10, 350]]
+RIGHT = [[340, 10], [630, 10], [630, 350], [340, 350]]
 
 
 def cam(cfg):
@@ -60,6 +60,12 @@ def test_seat_map_is_scaled_and_matched():
         ({"seats": {"a": LEFT, "b": RIGHT}}, "not a seat map"),
         ({"width": 640, "height": 360, "seats": {"a": [[1, 2]], "b": RIGHT}}, "not a seat map"),
         ([], "not a seat map"),
+        ({"width": 640, "height": 360, "seats": {"a": [["x", 1]] * 4, "b": RIGHT}}, "not a seat map"),
+        ({"width": 640, "height": 360, "seats": {"a": [[float("nan"), 1]] * 4, "b": RIGHT}}, "not a seat map"),
+        ({"width": 10**400, "height": 360, "seats": {"a": LEFT, "b": RIGHT}}, "not a seat map"),
+        ({"width": 640, "height": 360, "seats": {"a": [LEFT[0], LEFT[2], LEFT[1], LEFT[3]], "b": RIGHT}}, "cross"),
+        ({"width": 640, "height": 360, "seats": {"a": [[5, 5]] * 4, "b": RIGHT}}, "too small"),
+        ({"width": 640, "height": 360, "seats": {"a": [[x + 900, y] for x, y in LEFT], "b": RIGHT}}, "outside"),
     ],
 )
 def test_bad_seat_maps_are_refused_with_a_reason(seat_map, message):
@@ -76,7 +82,9 @@ def test_no_camera_gives_help_and_starts_nothing(monkeypatch, tmp_path, capsys):
 
 
 def test_model_report_says_missing_or_refused(tmp_path):
-    assert all("no model yet" in line for line in bench.model_report(tmp_path))
+    *lines, people = bench.model_report(tmp_path)
+    assert all("no model yet" in line for line in lines) and "nobody will be seen" in people
+    (tmp_path / "yolox_nano.onnx").write_bytes(b"x")  # the people finder is there: no warning about it
     for name in ("restraint", "belt", "phone"):
         (tmp_path / f"{name}_classifier.onnx").write_bytes(b"not a model")
     lines = bench.model_report(tmp_path)
@@ -161,3 +169,62 @@ def test_bad_seat_file_is_not_remembered(monkeypatch, tmp_path, capsys):
     assert bench.main(["--port", "8997", "--no-browser", "--seats", str(bad)]) == 1
     assert "Seat map problem" in capsys.readouterr().err
     assert not (tmp_path / "bench" / "seats.json").exists()
+
+
+@pytest.mark.parametrize("text", ["", "null", "[" * 100_000, "{", "x" * 200_000])
+def test_a_broken_seat_file_gives_a_sentence_not_a_crash(monkeypatch, tmp_path, capsys, text):
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path / "bench")
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    bad = tmp_path / "seats.json"
+    bad.write_text(text, encoding="utf-8")
+    assert bench.main(["--port", "8997", "--no-browser", "--seats", str(bad)]) == 1
+    assert "Seat map problem" in capsys.readouterr().err
+
+
+def test_seats_without_a_name_uses_the_newest_download(tmp_path):
+    with pytest.raises(ValueError, match="Click Download seats.json"):
+        bench.newest_download(tmp_path)
+    for age, name in ((30, "seats.json"), (10, "seats (1).json"), (0, "other.json")):
+        (tmp_path / name).write_text("{}")
+        os.utime(tmp_path / name, (1_000_000 - age,) * 2)
+    assert bench.newest_download(tmp_path).name == "seats (1).json"
+
+
+def test_another_copy_answering_on_the_port_is_not_ours():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    from types import SimpleNamespace
+
+    class App(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("X-Bench", "ours")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), App) as web:
+        Thread(target=web.serve_forever, daemon=True).start()
+        base, running = f"http://127.0.0.1:{web.server_port}", SimpleNamespace(poll=lambda: None)
+        assert bench.wait_ready(base, running, "ours", timeout_s=5)
+        assert not bench.wait_ready(base, running, "another", timeout_s=0.5)
+        web.shutdown()
+
+
+def test_without_a_built_screen_it_says_what_to_install(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(bench, "DASHBOARD", tmp_path / "missing.html")
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: pytest.fail("must stop before the camera"))
+    assert bench.main(["--port", "8997"]) == 1
+    assert "Install Node" in capsys.readouterr().err
+
+
+def test_every_shell_script_can_be_run():
+    """The guides say scripts/setup.sh, which a Mac refuses ("Permission denied") without the run bit."""
+    import subprocess
+
+    listed = subprocess.run(["git", "ls-files", "-s", "scripts/*.sh"], cwd=REPO, capture_output=True, text=True)
+    if listed.returncode or not listed.stdout:
+        pytest.skip("not a git checkout")
+    refused = [line.split("\t")[1] for line in listed.stdout.splitlines() if not line.startswith("100755")]
+    assert refused == ["scripts/_common.sh"]  # only ever loaded by the others

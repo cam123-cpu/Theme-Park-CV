@@ -20,6 +20,8 @@ Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` runn
 | 7 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
 | 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
 
+Someone standing right in front of a chair also counts as "Person in seat", so keep the space in front clear.
+
 The big banner at the top never gives an all-clear here. That is correct: a webcam cannot see gates or the train.
 
 **If they ask how accurate it is:** give the number from the model card and how many images it came from. If there is no test on
@@ -318,8 +320,8 @@ fault. False detections are capped at three per cycle on confident holds. Every 
 audit report, so supervisors can review the patterns.
 
 **Q: What about guest privacy?**
-A: No facial recognition and no identities. In video mode, faces are obscured in every annotated
-frame and stored snapshot. The system tracks "a person in seat C2-R1-S2", not who they are.
+A: No facial recognition and no identities. In video mode, the head of every detected
+person is blurred before a picture is shown or stored. A person the detector misses is not blurred. The system tracks "a person in seat C2-R1-S2", not who they are.
 
 ### CV / ML engineers
 

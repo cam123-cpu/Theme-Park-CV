@@ -85,6 +85,15 @@ def test_face_blur_uses_head_keypoints_when_present():
     assert y2 > 120  # follows the keypoints, not the top of the bbox
 
 
+def test_a_close_up_face_is_covered_without_head_points():
+    frame = np.random.default_rng(0).integers(0, 255, (480, 640, 3), np.uint8)
+    close_up = AnnotationBox((120, 20, 520, 480), "person", 0.9)  # leaning into the camera: mostly head and shoulders
+    changed = (blur_faces(frame, [close_up]) != frame).any(axis=2)
+    assert changed[20:290, 125:515].mean() > 0.95
+    seated = AnnotationBox((250, 20, 400, 480), "person", 0.9)  # whole body: the lap stays visible
+    assert not (blur_faces(frame, [seated]) != frame).any(axis=2)[200:].any()
+
+
 def test_annotation_without_blur_keeps_pixels_outside_overlays():
     frame = np.full((100, 100, 3), 77, np.uint8)
     jpeg = annotate_jpeg(frame, None, [], face_blur=False, hud_lines=[])

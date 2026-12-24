@@ -3,7 +3,8 @@ scripts/run_bench.sh (Mac, Linux) or scripts\\run_bench.ps1 (Windows), which set
 
     scripts/run_bench.sh                               # webcam 0
     scripts/run_bench.sh --camera 1                    # another webcam
-    scripts/run_bench.sh --seats ~/Downloads/seats.json  # use (and remember) a seat map
+    scripts/run_bench.sh --seats                       # use (and remember) the seat map you downloaded last
+    scripts/run_bench.sh --seats path/to/seats.json    # or a certain one
     scripts/run_bench.sh --reset-seats                 # back to the default left / right halves
     scripts/run_bench.sh --sample synthetic_station    # no camera: play a sample clip
 
@@ -18,7 +19,9 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -36,6 +39,9 @@ TEMPLATE = REPO / "config" / "rides" / "webcam_bench.yaml"
 BENCH_DIR = REPO / "data" / "bench"
 CAMERA_ID = "webcam_bench"
 MAX_ASPECT_DIFF = 0.02
+MAX_SEAT_FILE = 100_000  # bytes; a real one is under 1 kB
+MIN_SEAT_SHARE = 0.005  # of the picture
+DASHBOARD = REPO / "frontend" / "dist" / "index.html"
 CAMERA_HELP = (
     "Could not get a picture from camera {n}.\n"
     "  - Close other apps that use it (Zoom, FaceTime, Photo Booth).\n"
@@ -131,6 +137,52 @@ def assign_seats(seats: dict, ids: list[str]) -> dict:
     return dict(zip(ids, by_x, strict=True))
 
 
+def crosses(p, q, r, s) -> bool:
+    """Do the lines p-q and r-s cross?"""
+
+    def side(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    return side(p, q, r) * side(p, q, s) < 0 and side(r, s, p) * side(r, s, q) < 0
+
+
+def check_shape(points, width: float, height: float) -> None:
+    """A seat shape the app cannot use would only show up as a seat that never sees anybody."""
+    n = len(points)
+    if any(not (-1 <= x <= width + 1 and -1 <= y <= height + 1) for x, y in points):
+        raise ValueError("a seat is outside the picture. Draw the seats again")
+    if any(crosses(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n]) for i in range(n) for j in range(i)):
+        raise ValueError("the sides of a seat cross each other. Draw it again as a simple box")
+    area = abs(sum(points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1] for i in range(n))) / 2
+    if area < MIN_SEAT_SHARE * width * height:
+        raise ValueError("a seat is too small. Draw it around the whole chair")
+
+
+def newest_download(folder: Path | None = None) -> Path:
+    """The browser calls a second download "seats (1).json", so a fixed name would load the old one."""
+    folder = folder or Path.home() / "Downloads"
+    try:
+        found = [p for p in folder.iterdir() if p.name.startswith("seats") and p.suffix == ".json"]
+        return max(found, key=lambda p: p.stat().st_mtime)
+    except ValueError:
+        raise ValueError(f"there is no seats.json in {folder}. Click Download seats.json in the app first") from None
+
+
+def seat_age(path: Path | None) -> str:
+    if path is None:
+        return "default left / right halves"
+    return f"{path}, drawn {time.strftime('%a %d %b %H:%M', time.localtime(path.stat().st_mtime))}"
+
+
+def read_seats(path: Path):
+    if path.stat().st_size > MAX_SEAT_FILE:
+        raise ValueError(f"{path} is too big to be a seat map")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError(f"{path} is not a seat map. Download it again, or go back with --reset-seats") from None
+
+
 def build_config(template: dict, width: int, height: int, seat_map: dict | None = None) -> dict:
     """The bench template with its webcam resized to the real picture. Only camera geometry changes."""
     cfg = copy.deepcopy(template)
@@ -144,23 +196,29 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
         cam["seat_regions"] = {i: scale(cam["seat_regions"][i], sx, sy) for i in ids}
         return cfg
     try:
-        mw, mh, drawn = float(seat_map["width"]), float(seat_map["height"]), dict(seat_map["seats"])
-        if not (mw > 0 and mh > 0) or any(len(p) < 3 or any(len(q) != 2 for q in p) for p in drawn.values()):
+        mw, mh = float(seat_map["width"]), float(seat_map["height"])
+        drawn = {str(k): [(float(x), float(y)) for x, y in p] for k, p in dict(seat_map["seats"]).items()}
+        numbers = [mw, mh, *(v for p in drawn.values() for q in p for v in q)]
+        if not all(map(math.isfinite, numbers)) or min(mw, mh) <= 0 or any(not 3 <= len(p) <= 50 for p in drawn.values()):
             raise ValueError
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise ValueError("that is not a seat map (expected the seats.json the app or seats.html downloads)") from None
     if abs((mw / mh) / (width / height) - 1) > MAX_ASPECT_DIFF:
         raise ValueError(
             f"the seat map was drawn on a {mw:.0f}x{mh:.0f} picture, but this camera gives {width}x{height}. "
             "Draw the seats again (run with --reset-seats first)"
         )
-    cam["seat_regions"] = {i: scale(p, width / mw, height / mh) for i, p in assign_seats(drawn, ids).items()}
+    seats = assign_seats(drawn, ids)
+    for points in seats.values():
+        check_shape(points, mw, mh)
+    cam["seat_regions"] = {i: scale(p, width / mw, height / mh) for i, p in seats.items()}
     return cfg
 
 
 def model_report(directory: Path | None = None) -> list[str]:
     """One line per trained model: ready, not there yet, or there but refused (and why)."""
     from app.vision.belt import BELT_MODEL_FILE, create_belt_classifier
+    from app.vision.detectors import DETECTOR_MODELS
     from app.vision.paths import models_dir
     from app.vision.phone_classifier import PHONE_MODEL_FILE, get_phone_classifier
     from app.vision.restraint import RESTRAINT_MODEL_FILE, create_restraint_classifier
@@ -183,17 +241,22 @@ def model_report(directory: Path | None = None) -> list[str]:
         detail = model.detail() if model is not None else {}
         why = next((str(v) for k, v in detail.items() if k.endswith("_error")), "")
         lines.append(f"  {label}: {file} IS THERE BUT DID NOT LOAD. {why or 'Get the latest main, then ask Cam to export it again.'}")
+    if not any((folder / f).is_file() for f in DETECTOR_MODELS):
+        lines.append("  People: MODEL MISSING, so nobody will be seen. Go online and run this again to download it")
     return lines
 
 
-def wait_ready(base: str, server: subprocess.Popen, timeout_s: float = 60.0) -> bool:
+def wait_ready(base: str, server: subprocess.Popen, token: str, timeout_s: float = 60.0) -> bool:
+    """True once OUR app answers. Another copy on the same port answers too, but without the token."""
     end = time.monotonic() + timeout_s
     while time.monotonic() < end and server.poll() is None:
         try:
-            with urllib.request.urlopen(f"{base}/api/health", timeout=2):
-                return True
+            with urllib.request.urlopen(f"{base}/api/health", timeout=2) as answer:
+                if answer.headers.get("X-Bench") == token:
+                    return True
         except OSError:
-            time.sleep(0.3)
+            pass
+        time.sleep(0.3)
     return False
 
 
@@ -214,15 +277,21 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="run_bench", description="Bench demo: a webcam pointed at two chairs.")
     ap.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
     ap.add_argument("--sample", help="play a sample clip instead of a webcam")
-    ap.add_argument("--seats", type=Path, help="seats.json to use from now on")
+    ap.add_argument("--seats", nargs="?", const="", metavar="FILE",
+                    help="seat map to use from now on (without a FILE: the newest seats.json in Downloads)")  # fmt: skip
     ap.add_argument("--reset-seats", action="store_true", help="forget the saved seat map")
-    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+    ap.add_argument("--port", type=int, default=os.environ.get("PORT") or "8000")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args(argv)
+    if not 1 <= a.port <= 65535:
+        ap.error("--port must be between 1 and 65535")
+    if not DASHBOARD.is_file() and not a.no_browser:
+        print("The screen has not been built. Install Node 20 or newer (nodejs.org), then run this again.", file=sys.stderr)
+        return 1
 
     import yaml
-
     from app.config import load_ride_config
+    from app.config.loader import ConfigError
     from app.vision.pipeline import resolve_source
 
     with socket.socket() as s:
@@ -233,7 +302,10 @@ def main(argv: list[str] | None = None) -> int:
 
     source = f"sample:{a.sample}" if a.sample else f"webcam:{a.camera}"
     print(f"Checking {source} ... (if your computer asks for camera access, allow it)", flush=True)
-    size = probe(resolve_source(source)[1])
+    try:
+        size = probe(resolve_source(source)[1])
+    except ValueError:  # a sample name that is really a path
+        size = None
     if size is None:
         print(CAMERA_HELP.format(n=a.camera, app=camera_app()) if not a.sample else f"No sample clip called {a.sample!r}.", file=sys.stderr)
         return 1
@@ -242,22 +314,27 @@ def main(argv: list[str] | None = None) -> int:
     BENCH_DIR.mkdir(parents=True, exist_ok=True)
     if a.reset_seats:
         saved.unlink(missing_ok=True)
-    seat_file = a.seats or (saved if saved.is_file() and not a.sample else None)
+    seat_file = saved if saved.is_file() and not a.sample else None
     try:
-        seat_map = json.loads(seat_file.read_text(encoding="utf-8")) if seat_file else None
+        if a.seats is not None:
+            seat_file = Path(a.seats).expanduser() if a.seats else newest_download()
+        seat_map = read_seats(seat_file) if seat_file else None
+        if seat_file and seat_map is None:
+            raise ValueError(f"{seat_file} is empty. Download it again")
         cfg = build_config(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), *size, seat_map)
         path = BENCH_DIR / "webcam_bench.yaml"
         path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
         load_ride_config(path)  # the app's own checks, before anything starts
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, ConfigError) as e:
         print(f"Seat map problem: {e}.", file=sys.stderr)
         return 1
-    if a.seats and not a.sample:
+    if a.seats is not None and not a.sample:
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
-    print(f"Picture {size[0]}x{size[1]}. Seats: {seat_file or 'default left / right halves'}.", flush=True)
+    print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
 
     print("Trained models:", *model_report(), sep="\n", flush=True)
 
+    token = secrets.token_hex(8)
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1"}
     base = f"http://localhost:{a.port}"
     # Closing the terminal must also stop the app, or it would keep the camera and the port.
@@ -266,9 +343,9 @@ def main(argv: list[str] | None = None) -> int:
             signal.signal(getattr(signal, name), signal.default_int_handler)
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(a.port),
-         "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2"], cwd=REPO / "backend", env=env)  # fmt: skip
+         "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2", "--header", f"X-Bench:{token}"], cwd=REPO / "backend", env=env)  # fmt: skip
     try:
-        if not wait_ready(base, server):
+        if not wait_ready(base, server, token):
             print("The app did not start. Its error is above.", file=sys.stderr)
             return 1
         if err := start_video(base, source):
