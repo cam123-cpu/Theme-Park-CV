@@ -122,12 +122,20 @@ def test_val_compare_never_scores_test_crops(monkeypatch, tmp_path):
     """main() must hand only val crops to the scorer, and write a val_* report."""
     seen = []
     S = types.SimpleNamespace
-    real = {"train": [S(y=0, crop=None, path="train")], "val": [S(y=1, crop="wrist", path="v1"), S(y=0, crop=None, path="v2")],
+    real = {"train": [S(y=0, crop=None, path="train")], "val": [S(y=1, crop="wrist", path="v1", group="a", label_source="human"),
+                                                                   S(y=0, crop=None, path="v2", group="b", label_source="human")],
             "test": [S(y=1, crop=None, path="TEST")]}
     fake_common = types.ModuleType("common")
     fake_common.REPO = tmp_path
-    fake_common.load_real = lambda task: real
-    fake_common.sha256_file = lambda p: "x"
+    asked = []
+
+    def load_real(task, splits, stats):
+        asked.append(splits)
+        stats["val"] = {"listed": 2, "found": 2, "missing": 0}
+        return real
+
+    fake_common.load_real = load_real
+    fake_common.load_onnx = lambda p: types.SimpleNamespace(sha256="x")
     fake_phone = types.ModuleType("eval_phone")
 
     def onnx_p(model, samples):
@@ -138,7 +146,7 @@ def test_val_compare_never_scores_test_crops(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "common", fake_common)
     monkeypatch.setitem(sys.modules, "eval_phone", fake_phone)
     rep = V.main(["--task", "phone", "--name", "t", "--model", str(tmp_path / "m.onnx")])
-    assert seen == ["v1", "v2"] and "TEST" not in seen
+    assert seen == ["v1", "v2"] and "TEST" not in seen and asked == [("val",)]
     assert rep["split"] == "real val only" and rep["real_val"]["tp"] == 1
     assert (tmp_path / "training" / "eval" / "reports" / "val_phone_t.json").is_file()
 
@@ -219,7 +227,7 @@ def test_paired_bootstrap_rejects_unusable_input():
 
 def test_val_noise_reads_only_the_val_split():
     src = (REPO_ROOT / "training" / "eval" / "val_noise.py").read_text(encoding="utf-8")
-    assert 'val_samples(C.load_real("phone"))' in src and '"test"]' not in src
+    assert 'load_val(C, "phone")' in src and "load_real" not in src and '"test"]' not in src
 
 
 # ----------------------------------------------------------------------------- torch parts

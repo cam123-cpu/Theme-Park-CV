@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import re
@@ -62,6 +63,31 @@ R_UNSAFE, R_SECURE = [0, 1], [2, 3]
 P_CLASSES = ("no_phone", "phone")
 P_LABEL_MAP = {"no_phone": 0, "phone": 1}
 REAL_LABEL_SOURCES = ("human", "ai_assisted", "open_images_bbox")
+
+
+def new_run_dir(name: str) -> Path:
+    """data/runs/<name>, new or empty. An earlier run is never overwritten (on Windows P1 and p1 are one folder):
+    its best.pt and .onnx are the only copies, and history.jsonl names them by hash."""
+    out = RUNS / run_name(name)
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"data/runs/{name} already holds a run: choose another --name, or move that folder away yourself")
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def finite_loss(loss) -> float:
+    """The loss as a number. NaN or infinity stops training: such a model still exports and can look normal."""
+    v = float(loss.item())
+    if not math.isfinite(v):
+        raise SystemExit(f"training loss is {v}, not finite; stopping (check the learning rate and loss options)")
+    return v
+
+
+def prob_gap(a: np.ndarray, b: np.ndarray) -> float:
+    """Largest |a - b| between torch and onnxruntime probabilities; NaN never counts as "no difference"."""
+    if a.shape != b.shape or not (np.isfinite(a).all() and np.isfinite(b).all()):
+        raise SystemExit(f"ONNX parity failed: outputs are not finite or differ in shape ({a.shape}, {b.shape})")
+    return float(np.abs(a - b).max())
 
 
 def seed_all(seed: int) -> None:
@@ -302,7 +328,7 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
     # random resized crop (seat-box jitter)
     area = rng.uniform(crop_min_area, 1.0)
     ar = np.exp(rng.uniform(np.log(0.75), np.log(1.33)))
-    cw, ch = int(min(w, round(w * np.sqrt(area * ar)))), int(min(h, round(h * np.sqrt(area / ar))))
+    cw, ch = max(1, int(min(w, round(w * np.sqrt(area * ar))))), max(1, int(min(h, round(h * np.sqrt(area / ar)))))
     x0, y0 = int(rng.integers(0, w - cw + 1)), int(rng.integers(0, h - ch + 1))
     img = img[y0 : y0 + ch, x0 : x0 + cw]
     if rng.random() < 0.5:
@@ -340,8 +366,8 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
 class CropDataset(torch.utils.data.Dataset):
     def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3,
                  degrade_p: float = 0.0, zoomout_p: float = 0.0, crop_min_area: float = 0.6) -> None:
-        if not (0.0 <= zoomout_p <= 1.0 and 0.0 < crop_min_area <= 1.0):
-            raise ValueError("zoomout_p must be in [0, 1] and crop_min_area in (0, 1]")
+        if not (all(0.0 <= p <= 1.0 for p in (lowres_p, degrade_p, zoomout_p)) and 0.0 < crop_min_area <= 1.0):
+            raise ValueError("lowres_p, degrade_p and zoomout_p must be in [0, 1] and crop_min_area in (0, 1]")
         self.zoomout_p, self.crop_min_area = zoomout_p, crop_min_area  # same for every class; defaults = shipped recipe
         self.samples, self.task, self.train, self.seed, self.lowres_p = samples, task, train, seed, lowres_p
         self.degrade_p = degrade_p  # probability of the second-order camera degradation (training/train/degrade.py)
@@ -384,7 +410,10 @@ def predict_logits(model: nn.Module, samples: list[Sample], task: str, bs: int =
     if not samples:
         return np.zeros((0, len(R_CLASSES) if task == "restraint" else len(P_CLASSES)), np.float32)
     dl = torch.utils.data.DataLoader(CropDataset(samples, task, train=False), batch_size=bs, shuffle=False, num_workers=0)
-    return np.concatenate([model(x).numpy() for x, _ in dl])
+    out = np.concatenate([model(x).numpy() for x, _ in dl])
+    if not np.isfinite(out).all():
+        raise SystemExit("the model's outputs are not finite; stopping")
+    return out
 
 
 class Calibrated(nn.Module):
@@ -424,6 +453,7 @@ def sha256_file(p: Path) -> str:
 
 def append_history(rec: dict) -> None:
     p = REPO / "training" / "eval" / "history.jsonl"
+    line = json.dumps(rec, allow_nan=False)  # NaN is not JSON
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(rec) + "\n")
+        f.write(line + "\n")

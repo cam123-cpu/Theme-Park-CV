@@ -21,7 +21,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from eval.val_compare import is_wrist_style, val_samples  # noqa: E402
+from eval.val_compare import is_wrist_style, load_val  # noqa: E402
+from train.safe_io import run_name  # noqa: E402
 
 
 def _group_counts(y: np.ndarray, ok: np.ndarray, wrist: np.ndarray, gi: np.ndarray, n_groups: int) -> np.ndarray:
@@ -62,29 +63,34 @@ def paired_bootstrap(y, p_base, p_run, wrist, groups, reps: int = 5000, seed: in
             "separable": bool(lo > 0 or hi < 0)}
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", required=True, help="run name under data/runs")
-    ap.add_argument("--runs", nargs="+", required=True)
-    a = ap.parse_args()
+    ap.add_argument("--base", type=run_name, required=True, help="run name under data/runs")
+    ap.add_argument("--runs", type=run_name, nargs="+", required=True)
+    a = ap.parse_args(argv)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
     import common as C
     from eval_phone import onnx_p
 
-    val = val_samples(C.load_real("phone"))
+    val, stats = load_val(C, "phone")
     y, wrist = np.array([s.y for s in val]), np.array([is_wrist_style(s.crop) for s in val])
     groups = [s.group for s in val]
 
-    def model(name):
-        return C.RUNS / name / "phone_classifier.onnx"
+    def score(name):
+        net = C.load_onnx(C.RUNS / name / "phone_classifier.onnx")  # read once: the hashed bytes are the scored bytes
+        return net.sha256, onnx_p(net, val)
 
-    base = onnx_p(model(a.base), val)
-    rep = {"task": "phone", "split": "real val only", "base": a.base, "base_sha256": C.sha256_file(model(a.base)), "runs": {}}
+    base_sha, base = score(a.base)
+    rep = {"task": "phone", "split": "real val only", "base": a.base, "base_sha256": base_sha, "data": stats, "runs": {}}
     for name in a.runs:
-        rep["runs"][name] = {"model_sha256": C.sha256_file(model(name))} | paired_bootstrap(y, base, onnx_p(model(name), val), wrist, groups)
+        sha, p = score(name)
+        rep["runs"][name] = {"model_sha256": sha} | paired_bootstrap(y, base, p, wrist, groups)
     out = C.REPO / "training" / "eval" / "reports" / "val_noise_phone.json"
-    out.write_text(json.dumps(rep, indent=1) + "\n", encoding="utf-8", newline="\n")
-    print(json.dumps(rep, indent=1))
+    text = json.dumps(rep, indent=1, allow_nan=False)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text + "\n", encoding="utf-8", newline="\n")
+    print(text)
+    return rep
 
 
 if __name__ == "__main__":

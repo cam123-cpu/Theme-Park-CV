@@ -99,7 +99,7 @@ def main() -> None:
             "passed": bool(bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
             "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
             "evaluated": report["time"],
-        } | evidence(stats, test, p1))
+        } | evidence(stats, test, p1, C.P_CLASSES))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "n_positive", "precision", "recall", "ece")}, indent=1))
     for s, b in report["by_label_source"].items():

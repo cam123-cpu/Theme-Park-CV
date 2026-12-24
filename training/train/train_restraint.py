@@ -20,6 +20,7 @@ import argparse
 import json
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -62,10 +63,11 @@ def lpft_warmup(model, ds, w, a, loss_fn) -> None:
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
             loss = loss_fn(model(x), y)
+            step_loss = C.finite_loss(loss)
             opt.zero_grad()
             loss.backward()
             opt.step()
-            tot += loss.item() * len(y)
+            tot += step_loss * len(y)
             n += len(y)
         print(json.dumps({"lpft_epoch": ep, "train_loss": tot / max(n, 1), "secs": round(time.time() - t0, 1)}), flush=True)
     C.set_backbone_trainable(model, True)
@@ -111,8 +113,7 @@ def main() -> None:
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.R_CLASSES)
-    out = C.RUNS / a.name
-    out.mkdir(parents=True, exist_ok=True)
+    out = C.new_run_dir(a.name)
 
     syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
     stats: dict = {}
@@ -166,11 +167,12 @@ def main() -> None:
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
             loss = loss_fn(model(x), y)
+            step_loss = C.finite_loss(loss)
             opt.zero_grad()
             loss.backward()
             opt.step()
             sched.step()
-            tot += loss.item() * len(y)
+            tot += step_loss * len(y)
             n += len(y)
         ev_sel = evaluate(model, sel_set, k)
         ev_syn = evaluate(model, syn_va[:600], k) if use_real_val else ev_sel
@@ -207,6 +209,8 @@ def main() -> None:
     summary = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
+                 # epochs are judged on the first 1,500 synthetic val crops only: r1 and half of r2, none of r3
+                 "synth_val_used": dict(Counter(s.group for s in syn_va[:1500])),
                  "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
                  "n_real_val": len(real["val"]), "n_real_test": n_test, "manifest": stats.get("manifest")},
         "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
@@ -217,7 +221,7 @@ def main() -> None:
         "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
                    "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs},
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))
 
@@ -232,9 +236,9 @@ def onnx_parity(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) 
             x = pre(C.read_image(s))
             a = m(torch.from_numpy(x)).numpy()
             b = net.session.run(None, {net.input: x})[0]
-            worst = max(worst, float(np.abs(a - b).max()))
-    if worst > 1e-4:
-        raise SystemExit(f"ONNX parity failed: max abs diff {worst}")
+            worst = max(worst, C.prob_gap(a, b))
+    if not samples or not worst <= 1e-4:
+        raise SystemExit(f"ONNX parity failed: max abs diff {worst} on {len(samples)} crops")
     return worst
 
 

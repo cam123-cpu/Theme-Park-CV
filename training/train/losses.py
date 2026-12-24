@@ -4,11 +4,13 @@
 * ``focal``: softmax focal loss on the label-smoothed target, ``-sum_c q_c (1 - p_c)^gamma log p_c``
   (Lin et al. 2017; calibration effect: Mukhoti et al. 2020). gamma = 0 equals ``ce``.
 * ``unsafe_secure_penalty`` (restraint only): an extra term ``lambda * -log(1 - p_secure)`` on crops
-  whose TRUE label is OPEN / PARTIAL. It only pushes probability away from CLOSED / LOCKED on unsafe
-  crops, so it can only make the model more conservative, never less.
+  whose TRUE label is OPEN / PARTIAL. The term itself only pushes probability away from CLOSED / LOCKED on
+  unsafe crops. A trained model can still get worse: see the task 5 results in docs/MODEL_CARD_restraint.md.
 """
 
 from __future__ import annotations
+
+import math
 
 import torch
 import torch.nn.functional as F
@@ -42,8 +44,9 @@ def make_loss(kind: str = "ce", gamma: float = 2.0, smoothing: float = 0.05, uns
               unsafe: list[int] | None = None, secure: list[int] | None = None):
     if kind not in ("ce", "focal"):
         raise ValueError(f"unknown loss {kind!r}")
-    if unsafe_secure_penalty < 0:
-        raise ValueError("unsafe_secure_penalty must be >= 0 (a negative value would reward false-secure)")
+    if not all(math.isfinite(v) and v >= 0 for v in (gamma, smoothing, unsafe_secure_penalty)):
+        # NaN would switch the penalty off without a word; a negative penalty would reward false-secure
+        raise ValueError("gamma, smoothing and unsafe_secure_penalty must be finite and >= 0")
     if unsafe_secure_penalty > 0 and (not unsafe or not secure):
         raise ValueError("unsafe_secure_penalty needs the unsafe and secure class lists")
 
