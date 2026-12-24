@@ -27,7 +27,7 @@ Open `training/label_tool/seats.html` in a browser, choose the clip, click the 4
 `no_belt_visible`) does the same for the belt. Leave them out for mixed footage.
 
 Each seat picture is saved once and listed in two files, `restraint_manifest.jsonl` and `belt_manifest.jsonl`, so the bar and
-the belt are labelled separately. The label tool cannot show belts yet, so belt suggestions stay unconfirmed, and unused.
+the belt are labelled separately.
 
 ## 4. Label
 
@@ -35,8 +35,9 @@ the belt are labelled separately. The label tool cannot show belts yet, so belt 
 .venv/bin/python training/label_tool/server.py
 ```
 
-Open http://127.0.0.1:8765, set Source to `own_footage`. `Enter` accepts the suggestion; number keys correct it; `0`
-means unsure. **Only confirmed crops are used for training.** Have one person own the manifest at a time: it is a single
+Open http://127.0.0.1:8765, set Source to `own_footage`. Label the `restraint` task, then switch Task to `belt` and label the
+same pictures again. The top line shows how many are done and how many are left. `Enter` accepts the suggestion; number keys correct it; `0`
+means unsure. `x` excludes a picture for both the bar and the belt. **Only confirmed crops are used for training.** Have one person own the manifest at a time: it is a single
 file, and two people labelling on separate branches will conflict.
 
 ## 5. Train

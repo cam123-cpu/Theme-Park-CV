@@ -91,6 +91,16 @@ from training). See `docs/TRAINING_DATA.md`.
 }
 ```
 
+### 2.5 Belt labels
+Same seat crop, labelled separately from the bar. Label what you **see**, never what the bar suggests.
+
+| Label | Use it when |
+|---|---|
+| `UNBUCKLED` | you can see the belt is not fastened, also on an empty seat |
+| `BUCKLED` | you can see the buckle is fastened. A strap across the lap with the buckle hidden is not enough |
+| `no_belt_visible` | there is no seatbelt in the crop |
+| `unsure` | a belt is there but you cannot tell. Never guess `BUCKLED` |
+
 ## 3. Dataset splits (avoid leakage)
 
 Frames from the same cycle are near-duplicates, so random frame-level splits massively overstate accuracy.
