@@ -32,12 +32,18 @@ to the model. More epochs did not help; it memorised the few belt crops. It need
 the highest rate that still fits it (exact one-sided 95 % limit) and per filming day. It uses val unless told
 `--split test`; `--write-gate` needs test. The threshold is chosen on val: at least 0.90, or 0.95 without human-labelled
 UNBUCKLED val crops. If no threshold works on val, the gate entry gets none and the app refuses it.
-* Only `human` labels count for the gate. Repeated pictures, missing files and a filming day in two splits stop it.
+* Only `human` labels count for the gate. Repeated pictures (also a training picture saved again), missing files, a
+  filming day in two splits ("day1" and "Day1" are one day) and a record without its hash or `group_id` stop it.
+* The entry also gets no threshold when the test has no human-labelled hidden belts, when more than 0.5 % of those are
+  called BUCKLED, or when more than 0.5 % of the UNBUCKLED crops with unchecked labels are. The evaluation script
+  applies this rule; the app itself does not re-check it.
+* Records left out of the test (`excluded`, `unsure`, `staged`) are counted in the entry as `left_out`. **A reviewer must
+  ask why** when that number is high: nobody can score a crop that was taken out.
+* The same day filmed under two different names, or nearly identical frames with different `group_id`s, are not noticed.
 * The gate's 200 crops are a minimum: 0 mistakes in 200 still allows a true rate of 1.49 %. Proving 0.5 % takes 598
   crops without a mistake, and more if they come from only a few days, because frames of one day look alike.
 * `gate.json` is trusted input: nothing signs it, so only code review protects it. The app also needs the file's
   SHA-256 pinned in `model_table.LOCAL_MODELS`; no belt model is pinned.
-* A hidden or missing belt called BUCKLED is counted and shown, but it is not a gate condition today.
 
 ## Limits of the synthetic crops
 * **Side views prove nothing.** A side view is never BUCKLED (the latch cannot be checked), and in practice almost
