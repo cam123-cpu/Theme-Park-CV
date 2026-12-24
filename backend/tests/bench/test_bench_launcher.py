@@ -75,6 +75,24 @@ def test_no_camera_gives_help_and_starts_nothing(monkeypatch, tmp_path, capsys):
     assert "Privacy & Security > Camera" in capsys.readouterr().err
 
 
+def test_model_report_says_missing_or_refused(tmp_path):
+    assert all("no model yet" in line for line in bench.model_report(tmp_path))
+    for name in ("restraint", "belt", "phone"):
+        (tmp_path / f"{name}_classifier.onnx").write_bytes(b"not a model")
+    lines = bench.model_report(tmp_path)
+    assert len(lines) == 3 and all("DID NOT LOAD" in line for line in lines)
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_model_report_says_ready_and_whether_it_is_validated(tmp_path, monkeypatch, passed):
+    from types import SimpleNamespace
+
+    model = SimpleNamespace(trained=True, gate=SimpleNamespace(passed=passed))
+    monkeypatch.setattr("app.vision.restraint.create_restraint_classifier", lambda d: model)
+    (tmp_path / "restraint_classifier.onnx").write_bytes(b"x")
+    assert bench.model_report(tmp_path)[0].endswith("ready (safety gate passed)" if passed else "ready (not validated yet)")
+
+
 ASKING = "OpenCV: not authorized to capture video (status 0), requesting...\n"
 DENIED = "OpenCV: camera access has been denied. Either run 'tccutil reset Camera' ...\n"
 
@@ -125,7 +143,7 @@ def test_mac_gives_up_when_nobody_answers():
 
 @pytest.mark.parametrize(
     ("program", "name"),
-    [("vscode", "Visual Studio Code"), ("Apple_Terminal", "Terminal"), ("other", "the app you ran this from")],
+    [("vscode", "Visual Studio Code (or Cursor)"), ("Apple_Terminal", "Terminal"), ("other", "the app you ran this from")],
 )
 def test_camera_help_names_the_right_app(monkeypatch, tmp_path, capsys, program, name):
     monkeypatch.setenv("TERM_PROGRAM", program)

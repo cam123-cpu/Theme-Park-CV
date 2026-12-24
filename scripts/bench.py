@@ -48,7 +48,7 @@ PERMISSION_WAIT_S = 60.0
 
 def camera_app() -> str:
     """The app a Mac's camera switch belongs to: the one this terminal is in."""
-    names = {"vscode": "Visual Studio Code", "iTerm.app": "iTerm", "Apple_Terminal": "Terminal"}
+    names = {"vscode": "Visual Studio Code (or Cursor)", "iTerm.app": "iTerm", "Apple_Terminal": "Terminal"}
     return names.get(os.environ.get("TERM_PROGRAM", ""), "the app you ran this from")
 
 
@@ -150,6 +150,34 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
     return cfg
 
 
+def model_report(directory: Path | None = None) -> list[str]:
+    """One line per trained model: ready, not there yet, or there but refused (and why)."""
+    from app.vision.belt import BELT_MODEL_FILE, create_belt_classifier
+    from app.vision.paths import models_dir
+    from app.vision.phone_classifier import PHONE_MODEL_FILE, get_phone_classifier
+    from app.vision.restraint import RESTRAINT_MODEL_FILE, create_restraint_classifier
+
+    folder = directory or models_dir()
+    lines = []
+    for label, file, load in (
+        ("Lap bar", RESTRAINT_MODEL_FILE, create_restraint_classifier),
+        ("Belt", BELT_MODEL_FILE, create_belt_classifier),
+        ("Phone", PHONE_MODEL_FILE, get_phone_classifier),
+    ):
+        if not (folder / file).is_file():
+            lines.append(f"  {label}: no model yet (put {file} in the models folder)")
+            continue
+        model = load(folder)
+        if model is not None and getattr(model, "trained", True):
+            gate = getattr(model, "gate", None)
+            lines.append(f"  {label}: ready ({'safety gate passed' if gate and gate.passed else 'not validated yet'})")
+            continue
+        detail = model.detail() if model is not None else {}
+        why = next((str(v) for k, v in detail.items() if k.endswith("_error")), "")
+        lines.append(f"  {label}: {file} IS THERE BUT DID NOT LOAD. {why or 'Get the latest main, then ask Cam to export it again.'}")
+    return lines
+
+
 def wait_ready(base: str, server: subprocess.Popen, timeout_s: float = 60.0) -> bool:
     end = time.monotonic() + timeout_s
     while time.monotonic() < end and server.poll() is None:
@@ -219,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.seats and not a.sample:
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
     print(f"Picture {size[0]}x{size[1]}. Seats: {seat_file or 'default left / right halves'}.", flush=True)
+
+    print("Trained models:", *model_report(), sep="\n", flush=True)
 
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1"}
     base = f"http://localhost:{a.port}"

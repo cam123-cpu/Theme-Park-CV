@@ -57,11 +57,11 @@ It remembers the seats. Do this again whenever the camera moves.
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
 - Pick three filming days, and who brings the chairs, bars, belts and tripod.
-- Ask Cam to protect `main` ("Repo settings" in [CAM.md](CAM.md)).
 
 ### Step 4. When Cam sends models
 1. Put the model files in the `models/` folder. Never commit them.
-2. Run `scripts/run_bench.sh`. "No model yet" turns into readings.
+2. Run `scripts/run_bench.sh`. It lists each model as ready, missing, or there but not loading. On the screen,
+   "No model yet" turns into readings.
 3. Move each bar and belt, and hold up a phone. Tell Cam and Ryan what it gets wrong.
 
 ## If something goes wrong
@@ -71,6 +71,8 @@ It remembers the seats. Do this again whenever the camera moves.
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
 | "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If you had clicked Begin checks, click it again |
+| "IS THERE BUT DID NOT LOAD" | Get the latest `main`. If it stays, ask Cam to export that model again |
 | "Can't see" with nothing in the way | Add light. If it stays, put something patterned on the seat |
 | "hand check paused: this computer is too slow" | Close other apps |
 
