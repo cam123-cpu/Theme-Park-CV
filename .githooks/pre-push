@@ -1,0 +1,7 @@
+#!/bin/sh
+# Installed by scripts/team.py setup. Blocks pushes to a teammate's branch, to main, or with a teammate's files.
+for py in python3 python py; do
+  if "$py" -c "" >/dev/null 2>&1; then exec "$py" scripts/team.py pre-push; fi
+done
+echo "pre-push guard: Python not found" >&2
+exit 1

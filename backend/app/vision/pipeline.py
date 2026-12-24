@@ -5,7 +5,7 @@ Implements ``app.domain.interfaces.FrameSource`` for video mode.
 
 Honesty rules baked in here (see docs/CV_PIPELINE.md):
 * Restraint comes from the restraint classifier; the default placeholder always
-  says UNKNOWN / 0.0. Belt is always NOT_VISIBLE. No gates are observed. The
+  says UNKNOWN / 0.0. Belt likewise (belt.py: NOT_VISIBLE until a model exists). No gates are observed. The
   train is NOT observed by this camera: present=False, aligned=False,
   confidence 0.0 (the domain reports train alignment UNKNOWN -> HOLD).
 * A seat with no calibration polygon is omitted, so the domain marks it UNKNOWN.
@@ -49,7 +49,6 @@ from app.domain.models import (
     ArticleLocation,
     ArticleObservation,
     BBox,
-    BeltState,
     CameraHealth,
     CameraStatus,
     EvidenceSource,
@@ -74,6 +73,7 @@ from app.loose_articles.taxonomy import map_detector_label
 
 from .annotation import AnnotationBox, annotate_jpeg, apply_privacy, encode_jpeg
 from .augment import detect_articles_in_crops, merge_detections, tiled_detect, wrist_crop_regions
+from .belt import BeltClassifier, create_belt_classifier
 from .bytetrack import TRACKER_NAME, ByteTracker, KTrack
 from .calibration import CameraCalibration, overlap_fraction, point_in_polygon
 from .detectors import PERSON_BLUR_MIN_SCORE, Detection, Detector, create_detector
@@ -419,6 +419,7 @@ class VideoSource:
         detector: Detector | None = None,
         pose: PoseEstimator | None = None,
         restraint: RestraintClassifier | None = None,
+        belt: BeltClassifier | None = None,
         settings: PipelineSettings | None = None,
         clock: Callable[[], float] = time.monotonic,
         enable_pose: bool = True,
@@ -432,6 +433,7 @@ class VideoSource:
         self.detector: Detector = detector if detector is not None else create_detector()
         self.pose: PoseEstimator = pose if pose is not None else create_pose_estimator(enable=enable_pose)
         self.restraint: RestraintClassifier = restraint if restraint is not None else create_restraint_classifier()
+        self.belt: BeltClassifier = belt if belt is not None else create_belt_classifier()
         self.source_version = f"{self.detector.name}/{self.detector.version}+{TRACKER_VERSION}"
         if self.pose.method == "mediapipe":
             self.source_version += "+mediapipe-pose-lite"
@@ -773,9 +775,11 @@ class VideoSource:
             if poly is None:
                 continue  # not covered by this camera: domain marks UNKNOWN
             occ_frac, occ_measurable = self._seat_occlusion(umap, poly, small_scale, block)
-            r_state, r_conf = self.restraint.classify(self._crop(frame, poly))
+            seat_crop = self._crop(frame, poly)
+            r_state, r_conf = self.restraint.classify(seat_crop)
+            b_state, b_conf = self.belt.classify(seat_crop)
             detail: dict[str, Any] = dict(self.restraint.detail())
-            detail["belt_model"] = "none"
+            detail.update(self.belt.detail())
             if not occ_measurable:
                 detail["occlusion"] = "occlusion not measurable (seat smaller than the occlusion grid)"
             if calib_mismatch:
@@ -785,8 +789,8 @@ class VideoSource:
                 seat_id=sid,
                 restraint=r_state,
                 restraint_conf=r_conf,
-                belt=BeltState.NOT_VISIBLE,
-                belt_conf=0.0,
+                belt=b_state,
+                belt_conf=b_conf,
                 occluded=calib_mismatch or occ_frac >= self.config.confidence.max_occlusion_fraction,
                 occlusion_fraction=round(occ_frac, 3),
                 source=MI,

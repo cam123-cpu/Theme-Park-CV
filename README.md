@@ -29,8 +29,44 @@ Both shipped configs keep it on, and the audit report flags a run where it was o
 
 ---
 
+## Team: start here
+
+Three people, three separate jobs, each with their own AI agent. **Read your own file and follow it top to bottom.**
+
+| Person | Job | Instructions |
+|---|---|---|
+| Joseph | Live demo app; reviews and merges everything | [docs/team/JOSEPH.md](docs/team/JOSEPH.md) |
+| Cam | The CNN models: lap bar, belt, phone; repo settings | [docs/team/CAM.md](docs/team/CAM.md) |
+| Ryan | Data: import, labelling, filming kit | [docs/team/RYAN.md](docs/team/RYAN.md) |
+
+**Goal, about 2 weeks:** a webcam on a two-seat mock ride shows, live and per seat, whether the lap bar is down, the belt is
+buckled and a phone is out, using models trained on our own footage.
+
+**Where we are:** the simulator, dashboard, video pipeline and training code work. There is **no real footage yet**, so no model
+is reliable on a real seat, and there is no belt model at all.
+
+| Days | What happens |
+|---|---|
+| 1-5 | Everyone builds their track on synthetic data (tasks 1 to 4) |
+| 6 | Merge all three and run the whole chain once |
+| 7-9 | Everyone films the mock seat: 3 separate days for training, tuning and testing |
+| 10-11 | Ryan finishes labels, Cam trains and tests |
+| 12-14 | Joseph puts the models in the bench screen; fix, rehearse, demo |
+
+**The rules**
+1. Work only on branches that start with your name (`cam/...`). Never touch a teammate's branch or `main`.
+2. Edit only your own files. The list is in [CONTRACTS.md](docs/team/CONTRACTS.md); `python scripts/team.py check` tells you.
+3. Open a pull request when a task is done. Only Joseph merges.
+4. This repo is public: no videos, photos of people, consent forms, keys or model files.
+
+Agents read [AGENTS.md](AGENTS.md) automatically. A park would use this only as a second pair of eyes, after a silent trial,
+the ride manufacturer's involvement and independent safety validation (see [Safety](docs/SAFETY_AND_LIMITATIONS.md)).
+
+---
+
 ## Contents
 
+- [Team: start here](#team-start-here)
 - [Quickstart](#quickstart)
 - [Modes and evidence sources](#modes-and-evidence-sources)
 - [Scenarios](#scenarios)

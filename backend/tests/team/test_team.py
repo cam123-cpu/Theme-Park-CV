@@ -1,0 +1,95 @@
+"""scripts/team.py: file ownership and the pre-push branch guard, run against real git repos."""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[3]
+spec = importlib.util.spec_from_file_location("ctd_team", REPO / "scripts" / "team.py")
+team = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(team)
+
+
+@pytest.mark.parametrize(("path", "who"), [
+    ("backend/app/vision/belt.py", "cam"), ("training/train/x.py", "cam"), ("docs/MODEL_CARD_belt.md", "cam"),
+    ("training/data/belt_manifest.jsonl", "ryan"), ("backend/tests/training/t.py", "ryan"),
+    ("backend/app/vision/pipeline.py", "joseph"), ("frontend/src/App.tsx", "joseph"), ("AGENTS.md", "joseph"),
+])  # fmt: skip
+def test_owner(path, who):
+    assert team.owner(path) == who
+
+
+def test_owned_paths_exist_or_are_planned():
+    planned = {"backend/tests/models/", "docs/FILMING.md"}
+    for prefix in (p for ps in team.OWNERS.values() for p in ps if p not in planned):
+        parent, name = (REPO / prefix).parent, Path(prefix).name
+        assert any(f.name.startswith(name) for f in parent.iterdir()), f"stale ownership entry {prefix}"
+
+
+@pytest.fixture
+def clone(tmp_path):
+    def git(*a, cwd):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=cwd,
+                              capture_output=True, text=True)  # fmt: skip
+
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    git("init", "--bare", "-b", "main", str(remote), cwd=tmp_path)
+    git("clone", str(remote), str(work), cwd=tmp_path)
+    for rel in ("scripts/team.py", ".githooks/pre-push"):
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / rel, work / rel)
+    (work / "training/data").mkdir(parents=True)
+    (work / "training/data/a.py").write_text("x = 1\n" * 20)
+    run = lambda *a: git(*a, cwd=work)  # noqa: E731
+    run("switch", "-c", "main")
+    run("add", "-A")
+    run("commit", "-m", "base")
+    assert run("push", "-u", "origin", "main").returncode == 0
+    subprocess.run(["python3", "scripts/team.py", "setup", "cam"], cwd=work, check=True, capture_output=True)
+    run("switch", "-c", "cam/work")
+
+    def commit(rel):
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text("y = 2\n")
+        run("add", "-A")
+        run("commit", "-m", rel)
+
+    return run, commit
+
+
+pytestmark = pytest.mark.skipif(not (shutil.which("git") and shutil.which("python3")), reason="needs git and python3")
+
+
+def test_own_branch_and_files_can_be_pushed(clone):
+    run, commit = clone
+    commit("training/train/new.py")
+    r = run("push", "origin", "cam/work")
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("target", ["main", "ryan/work", "joseph/x", "camille/x"])
+def test_other_branches_refused(clone, target):
+    run, commit = clone
+    commit("training/train/new.py")
+    r = run("push", "origin", f"HEAD:{target}")
+    assert r.returncode != 0 and "is not yours" in r.stderr
+
+
+def test_deleting_teammates_branch_refused(clone):
+    run, _ = clone
+    run("push", "--no-verify", "origin", "HEAD:ryan/work")
+    assert run("push", "origin", "--delete", "ryan/work").returncode != 0
+
+
+def test_teammates_file_refused_even_when_moved(clone):
+    run, _ = clone
+    Path(run("rev-parse", "--show-toplevel").stdout.strip(), "training/train").mkdir()
+    run("mv", "training/data/a.py", "training/train/a.py")
+    run("commit", "-m", "steal")
+    r = run("push", "origin", "cam/work")
+    assert r.returncode != 0 and "training/data/a.py belongs to ryan" in r.stderr
