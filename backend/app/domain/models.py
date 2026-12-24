@@ -1064,11 +1064,22 @@ class OverlayTrack(Contract):
     age_frames: int = 0
 
 
+class SeatReadings(Contract):
+    """Raw model scores for the bench screen. DISPLAY ONLY: they travel on the overlay, which no check reads.
+    ``None`` probs with a gate means the model ran but gave no score; no gate means there is no model."""
+
+    restraint_probs: dict[str, float] | None = None
+    restraint_gate: str | None = None
+    belt_probs: dict[str, float] | None = None
+    belt_gate: str | None = None
+
+
 class OverlaySeat(Contract):
     seat_id: str
     polygon: list[tuple[float, float]]
     status: OverlaySeatStatus
     occupant: str | None = None  # person track id
+    readings: SeatReadings | None = None
 
 
 class VisionOverlay(Contract):

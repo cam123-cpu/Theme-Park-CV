@@ -17,7 +17,8 @@ from app.domain.models import (
     CheckStatus,
     EvaluationResult,
     Occupancy,
-    OverlaySeat,
+    SeatObservation,
+    SeatReadings,
     VisionOverlay,
 )
 
@@ -56,8 +57,45 @@ def with_seat_status(overlay: VisionOverlay, result: EvaluationResult | None) ->
     for s in overlay.seats:
         v = views.get(s.seat_id)
         status = seat_status_from_result(v.status, v.occupancy) if v is not None else s.status
-        seats.append(OverlaySeat(seat_id=s.seat_id, polygon=s.polygon, status=status, occupant=s.occupant))  # type: ignore[arg-type]
+        seats.append(s.model_copy(update={"status": status}))
     return overlay.model_copy(update={"seats": seats})
+
+
+def _probs(value: Any) -> dict[str, float] | None:
+    """Finite scores in [0, 1] only; anything else is dropped rather than shown."""
+    if not isinstance(value, dict):
+        return None
+    out = {
+        str(k): float(v)
+        for k, v in value.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0.0 <= v <= 1.0
+    }
+    return out or None
+
+
+def seat_readings(detail: dict[str, Any]) -> SeatReadings:
+    """Raw scores from ``SeatObservation.detail`` (docs/team/CONTRACTS.md, contract 4), for display only.
+    A seat map that does not fit the frame crops the wrong pixels, so its scores are not shown."""
+    fits = "calibration" not in detail
+
+    def gate(key: str) -> str | None:
+        v = detail.get(key)
+        return v if isinstance(v, str) else None
+
+    return SeatReadings(
+        restraint_probs=_probs(detail.get("restraint_probs")) if fits else None,
+        restraint_gate=gate("restraint_gate"),
+        belt_probs=_probs(detail.get("belt_probs")) if fits else None,
+        belt_gate=gate("belt_gate"),
+    )
+
+
+def with_readings(overlay: VisionOverlay, observations: list[SeatObservation]) -> VisionOverlay:
+    """Copy of ``overlay`` carrying each observed seat's raw scores."""
+    by_id = {o.seat_id: seat_readings(o.detail) for o in observations}
+    return overlay.model_copy(
+        update={"seats": [s.model_copy(update={"readings": by_id.get(s.seat_id)}) for s in overlay.seats]}
+    )
 
 
 def vision_message(overlay: VisionOverlay, result: EvaluationResult | None = None) -> dict[str, Any]:

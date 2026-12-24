@@ -13,6 +13,7 @@ import type {
   OverlaySeatStatus,
   OverlayTrack,
   Point,
+  SeatReadings,
   VisionOverlay,
 } from "./contracts";
 
@@ -84,6 +85,24 @@ function track(v: unknown): OverlayTrack | null {
   };
 }
 
+function probs(v: unknown): Record<string, number> | null {
+  if (!isRec(v)) return null;
+  const ok = Object.entries(v).filter(
+    (e): e is [string, number] => typeof e[1] === "number" && e[1] >= 0 && e[1] <= 1,
+  );
+  return ok.length ? Object.fromEntries(ok) : null;
+}
+
+function readings(v: unknown): SeatReadings | null {
+  if (!isRec(v)) return null;
+  return {
+    restraint_probs: probs(v.restraint_probs),
+    restraint_gate: strOrNull(v.restraint_gate),
+    belt_probs: probs(v.belt_probs),
+    belt_gate: strOrNull(v.belt_gate),
+  };
+}
+
 function seat(v: unknown): OverlaySeat | null {
   if (!isRec(v)) return null;
   const id = strOrNull(v.seat_id);
@@ -95,6 +114,7 @@ function seat(v: unknown): OverlaySeat | null {
     polygon: poly,
     status: (SEAT_STATUSES as readonly string[]).includes(st) ? (st as OverlaySeatStatus) : "UNKNOWN",
     occupant: typeof v.occupant === "string" || typeof v.occupant === "number" ? String(v.occupant) : null,
+    readings: readings(v.readings),
   };
 }
 
