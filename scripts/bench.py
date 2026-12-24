@@ -332,14 +332,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Seat map problem: {e}.", file=sys.stderr)
         return 1
     if a.seats is not None and not a.sample:
+        drawn_at = seat_file.stat().st_mtime
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
+        os.utime(saved, (drawn_at, drawn_at))  # so the next start still shows when it was drawn
     print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
 
     print("Trained models:", *model_report(), sep="\n", flush=True)
 
     token = secrets.token_hex(8)
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1"}
-    base = f"http://localhost:{a.port}"
+    base = f"http://127.0.0.1:{a.port}"  # not "localhost": a Mac may send that to another program over IPv6
     # Closing the terminal must also stop the app, or it would keep the camera and the port.
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         if hasattr(signal, name):

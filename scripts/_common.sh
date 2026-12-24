@@ -48,6 +48,14 @@ ensure_venv() {
 
 file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 
+# The pinned versions have ready-made files only for Macs with an Apple chip and macOS 15 or newer.
+mac_lacks_pinned() {
+  [[ "$(uname -s)" == "Darwin" ]] || return 1
+  [[ "$(uname -m)" == "x86_64" ]] && return 0
+  local major; major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  [[ "$major" =~ ^[0-9]+$ ]] && (( major < 15 ))
+}
+
 # Installs from backend/requirements.lock (exact pins + SHA-256, pip --require-hashes) when
 # the venv is Python >= 3.12 (what the lock is resolved for). Python 3.11, or CTD_NO_LOCK=1,
 # falls back to the loose backend/requirements.txt with a warning. MediaPipe is not in the
@@ -55,8 +63,10 @@ file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[
 ensure_backend_deps() {
   local req="$BACKEND_DIR/requirements.txt" lock="$BACKEND_DIR/requirements.lock"
   local stamp="$VENV_DIR/.ctd-requirements.sha256" want have="" use_lock=0
-  if [[ "$(uname -s) $(uname -m)" == "Darwin x86_64" ]]; then
-    warn "Intel Mac: some pinned versions do not exist for it; installing the UNPINNED requirements.txt"
+  local -a pip_args=()
+  if mac_lacks_pinned; then
+    warn "Intel Mac or macOS before 15: some pinned versions do not exist for it; installing the UNPINNED requirements.txt"
+    pip_args=(--only-binary opencv-python-headless,onnxruntime,numpy)  # else pip tries to build the newest from source
   elif [[ -f "$lock" && "${CTD_NO_LOCK:-0}" != "1" ]]; then
     if "$VPY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
       use_lock=1
@@ -78,7 +88,7 @@ ensure_backend_deps() {
       || die "pip install from requirements.lock failed (offline? hash mismatch? see output above; CTD_NO_LOCK=1 uses the loose spec)"
   else
     info "installing backend dependencies (backend/requirements.txt)"
-    "$VPY" -m pip install -r "$req" || die "pip install failed (offline? see output above)"
+    "$VPY" -m pip install ${pip_args[@]+"${pip_args[@]}"} -r "$req" || die "pip install failed (offline? see output above)"
   fi
   printf '%s' "$want" >"$stamp"
 }

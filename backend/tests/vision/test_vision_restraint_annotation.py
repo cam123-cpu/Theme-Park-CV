@@ -90,6 +90,10 @@ def test_a_close_up_face_is_covered_without_head_points():
     close_up = AnnotationBox((120, 20, 520, 480), "person", 0.9)  # leaning into the camera: mostly head and shoulders
     changed = (blur_faces(frame, [close_up]) != frame).any(axis=2)
     assert changed[20:290, 125:515].mean() > 0.95
+    # A pose that landed on the hands says nothing about the face, so the same area is still covered.
+    wrong = [Keypoint(name=n, x=300 + 9 * i, y=440, confidence=0.9) for i, n in enumerate(("nose", "left_eye", "right_eye"))]
+    posed = AnnotationBox((120, 20, 520, 480), "person", 0.9, keypoints=wrong)
+    assert (blur_faces(frame, [posed]) != frame).any(axis=2)[20:290, 125:515].mean() > 0.95
     seated = AnnotationBox((250, 20, 400, 480), "person", 0.9)  # whole body: the lap stays visible
     assert not (blur_faces(frame, [seated]) != frame).any(axis=2)[200:].any()
 

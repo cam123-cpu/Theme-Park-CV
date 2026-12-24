@@ -516,9 +516,14 @@ class Run:
         1-second window (a sliding window, so two frames processed back-to-back after a slow
         tick are both sent); the hub keeps only the newest pending one per client. Never
         allowed to break the tick."""
-        if self.mode != RunMode.VIDEO or self._stream_clients() <= 0:
+        if self.mode != RunMode.VIDEO:
             return
         overlay = getattr(self.source, "latest_overlay", None)
+        if self._stream_clients() <= 0:
+            # Nobody is watching. Count it as sent, or a browser opened after the camera died would get
+            # this old overlay as if it were new.
+            self._vision_frame_id = getattr(overlay, "frame_id", None)
+            return
         if overlay is None or getattr(overlay, "frame_id", None) == self._vision_frame_id:
             return
         mono = time.monotonic()

@@ -235,3 +235,28 @@ def test_a_missing_sample_clip_says_which_ones_are_there(monkeypatch, tmp_path, 
     monkeypatch.setenv("CTD_SAMPLE_DATA_DIR", str(tmp_path))
     assert bench.main(["--port", "8997", "--no-browser", "--sample", "nope"]) == 1
     assert "You have: synthetic_station." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("system", "chip", "version", "lacks"),
+    [
+        ("Darwin", "arm64", "15.2", False),
+        ("Darwin", "arm64", "26.1", False),
+        ("Darwin", "arm64", "14.7.1", True),
+        ("Darwin", "x86_64", "15.2", True),
+        ("Linux", "x86_64", "", False),
+    ],
+)
+def test_setup_knows_which_macs_the_pinned_versions_miss(system, chip, version, lacks):
+    import shutil
+    import subprocess
+
+    if not shutil.which("bash"):
+        pytest.skip("no bash")
+    script = f"""
+      uname() {{ [[ "$1" == -s ]] && echo {system} || echo {chip}; }}
+      sw_vers() {{ echo "{version}"; }}
+      REPO="{REPO.as_posix()}"; source "$REPO/scripts/_common.sh"
+      mac_lacks_pinned && echo lacks || echo fine"""
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert out.stdout.split()[-1:] == ["lacks" if lacks else "fine"], out.stderr

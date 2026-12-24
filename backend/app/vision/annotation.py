@@ -138,11 +138,13 @@ def blur_faces_counted(frame_bgr: np.ndarray, persons: list[AnnotationBox]) -> t
             _obscure(out, (x - 0.1 * w, y - 0.15 * h, x + 1.1 * w, y + 1.1 * h))
             n += 1
     for p in persons:
-        _obscure(out, head_region(p))
+        head = head_region(p)
+        _obscure(out, head)
         if p.keypoints:
-            # Keypoints can be wrong (neighbour, odd crop): always obscure the box-top head
-            # region as well, so a bad pose can only add blur, never move it off the face.
-            _obscure(out, box_top(p.bbox))
+            # Keypoints can be wrong (neighbour, odd crop): always obscure the box-top head region as
+            # well, and more of it when the points are not where a head normally is.
+            middle = (head[1] + head[3]) / 2
+            _obscure(out, box_top(p.bbox, close_up=middle > box_top(p.bbox)[3]))
         n += 1
     return out, n
 

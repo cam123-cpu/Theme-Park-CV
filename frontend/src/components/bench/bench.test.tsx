@@ -67,6 +67,7 @@ describe("bench readings", () => {
     expect(at("P-1")).toBe("Person in seat");
     expect(at(null)).toBe("No person detected");
     expect(at(null, { unsure: "person overlaps seat" })).toBe("Not sure if someone is here");
+    expect(at("P-1", { unsure: "rider detection below seat confidence threshold" })).toBe("Not sure if someone is here");
     expect(at(null, {}, "yolox/1 (unavailable)")).toBe("Can't check for people");
     expect(at("P-1", { blocked: "camera looks covered" })).toBe("Can't see");
   });
@@ -146,6 +147,9 @@ describe("bench screen", () => {
       }
     };
     const frozen = () => screen.queryByText(/Picture frozen/) !== null;
+    await run(3000, false); // opened on a dead camera: the backend still serves its last picture
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText(/No picture yet/)).toBeInTheDocument();
     await run(1000, true);
     expect(screen.getByRole("img")).toBeInTheDocument();
     expect(frozen()).toBe(false);

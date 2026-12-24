@@ -167,6 +167,24 @@ def test_run_does_not_republish_same_frame(vision_manager):
     assert not [x for x in sent if x["type"] == "vision"]
 
 
+def test_a_browser_opened_after_the_camera_died_gets_no_old_overlay(vision_manager):
+    m = vision_manager
+    m.start_run(RunRequest(mode=RunMode.VIDEO, video_source="sample:clip"))
+    sent = _capture(m.run)
+    watching = m.run._stream_clients
+    m.run._stream_clients = lambda: 0
+    for _ in range(3):
+        m.run.clock.advance(0.1)
+        m.tick()
+    m.run.source.dead = True
+    m.run._stream_clients = watching  # now somebody opens the page
+    for _ in range(3):
+        m.run._vision_sent.clear()
+        m.run.clock.advance(0.1)
+        m.tick()
+    assert not [x for x in sent if x["type"] == "vision"]
+
+
 def test_simulator_runs_never_publish_vision(vision_manager):
     m = vision_manager
     m.start_run(RunRequest(mode=RunMode.SIMULATOR, scenario_id="all_clear"))

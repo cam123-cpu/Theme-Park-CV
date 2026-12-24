@@ -15,7 +15,8 @@ interface Picture {
 /**
  * The newest camera picture, fetched one at a time. A browser cannot tell that a video stream has silently stopped,
  * so the last picture would stay up looking live. Here every picture carries its frame number, so a picture that
- * stops changing is noticed, and the next request reconnects by itself.
+ * stops changing is noticed, and the next request reconnects by itself. The first picture is not shown: only a
+ * second, different one proves that the camera is running.
  */
 export function useLivePicture(snapshot: StationSnapshot): Picture {
   const stream = snapshot.video_stream_url;
@@ -42,9 +43,12 @@ export function useLivePicture(snapshot: StationSnapshot): Picture {
         const id = res.headers.get("X-Frame-Id");
         const blob = await res.blob();
         if (stopped) return;
-        if (id === null || id !== frame) {
+        if (id === null) throw new Error("no frame number");
+        const first = frame === null;
+        const moved = id !== frame;
+        frame = id;
+        if (moved && !first) {
           const old = shown;
-          frame = id;
           changedAt = performance.now();
           shown = URL.createObjectURL(blob);
           setPicture({ src: shown, frozen: false });

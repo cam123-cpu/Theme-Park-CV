@@ -54,8 +54,8 @@ const detectorOff = (o: Pick<VisionOverlay, "model">) => o.model.detector.endsWi
 export function personText(s: OverlaySeat, o: Pick<VisionOverlay, "model">): string {
   if (s.readings?.blocked) return "Can't see";
   if (detectorOff(o)) return "Can't check for people";
-  if (s.occupant) return "Person in seat";
-  return s.readings?.unsure ? "Not sure if someone is here" : "No person detected";
+  if (s.readings?.unsure) return "Not sure if someone is here";
+  return s.occupant ? "Person in seat" : "No person detected";
 }
 
 /** Phones are normal object detections: this seat's phone object, or its rider flagged as holding one. */
