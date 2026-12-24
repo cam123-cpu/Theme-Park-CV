@@ -34,6 +34,7 @@ import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 import torchvision  # noqa: E402
 
+from app.vision.belt import preprocess_belt_crop  # noqa: E402
 from app.vision.onnx_guard import check_classifier_ops, load_checked_onnx  # noqa: E402
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
@@ -45,6 +46,7 @@ from train.safe_io import (  # noqa: E402, F401
     run_name,
     safe_data_path,
 )
+from train.tasks import TASKS  # noqa: E402
 
 THREADS = int(os.environ.get("CTD_TORCH_THREADS", "6"))
 torch.set_num_threads(THREADS)
@@ -53,12 +55,13 @@ RUNS = REPO / "data" / "runs"
 MANIFESTS = REPO / "training" / "data"
 DATA_TRAIN = REPO / "data" / "train"  # may be a link: always compare resolved paths
 
-# Restraint: training class index == the backend's 5-score contract order.
-R_CLASSES = ("OPEN", "PARTIAL", "CLOSED", "LOCKED", "NOT_VISIBLE")
-R_LABEL_MAP = {"OPEN": 0, "PARTIAL": 1, "CLOSED_UNVERIFIED": 2, "CLOSED": 2, "LOCKED": 3, "no_restraint_visible": 4}
-R_UNSAFE, R_SECURE = [0, 1], [2, 3]
-P_CLASSES = ("no_phone", "phone")
-P_LABEL_MAP = {"no_phone": 0, "phone": 1}
+# Class orders and label maps live in tasks.py (no torch); these are short names for them.
+R_CLASSES, R_LABEL_MAP = TASKS["restraint"].classes, TASKS["restraint"].label_map
+R_UNSAFE, R_SECURE = TASKS["restraint"].unsafe, TASKS["restraint"].secure
+B_CLASSES, B_LABEL_MAP = TASKS["belt"].classes, TASKS["belt"].label_map
+B_UNSAFE, B_SECURE = TASKS["belt"].unsafe, TASKS["belt"].secure
+P_CLASSES, P_LABEL_MAP = TASKS["phone"].classes, TASKS["phone"].label_map
+PREPROCESS = {"restraint": preprocess_restraint_crop, "belt": preprocess_belt_crop, "phone": preprocess_phone_crop}
 REAL_LABEL_SOURCES = ("human", "ai_assisted", "open_images_bbox")
 
 
@@ -150,7 +153,7 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
     per reason and the usable records per split. Missing files are reported, not fatal (--write-gate refuses them)."""
     if bad := set(splits) - set(SPLITS):
         raise ValueError(f"unknown splits: {sorted(bad)}")
-    lab_map = R_LABEL_MAP if task == "restraint" else P_LABEL_MAP
+    lab_map = TASKS[task].label_map
     p = MANIFESTS / f"{task}_manifest.jsonl"
     out: dict[str, list[Sample]] = {s: [] for s in SPLITS}
     stats = {} if stats is None else stats
@@ -324,7 +327,7 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
 class CropDataset(torch.utils.data.Dataset):
     def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3) -> None:
         self.samples, self.task, self.train, self.seed, self.lowres_p = samples, task, train, seed, lowres_p
-        self.pre = preprocess_restraint_crop if task == "restraint" else preprocess_phone_crop
+        self.pre = PREPROCESS[task]
         self.epoch = 0
 
     def __len__(self) -> int:
@@ -351,7 +354,7 @@ def make_model(k: int, pretrained: bool = True) -> nn.Module:
 def predict_logits(model: nn.Module, samples: list[Sample], task: str, bs: int = 128) -> np.ndarray:
     model.eval()
     if not samples:
-        return np.zeros((0, len(R_CLASSES) if task == "restraint" else len(P_CLASSES)), np.float32)
+        return np.zeros((0, len(TASKS[task].classes)), np.float32)
     dl = torch.utils.data.DataLoader(CropDataset(samples, task, train=False), batch_size=bs, shuffle=False, num_workers=0)
     return np.concatenate([model(x).numpy() for x, _ in dl])
 

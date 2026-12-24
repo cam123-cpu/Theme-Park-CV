@@ -5,6 +5,8 @@ All functions take integer labels ``y`` (N,) and probabilities ``p`` (N, K).
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 
@@ -79,6 +81,28 @@ def false_secure(y: np.ndarray, p: np.ndarray, unsafe: list[int], secure: list[i
         "n_claimed_secure": int(claimed.sum()),
         "secure_coverage": float(claimed[np.isin(y, secure)].mean()) if np.isin(y, secure).any() else None,
     }
+
+
+def upper95(k: int, n: int) -> float | None:
+    """The true rate could be as high as this (exact one-sided 95 % limit) after ``k`` mistakes in ``n`` crops.
+    None without data, never 0. It assumes independent crops: frames of one clip are not, so it is then too low."""
+    if any(isinstance(v, bool) or not isinstance(v, (int, np.integer)) for v in (k, n)) or not 0 <= k <= n:
+        raise ValueError(f"need whole numbers with 0 <= k <= n, got k={k!r}, n={n!r}")
+    k, n = int(k), int(n)
+    if n == 0:
+        return None
+    if k == n:
+        return 1.0
+    i = np.arange(k + 1)
+    log_choose = np.array([math.lgamma(n + 1) - math.lgamma(j + 1) - math.lgamma(n - j + 1) for j in range(k + 1)])
+    lo, hi = k / n, 1.0
+    for _ in range(60):  # bisection: P(at most k mistakes) falls as the true rate rises
+        mid = (lo + hi) / 2
+        if mid >= 1.0:
+            break
+        tail = float(np.exp(log_choose + i * math.log(mid) + (n - i) * math.log1p(-mid)).sum())
+        lo, hi = (mid, hi) if tail > 0.05 else (lo, mid)
+    return hi
 
 
 def fit_temperature(logits: np.ndarray, y: np.ndarray, grid: np.ndarray | None = None) -> float:
