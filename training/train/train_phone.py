@@ -22,9 +22,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 import torch  # noqa: E402
-import torch.nn.functional as F  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, fit_temperature, nll, softmax  # noqa: E402
-from train_restraint import evaluate, onnx_parity, sampler_weights  # noqa: E402
+from losses import make_loss  # noqa: E402
+from train_restraint import evaluate, lpft_warmup, onnx_parity, sampler_weights  # noqa: E402
 
 
 def main() -> None:
@@ -43,6 +43,12 @@ def main() -> None:
     ap.add_argument("--noisy-pos-weight", type=float, default=1.0,
                     help="sampling multiplier for positives from the 'phone box inside person box' rule (noisier labels)")
     ap.add_argument("--lowres-p", type=float, default=0.3, help="probability of the down/up-scale augmentation")
+    ap.add_argument("--degrade-p", type=float, default=0.0,
+                    help="probability of the second-order camera degradation (training/train/degrade.py); 0 = off (p1)")
+    ap.add_argument("--loss", choices=("ce", "focal"), default="ce")
+    ap.add_argument("--focal-gamma", type=float, default=2.0)
+    ap.add_argument("--lpft-epochs", type=int, default=0,
+                    help="head-only warm-up epochs (backbone frozen) before the full fine-tune; 0 = off (p1)")
     ap.add_argument("--init", type=Path, default=None)
     a = ap.parse_args()
     C.seed_all(a.seed)
@@ -60,7 +66,8 @@ def main() -> None:
     model = C.make_model(k)
     if a.init is not None:
         model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
-    ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p)
+    ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p, degrade_p=a.degrade_p)
+    loss_fn = make_loss(a.loss, gamma=a.focal_gamma)
     w = sampler_weights(train, 1.0, k)
     wrist = np.array([bool(s.crop) and ("wrist" in s.crop or "0.45*person" in s.crop) for s in train])
     if a.wrist_weight != 1.0:
@@ -77,6 +84,8 @@ def main() -> None:
         w[m] *= mass / w[m].sum()
     print(f"noisy box-in-person positives in train: {int(noisy.sum())} (weight x{a.noisy_pos_weight})", flush=True)
     print(f"wrist-style crops in train: {int(wrist.sum())} (weight x{a.wrist_weight}), lowres_p={a.lowres_p}", flush=True)
+    if a.lpft_epochs > 0:
+        lpft_warmup(model, ds, w, a, loss_fn)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.epochs * (a.samples_per_epoch // a.bs), pct_start=0.15)
     best, best_ep, bad, epochs = -1.0, -1, 0, []
@@ -88,7 +97,7 @@ def main() -> None:
         model.train()
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
-            loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            loss = loss_fn(model(x), y)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -121,7 +130,8 @@ def main() -> None:
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"n_real_train": len(train), "n_real_val": len(val), "n_real_test": len(real["test"]),
                  "train_label_sources": sorted({s.label_source for s in train})},
-        "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "init": str(a.init) if a.init else "imagenet"},
+        "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "degrade_p": a.degrade_p,
+                   "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None, "lpft_epochs": a.lpft_epochs, "init": str(a.init) if a.init else "imagenet"},
         "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T,
         "calibration": {"nll_raw": nll(y, softmax(logits)), "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0],
                         "ece_cal": ece(y, p)[0], "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k))},

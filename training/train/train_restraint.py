@@ -28,8 +28,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 import torch  # noqa: E402
-import torch.nn.functional as F  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, false_secure, fit_temperature, nll, softmax  # noqa: E402
+from losses import make_loss  # noqa: E402
 
 
 def sampler_weights(samples: list[C.Sample], real_frac: float, k: int) -> np.ndarray:
@@ -44,6 +44,32 @@ def sampler_weights(samples: list[C.Sample], real_frac: float, k: int) -> np.nda
         for i in idx:
             w[i] = share / (present * counts[samples[i].y])
     return w / w.sum()
+
+
+def lpft_warmup(model, ds, w, a, loss_fn) -> None:
+    """LP-FT stage 1: ``a.lpft_epochs`` epochs training only the classifier head (backbone frozen,
+    BatchNorm statistics kept), at a constant ``a.lr``. Nothing is selected or saved here: early
+    stopping and the checkpoint choice happen in the normal full fine-tune that follows."""
+    C.set_backbone_trainable(model, False)
+    head = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(head, lr=a.lr, weight_decay=1e-4)
+    for ep in range(a.lpft_epochs):
+        ds.epoch = 10_000 + ep
+        sampler = torch.utils.data.WeightedRandomSampler(w, a.samples_per_epoch, replacement=True,
+                                                         generator=torch.Generator().manual_seed(a.seed * 1000 + 500 + ep))
+        dl = torch.utils.data.DataLoader(ds, batch_size=a.bs, sampler=sampler, num_workers=a.workers, drop_last=True)
+        model.train()
+        model.features.eval()  # frozen backbone: do not move its BatchNorm running statistics either
+        t0, tot, n = time.time(), 0.0, 0
+        for x, y in dl:
+            loss = loss_fn(model(x), y)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            tot += loss.item() * len(y)
+            n += len(y)
+        print(json.dumps({"lpft_epoch": ep, "train_loss": tot / max(n, 1), "secs": round(time.time() - t0, 1)}), flush=True)
+    C.set_backbone_trainable(model, True)
 
 
 def evaluate(model, samples, k, unsafe=C.R_UNSAFE, secure=C.R_SECURE, task="restraint") -> dict:
@@ -76,6 +102,12 @@ def main() -> None:
     ap.add_argument("--min-real-val", type=int, default=30)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--loss", choices=("ce", "focal"), default="ce")
+    ap.add_argument("--focal-gamma", type=float, default=2.0)
+    ap.add_argument("--unsafe-secure-penalty", type=float, default=0.0,
+                    help="extra loss lambda * -log(1 - p_secure) on truly OPEN/PARTIAL crops (more conservative); 0 = off (r3)")
+    ap.add_argument("--degrade-p", type=float, default=0.0, help="second-order camera degradation probability; 0 = off (r3)")
+    ap.add_argument("--lpft-epochs", type=int, default=0, help="head-only warm-up epochs; 0 = off (r3)")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.R_CLASSES)
@@ -110,8 +142,12 @@ def main() -> None:
     model = C.make_model(k)
     if a.init is not None:
         model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
-    ds = C.CropDataset(train, "restraint", train=True, seed=a.seed)
+    ds = C.CropDataset(train, "restraint", train=True, seed=a.seed, degrade_p=a.degrade_p)
     w = sampler_weights(train, real_frac, k)
+    loss_fn = make_loss(a.loss, gamma=a.focal_gamma, unsafe_secure_penalty=a.unsafe_secure_penalty,
+                        unsafe=C.R_UNSAFE, secure=C.R_SECURE)
+    if a.lpft_epochs > 0:
+        lpft_warmup(model, ds, w, a, loss_fn)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = a.epochs * (a.samples_per_epoch // a.bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.15)
@@ -125,7 +161,7 @@ def main() -> None:
         model.train()
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
-            loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            loss = loss_fn(model(x), y)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -174,6 +210,8 @@ def main() -> None:
         "temperature": T, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
         "init": str(a.init) if a.init else "imagenet",
+        "recipe": {"lr": a.lr, "epochs": a.epochs, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
+                   "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs},
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})

@@ -24,6 +24,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "training"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
@@ -31,6 +32,7 @@ import torchvision  # noqa: E402
 
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
+from degrade import degrade  # noqa: E402  (training/train/degrade.py, numpy / OpenCV only)
 
 THREADS = int(os.environ.get("CTD_TORCH_THREADS", "6"))
 torch.set_num_threads(THREADS)
@@ -164,8 +166,10 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
 
 
 class CropDataset(torch.utils.data.Dataset):
-    def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3) -> None:
+    def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3,
+                 degrade_p: float = 0.0) -> None:
         self.samples, self.task, self.train, self.seed, self.lowres_p = samples, task, train, seed, lowres_p
+        self.degrade_p = degrade_p  # probability of the second-order camera degradation (training/train/degrade.py)
         self.pre = preprocess_restraint_crop if task == "restraint" else preprocess_phone_crop
         self.epoch = 0
 
@@ -180,8 +184,16 @@ class CropDataset(torch.utils.data.Dataset):
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
             img = augment(img, rng, lowres_p=self.lowres_p)
+            if self.degrade_p > 0 and rng.random() < self.degrade_p:
+                img = degrade(img, rng)
         x = self.pre(img)[0]
         return torch.from_numpy(x), s.y
+
+
+def set_backbone_trainable(model: nn.Module, trainable: bool) -> None:
+    """LP-FT (Kumar et al. 2022): freeze the pretrained features for a head-only warm-up, then unfreeze."""
+    for prm in model.features.parameters():
+        prm.requires_grad_(trainable)
 
 
 def make_model(k: int, pretrained: bool = True) -> nn.Module:
