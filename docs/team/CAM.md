@@ -45,6 +45,9 @@ git switch -c cam/task-1-belt-plug origin/main
 ```bash
 python3 -m venv training/.venv && training/.venv/bin/pip install -r training/requirements.txt
 ```
+**Check your Mac first:** Apple menu > About This Mac. "Chip: Apple M..." is fine. "Processor: Intel" cannot install the
+training versions, so tell Joseph before you go on: you will need another computer for training.
+
 The last one is the training environment (about 1.5 GB). If its pinned versions do not install on your computer, stop and tell
 Joseph. Then your agent runs the backend tests from AGENTS.md. They must pass before you start.
 

@@ -5,7 +5,7 @@ import type { StationSnapshot } from "../../lib/contracts";
 import { VisionStore, normalizeOverlay } from "../../lib/vision";
 import { makeStore, renderApp } from "../../test/helpers";
 import { StationView } from "../StationView";
-import { BENCH_BANNER } from "./BenchView";
+import { BENCH_BANNER, BenchView } from "./BenchView";
 import { beltReading, personText, phoneReading, restraintReading } from "./readings";
 
 const poly = [[0, 0], [10, 0], [10, 10]];
@@ -115,6 +115,57 @@ describe("bench screen", () => {
     expect(screen.queryByText("Bar up")).toBeNull();
     expect(screen.getByText(/No live readings/)).toBeInTheDocument();
     expect(screen.getByText(BENCH_BANNER)).toBeInTheDocument();
+  });
+
+  it("says so when the picture stops changing, and recovers by itself", async () => {
+    let frame = 1;
+    let mode: "ok" | "down" | "hang" = "ok";
+    let stale = false;
+    vi.spyOn(VisionStore.prototype, "isStale").mockImplementation(() => stale);
+    URL.createObjectURL = vi.fn(() => `blob:${frame}`);
+    URL.revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        if (mode === "down") return Promise.reject(new Error("offline"));
+        if (mode === "hang")
+          return new Promise((_ok, no) => init?.signal?.addEventListener("abort", () => no(new Error("aborted"))));
+        return Promise.resolve({
+          ok: true,
+          headers: new Headers({ "X-Frame-Id": String(frame) }),
+          blob: () => Promise.resolve(new Blob(["x"])),
+        });
+      }),
+    );
+    const snap = { ...readySnapshot, mode: "VIDEO", scene: null, video_stream_url: "/api/video/stream.mjpg" };
+    const view = renderApp(<BenchView snapshot={snap as StationSnapshot} />, makeStore(snap as StationSnapshot));
+    const run = async (ms: number, moving: boolean) => {
+      for (let t = 0; t < ms; t += 100) {
+        if (moving) frame += 1;
+        await act(() => vi.advanceTimersByTimeAsync(100));
+      }
+    };
+    const frozen = () => screen.queryByText(/Picture frozen/) !== null;
+    await run(1000, true);
+    expect(screen.getByRole("img")).toBeInTheDocument();
+    expect(frozen()).toBe(false);
+    for (const broken of ["ok", "down", "hang"] as const) {
+      mode = broken; // "ok" here: requests work, but the frame number no longer moves
+      await run(3000, false);
+      expect(frozen(), broken).toBe(true);
+      stale = true; // everything is lost: the big "not live" sign says so, without a second text on top of it
+      await run(300, false);
+      expect(frozen()).toBe(false);
+      stale = false;
+      mode = "ok";
+      await run(5000, true);
+      expect(frozen(), `${broken} recovered`).toBe(false);
+    }
+    view.unmount();
+    const calls = vi.mocked(fetch).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(calls); // nothing keeps asking after the screen is closed
+    vi.unstubAllGlobals();
   });
 
   it("is not offered in simulator mode", () => {

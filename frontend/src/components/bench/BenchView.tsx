@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
-import { useVideoStream } from "../../lib/useVideoStream";
+import { useLivePicture } from "../../lib/useLivePicture";
 import { Icon } from "../Icon";
 import { beltReading, personText, phoneReading, restraintReading, type Reading } from "./readings";
 
@@ -31,7 +31,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
     o: vision.latest,
     stale: vision.isStale(),
   }));
-  const video = useVideoStream(snapshot);
+  const picture = useLivePicture(snapshot);
 
   // Overlays arrive at up to 15 Hz; 5 Hz is plenty to read, and the timer also notices a dead stream.
   useEffect(() => {
@@ -46,13 +46,20 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
         {BENCH_BANNER}
       </div>
       <div className="bench-body">
-        <div className={`bench-video ${stale || !o ? "is-stale" : ""}`}>
-          {video.url && !video.failed ? (
-            <img key={video.url} ref={video.ref} src={video.url} alt="Annotated camera stream" onError={video.onError} />
+        <div className={`bench-video ${stale || !o || picture.frozen ? "is-stale" : ""}`}>
+          {picture.src ? (
+            <>
+              <img src={picture.src} alt="Annotated camera stream" />
+              {picture.frozen && !stale && (
+                <p className="bench-frozen" role="status">
+                  Picture frozen. Reconnecting…
+                </p>
+              )}
+            </>
           ) : (
             <div className="video-empty">
               <Icon name="video" size={28} />
-              <p>Video stream unavailable. Check the backend video source.</p>
+              <p>No picture yet. Waiting for the camera…</p>
             </div>
           )}
         </div>

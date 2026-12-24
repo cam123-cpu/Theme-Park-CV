@@ -3183,7 +3183,13 @@ img.lcv-video {
   grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
   gap: 8px;
 }
+.bench-frozen {
+  position: absolute;
+  font-size: 20px;
+  font-weight: 600;
+}
 .bench-video {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;

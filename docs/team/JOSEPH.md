@@ -39,6 +39,8 @@ scripts/run_bench.sh
 The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
 minute for you. Your browser opens on the bench screen.
 You need Git, Python 3.12 or 3.13, and Node 20 or newer. Stop it with Ctrl+C.
+On an Intel Mac (Apple menu > About This Mac says "Processor: Intel") hand tracking cannot be installed, so the phone
+check is weaker. Run the real demo on a Mac with an M chip.
 
 **It works when:**
 1. you sit in the left half of the picture and one seat says "Person in seat"
