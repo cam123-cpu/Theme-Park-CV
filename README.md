@@ -445,7 +445,7 @@ cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e
 # Frontend: typecheck, vitest unit tests, ESLint
 cd frontend && npm run typecheck && npm test && npm run lint
 
-# Frontend end to end: Playwright, 8 specs in frontend/e2e (all-clear, HOLD, fault flows, loose
+# Frontend end to end: Playwright, 10 specs in frontend/e2e (bench demo screen, all-clear, HOLD, fault flows, loose
 # articles, replay, audit export, clean console, stream lost). Needs `npx playwright install chromium`
 # once. Starts its own backend on :8010 unless CTD_BASE_URL points at a running server.
 cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT)
