@@ -762,7 +762,10 @@ class VideoSource:
         small_scale = gray.shape[1] / w
 
         # --- seats
-        assigned = calib.assign_seats([(t.track_id, t.bbox) for t in confirmed], s.seat_min_overlap)
+        anchors = None  # default: the bottom of the box must be inside the seat
+        if self.camera.seated_point == "body":
+            anchors = {t.track_id: ((t.bbox[0] + t.bbox[2]) / 2, (t.bbox[1] + t.bbox[3]) / 2) for t in confirmed}
+        assigned = calib.assign_seats([(t.track_id, t.bbox) for t in confirmed], s.seat_min_overlap, anchors)
         by_id = {t.track_id: t for t in persons_vis}
         seat_obs: list[SeatObservation] = []
         seat_states: dict[str, str] = {}

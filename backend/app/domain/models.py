@@ -814,6 +814,10 @@ class CameraConfig(Contract):
     # coordinates (the primary simulator camera, 1280x720 overhead) to this camera's pixels:
     # x' = a*x + b*y + c, y' = d*x + e*y + f. None = identity (the station plane itself).
     station_transform: list[list[float]] | None = None
+    # Which point of a person must be inside a seat to count as sitting there. "feet": bottom of the
+    # person box, so staff standing in front of a ride car are not taken for riders. "body": middle of
+    # the box, for a bench webcam that sees chairs from the front, where legs hang below the seat.
+    seated_point: Literal["feet", "body"] = "feet"
 
     @field_validator("station_transform")
     @classmethod
