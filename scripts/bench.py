@@ -292,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     import yaml
     from app.config import load_ride_config
     from app.config.loader import ConfigError
+    from app.vision.paths import sample_data_dir
     from app.vision.pipeline import resolve_source
 
     with socket.socket() as s:
@@ -307,7 +308,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:  # a sample name that is really a path
         size = None
     if size is None:
-        print(CAMERA_HELP.format(n=a.camera, app=camera_app()) if not a.sample else f"No sample clip called {a.sample!r}.", file=sys.stderr)
+        clips = ", ".join(sorted(p.stem for p in sample_data_dir().glob("*.mp4"))) or "none"
+        no_clip = f"No sample clip called {a.sample!r}. You have: {clips}."
+        print(no_clip if a.sample else CAMERA_HELP.format(n=a.camera, app=camera_app()), file=sys.stderr)
         return 1
 
     saved = BENCH_DIR / "seats.json"

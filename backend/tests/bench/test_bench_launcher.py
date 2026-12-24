@@ -228,3 +228,10 @@ def test_every_shell_script_can_be_run():
         pytest.skip("not a git checkout")
     refused = [line.split("\t")[1] for line in listed.stdout.splitlines() if not line.startswith("100755")]
     assert refused == ["scripts/_common.sh"]  # only ever loaded by the others
+
+
+def test_a_missing_sample_clip_says_which_ones_are_there(monkeypatch, tmp_path, capsys):
+    (tmp_path / "synthetic_station.mp4").write_bytes(b"x")
+    monkeypatch.setenv("CTD_SAMPLE_DATA_DIR", str(tmp_path))
+    assert bench.main(["--port", "8997", "--no-browser", "--sample", "nope"]) == 1
+    assert "You have: synthetic_station." in capsys.readouterr().err
