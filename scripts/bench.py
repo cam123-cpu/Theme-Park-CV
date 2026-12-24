@@ -87,25 +87,32 @@ def open_mac_camera(opener, wait_s: float = PERMISSION_WAIT_S, poll_s: float = 1
         time.sleep(poll_s)
 
 
-def probe(target, attempts: int = 40, wait_s: float = 0.1) -> tuple[int, int] | None:
-    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up."""
+def open_camera(index: int):
     import cv2
 
-    if isinstance(target, int) and sys.platform == "darwin":
-        cap = open_mac_camera(lambda: cv2.VideoCapture(target, cv2.CAP_ANY))
-    elif isinstance(target, int):
-        cap = cv2.VideoCapture(target, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
-    else:
-        cap = cv2.VideoCapture(str(target))
-    try:
-        if not cap.isOpened():
-            return None
-        for _ in range(attempts):
-            ok, frame = cap.read()
-            if ok and frame is not None:
-                return frame.shape[1], frame.shape[0]
-            time.sleep(wait_s)
+    if sys.platform == "darwin":
+        return open_mac_camera(lambda: cv2.VideoCapture(index, cv2.CAP_ANY))
+    return cv2.VideoCapture(index, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
+
+
+def first_picture(cap, attempts: int = 40, wait_s: float = 0.1) -> tuple[int, int] | None:
+    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up."""
+    if not cap.isOpened():
         return None
+    for _ in range(attempts):
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            return frame.shape[1], frame.shape[0]
+        time.sleep(wait_s)
+    return None
+
+
+def probe(target) -> tuple[int, int] | None:
+    import cv2
+
+    cap = open_camera(target) if isinstance(target, int) else cv2.VideoCapture(str(target))
+    try:
+        return first_picture(cap)
     finally:
         cap.release()
 
