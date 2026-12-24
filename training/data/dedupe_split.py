@@ -12,6 +12,8 @@
        phone:     test = every clip-derived group + ~10 % of Open Images groups,
                   val = ~15 % of the rest, train = the rest
      So the restraint test set is REAL ride imagery that no training crop shares a parent with.
+  Our own footage (source "own_footage") is left exactly as imported: its split is the one chosen per
+  filming day in import_footage.py, and this script never changes, clears or de-duplicates it.
 
 Re-runnable: a record's split only changes if its group changes. Usage:
     .venv/Scripts/python training/data/dedupe_split.py
@@ -130,6 +132,8 @@ def process(task: str, dup_dist: int, group_dist: int) -> None:
             r["split"] = split
             r["split_reason"] = why
     for r in recs:
+        if r["source"] == "own_footage":
+            continue  # an excluded own-footage crop keeps its filming day's split (import_footage.check_split)
         if r.get("excluded") and not r.get("excluded", "").startswith("near_duplicate_of:") and r not in live:
             r["split"] = None
     write_manifest(task, recs)
