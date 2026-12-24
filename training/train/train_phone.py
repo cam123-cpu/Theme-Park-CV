@@ -45,6 +45,10 @@ def main() -> None:
     ap.add_argument("--lowres-p", type=float, default=0.3, help="probability of the down/up-scale augmentation")
     ap.add_argument("--degrade-p", type=float, default=0.0,
                     help="probability of the second-order camera degradation (training/train/degrade.py); 0 = off (p1)")
+    ap.add_argument("--zoomout-p", type=float, default=0.0,
+                    help="probability of placing the whole crop smaller and off-centre on a larger canvas; 0 = off (p1)")
+    ap.add_argument("--crop-min-area", type=float, default=0.6,
+                    help="smallest area kept by the random crop; 0.6 = p1, higher cuts fewer phones out of positives")
     ap.add_argument("--loss", choices=("ce", "focal"), default="ce")
     ap.add_argument("--focal-gamma", type=float, default=2.0)
     ap.add_argument("--lpft-epochs", type=int, default=0,
@@ -66,7 +70,8 @@ def main() -> None:
     model = C.make_model(k)
     if a.init is not None:
         model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
-    ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p, degrade_p=a.degrade_p)
+    ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p, degrade_p=a.degrade_p,
+                       zoomout_p=a.zoomout_p, crop_min_area=a.crop_min_area)
     loss_fn = make_loss(a.loss, gamma=a.focal_gamma)
     w = sampler_weights(train, 1.0, k)
     wrist = np.array([bool(s.crop) and ("wrist" in s.crop or "0.45*person" in s.crop) for s in train])
@@ -131,6 +136,7 @@ def main() -> None:
         "data": {"n_real_train": len(train), "n_real_val": len(val), "n_real_test": len(real["test"]),
                  "train_label_sources": sorted({s.label_source for s in train})},
         "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "degrade_p": a.degrade_p,
+                   "zoomout_p": a.zoomout_p, "crop_min_area": a.crop_min_area,
                    "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None, "lpft_epochs": a.lpft_epochs, "init": str(a.init) if a.init else "imagenet"},
         "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T,
         "calibration": {"nll_raw": nll(y, softmax(logits)), "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0],

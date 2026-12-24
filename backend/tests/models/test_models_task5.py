@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO_ROOT / "training"))
 
 import degrade as D  # noqa: E402
 from eval import val_compare as V  # noqa: E402
+from eval import val_noise as N  # noqa: E402
 
 
 def _img(h=96, w=64, seed=0):
@@ -168,6 +169,57 @@ def test_new_options_default_to_the_shipped_recipe(script):
     assert d["--loss"] == "ce" and d["--degrade-p"] == 0.0 and d["--lpft-epochs"] == 0
     if script == "train_restraint.py":
         assert d["--unsafe-secure-penalty"] == 0.0
+    else:
+        assert d["--zoomout-p"] == 0.0 and d["--crop-min-area"] == 0.6
+
+
+# ----------------------------------------------------------------------------- val noise
+
+
+def _noise_data():
+    y = np.array([1, 0] * 40)
+    return y, np.arange(80) % 4 < 2, np.arange(80) // 2
+
+
+def test_paired_bootstrap_same_model_is_not_separable():
+    y, wrist, g = _noise_data()
+    p = np.random.default_rng(0).random(80)
+    r = N.paired_bootstrap(y, p, p, wrist, g, reps=200)
+    assert r["diff"] == 0 and r["ci95"] == [0, 0] and not r["separable"]
+    assert (r["n"], r["n_positive"], r["n_groups"]) == (80, 40, 40)
+
+
+def test_paired_bootstrap_direction_and_score_match_val_compare():
+    y, wrist, g = _noise_data()
+    bad, good = np.full(80, 0.1), y * 0.8 + 0.1  # "bad" never says phone
+    r = N.paired_bootstrap(y, bad, good, wrist, g, reps=200)
+    assert r["separable"] and r["diff"] == pytest.approx(0.5)
+    p = np.random.default_rng(1).random(80)
+    want = V.phone_val_block(y, p, wrist)["sel_score"] - V.phone_val_block(y, bad, wrist)["sel_score"]
+    assert N.paired_bootstrap(y, bad, p, wrist, g, reps=10)["diff"] == pytest.approx(want)
+
+
+def test_paired_bootstrap_one_lucky_photo_is_not_a_win():
+    """20 near-identical crops of ONE photo must count as one photo, not as 20 independent wins."""
+    y, wrist, g = np.array([1, 0] * 40), np.ones(80, bool), np.arange(80)
+    g[np.arange(0, 40, 2)] = 0
+    base = np.where(y == 1, 0.9, 0.1)
+    base[g == 0] = 0.1
+    r = N.paired_bootstrap(y, base, np.where(y == 1, 0.9, 0.1), wrist, g, reps=500)
+    assert r["diff"] > 0.2 and not r["separable"]
+
+
+def test_paired_bootstrap_rejects_unusable_input():
+    y, wrist, g = _noise_data()
+    with pytest.raises(ValueError):
+        N.paired_bootstrap(y, y[:-1], y, wrist, g)
+    with pytest.raises(ValueError):
+        N.paired_bootstrap(np.zeros(80, int), y, y, wrist, g)
+
+
+def test_val_noise_reads_only_the_val_split():
+    src = (REPO_ROOT / "training" / "eval" / "val_noise.py").read_text(encoding="utf-8")
+    assert 'val_samples(C.load_real("phone"))' in src and '"test"]' not in src
 
 
 # ----------------------------------------------------------------------------- torch parts
@@ -210,3 +262,31 @@ def test_losses_and_lpft():
     assert all(p.requires_grad for p in m.classifier.parameters())
     C.set_backbone_trainable(m, True)
     assert all(p.requires_grad for p in m.parameters())
+
+
+def test_zoom_out_keeps_the_whole_crop_and_options_default_off():
+    pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
+    import common as C
+
+    img = np.zeros((90, 60, 3), np.uint8)
+    img[:3], img[-3:], img[:, :3], img[:, -3:] = 255, 255, 255, 255  # a bright frame marks every border
+    before = img.copy()
+    for seed in range(30):
+        out = C.zoom_out(img, np.random.default_rng(seed))
+        assert out.shape == img.shape and out.dtype == np.uint8
+        ys, xs = np.where(out[..., 0] > 150)
+        box = out[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1, 0]
+        # all four edges survive: nothing was cut off, and the content is smaller than the canvas
+        assert min(box[0].mean(), box[-1].mean(), box[:, 0].mean(), box[:, -1].mean()) > 150
+        assert box.shape[0] < 90 and box.shape[1] < 60
+    assert (img == before).all()
+    ds = C.CropDataset([], "phone", train=True)
+    assert ds.zoomout_p == 0.0 and ds.crop_min_area == 0.6
+    a = C.augment(img, np.random.default_rng(3))
+    assert (a == C.augment(img, np.random.default_rng(3), crop_min_area=0.6)).all()
+    whole = C.augment(img, np.random.default_rng(3), crop_min_area=1.0)
+    assert whole.shape[0] * whole.shape[1] >= a.shape[0] * a.shape[1]
+    for bad in ({"zoomout_p": 1.5}, {"crop_min_area": 0.0}):
+        with pytest.raises(ValueError):
+            C.CropDataset([], "phone", train=True, **bad)

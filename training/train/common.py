@@ -123,12 +123,26 @@ def load_synth(dirs: list[Path], val_frac: float = 0.05) -> tuple[list[Sample], 
 # --------------------------------------------------------------------------- augmentation
 
 
-def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3) -> np.ndarray:
+def zoom_out(img: np.ndarray, rng: np.random.Generator, max_scale: float = 2.0) -> np.ndarray:
+    """Place the WHOLE crop smaller and off-centre on a canvas filled with its mean colour, so the object
+    can sit small and near an edge as in the runtime wrist crops. Nothing is cut, so no label can change."""
+    h, w = img.shape[:2]
+    s = rng.uniform(1.1, max_scale)
+    nh, nw = max(1, int(round(h / s))), max(1, int(round(w / s)))
+    out = np.empty_like(img)
+    out[:] = np.round(img.reshape(-1, img.shape[2]).mean(0)).astype(img.dtype)
+    y0, x0 = int(rng.integers(0, h - nh + 1)), int(rng.integers(0, w - nw + 1))
+    out[y0 : y0 + nh, x0 : x0 + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    return out
+
+
+def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3,
+            crop_min_area: float = 0.6) -> np.ndarray:
     """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation (no label-changing
     occlusion: a cutout over a restraint could turn CLOSED into 'not visible')."""
     h, w = img.shape[:2]
     # random resized crop (seat-box jitter)
-    area = rng.uniform(0.6, 1.0)
+    area = rng.uniform(crop_min_area, 1.0)
     ar = np.exp(rng.uniform(np.log(0.75), np.log(1.33)))
     cw, ch = int(min(w, round(w * np.sqrt(area * ar)))), int(min(h, round(h * np.sqrt(area / ar))))
     x0, y0 = int(rng.integers(0, w - cw + 1)), int(rng.integers(0, h - ch + 1))
@@ -167,7 +181,10 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
 
 class CropDataset(torch.utils.data.Dataset):
     def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3,
-                 degrade_p: float = 0.0) -> None:
+                 degrade_p: float = 0.0, zoomout_p: float = 0.0, crop_min_area: float = 0.6) -> None:
+        if not (0.0 <= zoomout_p <= 1.0 and 0.0 < crop_min_area <= 1.0):
+            raise ValueError("zoomout_p must be in [0, 1] and crop_min_area in (0, 1]")
+        self.zoomout_p, self.crop_min_area = zoomout_p, crop_min_area  # same for every class; defaults = shipped recipe
         self.samples, self.task, self.train, self.seed, self.lowres_p = samples, task, train, seed, lowres_p
         self.degrade_p = degrade_p  # probability of the second-order camera degradation (training/train/degrade.py)
         self.pre = preprocess_restraint_crop if task == "restraint" else preprocess_phone_crop
@@ -183,7 +200,9 @@ class CropDataset(torch.utils.data.Dataset):
             raise RuntimeError(f"unreadable crop {s.path}")
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
-            img = augment(img, rng, lowres_p=self.lowres_p)
+            img = augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+            if self.zoomout_p > 0 and rng.random() < self.zoomout_p:
+                img = zoom_out(img, rng)
             if self.degrade_p > 0 and rng.random() < self.degrade_p:
                 img = degrade(img, rng)
         x = self.pre(img)[0]
