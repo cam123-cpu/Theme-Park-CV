@@ -25,6 +25,28 @@ const BELT: Record<string, [string, Tone]> = {
   NOT_VISIBLE: ["Belt not visible", "none"],
 };
 
+/** After "Can't see", the view must stay clear this long before readings come back. */
+export const CLEAR_MS = 1000;
+
+export type BlockedMemory = Map<string, { why: string; until: number }>;
+
+/**
+ * On the edge of a limit the view can switch between blocked and clear many times a second. "Can't see" shows at
+ * once and stays until the view has been clear for CLEAR_MS. It only ever hides readings, never adds one.
+ */
+export function holdBlocked(seats: OverlaySeat[], memory: BlockedMemory, now: number): OverlaySeat[] {
+  return seats.map((s) => {
+    const why = s.readings?.blocked;
+    if (why) {
+      memory.set(s.seat_id, { why, until: now + CLEAR_MS });
+      return s;
+    }
+    const held = memory.get(s.seat_id);
+    if (!s.readings || !held || now >= held.until) return s;
+    return { ...s, readings: { ...s.readings, blocked: held.why } };
+  });
+}
+
 function cannotSee(s: OverlaySeat): Reading | null {
   const why = s.readings?.blocked;
   return why ? { text: "Can't see", tone: "none", score: null, note: why } : null;

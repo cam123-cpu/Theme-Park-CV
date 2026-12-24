@@ -2,12 +2,20 @@
  * Bench demo: what the lap bar, belt and phone models say about each seat, in plain words.
  * Display only. The station decision above it comes from the backend and ignores these scores.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
 import { useLivePicture } from "../../lib/useLivePicture";
 import { Icon } from "../Icon";
-import { beltReading, personText, phoneReading, restraintReading, type Reading } from "./readings";
+import {
+  beltReading,
+  holdBlocked,
+  personText,
+  phoneReading,
+  restraintReading,
+  type BlockedMemory,
+  type Reading,
+} from "./readings";
 
 export const BENCH_BANNER = "BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION";
 const REFRESH_MS = 200;
@@ -32,10 +40,15 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
     stale: vision.isStale(),
   }));
   const picture = useLivePicture(snapshot);
+  const blocked = useRef<BlockedMemory>(new Map());
 
   // Overlays arrive at up to 15 Hz; 5 Hz is plenty to read, and the timer also notices a dead stream.
   useEffect(() => {
-    const id = setInterval(() => setView({ o: vision.latest, stale: vision.isStale() }), REFRESH_MS);
+    const id = setInterval(() => {
+      const o = vision.latest;
+      const steady = o && { ...o, seats: holdBlocked(o.seats, blocked.current, performance.now()) };
+      setView({ o: steady, stale: vision.isStale() });
+    }, REFRESH_MS);
     return () => clearInterval(id);
   }, [vision]);
 

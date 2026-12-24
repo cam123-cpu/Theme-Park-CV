@@ -6,7 +6,7 @@ import { VisionStore, normalizeOverlay } from "../../lib/vision";
 import { makeStore, renderApp } from "../../test/helpers";
 import { StationView } from "../StationView";
 import { BENCH_BANNER, BenchView } from "./BenchView";
-import { beltReading, personText, phoneReading, restraintReading } from "./readings";
+import { CLEAR_MS, beltReading, holdBlocked, personText, phoneReading, restraintReading } from "./readings";
 
 const poly = [[0, 0], [10, 0], [10, 10]];
 function overlay(readings: unknown, tracks: unknown[] = [], pose: string | null = "mediapipe") {
@@ -22,6 +22,26 @@ const phone = { track_id: "O-1", kind: "object", article_class: "PHONE", bbox: [
 const rider = { track_id: "P-1", kind: "person", bbox: [0, 0, 9, 9], conf: 0.9, seat_id: "A", flags: ["phone_in_hand"] };
 
 describe("bench readings", () => {
+  it("does not flicker: Can't see shows at once and stays until the view was clear for a full second", () => {
+    const open = { restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" };
+    const clear = overlay(open).seats;
+    const covered = overlay({ ...open, blocked: "camera looks covered" }).seats;
+    const memory = new Map();
+    const at = (seats: typeof clear, ms: number) => restraintReading(holdBlocked(seats, memory, ms)[0]).text;
+    expect(at(clear, 0)).toBe("Bar up");
+    for (let ms = 200; ms < 3000; ms += 400) {
+      expect(at(covered, ms)).toBe("Can't see");
+      expect(at(clear, ms + 200)).toBe("Can't see");
+    }
+    expect(at(covered, 3000)).toBe("Can't see");
+    expect(at(clear, 3000 + CLEAR_MS - 1)).toBe("Can't see");
+    expect(at(clear, 3000 + CLEAR_MS)).toBe("Bar up");
+    expect(clear[0].readings?.blocked ?? null).toBeNull(); // the real data is left alone
+    const other = [{ ...clear[0], seat_id: "B" }];
+    memory.set("A", { why: "seat blocked from view", until: 9e9 });
+    expect(at(other, 5000)).toBe("Bar up"); // one blocked seat does not hide the other
+  });
+
   it("says so when there is no model, and when a model gave no score", () => {
     const s = overlay({ restraint_gate: "not passed" }).seats[0];
     expect(beltReading(s).text).toBe("No model yet");
@@ -110,6 +130,8 @@ describe("bench screen", () => {
     expect(screen.queryByText("Person in seat")).toBeNull();
     latest.seats[0].readings!.blocked = null;
     act(() => void vi.advanceTimersByTime(250));
+    expect(screen.queryByText("Person in seat")).toBeNull(); // clear, but not for a full second yet
+    act(() => void vi.advanceTimersByTime(1000));
     expect(screen.getByText("Person in seat")).toBeInTheDocument();
     stale = true;
     act(() => void vi.advanceTimersByTime(250));
