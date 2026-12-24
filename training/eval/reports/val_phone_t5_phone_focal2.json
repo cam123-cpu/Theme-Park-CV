@@ -1,0 +1,23 @@
+{
+ "task": "phone",
+ "name": "t5_phone_focal2",
+ "split": "real val only",
+ "time": "2026-12-24T14:26:40",
+ "model_sha256": "2a8917b700148b6182e15f924efa5b46c501a63e52e45e99393e172b08087bc5",
+ "real_val": {
+  "n": 1343,
+  "n_positive": 124,
+  "n_wrist_style": 563,
+  "n_wrist_style_positive": 82,
+  "bal_acc@0.5": 0.8613253856942497,
+  "wrist_bal_acc@0.5": 0.8584377059986816,
+  "sel_score": 0.8598815458464657,
+  "threshold": 0.9,
+  "tp": 66,
+  "fp": 11,
+  "fn": 58,
+  "precision": 0.8571428571428571,
+  "recall": 0.532258064516129,
+  "ece": 0.00478618073347215
+ }
+}
