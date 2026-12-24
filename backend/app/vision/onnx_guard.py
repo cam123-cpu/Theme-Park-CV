@@ -32,13 +32,14 @@ class OnnxRejected(ValueError):
 _MODEL_GRAPH, _MODEL_TRAINING_INFO, _MODEL_FUNCTIONS = 7, 20, 25
 _TRAINING_INIT, _TRAINING_ALGORITHM = 1, 2
 _GRAPH_NODE, _GRAPH_INITIALIZER, _GRAPH_SPARSE_INIT = 1, 5, 15
-_NODE_ATTRIBUTE = 5
+_NODE_OP_TYPE, _NODE_ATTRIBUTE = 4, 5
 _FUNCTION_NODE, _FUNCTION_ATTRIBUTE_PROTO = 7, 11
 _ATTR_T, _ATTR_G, _ATTR_TENSORS, _ATTR_GRAPHS, _ATTR_SPARSE, _ATTR_SPARSES = 5, 6, 10, 11, 22, 23
 _SPARSE_VALUES, _SPARSE_INDICES = 1, 2
 _TENSOR_EXTERNAL_DATA, _TENSOR_DATA_LOCATION = 13, 14
 _EXTERNAL = 1
 _MAX_DEPTH = 64
+_CONTROL_FLOW = (b"Loop", b"Scan", b"If")
 #: Largest file read into memory (the biggest pinned model is 36 MB).
 MAX_MODEL_BYTES = 256 * 1024 * 1024
 
@@ -158,6 +159,29 @@ def check_onnx_bytes(data: bytes) -> None:
                     _graph(tv, 1)
     if not saw_graph:
         raise OnnxRejected("no graph found (not an ONNX model?)")
+
+
+def check_classifier_ops(data: bytes) -> None:
+    """Extra check for the small crop classifiers (lap bar, belt, phone): refuse control flow and model-local functions.
+
+    A 261-byte model with an endless Loop would block the station inside onnxruntime for ever, so it could not even
+    report UNKNOWN. A plain image classifier needs no Loop, Scan or If, no subgraph and no functions (nested functions
+    can also expand without limit when the model is loaded). Call it after ``check_onnx_bytes``."""
+    for f, wt, v in _fields(memoryview(data)):
+        if f in (_MODEL_FUNCTIONS, _MODEL_TRAINING_INFO):
+            raise OnnxRejected("classifier model contains functions or training graphs")
+        if f != _MODEL_GRAPH or wt != 2:
+            continue
+        for gf, gwt, node in _fields(v):
+            if gf != _GRAPH_NODE or gwt != 2:
+                continue
+            for nf, nwt, nv in _fields(node):
+                if nwt != 2:
+                    continue
+                if nf == _NODE_OP_TYPE and bytes(nv) in _CONTROL_FLOW:
+                    raise OnnxRejected(f"classifier model uses control flow ({bytes(nv).decode()})")
+                if nf == _NODE_ATTRIBUTE and any(af in (_ATTR_G, _ATTR_GRAPHS) for af, _, _ in _fields(nv)):
+                    raise OnnxRejected("classifier model uses control flow (a node with a subgraph)")
 
 
 def load_checked_onnx(path: str | Path) -> bytes:

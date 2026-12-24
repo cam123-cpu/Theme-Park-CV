@@ -64,7 +64,7 @@ import numpy as np
 from app.domain.models import RestraintState
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import load_checked_onnx
+from .onnx_guard import check_classifier_ops, load_checked_onnx
 from .paths import REPO_ROOT, models_dir
 
 log = logging.getLogger(__name__)
@@ -261,6 +261,7 @@ class OnnxRestraintClassifier:
         self.model_path = Path(model_path)
         # Refused if the model uses external data (onnx_guard); load the checked bytes.
         model_bytes = load_checked_onnx(self.model_path)
+        check_classifier_ops(model_bytes)  # no endless loops
         opts = None
         if hasattr(ort, "SessionOptions"):
             opts = ort.SessionOptions()
@@ -331,6 +332,8 @@ class OnnxRestraintClassifier:
             "restraint_gate": "passed" if self.gate.passed else "not passed",
             "restraint_gate_reason": self.gate.reason,
         }
+        if os.environ.get(GATE_FILE_ENV):  # the evidence is not the reviewed training/eval/gate.json
+            d["restraint_gate_file_override"] = GATE_FILE_ENV
         if not self.gate.passed:
             d["restraint_conf_cap"] = UNGATED_CONF_CAP
             d["restraint_mode"] = "strictness-only (ungated: can raise OPEN/PARTIAL, never certifies CLOSED/LOCKED)"

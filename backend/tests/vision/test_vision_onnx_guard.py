@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.vision.onnx_guard import OnnxRejected, check_onnx_bytes, load_checked_onnx
+from app.vision.onnx_guard import OnnxRejected, check_classifier_ops, check_onnx_bytes, load_checked_onnx
 
 
 def _varint(n: int) -> bytes:
@@ -263,3 +263,50 @@ def test_onnx_file_that_onnxruntime_reads_as_its_own_format_is_refused():
     with pytest.raises(OnnxRejected, match="ORT-format"):
         check_onnx_bytes(polyglot)
     check_onnx_bytes(_ld(2, b"\0\0\0ORTM" + b"A" * 60) + _model(initializer=_tensor("w")))  # elsewhere it is harmless
+
+
+def _classifier(node: bytes, extra: bytes = b"") -> bytes:
+    graph = _ld(1, node) + _s(2, "g") + _ld(11, _value_info("x")) + _ld(12, _value_info("y"))
+    return _vi(1, 8) + _ld(8, _s(1, "") + _vi(2, 13)) + _ld(7, graph) + extra
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        *(_classifier(_s(2, "y") + _s(4, op)) for op in ("Loop", "Scan", "If")),
+        _classifier(_s(2, "y") + _s(4, "Identity") + _s(4, "Loop")),  # protobuf keeps the last value
+        _classifier(_s(2, "y") + _s(4, "Other") + _ld(5, _s(1, "body") + _ld(6, _s(2, "sub")))),
+        _classifier(_s(2, "y") + _s(4, "Other") + _ld(5, _s(1, "bodies") + _ld(11, _s(2, "sub")))),
+        _classifier(_s(4, "f"), _ld(25, _s(1, "f") + _ld(7, _s(4, "Loop")))),
+        _classifier(_s(4, "Identity")) + _ld(7, _ld(1, _s(4, "Loop"))),  # protobuf merges a second graph field
+    ],
+    ids=["Loop", "Scan", "If", "op-type-twice", "subgraph", "subgraphs", "function", "second-graph"],
+)
+def test_classifiers_refuse_models_that_could_run_for_ever(model, tmp_path, monkeypatch):
+    check_onnx_bytes(model)  # no external data: only the classifier check refuses it
+    with pytest.raises(OnnxRejected):
+        check_classifier_ops(model)
+    pytest.importorskip("onnxruntime")
+    import numpy as np
+
+    from app.domain.models import BeltState, RestraintState
+    from app.vision import belt, phone_classifier, restraint
+
+    monkeypatch.setattr(phone_classifier, "_cache", {})
+    monkeypatch.setattr("onnxruntime.InferenceSession", lambda *a, **k: pytest.fail("model reached onnxruntime"))
+    for name in (restraint.RESTRAINT_MODEL_FILE, belt.BELT_MODEL_FILE, phone_classifier.PHONE_MODEL_FILE):
+        (tmp_path / name).write_bytes(model)
+    crop = np.full((40, 40, 3), 200, np.uint8)
+    lap, bel = restraint.create_restraint_classifier(tmp_path), belt.create_belt_classifier(tmp_path)
+    assert lap.classify(crop) == (RestraintState.UNKNOWN, 0.0) and not lap.trained
+    assert bel.classify(crop) == (BeltState.NOT_VISIBLE, 0.0) and not bel.trained
+    assert phone_classifier.get_phone_classifier(tmp_path) is None
+
+
+def test_plain_classifiers_pass_the_loop_check():
+    from app.vision.paths import models_dir
+
+    check_classifier_ops(_model(initializer=_tensor("w")))
+    for name in ("restraint_classifier.onnx", "phone_classifier.onnx"):
+        if (models_dir() / name).is_file():
+            check_classifier_ops((models_dir() / name).read_bytes())

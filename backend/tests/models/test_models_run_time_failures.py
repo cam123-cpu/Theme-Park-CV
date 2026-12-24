@@ -229,3 +229,22 @@ def test_valid_models_give_exactly_the_raw_model_scores():
         assert "restraint_read_error" not in clf.detail()
         want = raw[P.PHONE_MODEL_FILE].run(None, {"input": P.preprocess_phone_crop(crop)})[0][0].astype(float)
         assert phone.phone_probability(crop) == pytest.approx(want[1], abs=1e-6) and phone.read_error is None
+
+
+@pytest.mark.parametrize("change", [{"model_sha256": "0" * 64}, {"n_human_test": "x"}, {"n_human_test": 5}, {"fp_human": 90}])
+def test_failed_phone_gate_cannot_silence_the_classifier(tmp_path, monkeypatch, change):
+    _fake_ort(monkeypatch, [0.05, 0.95])
+    for thr, used in ((0.9999, P.DEFAULT_THRESHOLD), (0.7, 0.7)):
+        path, gate = _gated(P, P.PHONE_MODEL_FILE, tmp_path, monkeypatch, {**P_GOOD, "threshold": thr, **change})
+        clf = P.OnnxPhoneClassifier(path, gate_path=gate)
+        assert (clf.gate.passed, clf.gate.threshold) == (False, used) and clf.evidence(CROP) == P.UNGATED_CONF_CAP
+
+
+def test_replaced_gate_file_is_visible_on_screen(tmp_path, monkeypatch):
+    _fake_ort(monkeypatch, LOCKED)
+    monkeypatch.delenv(R.GATE_FILE_ENV, raising=False)
+    path, gate = _gated(R, R.RESTRAINT_MODEL_FILE, tmp_path, monkeypatch, R_GOOD)
+    assert "restraint_gate_file_override" not in R.OnnxRestraintClassifier(path).detail()
+    monkeypatch.setenv(R.GATE_FILE_ENV, str(gate))
+    d = R.OnnxRestraintClassifier(path).detail()
+    assert d["restraint_gate"] == "passed" and d["restraint_gate_file_override"] == R.GATE_FILE_ENV

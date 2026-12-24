@@ -34,9 +34,17 @@ import cv2
 import numpy as np
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import load_checked_onnx
+from .onnx_guard import check_classifier_ops, load_checked_onnx
 from .paths import models_dir
-from .restraint import GATE_MIN_HUMAN_TEST, UNGATED_CONF_CAP, _gate_entry, _int, _threshold_ok, usable_crop
+from .restraint import (
+    GATE_MIN_HUMAN_TEST,
+    UNGATED_CONF_CAP,
+    _gate_entry,
+    _int,
+    _threshold_ok,
+    _to_probs,
+    usable_crop,
+)
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +86,8 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
         return PhoneGate(False, DEFAULT_THRESHOLD, entry)
     thr = entry.get("threshold")
     thr_ok = _threshold_ok(thr) and thr < 1.0
-    threshold = float(thr) if thr_ok else DEFAULT_THRESHOLD
+    # Until the entry passes, its threshold may only add evidence: a high one would silence the classifier.
+    threshold = min(float(thr), DEFAULT_THRESHOLD) if thr_ok else DEFAULT_THRESHOLD
     if entry.get("model_sha256") != sha:
         return PhoneGate(False, threshold, "gate.json was measured on a different model file (sha256 mismatch)")
     n_test, n_pos, tp, fp = (_int(entry.get(k)) for k in ("n_human_test", "n_human_positive", "tp_human", "fp_human"))
@@ -89,7 +98,7 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
     prec = tp / (tp + fp) if tp + fp else 0.0
     if prec < GATE_MIN_PRECISION:
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
-    return PhoneGate(True, threshold, f"gated: precision {prec:.1%} on {n_test} human test crops at {threshold:.2f}")
+    return PhoneGate(True, float(thr), f"gated: precision {prec:.1%} on {n_test} human test crops at {thr:.2f}")
 
 
 class OnnxPhoneClassifier:
@@ -98,6 +107,7 @@ class OnnxPhoneClassifier:
 
         self.model_path = Path(model_path)
         model_bytes = load_checked_onnx(self.model_path)
+        check_classifier_ops(model_bytes)  # no endless loops
         opts = None
         if hasattr(ort, "SessionOptions"):
             opts = ort.SessionOptions()
@@ -123,15 +133,12 @@ class OnnxPhoneClassifier:
             return self._unknown("unusable crop (needs an HxWx3 uint8 image)")
         try:
             out = self._session.run(None, {self._input: preprocess_phone_crop(crop_bgr)})[0]
-            v = np.asarray(out, np.float64).reshape(-1)
+            v = _to_probs(out, len(PHONE_CLASSES))
         except Exception as e:  # one bad frame must not stop the station
             return self._unknown(f"inference failed: {e}")
-        if v.size != len(PHONE_CLASSES) or not np.all(np.isfinite(v)):
+        if v is None:
             return self._unknown(f"model output is not {len(PHONE_CLASSES)} finite scores")
         self.read_error = None
-        if not (np.all(v >= 0) and abs(v.sum() - 1.0) < 1e-3):
-            e = np.exp(v - v.max())
-            v = e / e.sum()
         return float(v[1])
 
     def _unknown(self, reason: str) -> float:
