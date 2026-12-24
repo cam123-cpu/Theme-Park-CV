@@ -6,6 +6,7 @@ scripts/run_bench.sh (Mac, Linux) or scripts\\run_bench.ps1 (Windows), which set
     scripts/run_bench.sh --seats                       # use (and remember) the seat map you downloaded last
     scripts/run_bench.sh --seats path/to/seats.json    # or a certain one
     scripts/run_bench.sh --reset-seats                 # back to the default left / right halves
+    scripts/run_bench.sh --better-phones               # larger detector: finds more phones, needs a faster computer
     scripts/run_bench.sh --sample synthetic_station    # no camera: play a sample clip
 
 What it does: opens the camera once here, on the main thread, because macOS only shows its permission
@@ -38,6 +39,7 @@ sys.path.insert(0, str(REPO / "backend"))
 TEMPLATE = REPO / "config" / "rides" / "webcam_bench.yaml"
 BENCH_DIR = REPO / "data" / "bench"
 CAMERA_ID = "webcam_bench"
+LARGE_DETECTOR = "yolox_s.onnx"
 MAX_ASPECT_DIFF = 0.02
 MAX_SEAT_FILE = 100_000  # bytes; a real one is under 1 kB
 MIN_SEAT_SHARE = 0.005  # of the picture
@@ -279,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sample", help="play a sample clip instead of a webcam")
     ap.add_argument("--seats", nargs="?", const="", metavar="FILE",
                     help="seat map to use from now on (without a FILE: the newest seats.json in Downloads)")  # fmt: skip
+    ap.add_argument("--better-phones", action="store_true", help="larger detector: finds more phones, but is slower")
     ap.add_argument("--reset-seats", action="store_true", help="forget the saved seat map")
     ap.add_argument("--port", type=int, default=os.environ.get("PORT") or "8000")
     ap.add_argument("--no-browser", action="store_true")
@@ -337,10 +340,18 @@ def main(argv: list[str] | None = None) -> int:
         os.utime(saved, (drawn_at, drawn_at))  # so the next start still shows when it was drawn
     print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
 
+    detector = {}
+    if a.better_phones:
+        get = [sys.executable, str(REPO / "scripts" / "download_models.py"), "--only", LARGE_DETECTOR]
+        if subprocess.run(get).returncode == 0:
+            detector = {"CTD_DETECTOR": LARGE_DETECTOR}
+        else:
+            print("Could not get the larger detector, so the normal one is used. Go online and try again.", file=sys.stderr)
+
     print("Trained models:", *model_report(), sep="\n", flush=True)
 
     token = secrets.token_hex(8)
-    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1"}
+    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector}
     base = f"http://127.0.0.1:{a.port}"  # not "localhost": a Mac may send that to another program over IPv6
     # Closing the terminal must also stop the app, or it would keep the camera and the port.
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):

@@ -575,7 +575,7 @@ CTD_ALLOW_WEBCAM=1 CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts
 `config/rides/webcam_bench.yaml` is a two-chair bench for webcam experiments. Its simulator layout has
 only two seats, so most scenarios and fault presets, which name seats such as C2-R1-S2, do not apply to it.
 
-Other environment variables: `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
+Other environment variables: `CTD_DETECTOR=yolox_s.onnx` (use the larger detector first), `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
 `CTD_UPLOAD_DIR` (default `data/uploads`), `CTD_MODELS_DIR`, `CTD_SAMPLE_DATA_DIR`, and
 `CTD_BACKEND` (Vite dev proxy target).
 

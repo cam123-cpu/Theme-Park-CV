@@ -13,7 +13,7 @@
 | 2. Hand finder (pose) | Built. `run_bench` installs it |
 | 3. Bench screen | Built. Lap bar and belt say "No model yet" until Cam's models arrive |
 | 4. Seat map | Built. Draw seats in the app, download, load with one command |
-| 5. Phone on the right seat | Tested with fake detections. Real phones are often missed until Cam's phone model is trained |
+| 5. Phone on the right seat | Built. Many real phones are missed; `--better-phones` helps. Cam's trained phone model should help more |
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
 
@@ -57,6 +57,14 @@ scripts/run_bench.sh --seats
 It picks the seat map you downloaded last and prints when it was drawn, so check that time.
 It remembers the seats. Do this again whenever the camera moves.
 
+### Phones: try the larger detector
+```bash
+scripts/run_bench.sh --better-phones
+```
+It finds more phones without any training, but needs a faster computer. In the live app on one sample clip of a phone in a
+hand, the screen showed the phone in 52% of looks instead of 4%. That is one clip, not an accuracy score. If the screen
+says **FAULT, Camera fault**, your computer is too slow for it: run without `--better-phones`.
+
 ### Filming with the demo's webcam
 Best training pictures come from the camera and seat map the demo itself uses. Stop the demo, then for each clip:
 ```bash
@@ -85,7 +93,8 @@ the same `seats.json`, as long as nobody moved the camera. Never put a person's 
 | "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. Check that it is the right camera (a Mac can switch to the built-in one), then click Begin checks again |
 | "IS THERE BUT DID NOT LOAD" | Get the latest `main`. If it stays, ask Cam to export that model again |
 | "Can't see" with nothing in the way | Add light. If it stays, put something patterned on the seat |
-| "hand check paused: this computer is too slow" | Close other apps |
+| "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
+| "FAULT, Camera fault" right after starting with `--better-phones` | This computer is too slow for the larger detector: run without it |
 
 No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
 

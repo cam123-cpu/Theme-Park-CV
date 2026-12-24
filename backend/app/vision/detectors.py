@@ -10,6 +10,7 @@ domain raises a ``model.health`` FAULT instead of treating "no detections" as
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -284,7 +285,10 @@ def detector_candidates(directory: Path | None = None) -> list[DetectorCandidate
     """Detector files present in ``directory``, in preference order, with verification result."""
     d = directory or models_dir()
     out: list[DetectorCandidate] = []
-    for filename in DETECTOR_MODELS:
+    wanted = os.environ.get("CTD_DETECTOR", "")
+    if wanted and wanted not in DETECTOR_MODELS:
+        log.warning("CTD_DETECTOR=%s is not one of %s; ignored", wanted, ", ".join(DETECTOR_MODELS))
+    for filename in sorted(DETECTOR_MODELS, key=lambda f: f != wanted):  # the wanted one first, else as listed
         p = d / filename
         if not p.is_file():
             continue

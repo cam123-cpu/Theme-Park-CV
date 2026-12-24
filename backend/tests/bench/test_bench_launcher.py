@@ -260,3 +260,24 @@ def test_setup_knows_which_macs_the_pinned_versions_miss(system, chip, version, 
       mac_lacks_pinned && echo lacks || echo fine"""
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert out.stdout.split()[-1:] == ["lacks" if lacks else "fine"], out.stderr
+
+
+@pytest.mark.parametrize(("downloaded", "wanted"), [(True, "yolox_s.onnx"), (False, None)])
+def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, tmp_path, capsys, downloaded, wanted):
+    from types import SimpleNamespace
+
+    started = {}
+
+    def popen(_cmd, env, **_kw):
+        started.update(env)
+        return SimpleNamespace(poll=lambda: 1)  # stops at once: only its settings matter here
+
+    monkeypatch.delenv("CTD_DETECTOR", raising=False)
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0 if downloaded else 1))
+    monkeypatch.setattr(bench.subprocess, "Popen", popen)
+    assert bench.main(["--port", "8997", "--no-browser", "--better-phones"]) == 1
+    assert started.get("CTD_DETECTOR") == wanted
+    assert ("normal one is used" in capsys.readouterr().err) is not downloaded
