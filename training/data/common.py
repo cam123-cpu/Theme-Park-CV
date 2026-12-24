@@ -42,8 +42,9 @@ RESTRAINT_TO_TRAIN_CLASS = {
     "OPEN": "OPEN", "PARTIAL": "PARTIAL", "CLOSED_UNVERIFIED": "CLOSED", "LOCKED": "LOCKED",
     "no_restraint_visible": "NOT_VISIBLE",
 }  # fmt: skip
+BELT_LABELS = ("UNBUCKLED", "BUCKLED", "no_belt_visible", "unsure")
 PHONE_LABELS = ("phone", "no_phone", "unsure")
-# "staged" = label suggested at import (import_footage.py --state); not trainable until a human confirms it.
+# "staged" = label suggested at import (import_footage.py --state / --belt-state); not trainable until a human confirms it.
 LABEL_SOURCES = ("open_images_bbox", "ai_assisted", "human", "staged", None)
 
 MANIFEST_KEYS = (
@@ -94,6 +95,8 @@ def merge_records(task: str, new: list[dict], replace_source: str | None = None)
             for k in ("label_note", "labeled_at"):
                 if k in prev:
                     r[k] = prev[k]
+        elif prev and prev.get("label_source") == "staged" and r.get("label") is None:
+            r = {**r, "label": prev["label"], "label_source": "staged"}  # no new suggestion: keep the old one
         if (
             prev
             and prev.get("excluded")
