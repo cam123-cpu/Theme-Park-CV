@@ -15,7 +15,8 @@ Anything it cannot parse is refused (fail closed). Field keys wider than 32 bits
 refused, because protobuf truncates them and would read a field this walker did not see. Callers load
 the *same bytes* they checked (``InferenceSession(model_bytes)``), so the file cannot be
 swapped between check and load, and onnxruntime has no model directory to resolve
-external paths against.
+external paths against. Files over ``MAX_MODEL_BYTES`` and files that onnxruntime would read as its
+own ORT (flatbuffer) format, which this walker does not understand, are refused too.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ _SPARSE_VALUES, _SPARSE_INDICES = 1, 2
 _TENSOR_EXTERNAL_DATA, _TENSOR_DATA_LOCATION = 13, 14
 _EXTERNAL = 1
 _MAX_DEPTH = 64
+#: Largest file read into memory (the biggest pinned model is 36 MB).
+MAX_MODEL_BYTES = 256 * 1024 * 1024
 
 
 def _varint(buf: memoryview, i: int) -> tuple[int, int]:
@@ -135,6 +138,9 @@ def _graph(buf: memoryview, depth: int) -> None:
 
 def check_onnx_bytes(data: bytes) -> None:
     """Raise OnnxRejected if ``data`` is not a parseable ONNX ModelProto or uses external data."""
+    if data[4:8] == b"ORTM":
+        # onnxruntime picks its flatbuffer parser from these 4 bytes, whatever the rest looks like as protobuf
+        raise OnnxRejected("ORT-format model, not ONNX")
     buf = memoryview(data)
     saw_graph = False
     for f, wt, v in _fields(buf):
@@ -158,7 +164,10 @@ def load_checked_onnx(path: str | Path) -> bytes:
     """Read an ONNX file and return its bytes after the external-data check.
     Pass the returned bytes (not the path) to ``onnxruntime.InferenceSession``."""
     p = Path(path)
-    data = p.read_bytes()
+    with p.open("rb") as f:
+        data = f.read(MAX_MODEL_BYTES + 1)
+    if len(data) > MAX_MODEL_BYTES:
+        raise OnnxRejected(f"{p.name} refused: larger than {MAX_MODEL_BYTES // 2**20} MiB")
     try:
         check_onnx_bytes(data)
     except OnnxRejected as e:

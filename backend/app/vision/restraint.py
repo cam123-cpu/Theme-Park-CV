@@ -18,7 +18,9 @@ Expected ONNX IO for ``models/restraint_classifier.onnx``:
                         visible engaged indicator, UNKNOWN = restraint not visible / not judgeable.
 The output shape is validated at load time with a dummy inference: anything other than exactly 4 or
 5 values per crop makes the model unavailable (placeholder, always UNKNOWN), so a wrong model can
-never be silently mapped onto the class order.
+never be silently mapped onto the class order. At run time a crop whose output is not exactly that many
+finite values, an unusable crop (not an HxWx3 uint8 image) or any inference error gives (UNKNOWN, 0.0),
+never an exception; the reason is logged and shown as ``detail()["restraint_read_error"]``.
 
 Decision rule (probabilities p after softmax; hazard = p[OPEN] + p[PARTIAL], secure = p[CLOSED] +
 p[LOCKED]):
@@ -48,6 +50,7 @@ AI-assisted or Open-Images-derived labels never count toward the gate.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -110,6 +113,10 @@ def _int(v) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+def _threshold_ok(thr) -> bool:
+    return isinstance(thr, (int, float)) and not isinstance(thr, bool) and 0.5 <= thr <= 1.0
+
+
 def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str | None = None) -> GateDecision:
     """Re-check the committed gate evidence for ``model_path`` (module docstring, "Safety gate")."""
     model_path = Path(model_path)
@@ -127,7 +134,7 @@ def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256:
         return GateDecision(False, None, "gate.json was measured on a different model file (sha256 mismatch)")
     n_test, n_unsafe, n_fs = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unsafe", "false_secure_human"))
     thr = entry.get("threshold")
-    if n_test is None or n_unsafe is None or n_fs is None or not isinstance(thr, (int, float)) or not 0.5 <= thr <= 1.0:
+    if n_test is None or n_unsafe is None or n_fs is None or not _threshold_ok(thr):
         return GateDecision(False, None, "gate.json entry malformed (needs integer human counts and a threshold in [0.5, 1])")
     if n_test < GATE_MIN_HUMAN_TEST:
         return GateDecision(False, None, f"only {n_test} human-labelled real test crops (< {GATE_MIN_HUMAN_TEST})")
@@ -145,7 +152,7 @@ def _gate_entry(gate_path: Path | None, filename: str) -> dict | str:
         data = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return f"no gate file ({p.name})"
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # RecursionError: thousands of nested brackets
         return f"gate file unreadable: {e}"
     models = data.get("models") if isinstance(data, dict) else None
     # A garbled gate file ("models": [] / "x" / null) is "no evidence", never an exception.
@@ -187,8 +194,11 @@ def preprocess_restraint_crop(crop_bgr: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
 
 
-def _to_probs(out: np.ndarray, k: int = len(RESTRAINT_CLASSES)) -> np.ndarray:
-    v = np.asarray(out, dtype=np.float64).reshape(-1)[:k]
+def _to_probs(out: np.ndarray, k: int = len(RESTRAINT_CLASSES)) -> np.ndarray | None:
+    """Exactly ``k`` finite scores -> probabilities; anything else -> None (never truncated or padded)."""
+    v = np.asarray(out, dtype=np.float64).reshape(-1)
+    if v.size != k or not np.all(np.isfinite(v)):
+        return None
     if np.all(v >= 0) and abs(v.sum() - 1.0) < 1e-3:
         return v
     e = np.exp(v - v.max())
@@ -199,6 +209,8 @@ def decide(
     probs: np.ndarray, classes: tuple[RestraintState, ...], gate: GateDecision, hazard_min: float = 0.5
 ) -> tuple[RestraintState, float]:
     """Map class probabilities to (state, confidence) under the gate (module docstring)."""
+    if len(probs) != len(classes):
+        return RestraintState.UNKNOWN, 0.0
     p = {c: float(probs[i]) for i, c in enumerate(classes)}
     hazard = p.get(RestraintState.OPEN, 0.0) + p.get(RestraintState.PARTIAL, 0.0)
     secure = p.get(RestraintState.CLOSED, 0.0) + p.get(RestraintState.LOCKED, 0.0)
@@ -219,6 +231,17 @@ def decide(
         return RestraintState.UNKNOWN, 0.0
     conf = secure if top in SECURE_STATES else p[top]
     return RestraintState.UNKNOWN, conf
+
+
+def usable_crop(crop_bgr) -> bool:
+    """An HxWx3 uint8 image of at least 2x2 pixels: the only input the models are defined for."""
+    return (
+        isinstance(crop_bgr, np.ndarray)
+        and crop_bgr.dtype == np.uint8
+        and crop_bgr.ndim == 3
+        and crop_bgr.shape[2] == 3
+        and min(crop_bgr.shape[:2]) >= 2
+    )
 
 
 class OnnxRestraintClassifier:
@@ -250,11 +273,17 @@ class OnnxRestraintClassifier:
         self.hazard_min = hazard_min
         self.name = f"onnx:{self.model_path.name}"
         self.classes = self._validate_output()
-        g = restraint_gate(self.model_path, Path(gate_path) if gate_path is not None else None)
+        # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
+        g = restraint_gate(
+            self.model_path,
+            Path(gate_path) if gate_path is not None else None,
+            file_sha256=hashlib.sha256(model_bytes).hexdigest(),
+        )
         if g.passed and g.threshold is not None and g.threshold < min_confidence:
             g = GateDecision(True, float(min_confidence), g.reason + f" (threshold raised to {min_confidence:.2f})")
         self.gate = g
         self._last: dict | None = None
+        self._read_error: str | None = None
 
     def _validate_output(self) -> tuple[RestraintState, ...]:
         """Dummy inference on a grey crop: the model must produce exactly 4 or 5 class scores."""
@@ -270,18 +299,30 @@ class OnnxRestraintClassifier:
             raise ValueError("restraint model produced non-finite output on a dummy crop")
         return CLASS_CONTRACTS[out.size]
 
-    def probabilities(self, crop_bgr: np.ndarray) -> np.ndarray:
+    def probabilities(self, crop_bgr: np.ndarray) -> np.ndarray | None:
         out = self._session.run(None, {self._input: preprocess_restraint_crop(crop_bgr)})[0]
         return _to_probs(out, len(self.classes))
 
     def classify(self, crop_bgr: np.ndarray) -> tuple[RestraintState, float]:
-        if crop_bgr is None or crop_bgr.size == 0 or min(crop_bgr.shape[:2]) < 2:
-            self._last = None
-            return RestraintState.UNKNOWN, 0.0
-        probs = self.probabilities(crop_bgr)
+        self._last = None
+        if not usable_crop(crop_bgr):
+            return self._unknown("unusable crop (needs an HxWx3 uint8 image)")
+        try:
+            probs = self.probabilities(crop_bgr)
+        except Exception as e:  # one bad frame must not stop the station
+            return self._unknown(f"inference failed: {e}")
+        if probs is None:
+            return self._unknown(f"model output is not {len(self.classes)} finite scores")
+        self._read_error = None
         st, conf = decide(probs, self.classes, self.gate, self.hazard_min)
         self._last = {c.value: round(float(probs[i]), 4) for i, c in enumerate(self.classes)}
         return st, conf
+
+    def _unknown(self, reason: str) -> tuple[RestraintState, float]:
+        if reason != self._read_error:  # once per run of identical failures, not once per frame
+            log.warning("restraint classifier: %s; reporting UNKNOWN", reason)
+        self._read_error = reason
+        return RestraintState.UNKNOWN, 0.0
 
     def detail(self) -> dict:
         d = {
@@ -295,13 +336,19 @@ class OnnxRestraintClassifier:
             d["restraint_mode"] = "strictness-only (ungated: can raise OPEN/PARTIAL, never certifies CLOSED/LOCKED)"
         if self._last is not None:
             d["restraint_probs"] = dict(self._last)
+        if self._read_error is not None:
+            d["restraint_read_error"] = self._read_error
         return d
 
 
 def create_restraint_classifier(directory: Path | None = None) -> RestraintClassifier:
-    path = (directory or models_dir()) / RESTRAINT_MODEL_FILE
-    if not path.is_file():
-        return PlaceholderRestraintClassifier()
+    """Never raises: a missing, broken or wrong-shape model file gives the placeholder."""
+    try:
+        path = (directory or models_dir()) / RESTRAINT_MODEL_FILE
+        if not path.is_file():
+            return PlaceholderRestraintClassifier()
+    except Exception as e:
+        return PlaceholderRestraintClassifier(reason=f"{RESTRAINT_MODEL_FILE} unavailable: {e}")
     try:
         return OnnxRestraintClassifier(path)
     except Exception as e:
