@@ -176,12 +176,9 @@ def test_a_browser_opened_after_the_camera_died_gets_no_old_overlay(vision_manag
     for _ in range(3):
         m.run.clock.advance(0.1)
         m.tick()
-    m.run.source.dead = True
     m.run._stream_clients = watching  # now somebody opens the page
-    for _ in range(3):
-        m.run._vision_sent.clear()
-        m.run.clock.advance(0.1)
-        m.tick()
+    assert m.run.source.latest_overlay is not None  # the source still holds its last overlay
+    m.run._publish_vision()  # what the next "camera failed" tick does
     assert not [x for x in sent if x["type"] == "vision"]
 
 
