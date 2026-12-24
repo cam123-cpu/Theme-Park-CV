@@ -4,6 +4,7 @@ import type { CameraConfig, Polygon, StationSnapshot } from "../lib/contracts";
 import { formatTime } from "../lib/format";
 import { computeHighlight } from "../lib/highlight";
 import { CHECK_STATUS_META, simPhaseLabel } from "../lib/status";
+import { BenchView } from "./bench/BenchView";
 import { Icon } from "./Icon";
 import { LiveCvView } from "./livecv/LiveCvView";
 import { SimScene } from "./SimScene";
@@ -82,11 +83,12 @@ function VideoView({
   );
 }
 
-type ViewTab = "scene" | "cv";
+type ViewTab = "scene" | "cv" | "bench";
 
 function initialTab(): ViewTab {
   try {
-    return new URLSearchParams(window.location.search).get("view") === "cv" ? "cv" : "scene";
+    const v = new URLSearchParams(window.location.search).get("view");
+    return v === "cv" || v === "bench" ? v : "scene";
   } catch {
     return "scene";
   }
@@ -116,6 +118,7 @@ export function StationView() {
   const cameras = snapshot?.camera_ids ?? [];
   // Live CV: real overlay in VIDEO mode; a clearly labelled synthetic one in mock / preview.
   const synthetic = vision.synthetic;
+  const showBench = !!snapshot && !replay && isVideo && tab === "bench";
   const showLiveCv = !!snapshot && !replay && (isVideo || (synthetic && tab === "cv"));
 
   return (
@@ -129,6 +132,8 @@ export function StationView() {
             <Icon name="signal" size={28} />
             <p>Waiting for the first snapshot…</p>
           </div>
+        ) : showBench ? (
+          <BenchView snapshot={snapshot} />
         ) : showLiveCv ? (
           <LiveCvView snapshot={snapshot} camera={videoCamera} />
         ) : isVideo ? (
@@ -148,6 +153,27 @@ export function StationView() {
       </div>
       {snapshot && (
         <div className="sv-caption">
+          {isVideo && !replay && (
+            <span className="sv-tabs" role="group" aria-label="Video view mode">
+              <button
+                type="button"
+                className={`btn btn-xs btn-quiet ${showBench ? "" : "btn-on"}`}
+                aria-pressed={!showBench}
+                onClick={() => setTab("cv")}
+              >
+                Live CV
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs btn-quiet ${showBench ? "btn-on" : ""}`}
+                aria-pressed={showBench}
+                onClick={() => setTab("bench")}
+                title="Raw lap bar, belt and phone readings per seat. Not a safety decision."
+              >
+                Bench demo
+              </button>
+            </span>
+          )}
           {synthetic && !isVideo && (
             <span className="sv-tabs" role="group" aria-label="Station view mode">
               <button

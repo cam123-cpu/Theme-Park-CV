@@ -625,12 +625,22 @@ export interface OverlayTrack {
   age_frames: number;
 }
 
+/** Raw model scores for the bench screen. Display only: no check reads them. */
+export interface SeatReadings {
+  /** null = no usable score for this frame (or no model, when the gate is null too). */
+  restraint_probs: Record<string, number> | null;
+  restraint_gate: string | null;
+  belt_probs: Record<string, number> | null;
+  belt_gate: string | null;
+}
+
 export interface OverlaySeat {
   seat_id: string;
   polygon: Polygon;
   status: OverlaySeatStatus;
   /** Person track id of the occupant. */
   occupant: string | null;
+  readings?: SeatReadings | null;
 }
 
 export interface OverlayModel {

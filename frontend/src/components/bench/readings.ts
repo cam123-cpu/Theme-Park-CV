@@ -1,0 +1,63 @@
+/** Turns raw model scores into words for the bench screen. Nothing here feeds a safety check. */
+import type { OverlaySeat, VisionOverlay } from "../../lib/contracts";
+
+/** "seen" is deliberately not green: an unvalidated model must never look like an all-clear. */
+export type Tone = "alert" | "seen" | "none";
+
+export interface Reading {
+  text: string;
+  tone: Tone;
+  /** 0..1 score of the winning class, or null when there is no score. */
+  score: number | null;
+  note?: string;
+}
+
+const RESTRAINT: Record<string, [string, Tone]> = {
+  OPEN: ["Bar up", "alert"],
+  PARTIAL: ["Bar halfway", "alert"],
+  CLOSED: ["Bar looks down", "seen"],
+  LOCKED: ["Bar looks down and locked", "seen"],
+  UNKNOWN: ["Not sure", "none"],
+};
+const BELT: Record<string, [string, Tone]> = {
+  UNBUCKLED: ["Belt off", "alert"],
+  BUCKLED: ["Belt looks buckled", "seen"],
+  NOT_VISIBLE: ["Belt not visible", "none"],
+};
+
+function fromProbs(
+  probs: Record<string, number> | null | undefined,
+  gate: string | null | undefined,
+  words: Record<string, [string, Tone]>,
+): Reading {
+  if (!probs)
+    return { text: gate ? "No reading on this frame" : "No model yet", tone: "none", score: null };
+  const top = Object.entries(probs).reduce((a, b) => (b[1] > a[1] ? b : a));
+  const [text, tone] = words[top[0]] ?? ["Not sure", "none" as Tone];
+  return { text, tone, score: top[1], note: gate === "passed" ? undefined : "unvalidated model" };
+}
+
+export const restraintReading = (s: OverlaySeat): Reading =>
+  fromProbs(s.readings?.restraint_probs, s.readings?.restraint_gate, RESTRAINT);
+
+export const beltReading = (s: OverlaySeat): Reading =>
+  fromProbs(s.readings?.belt_probs, s.readings?.belt_gate, BELT);
+
+/** Phones are normal object detections: this seat's phone object, or its rider flagged as holding one. */
+export function phoneReading(s: OverlaySeat, o: Pick<VisionOverlay, "tracks" | "model">): Reading {
+  const live = o.tracks.filter((t) => !t.flags.includes("lost"));
+  const phones = live.filter((t) => t.kind === "object" && t.article_class === "PHONE" && t.seat_id === s.seat_id);
+  const held = live.some((t) => t.kind === "person" && t.seat_id === s.seat_id && t.flags.includes("phone_in_hand"));
+  if (phones.length || held)
+    return {
+      text: held ? "Phone in hand" : "Phone seen",
+      tone: "alert",
+      score: phones.length ? Math.max(...phones.map((p) => p.conf)) : null,
+    };
+  return {
+    text: "No phone detected",
+    tone: "none",
+    score: null,
+    note: o.model.pose ? undefined : "hand check off: pose model not installed",
+  };
+}

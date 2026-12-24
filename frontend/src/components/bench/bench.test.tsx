@@ -1,0 +1,91 @@
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readySnapshot } from "../../fixtures/snapshots";
+import type { StationSnapshot } from "../../lib/contracts";
+import { VisionStore, normalizeOverlay } from "../../lib/vision";
+import { makeStore, renderApp } from "../../test/helpers";
+import { StationView } from "../StationView";
+import { BENCH_BANNER } from "./BenchView";
+import { beltReading, phoneReading, restraintReading } from "./readings";
+
+const poly = [[0, 0], [10, 0], [10, 10]];
+function overlay(readings: unknown, tracks: unknown[] = [], pose: string | null = "mediapipe") {
+  return normalizeOverlay({
+    width: 100,
+    height: 100,
+    model: { detector: "d", pose, tracker: "t" },
+    tracks,
+    seats: [{ seat_id: "A", polygon: poly, status: "UNKNOWN", occupant: "P-1", readings }],
+  })!;
+}
+const phone = { track_id: "O-1", kind: "object", article_class: "PHONE", bbox: [1, 1, 3, 3], conf: 0.8, seat_id: "A" };
+const rider = { track_id: "P-1", kind: "person", bbox: [0, 0, 9, 9], conf: 0.9, seat_id: "A", flags: ["phone_in_hand"] };
+
+describe("bench readings", () => {
+  it("says so when there is no model, and when a model gave no score", () => {
+    const s = overlay({ restraint_gate: "not passed" }).seats[0];
+    expect(beltReading(s).text).toBe("No model yet");
+    expect(restraintReading(s).text).toBe("No reading on this frame");
+    expect(restraintReading(overlay(undefined).seats[0]).text).toBe("No model yet");
+  });
+
+  it("shows the highest score in plain words and flags an unvalidated model", () => {
+    const s = overlay({
+      restraint_probs: { OPEN: 0.8, CLOSED: 0.2, LOCKED: 7 },
+      restraint_gate: "not passed",
+      belt_probs: { UNBUCKLED: 0.1, BUCKLED: 0.9 },
+      belt_gate: "not passed",
+    }).seats[0];
+    expect(restraintReading(s)).toEqual({ text: "Bar up", tone: "alert", score: 0.8, note: "unvalidated model" });
+    expect(beltReading(s)).toMatchObject({ text: "Belt looks buckled", tone: "seen", score: 0.9 });
+  });
+
+  it("puts a phone on the right seat and ignores lost or other-seat phones", () => {
+    const at = (tracks: unknown[], pose: string | null = "mediapipe") => {
+      const o = overlay(undefined, tracks, pose);
+      return phoneReading(o.seats[0], o);
+    };
+    expect(at([phone])).toMatchObject({ text: "Phone seen", tone: "alert", score: 0.8 });
+    expect(at([rider]).text).toBe("Phone in hand");
+    expect(at([{ ...phone, seat_id: "B" }]).text).toBe("No phone detected");
+    expect(at([{ ...phone, flags: ["lost"] }]).text).toBe("No phone detected");
+    expect(at([], null).note).toContain("pose model not installed");
+  });
+});
+
+describe("bench screen", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("opens from the video view, always shows the warning, and blanks old readings", () => {
+    const latest = overlay({ restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" });
+    let stale = false;
+    vi.spyOn(VisionStore.prototype, "isStale").mockImplementation(() => stale);
+    const sub = vi.spyOn(VisionStore.prototype, "acquire").mockImplementation(function (this: VisionStore) {
+      this.latest = latest;
+      return () => {};
+    });
+    const snap = { ...readySnapshot, mode: "VIDEO", scene: null } as StationSnapshot;
+    renderApp(<StationView />, makeStore(snap));
+    expect(sub).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Bench demo" }));
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByText(BENCH_BANNER)).toBeInTheDocument();
+    const seat = within(screen.getByRole("region", { name: "Seat A" }));
+    expect(seat.getByText("Bar up")).toBeInTheDocument();
+    expect(seat.getByText("No model yet")).toBeInTheDocument();
+    stale = true;
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.queryByText("Bar up")).toBeNull();
+    expect(screen.getByText(/No live readings/)).toBeInTheDocument();
+    expect(screen.getByText(BENCH_BANNER)).toBeInTheDocument();
+  });
+
+  it("is not offered in simulator mode", () => {
+    renderApp(<StationView />, makeStore(readySnapshot));
+    expect(screen.queryByRole("button", { name: "Bench demo" })).toBeNull();
+  });
+});
