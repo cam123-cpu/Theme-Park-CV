@@ -26,6 +26,20 @@ Then paste this to your agent:
 > (Windows: scripts\setup.ps1), run the tests, then start task 1. Do one task at a time and explain each change to me in
 > plain English.
 
+## Build the mock seat (you, by hand; start on day 1)
+
+Your agent cannot do this part. Do it alongside the numbered tasks and have it ready by **day 6**. Filming starts on day 7.
+
+- **Seats:** two high-backed chairs side by side, fixed to a board so they cannot shift.
+- **Lap bar:** one per seat, light PVC pipe with foam padding, hinged. It must hold in three positions: up, halfway, down.
+  Pick a colour that stands out from the seats and most clothes.
+- **Seatbelt:** one per seat, with a buckle that is easy to see buckled and unbuckled.
+- **Safety:** never lock anyone in. The rider must always be able to push the bar up with one hand and unbuckle alone.
+- **Camera:** fixed tripod, high and in front, angled down. Both seats, bars and buckles stay in view in every position.
+
+*Done when:* a test clip of about 1 minute (bar up, halfway, down; belt off, on) is on the private drive, and Joseph agrees
+every state is easy to see. Adults only, with signed consent.
+
 ## Tasks, in order
 
 There is no real footage yet. Test with `sample_data/synthetic_station.mp4` and short made-up clips in a temporary folder.
