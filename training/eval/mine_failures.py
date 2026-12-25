@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -39,7 +40,14 @@ def main() -> None:
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     net = C.load_onnx(model)
     out: dict = {"name": a.name, "real_split": a.split}
-    real = C.load_real("restraint", splits=(a.split,))[a.split]
+    stats: dict = {}
+    real = C.load_real("restraint", splits=(a.split,), stats=stats)[a.split]
+    if real and a.split == "test":  # noted before anything is scored, so a crash cannot hide it
+        print("WARNING: this looks at the TEST pictures and is counted as a use of the test split. If you change a model "
+              "after seeing the mistakes, you need a new test day.", flush=True)
+        C.append_history({"kind": "test_use", "by": "mine_failures.py", "task": "restraint", "name": a.name,
+                          "model_sha256": net.sha256, "manifest_sha256": stats["manifest"]["sha256"],
+                          "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
     if real:
         y = np.array([s.y for s in real])
         p = onnx_probs(net, real)

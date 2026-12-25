@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import re
@@ -25,6 +26,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "training"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # torchvision unpickles its cached ImageNet weights without weights_only: force it for every torch.load.
 os.environ.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
@@ -33,18 +35,22 @@ os.environ["TORCH_FORCE_WEIGHTS_ONLY_LOAD"] = "1"
 import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 import torchvision  # noqa: E402
+from degrade import degrade  # noqa: E402  (training/train/degrade.py, numpy / OpenCV only)
 
+from app.vision.belt import preprocess_belt_crop  # noqa: E402
 from app.vision.onnx_guard import check_classifier_ops, load_checked_onnx  # noqa: E402
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
 from train.safe_io import (  # noqa: E402, F401
     UnsafeData,
     check_sha256,
+    picture_size,
     public_path,
     read_verified,
     run_name,
     safe_data_path,
 )
+from train.tasks import TASKS  # noqa: E402
 
 THREADS = int(os.environ.get("CTD_TORCH_THREADS", "6"))
 torch.set_num_threads(THREADS)
@@ -53,13 +59,52 @@ RUNS = REPO / "data" / "runs"
 MANIFESTS = REPO / "training" / "data"
 DATA_TRAIN = REPO / "data" / "train"  # may be a link: always compare resolved paths
 
-# Restraint: training class index == the backend's 5-score contract order.
-R_CLASSES = ("OPEN", "PARTIAL", "CLOSED", "LOCKED", "NOT_VISIBLE")
-R_LABEL_MAP = {"OPEN": 0, "PARTIAL": 1, "CLOSED_UNVERIFIED": 2, "CLOSED": 2, "LOCKED": 3, "no_restraint_visible": 4}
-R_UNSAFE, R_SECURE = [0, 1], [2, 3]
-P_CLASSES = ("no_phone", "phone")
-P_LABEL_MAP = {"no_phone": 0, "phone": 1}
+# Class orders and label maps live in tasks.py (no torch); these are short names for them.
+R_CLASSES, R_LABEL_MAP = TASKS["restraint"].classes, TASKS["restraint"].label_map
+R_UNSAFE, R_SECURE = TASKS["restraint"].unsafe, TASKS["restraint"].secure
+B_CLASSES, B_LABEL_MAP = TASKS["belt"].classes, TASKS["belt"].label_map
+B_UNSAFE, B_SECURE = TASKS["belt"].unsafe, TASKS["belt"].secure
+P_CLASSES, P_LABEL_MAP = TASKS["phone"].classes, TASKS["phone"].label_map
+PREPROCESS = {"restraint": preprocess_restraint_crop, "belt": preprocess_belt_crop, "phone": preprocess_phone_crop}
 REAL_LABEL_SOURCES = ("human", "ai_assisted", "open_images_bbox")
+
+
+def new_run_dir(name: str) -> Path:
+    """data/runs/<name>, new or empty, for this one caller: two trainers started together never share it. An earlier run is never overwritten (on Windows P1 and p1 are one folder):
+    its best.pt and .onnx are the only copies, and history.jsonl names them by hash."""
+    out = RUNS / run_name(name)
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"data/runs/{name} already holds a run: choose another --name, or move that folder away yourself")
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        (out / "claimed").open("x").close()
+    except FileExistsError:
+        raise SystemExit(f"data/runs/{name} was just taken by another training run: choose another --name") from None
+    return out
+
+
+def require_files(stats: dict, allow_missing: bool) -> dict:
+    """{train, val: listed/found/missing} for summary.json. A picture that is not on this disk stops the training,
+    or a model could be trained on far less than anyone thinks."""
+    files = {s: stats[s] for s in ("train", "val")}
+    if any(f["missing"] for f in files.values()) and not allow_missing:
+        raise SystemExit(f"listed pictures are missing on this disk: {files}. Get them, or give --allow-missing")
+    return files
+
+
+def finite_loss(loss) -> float:
+    """The loss as a number. NaN or infinity stops training: such a model still exports and can look normal."""
+    v = float(loss.item())
+    if not math.isfinite(v):
+        raise SystemExit(f"training loss is {v}, not finite; stopping (check the learning rate and loss options)")
+    return v
+
+
+def prob_gap(a: np.ndarray, b: np.ndarray) -> float:
+    """Largest |a - b| between torch and onnxruntime probabilities; NaN never counts as "no difference"."""
+    if a.shape != b.shape or not (np.isfinite(a).all() and np.isfinite(b).all()):
+        raise SystemExit(f"ONNX parity failed: outputs are not finite or differ in shape ({a.shape}, {b.shape})")
+    return float(np.abs(a - b).max())
 
 
 def seed_all(seed: int) -> None:
@@ -78,6 +123,7 @@ class Sample:
     rid: str | None = None
     crop: str | None = None  # manifest crop_method (used to up-weight domain-matched crops)
     sha256: str | None = None  # of the file, checked when it was listed
+    parent: str | None = None  # the photo it was cut from
 
 
 def origin(path: str) -> str:
@@ -91,28 +137,36 @@ def origin(path: str) -> str:
 SPLITS = ("train", "val", "test")
 
 
-def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: dict[str, int]) -> list[dict]:
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: dict[str, dict[str, int]]) -> list[dict]:
     """The usable manifest records. Only an ``excluded`` key, an empty or 'unsure' label, or label_source 'staged'
-    may leave a record out, and each is counted; anything unknown (a misspelt label, source or split) stops,
+    may leave a record out, and each is counted per split in ``skipped``; anything unknown (a misspelt label, source or split) stops,
     because a silently dropped record could be exactly the dangerous mistake. No picture counts twice, and nothing
-    is shared between splits. No file is opened here."""
+    is shared between splits. Every record needs its sha256 and its group_id (contract 1: one filming day), or a copy
+    of a test picture could sit in train unseen. No file is opened here."""
 
     def stop(why: str) -> None:
         raise SystemExit(f"{task} manifest: {why}; refusing to use this data")
+
+    def leave_out(r: dict, why: str) -> None:
+        split = r.get("split") if r.get("split") in SPLITS else "no split"
+        skipped[split][why] = skipped[split].get(why, 0) + 1
 
     recs = []
     for r in (json.loads(x) for x in raw.decode("utf-8").splitlines() if x.strip()):
         rid, label, source = r.get("id"), r.get("label"), r.get("label_source")
         if r.get("excluded"):
-            skipped["excluded"] += 1
+            leave_out(r, "excluded")
         elif label is None or label == "":
-            skipped["unlabelled"] += 1
+            leave_out(r, "unlabelled")
         elif label == "unsure":
-            skipped["unsure"] += 1
+            leave_out(r, "unsure")
         elif not isinstance(label, str) or label not in lab_map:
             stop(f"record {rid!r} has an unknown label {label!r}")
         elif source == "staged":
-            skipped["staged"] += 1
+            leave_out(r, "staged")
         elif source not in REAL_LABEL_SOURCES:
             stop(f"record {rid!r} has an unknown label_source {source!r}")
         elif r.get("split") not in SPLITS:
@@ -124,17 +178,18 @@ def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: di
     for r in recs:
         # folded: on Windows A.jpg and a.jpg are one file, and a hash may be written in capitals
         for key, v in (("id", r.get("id")), ("path", r.get("path")), ("sha256", r.get("sha256"))):
-            if v is None and key == "sha256":
-                continue  # load_real allows a missing hash in train only
-            if not isinstance(v, str) or not v:
+            if not isinstance(v, str) or not v or (key == "sha256" and not _SHA256.fullmatch(v.lower())):
                 stop(f"record {r.get('id')!r} has a bad {key}: {v!r}")
             k = (key, v if key == "id" else v.casefold())
             if k in seen:
                 stop(f"records {seen[k]!r} and {r.get('id')!r} have the same {key}")
             seen[k] = r.get("id")
+        g = r.get("group_id")
+        if not isinstance(g, str) or not g or g != g.strip():
+            stop(f"record {r.get('id')!r} has a bad group_id: {g!r}")
         for key in ("group_id", "parent_image_id"):
-            if r.get(key):
-                splits_of.setdefault((key, str(r[key])), set()).add(r["split"])
+            if r.get(key) is not None:  # hand-typed: "day1" and "Day1 " are one day
+                splits_of.setdefault((key, _fold(r[key])), set()).add(r["split"])
     leaks = [f"{k}={v}" for (k, v), s in splits_of.items() if len(s) > 1]
     if leaks:
         stop(f"{len(leaks)} groups or parent photos span several splits (e.g. {leaks[:3]})")
@@ -150,7 +205,7 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
     per reason and the usable records per split. Missing files are reported, not fatal (--write-gate refuses them)."""
     if bad := set(splits) - set(SPLITS):
         raise ValueError(f"unknown splits: {sorted(bad)}")
-    lab_map = R_LABEL_MAP if task == "restraint" else P_LABEL_MAP
+    lab_map = TASKS[task].label_map
     p = MANIFESTS / f"{task}_manifest.jsonl"
     out: dict[str, list[Sample]] = {s: [] for s in SPLITS}
     stats = {} if stats is None else stats
@@ -158,9 +213,10 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
     if not p.is_file():
         return out
     raw = p.read_bytes()
-    skipped = {"excluded": 0, "unlabelled": 0, "unsure": 0, "staged": 0}
-    recs = _checked_records(task, raw, lab_map, skipped)
-    stats["manifest"] = {"sha256": hashlib.sha256(raw).hexdigest(), "skipped": skipped,
+    by_split: dict[str, dict[str, int]] = {s: {} for s in (*SPLITS, "no split")}
+    recs = _checked_records(task, raw, lab_map, by_split)
+    skipped = {k: sum(v.get(k, 0) for v in by_split.values()) for k in ("excluded", "unlabelled", "unsure", "staged")}
+    stats["manifest"] = {"sha256": hashlib.sha256(raw).hexdigest(), "skipped": skipped, "skipped_by_split": by_split,
                          "usable": {s: sum(r["split"] == s for r in recs) for s in SPLITS}}
     opened: dict[str, str] = {}
     for r in recs:
@@ -173,9 +229,7 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
             if not path.is_file():
                 stats[split]["missing"] += 1
                 continue
-            if split != "train" and not r.get("sha256"):
-                raise UnsafeData(f"{split} record has no sha256")
-            read_verified(path, r.get("sha256"))
+            read_verified(path, r["sha256"])
             real = os.path.normcase(path)
             if real in opened:  # a link or a Windows short name
                 raise UnsafeData(f"same file as record {opened[real]!r}")
@@ -183,8 +237,9 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
         except UnsafeData as e:
             raise SystemExit(f"{task} manifest, record {r['id']!r}: {e}; refusing to use this data") from e
         stats[split]["found"] += 1
-        out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _group_of(r), r["id"],
-                                 r.get("crop_method"), r.get("sha256")))
+        out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _fold(r["group_id"]), r["id"],
+                                 r.get("crop_method"), r.get("sha256"),
+                                 None if r.get("parent_image_id") is None else _fold(r["parent_image_id"])))
     print(f"{task} records left out: " + " ".join(f"{k}={v}" for k, v in skipped.items()), flush=True)
     for s in splits:
         n = stats[s]
@@ -193,16 +248,19 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
     return out
 
 
-def _group_of(r: dict) -> str:
-    return str(r.get("group_id") or r.get("parent_image_id") or r["id"])
+def _fold(text: object) -> str:
+    return str(text).strip().casefold()
 
 
 def load_synth(dirs: list[Path], val_frac: float = 0.05,
-               classes: tuple[str, ...] = R_CLASSES) -> tuple[list[Sample], list[Sample]]:
+               classes: tuple[str, ...] = R_CLASSES, need_sha256: bool = False) -> tuple[list[Sample], list[Sample]]:
     """Synthetic crops. ``class`` must be the position of ``label`` in ``classes``: a generator mistake must not
-    teach the model that an open bar is locked."""
+    teach the model that an open bar is locked. No picture may be listed twice, in one folder or across ``dirs``: it
+    could land in both train and val. The old lap-bar sets carry no sha256; ``need_sha256`` refuses that."""
     tr, va = [], []
-    for d in dirs:
+    seen: set[tuple[str, object]] = set()
+    unhashed = 0
+    for n, d in enumerate(dirs):
         for line in (d / "labels.jsonl").read_text().splitlines():
             r = json.loads(line)
             try:
@@ -210,17 +268,36 @@ def load_synth(dirs: list[Path], val_frac: float = 0.05,
                 y, label = r.get("class"), r.get("label")
                 if type(y) is not int or not 0 <= y < len(classes) or label != classes[y]:
                     raise UnsafeData(f"{r['path']}: class {y!r} does not match label {label!r}")
+                idx, sha = r.get("idx"), r.get("sha256")
+                if type(idx) is not int or idx < 0:
+                    raise UnsafeData(f"{r['path']}: idx {idx!r} is not a whole number")
+                if sha is None and not need_sha256:
+                    unhashed += 1
+                elif not isinstance(sha, str) or not _SHA256.fullmatch(sha.lower()):
+                    raise UnsafeData(f"{r['path']}: bad sha256 {sha!r}")
+                keys = {"path": os.path.normcase(path).casefold(), "sha256": sha and sha.lower(), "idx": (n, idx)}
+                for k in keys.items():
+                    if k[1] is not None and k in seen:
+                        raise UnsafeData(f"{r['path']}: listed twice (same {k[0]})")
+                    seen.add(k)
             except UnsafeData as e:
                 raise SystemExit(f"{d / 'labels.jsonl'}: {e}; refusing to use this data") from e
-            s = Sample(str(path), y, "synth", "synthetic", f"synth:{d.name}", r["path"])
-            (va if (r["idx"] % 100) < val_frac * 100 else tr).append(s)
+            s = Sample(str(path), y, "synth", "synthetic", f"synth:{d.name}", r["path"], sha256=sha)
+            (va if (idx % 100) < val_frac * 100 else tr).append(s)
+    if unhashed:
+        print(f"note: {unhashed} synthetic crops have no sha256, so a changed picture would not be noticed", flush=True)
     return tr, va
 
 
 def read_image(s: Sample) -> np.ndarray:
     """The picture of a sample as uint8 BGR, decoded from the very bytes that were checked. Never cv2.imread(s.path):
     the file may have changed since it was listed, and OpenCV can open a different file for a non-ASCII name."""
-    img = cv2.imdecode(np.frombuffer(read_verified(Path(s.path), s.sha256), np.uint8), cv2.IMREAD_COLOR)
+    data = read_verified(Path(s.path), s.sha256)
+    try:
+        picture_size(data)
+    except UnsafeData as e:
+        raise UnsafeData(f"{Path(s.path).name}: {e}") from e
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise UnsafeData(f"unreadable crop {Path(s.path).name}")
     return img
@@ -279,14 +356,28 @@ def load_init(path: Path, sha256: str | None = None) -> dict:
 # --------------------------------------------------------------------------- augmentation
 
 
-def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3) -> np.ndarray:
+def zoom_out(img: np.ndarray, rng: np.random.Generator, max_scale: float = 2.0) -> np.ndarray:
+    """Place the WHOLE crop smaller and off-centre on a canvas filled with its mean colour, so the object
+    can sit small and near an edge as in the runtime wrist crops. Nothing is cut, so no label can change."""
+    h, w = img.shape[:2]
+    s = rng.uniform(1.1, max_scale)
+    nh, nw = max(1, int(round(h / s))), max(1, int(round(w / s)))
+    out = np.empty_like(img)
+    out[:] = np.round(img.reshape(-1, img.shape[2]).mean(0)).astype(img.dtype)
+    y0, x0 = int(rng.integers(0, h - nh + 1)), int(rng.integers(0, w - nw + 1))
+    out[y0 : y0 + nh, x0 : x0 + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    return out
+
+
+def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3,
+            crop_min_area: float = 0.6) -> np.ndarray:
     """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation (no label-changing
     occlusion: a cutout over a restraint could turn CLOSED into 'not visible')."""
     h, w = img.shape[:2]
     # random resized crop (seat-box jitter)
-    area = rng.uniform(0.6, 1.0)
+    area = rng.uniform(crop_min_area, 1.0)
     ar = np.exp(rng.uniform(np.log(0.75), np.log(1.33)))
-    cw, ch = int(min(w, round(w * np.sqrt(area * ar)))), int(min(h, round(h * np.sqrt(area / ar))))
+    cw, ch = max(1, int(min(w, round(w * np.sqrt(area * ar))))), max(1, int(min(h, round(h * np.sqrt(area / ar)))))
     x0, y0 = int(rng.integers(0, w - cw + 1)), int(rng.integers(0, h - ch + 1))
     img = img[y0 : y0 + ch, x0 : x0 + cw]
     if rng.random() < 0.5:
@@ -322,9 +413,14 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
 
 
 class CropDataset(torch.utils.data.Dataset):
-    def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3) -> None:
+    def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3,
+                 degrade_p: float = 0.0, zoomout_p: float = 0.0, crop_min_area: float = 0.6) -> None:
+        if not (all(0.0 <= p <= 1.0 for p in (lowres_p, degrade_p, zoomout_p)) and 0.0 < crop_min_area <= 1.0):
+            raise ValueError("lowres_p, degrade_p and zoomout_p must be in [0, 1] and crop_min_area in (0, 1]")
+        self.zoomout_p, self.crop_min_area = zoomout_p, crop_min_area  # same for every class; defaults = shipped recipe
         self.samples, self.task, self.train, self.seed, self.lowres_p = samples, task, train, seed, lowres_p
-        self.pre = preprocess_restraint_crop if task == "restraint" else preprocess_phone_crop
+        self.pre = PREPROCESS[task]
+        self.degrade_p = degrade_p  # probability of the second-order camera degradation (training/train/degrade.py)
         self.epoch = 0
 
     def __len__(self) -> int:
@@ -335,14 +431,38 @@ class CropDataset(torch.utils.data.Dataset):
         img = read_image(s)
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
-            img = augment(img, rng, lowres_p=self.lowres_p)
+            img = augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+            if self.zoomout_p > 0 and rng.random() < self.zoomout_p:
+                img = zoom_out(img, rng)
+            if self.degrade_p > 0 and rng.random() < self.degrade_p:
+                img = degrade(img, rng)
         x = self.pre(img)[0]
         return torch.from_numpy(x), s.y
 
 
+#: torchvision checks its file name's 8 digits only while downloading, never a file already in the cache.
+IMAGENET_SHA256 = "047dcff4addef86ea5bc2eff13c9614dc11f47ab1160d0a71a25e7db994f4e1f"
+
+
+def _imagenet_weights() -> dict:
+    url = torchvision.models.MobileNet_V3_Small_Weights.IMAGENET1K_V1.url
+    path = Path(torch.hub.get_dir()) / "checkpoints" / url.rsplit("/", 1)[-1]
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        torch.hub.download_url_to_file(url, str(path), hash_prefix=IMAGENET_SHA256)
+    return load_ckpt(path, IMAGENET_SHA256)
+
+
+def set_backbone_trainable(model: nn.Module, trainable: bool) -> None:
+    """LP-FT (Kumar et al. 2022): freeze the pretrained features for a head-only warm-up, then unfreeze."""
+    for prm in model.features.parameters():
+        prm.requires_grad_(trainable)
+
+
 def make_model(k: int, pretrained: bool = True) -> nn.Module:
-    w = torchvision.models.MobileNet_V3_Small_Weights.IMAGENET1K_V1 if pretrained else None
-    m = torchvision.models.mobilenet_v3_small(weights=w)
+    m = torchvision.models.mobilenet_v3_small(weights=None)
+    if pretrained:
+        m.load_state_dict(_imagenet_weights())
     m.classifier[3] = nn.Linear(m.classifier[3].in_features, k)
     return m
 
@@ -351,9 +471,12 @@ def make_model(k: int, pretrained: bool = True) -> nn.Module:
 def predict_logits(model: nn.Module, samples: list[Sample], task: str, bs: int = 128) -> np.ndarray:
     model.eval()
     if not samples:
-        return np.zeros((0, len(R_CLASSES) if task == "restraint" else len(P_CLASSES)), np.float32)
+        return np.zeros((0, len(TASKS[task].classes)), np.float32)
     dl = torch.utils.data.DataLoader(CropDataset(samples, task, train=False), batch_size=bs, shuffle=False, num_workers=0)
-    return np.concatenate([model(x).numpy() for x, _ in dl])
+    out = np.concatenate([model(x).numpy() for x, _ in dl])
+    if not np.isfinite(out).all():
+        raise SystemExit("the model's outputs are not finite; stopping")
+    return out
 
 
 class Calibrated(nn.Module):
@@ -393,6 +516,9 @@ def sha256_file(p: Path) -> str:
 
 def append_history(rec: dict) -> None:
     p = REPO / "training" / "eval" / "history.jsonl"
+    line = json.dumps(rec, allow_nan=False)  # NaN is not JSON
     p.parent.mkdir(parents=True, exist_ok=True)
+    if p.is_file() and p.stat().st_size and not p.read_bytes().endswith(b"\n"):
+        line = "\n" + line  # a merge can drop the last newline
     with p.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(rec) + "\n")
+        f.write(line + "\n")

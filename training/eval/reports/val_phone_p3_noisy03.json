@@ -1,0 +1,48 @@
+{
+ "task": "phone",
+ "name": "p3_noisy03",
+ "split": "real val only",
+ "time": "2026-12-24T15:27:39",
+ "model_sha256": "8f00b4877e4d50be325e477971e3a0d45a2c61dca95348b8b779bb0e9ccfe48b",
+ "data": {
+  "val": {
+   "listed": 1343,
+   "found": 1343,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975",
+   "skipped": {
+    "excluded": 204,
+    "unlabelled": 64,
+    "unsure": 213,
+    "staged": 0
+   },
+   "usable": {
+    "train": 6814,
+    "val": 1343,
+    "test": 1082
+   }
+  }
+ },
+ "label_sources": {
+  "open_images_bbox": 1343
+ },
+ "n_groups": 592,
+ "real_val": {
+  "n": 1343,
+  "n_positive": 124,
+  "n_wrist_style": 563,
+  "n_wrist_style_positive": 82,
+  "bal_acc@0.5": 0.8666510095530446,
+  "wrist_bal_acc@0.5": 0.853861366056488,
+  "sel_score": 0.8602561878047663,
+  "threshold": 0.9,
+  "tp": 82,
+  "fp": 29,
+  "fn": 42,
+  "precision": 0.7387387387387387,
+  "recall": 0.6612903225806451,
+  "ece": 0.017294749444817327
+ }
+}
