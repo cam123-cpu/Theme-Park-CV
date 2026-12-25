@@ -36,8 +36,16 @@ BAR = {"OPEN": "Bar up", "PARTIAL": "Bar halfway", "CLOSED": "Bar looks down", "
 BELT = {"UNBUCKLED": "Belt off", "BUCKLED": "Belt looks buckled", "NOT_VISIBLE": "Belt not visible"}
 PERSON, NOBODY, UNSURE_PERSON = "Person in seat", "No person detected", "Not sure if someone is here"
 IN_HAND, PHONE_SEEN, NO_PHONE = "Phone in hand", "Phone seen", "No phone detected"
+PHONE_NEAR = "Phone seen near the seats"  # the app saw a phone, but outside every seat area
 CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
 NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
+NOT_LOADED = "Model file did not load"  # the file is in the models folder but could not be loaded
+# The classes that mean "not secured" win when together they reach HAZARD_MIN, whichever single class scores highest:
+# the backend's own rule (decide() in backend/app/vision/restraint.py and belt.py). Scores arrive rounded to four
+# places, which never takes a sum that reached 0.5 below 0.5 (a test checks it).
+HAZARD_MIN = 0.5
+BAR_KIND = (BAR, ("OPEN", "PARTIAL"), ("CLOSED", "LOCKED"))  # (words, not secured, secured)
+BELT_KIND = (BELT, ("UNBUCKLED",), ("BUCKLED",))
 
 DOWN = {BAR["CLOSED"], BAR["LOCKED"]}
 BUCKLED = {BELT["BUCKLED"]}
@@ -134,13 +142,27 @@ def _screen_order(names) -> list[str]:
     return sorted(whole, key=int) + [n for n in names if n not in whole]
 
 
-def top_word(probs, gate, words: dict[str, str]) -> str:
-    """The class with the highest score, in the screen's words."""
+def top_word(probs, gate, kind: tuple, state=None, not_loaded=False) -> str:
+    """The screen's words for one model's scores (fromProbs() in readings.ts). ``state`` is what the app itself
+    decided. "Not secured" wins: when the app decided so, or when those classes reach HAZARD_MIN together. Then
+    the class with the highest score, except that a model which passed its gate only says "secured" when the app
+    decided so too (below the model's own limit the app says unknown, and so does the screen)."""
+    words, hazards, secure = kind
     probs = probs if isinstance(probs, dict) else {}
     ok = {k: probs[k] for k in _screen_order(probs) if type(probs[k]) in (int, float) and 0 <= probs[k] <= 1}
+    state = _text(state)
+    if state in hazards:
+        return words[state]
     if not ok:
+        if not_loaded is True:
+            return NOT_LOADED
         return NO_READING if _text(gate) else NO_MODEL
-    return words.get(max(ok, key=ok.get), NOT_SURE)
+    if sum(ok.get(k, 0) for k in hazards) >= HAZARD_MIN:
+        return words[max(hazards, key=lambda k: ok.get(k, 0))]  # the first one wins when equal, as in the backend
+    top = max(ok, key=ok.get)
+    if gate == "passed" and top in secure and state is not None and state not in secure:
+        return NOT_SURE
+    return words.get(top, NOT_SURE)
 
 
 def hold_blocked(seat: dict, memory: dict[str, tuple[str, float]], now_ms: float) -> str | None:
@@ -160,15 +182,17 @@ def hold_blocked(seat: dict, memory: dict[str, tuple[str, float]], now_ms: float
     return held[0]
 
 
-def answers(seat: dict, overlay: dict, blocked: str | None = None) -> dict[str, str]:
-    """What the bench screen says about one seat for one picture."""
+def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str]) -> dict[str, str]:
+    """What the bench screen says about one seat for one picture. ``on_screen``: the names of all seats it shows."""
     r = seat.get("readings")
     r = r if isinstance(r, dict) else {}
     if blocked or _text(r.get("blocked")):
         return dict.fromkeys(READINGS, CANNOT_SEE)
     out = {
-        "bar": top_word(r.get("restraint_probs"), r.get("restraint_gate"), BAR),
-        "belt": top_word(r.get("belt_probs"), r.get("belt_gate"), BELT),
+        "bar": top_word(r.get("restraint_probs"), r.get("restraint_gate"), BAR_KIND, r.get("restraint_state"),
+                        r.get("restraint_not_loaded")),
+        "belt": top_word(r.get("belt_probs"), r.get("belt_gate"), BELT_KIND, r.get("belt_state"),
+                         r.get("belt_not_loaded")),
     }
     model = overlay.get("model")
     if str(model.get("detector") if isinstance(model, dict) else "").endswith("(unavailable)"):
@@ -176,18 +200,23 @@ def answers(seat: dict, overlay: dict, blocked: str | None = None) -> dict[str, 
     occupant = seat.get("occupant")
     taken = bool(_text(occupant)) or type(occupant) in (int, float)
     out["person"] = UNSURE_PERSON if _text(r.get("unsure")) else PERSON if taken else NOBODY
-    in_hand = seen = False
+    in_hand = seen = near = False
     for t in filter(_box_on_screen, _list(overlay.get("tracks"))):
         flags = _list(t.get("flags"))
         # "new" boxes are one-frame guesses; "lost" ones are no longer in the picture
-        if "lost" in flags or "new" in flags or t.get("seat_id") != seat["seat_id"]:
+        if "lost" in flags or "new" in flags:
             continue
-        if t.get("kind") != "object":
-            in_hand = in_hand or "phone_in_hand" in flags
-        elif t.get("article_class") == "PHONE":
-            seen = True
+        held = t.get("kind") != "object" and "phone_in_hand" in flags
+        phone = t.get("kind") == "object" and t.get("article_class") == "PHONE"
+        where = _text(t.get("seat_id"))
+        if where == seat["seat_id"]:
+            in_hand, seen = in_hand or held, seen or phone
+        elif (held or phone) and where not in on_screen:
+            near = True  # in no seat area that the screen shows: no seat may say "No phone detected"
     if in_hand or seen:
         out["phone"] = IN_HAND if in_hand else PHONE_SEEN
+    elif near:
+        out["phone"] = PHONE_NEAR
     else:
         out["phone"] = CANNOT_CHECK if "phone check failed" in _list(overlay.get("notes")) else NO_PHONE
     return out
@@ -200,7 +229,8 @@ def look(overlay, memory: dict, now_ms: float) -> dict[str, dict[str, str]] | No
         return None
     seats = [s for s in _list(overlay.get("seats")) if isinstance(s, dict) and _text(s.get("seat_id"))
              and sum(map(_point, _list(s.get("polygon")))) >= 3]  # fmt: skip
-    return {s["seat_id"]: answers(s, overlay, hold_blocked(s, memory, now_ms)) for s in seats}
+    on_screen = {s["seat_id"] for s in seats}
+    return {s["seat_id"]: answers(s, overlay, hold_blocked(s, memory, now_ms), on_screen) for s in seats}
 
 
 def _no_constant(name: str):
@@ -318,6 +348,13 @@ def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, n
         for r in danger:
             said = ", ".join(sorted(w for w in STEPS[r["step_number"]][1][r["reading"]][1] if r["answers"].get(w)))
             out.append(f'  {r["seat"]} {r["reading"]} said "{said}" in {r["dangerous_looks"]} of {r["looks"]} looks. You did: {r["step"]}')
+    mistakes = {r["most_common_mistake"] for r in rows if r["verdict"] == DO_NOT}
+    if PHONE_NEAR in mistakes:
+        out.append(f'\n"{PHONE_NEAR}": the app saw the phone, but outside both seat areas. Hold it in front of you. '
+                   "If it stays, draw the seat boxes larger (Step 2 in docs/team/JOSEPH.md).")  # fmt: skip
+    if NOT_LOADED in mistakes:
+        out.append(f'\n"{NOT_LOADED}": a model file is in the models folder but could not be used. '
+                   "The Terminal that runs scripts/run_bench.sh says why.")  # fmt: skip
     out.append("\nWhat to show (the rows of the bench table in docs/DEMO_SCRIPT.md):")
     for t in table:
         out.append(f"  {t['row']}  {t['do']:<35}{t['verdict']}{'  (' + t['because'] + ')' if t['because'] else ''}")
