@@ -20,6 +20,15 @@
 ## What only you can do
 
 ### Step 1. Try the webcam
+**Once, before anything else:** the computer needs Git, Python 3.13 and Node 22.12 or newer. On a Mac this one line
+installs all three (it needs Homebrew, from https://brew.sh):
+```bash
+brew install git python@3.13 node
+```
+Not plain `brew install python`, and not the big button on python.org: both give Python 3.15, which is too new for
+some of the parts. Python 3.12 and 3.14 work too. If the Python or Node on your computer does not fit, the first run
+stops and names the line that fixes it.
+
 Run it yourself in **Terminal** or VS Code's terminal, not through your AI, the first time: a Mac asks for camera
 permission there. One line at a time:
 ```bash
@@ -37,8 +46,7 @@ scripts/run_bench.sh
 (Windows: `python scripts\team.py setup joseph`, then `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`.)
 
 The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
-minute for you. Your browser opens on the bench screen.
-You need Git, Python 3.12 or 3.13, and Node 20 or newer. Stop it with Ctrl+C.
+minute for you. Your browser opens on the bench screen. Stop it with Ctrl+C.
 On an Intel Mac (Apple menu > About This Mac says "Processor: Intel") hand tracking cannot be installed, so the phone
 check is weaker. Run the real demo on a Mac with an M chip, and update it to macOS 15 or newer first.
 

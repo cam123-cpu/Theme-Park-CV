@@ -97,8 +97,8 @@ the ride manufacturer's involvement and independent safety validation (see [Safe
 
 Then open **http://localhost:8000**.
 
-`run_demo` runs `scripts/setup.sh` (or `setup.ps1`) first. That script creates `.venv` (Python 3.11 or
-newer), installs the backend dependencies from `backend/requirements.lock` (exact pins + SHA-256
+`run_demo` runs `scripts/setup.sh` (or `setup.ps1`) first. That script creates `.venv` (Python 3.11 to
+3.14; 3.15 is too new for the pinned packages), installs the backend dependencies from `backend/requirements.lock` (exact pins + SHA-256
 hashes, `pip --require-hashes`; on Python 3.11, or with `CTD_NO_LOCK=1`, it falls back to the loose
 `backend/requirements.txt` with a warning), runs `npm install` and `npm run build` in `frontend/` if
 the build is missing or stale, and downloads the YOLOX-Nano weights if they are missing (being offline

@@ -22,7 +22,7 @@ that sounds too good.
 Paste this into Claude Code, opened in an empty folder:
 
 > I'm Cam and I'm a beginner. Download https://github.com/cam123-cpu/Theme-Park-CV into this folder. Check that my computer has
-> Git, Python 3.12 or 3.13, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
+> Git, Python 3.13 (3.12 or 3.14 also work; 3.15 is too new) and Node 22.12 or newer, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
 > AGENTS.md, docs/team/CAM.md and docs/team/CONTRACTS.md, and do the First steps for me. Explain everything in
 > simple English and stop after each task.
 
