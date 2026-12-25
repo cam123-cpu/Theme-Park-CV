@@ -157,11 +157,11 @@ def shown(ids: list) -> str:
     return ", ".join(ascii(str(i))[:80] for i in ids[:5])
 
 
-def require_unseen(task: str, test: list, used: dict) -> None:
+def require_unseen(task: str, test: list, used: dict, split: str = "test") -> None:
     sha, groups, parents = set(used["sha256"]), set(used["groups"]), set(used["parents"])
     if bad := [s.rid for s in test if s.sha256.lower() in sha or s.group in groups or s.parent in parents]:
-        raise SystemExit(f"{task}: {len(bad)} test pictures, or others of their filming day or photo, were train or val pictures "
-                         f"when this model was made (e.g. {bad[0]!r}); its test score would not be honest")
+        raise SystemExit(f"{task}: {len(bad)} {split} pictures, or others of their filming day or photo, were train"
+                         f"{' or val' if split == 'test' else ''} pictures when this model was made (e.g. {bad[0]!r}); its {split} score would not be honest")
 
 
 def require_same_val(task: str, val: list, used: dict) -> None:

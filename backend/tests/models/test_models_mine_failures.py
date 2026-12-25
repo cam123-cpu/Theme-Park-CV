@@ -5,6 +5,7 @@ All pictures here are made up."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -199,6 +200,21 @@ def test_the_writer_itself_refuses_a_public_place(mine, monkeypatch):
     monkeypatch.setattr(mine.m.subprocess, "run", no_git)
     with pytest.raises(SystemExit, match="cannot ask git"):
         mine.m.write_private(mine.dir / "data" / "runs" / "a.png", b"x")
+
+
+def test_a_program_called_git_in_the_current_folder_is_never_asked(mine, monkeypatch):
+    planted = mine.dir / ("git.exe" if os.name == "nt" else "git")
+    planted.write_bytes(b"not a program")
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    monkeypatch.chdir(mine.dir)
+    asked, real_run = [], mine.m.subprocess.run
+    monkeypatch.setattr(mine.m.subprocess, "run", lambda cmd, **k: asked.append(cmd[0]) or real_run(cmd, **k))
+    with pytest.raises(SystemExit, match="REFUSED"):
+        mine.m.refuse_if_git_sees(mine.dir / "training" / "eval" / "x.json")
+    assert asked and all(os.path.isabs(a) and os.path.normcase(a) != os.path.normcase(planted) for a in asked)
+    monkeypatch.setenv("PATH", str(mine.dir))
+    with pytest.raises(SystemExit, match="no git found"):
+        mine.m.refuse_if_git_sees(mine.dir / "training" / "eval" / "x.json")
 
 
 def test_every_picture_goes_through_the_checked_writer_and_the_real_repo_ignores_the_folder(mine):

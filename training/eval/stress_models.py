@@ -42,6 +42,7 @@ TRAINING = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TRAINING / "eval"), str(TRAINING / "train"), str(TRAINING)]
 
 from bench_models import REPO, add_model_args, load_models, model_files, new_report, save  # noqa: E402
+from train import run_record  # noqa: E402
 from train.degrade import motion_kernel  # noqa: E402
 from train.safe_io import public_path, run_name  # noqa: E402
 from train.tasks import TASKS  # noqa: E402
@@ -292,7 +293,27 @@ def drawn_val_share(model, task: str) -> float:
             n["n_synth_val" if json.loads(line)["idx"] % 100 < share * 100 else "n_synth_train"] += 1
     if any(n[k] != data[k] for k in n if k in data):
         raise SystemExit(f"{task}: a val share of {share} does not give the numbers in the model's summary; nothing written")
+    require_same_share(task, summary, share)
     return share
+
+
+def require_same_share(task: str, summary: dict, share: float) -> None:
+    """The models this one went on from (--init) must have kept the same drawn pictures apart, or it has learned some."""
+    done = set()
+    while (init := summary.get("init", "imagenet")) not in run_record.FRESH:
+        file = REPO / str(init).replace("\\", "/")
+        try:
+            if init in done or hashlib.sha256(file.read_bytes()).hexdigest() != summary["init_sha256"]:
+                raise ValueError
+            done.add(init)
+            summary = json.loads((file.parent / "summary.json").read_text(encoding="utf-8"))
+            same = summary["data"].get("synth_val_frac", 0.15 if task == "belt" else 0.05) == share
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise SystemExit(f"{task}: the model went on from {file.parent.name}, and what that one kept apart is not known; "
+                             "nothing written") from None
+        if not same:
+            raise SystemExit(f"{task}: the model went on from {file.parent.name}, which kept another share of the drawn pictures "
+                             "apart; nothing written")
 
 
 def val_sets(models: dict, drawn: dict[str, list[Path]]) -> tuple[dict, dict]:

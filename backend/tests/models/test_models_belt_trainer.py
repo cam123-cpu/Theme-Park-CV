@@ -20,6 +20,7 @@ from test_models_training_data_safety import (  # noqa: F401 (common is a fixtur
     _png,
     _rec,
     common,
+    write_history,
 )
 
 from app.domain.models import BeltState
@@ -107,7 +108,9 @@ def _write(ev, recs):
     (ev.dir / "belt_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
 
 
-def _run(ev, monkeypatch, model, *extra):
+def _run(ev, monkeypatch, model, *extra, history=True):
+    if history and "--write-gate" in extra:
+        write_history(ev, model, "belt")
     monkeypatch.setattr(sys, "argv", ["x", "--model", str(model), "--name", "t", *extra])
     ev.m.main()
 
@@ -139,6 +142,17 @@ def test_good_model_on_enough_human_crops_passes_here_and_in_the_app(ev, monkeyp
     out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("belt ")]  # after the loader's file counts
     assert out[0] == ("FALSE BUCKLED, real test, human labels: 0 of 200 crops, up to 1.49%; "
                       "0 of 200 independent groups, up to 1.49%")
+
+
+def test_gate_refuses_a_trained_day_that_was_moved_to_test(ev, monkeypatch):
+    """The attack: train on day1, mark day1 as test, write a gate. Nothing in the manifest itself is wrong."""
+    m = _model(ev.dir / "m.onnx", *GOOD)
+    recs = _crops(ev, VAL, (200, DARK, "UNBUCKLED", "train"), (3, BRIGHT, "BUCKLED", "train"), (2, MID, "no_belt_visible", "train"))
+    write_history(ev, m, "belt")
+    _write(ev, [r | {"split": "test"} if r["split"] == "train" else r for r in recs])
+    with pytest.raises(SystemExit, match="refused: belt: 205 test pictures"):
+        _run(ev, monkeypatch, m, "--split", "test", "--write-gate", history=False)
+    assert not ev.gate.exists()
 
 
 def test_class_order_swap_fails(ev, monkeypatch):

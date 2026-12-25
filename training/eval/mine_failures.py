@@ -41,6 +41,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
 from train import run_record  # noqa: E402
+from train.run_files import find_git  # noqa: E402
 
 from app.vision.phone_classifier import phone_gate  # noqa: E402
 from eval.metrics import confusion, upper95  # noqa: E402
@@ -68,8 +69,11 @@ def refuse_if_git_sees(path: Path) -> None:
         top = next((d for d in q.parents if (d / ".git").exists()), None)
         if top is None:
             continue
+        git = find_git(top)  # never a program called git that lies in the current folder or in the repo
+        if git is None:
+            raise SystemExit(f"cannot ask git whether {path.name} would be published (no git found); nothing written")
         try:
-            r = subprocess.run(["git", "-C", str(top), "check-ignore", "-q", "--", q.relative_to(top).as_posix()],
+            r = subprocess.run([str(git), "-C", str(top), "check-ignore", "-q", "--", q.relative_to(top).as_posix()],
                                env=env, capture_output=True, text=True, errors="replace")
         except OSError as e:
             raise SystemExit(f"cannot ask git whether {path.name} would be published ({e}); nothing written") from e

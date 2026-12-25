@@ -69,9 +69,9 @@ def main() -> None:
     stats: dict = {}
     real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
                        stats=stats)
-    if a.write_gate:
-        require_gate_data(stats, real)
     net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
+    if a.write_gate:
+        require_gate_data(stats, real, "phone", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)
     pv = onnx_p(net, real["val"])
     works = False

@@ -26,6 +26,8 @@ from eval.metrics import balanced_accuracy, confusion, ece, fit_temperature, nll
 from losses import make_loss  # noqa: E402
 from train_restraint import evaluate, lpft_warmup, onnx_parity, sampler_weights  # noqa: E402
 
+from train import run_record  # noqa: E402
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -152,6 +154,7 @@ def main() -> None:
                         "ece_cal": ece(y, p)[0], "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k))},
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
     }
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_score", "temperature", "calibration")}))

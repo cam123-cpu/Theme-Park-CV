@@ -30,6 +30,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
+from train import run_record  # noqa: E402
 
 from eval.metrics import balanced_accuracy, claimed_secure, confusion, ece, false_secure, per_class, tally  # noqa: E402
 
@@ -64,8 +65,8 @@ def onnx_probs(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray
     return C.onnx_scores(model, samples, C.preprocess_restraint_crop, len(C.R_CLASSES))
 
 
-def require_gate_data(stats: dict, real: dict[str, list[C.Sample]]) -> None:
-    """--write-gate only: every listed picture is there, and no val or test picture is a second copy of another one or
+def require_gate_data(stats: dict, real: dict[str, list[C.Sample]], task: str, model: Path, model_sha256: str) -> None:
+    """--write-gate only: the model never saw the test pictures (run_record.require_honest_test), every listed picture is there, and no val or test picture is a second copy of another one or
     of a train picture (compared after decoding, because a picture saved again has another file hash)."""
     missing = {s: stats[s]["missing"] for s in C.SPLITS if stats[s]["missing"]}
     if missing:
@@ -78,6 +79,8 @@ def require_gate_data(stats: dict, real: dict[str, list[C.Sample]]) -> None:
         if key in seen and i >= n_train:  # two copies inside train do not touch the evidence
             raise SystemExit(f"--write-gate refused: records {seen[key]!r} and {s.rid!r} are the same picture")
         seen[key] = s.rid
+    known = run_record.require_honest_test(task, model, model_sha256, real, C.RUNS)
+    stats["seen_sha256"] = hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()
 
 
 def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray, classes: tuple[str, ...]) -> dict:
@@ -86,7 +89,7 @@ def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray, classes: tuple
     human = [s for s in samples if s.label_source == "human"]
     by_class = {classes[y]: len({s.group for s in human if s.y == y}) for y in sorted({s.y for s in human})}
     rows = "".join(f"{s.rid}\t{s.sha256}\t{s.y}\t{np.round(q, 4).tolist()}\n" for s, q in zip(samples, p, strict=True))
-    return {"manifest_sha256": stats.get("manifest", {}).get("sha256"), "val_files": stats["val"], "test_files": stats["test"],
+    return {"manifest_sha256": stats.get("manifest", {}).get("sha256"), "seen_sha256": stats.get("seen_sha256"), "val_files": stats["val"], "test_files": stats["test"],
             "left_out": stats.get("manifest", {}).get("skipped_by_split"),  # records nobody scored, and why
             "n_human_groups": len({s.group for s in human}), "n_human_groups_by_class": by_class,
             "per_crop_results_sha256": hashlib.sha256(rows.encode()).hexdigest()}
@@ -154,9 +157,9 @@ def main() -> None:
     stats: dict = {}
     real = C.load_real("restraint", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
                        stats=stats)
-    if a.write_gate:
-        require_gate_data(stats, real)
     net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
+    if a.write_gate:
+        require_gate_data(stats, real, "restraint", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)
     pv = onnx_probs(net, real["val"])
     thr, why = choose_threshold(yv, pv)

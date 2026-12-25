@@ -331,6 +331,24 @@ def test_drawn_val_share_is_the_one_the_model_was_trained_with(data, tmp_path, s
     assert data.report()["sets"]["belt, drawn"]["source"] == {"folders": ["drawn"], "val_share": share or 0.15}
 
 
+@pytest.mark.parametrize("earlier", ["same share", "another share", "unknown", "another file"])
+def test_the_model_it_went_on_from_must_have_kept_the_same_drawn_pictures(tmp_path, monkeypatch, earlier):
+    monkeypatch.setattr(S, "REPO", tmp_path)
+    first = tmp_path / "data" / "runs" / "first"
+    first.mkdir(parents=True)
+    (first / "best.pt").write_bytes(b"first")
+    if earlier != "unknown":
+        share = 0.05 if earlier == "another share" else 0.5
+        (first / "summary.json").write_text(json.dumps({"init": "imagenet", "data": {"synth_val_frac": share}}))
+    sha = hashlib.sha256(b"other" if earlier == "another file" else b"first").hexdigest()
+    summary = {"init": "data/runs/first/best.pt", "init_sha256": sha}
+    if earlier == "same share":
+        S.require_same_share("belt", summary, 0.5)
+        return
+    with pytest.raises(SystemExit, match="another share" if earlier == "another share" else "not known"):
+        S.require_same_share("belt", summary, 0.5)
+
+
 @pytest.mark.parametrize("wrong", ["no summary", "another model", "another share", "changed", "folder is gone", "no val"])
 def test_drawn_pictures_the_model_may_have_seen_are_refused(data, tmp_path, wrong):
     if wrong == "another model":

@@ -40,6 +40,8 @@ from eval.metrics import (  # noqa: E402
 )
 from train_restraint import onnx_parity, sampler_weights  # noqa: E402
 
+from train import run_record  # noqa: E402
+
 TASK = "belt"
 K = len(C.B_CLASSES)
 
@@ -248,6 +250,7 @@ def main() -> None:
         "init": C.public_path(a.init, C.REPO) if a.init else ("random" if a.no_pretrained else "imagenet"),
         "init_sha256": init_sha,
     }
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     for name, v in val.items():

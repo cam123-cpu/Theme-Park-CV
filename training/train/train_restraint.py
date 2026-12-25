@@ -31,6 +31,8 @@ import torch  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, false_secure, fit_temperature, nll, softmax  # noqa: E402
 from losses import make_loss  # noqa: E402
 
+from train import run_record  # noqa: E402
+
 SYNTH_VAL_FRAC = 0.05  # share of each synthetic folder kept out of training
 
 
@@ -229,6 +231,7 @@ def main() -> None:
         "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
                    "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs},
     }
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))

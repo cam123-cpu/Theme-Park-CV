@@ -181,11 +181,11 @@ def main() -> None:
     stats: dict = {}
     real = C.load_real("belt", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
                        stats=stats)
+    net = C.load_onnx(model)  # read once: the same bytes are hashed and score every crop
     if a.write_gate:
-        require_gate_data(stats, real)
+        require_gate_data(stats, real, "belt", model, net.sha256)
         if bad := [s.rid for s in real["test"] if not B._usable_crop(C.read_image(s))]:
             raise SystemExit(f"--write-gate refused: the app would not even look at crop {bad[0]!r} (too small)")
-    net = C.load_onnx(model)  # read once: the same bytes are hashed and score every crop
     yv, pv, sv, gv = arrays(net, real["val"])
     thr, why, works = choose_threshold(yv, pv, sv, stats["val"]["missing"])
     labels_sha = leaked = None
