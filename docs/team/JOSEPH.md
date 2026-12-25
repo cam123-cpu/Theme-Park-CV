@@ -79,8 +79,9 @@ Best training pictures come from the camera and seat map the demo itself uses. S
 ```bash
 .venv/bin/python scripts/record.py day1_setup01_bar-up
 ```
-It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the clips with
-the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
+It films the camera the demo last used, and prints which camera and which seat map that is. To film another camera, add
+`--camera 1`. It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the
+clips with the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
 or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Filming a whole day
@@ -92,6 +93,10 @@ bag hides the belt. It tells you what to do, and you can film a clip again or st
 Change people, clothes or light, then use `--setup 2`, and so on. Day 1 is for training, day 2 for checking and day 3 for the
 final test. They must be three different dates, and it refuses to mix them. It keeps the seat map with each setup.
 
+Before the first clip it looks through the camera once. It prints which camera it films and when the seats were drawn, and
+it refuses to start when the seats do not fit that camera's picture. If you set the camera or the chairs up again since the
+seats were drawn, draw them again first (Step 2): pictures cut with old seat boxes are wasted.
+
 **Why the 2 covered clips:** the AI must also see laps where nobody can see the belt or the bar. Without such pictures
 nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
 has none. Bring a jacket or hoodie and a bag to every filming day.
@@ -100,6 +105,8 @@ Ryan then imports the whole day with the right labels filled in, on the computer
 ```bash
 .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
 ```
+It skips clips that were filmed one at a time with `record.py` in a setup that `film_day.py` never started, and says so.
+Import those by hand (`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
 the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
 with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
@@ -141,6 +148,8 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
 | "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
+| The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The filming tools then film that camera too. Draw the seats again |
+| Filming says "you are filming camera 0, but the demo last used camera 1" | You gave `--camera` yourself. Leave it out to film the demo's camera |
 | "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, Terminal says why: see the next two rows |
 | Terminal: "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |
 | Terminal: "the webcam keeps sending the same picture" | The camera sends one still picture: it is paused or frozen. Check the camera itself (wake it, or unplug it and plug it in), or use another camera with `--camera 1` |

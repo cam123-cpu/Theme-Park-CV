@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -23,7 +26,21 @@ SEATS = {"width": 640, "height": 360, "seats": {"BENCH-S1": [[40, 40], [300, 40]
 
 
 @pytest.fixture
-def folder(tmp_path, monkeypatch):
+def camera(monkeypatch):
+    """A pretend camera for the look film_day.py takes before the first clip: its picture size, who was asked for
+    a picture, and the commands the recorder got."""
+    state = SimpleNamespace(size=(640, 360), asked=[], commands=[])
+
+    def probe(number):
+        state.asked.append(number)
+        return state.size
+
+    monkeypatch.setattr(film_day.bench, "probe", probe)
+    return state
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch, camera):
     """Clips and seat map in a temporary folder, and a pretend recorder that writes a short clip."""
     monkeypatch.setattr(film_day.record, "FOLDER", tmp_path / "footage")
     monkeypatch.setattr(film_day.bench, "BENCH_DIR", tmp_path / "bench")
@@ -33,6 +50,7 @@ def folder(tmp_path, monkeypatch):
 
     def fake_main(argv):
         filmed.append(argv[0])
+        camera.commands.append(list(argv))
         clip(film_day.record.FOLDER / f"{argv[0]}.mp4")
         return 0
 
@@ -95,6 +113,93 @@ def test_a_setup_keeps_its_own_seat_map(folder, monkeypatch, capsys):
 def test_no_seat_map_means_no_filming(folder, monkeypatch, capsys):
     (film_day.bench.BENCH_DIR / "seats.json").unlink()
     assert film(1) == 1 and "Draw the seats" in capsys.readouterr().err
+
+
+def test_seats_that_do_not_fit_the_camera_stop_a_setup_before_anything_is_filmed_or_kept(folder, camera, monkeypatch, capsys):
+    answers(monkeypatch)
+    camera.size = (640, 480)  # the seats were drawn on a 640x360 picture: another camera, or the wrong number
+    assert film(1) == 1
+    err = capsys.readouterr().err
+    assert "Cannot film: the seat map was drawn on a 640x360 picture, but this camera gives 640x480" in err
+    assert "start the demo with --reset-seats" in err and "run with --reset-seats first" not in err
+    assert folder[1] == [] and not film_day.seats_path(1, 1).exists()  # so setup 1 can still be started properly
+    camera.size = (1280, 720)  # the same shape at another size fits
+    assert film(1) == 0 and len(folder[1]) == 11
+
+
+def test_a_setup_that_was_started_is_not_carried_on_with_a_camera_its_seats_do_not_fit(folder, camera, monkeypatch, capsys):
+    answers(monkeypatch, "", "", "q")
+    assert film(1) == 0 and len(folder[1]) == 1
+    camera.size = (640, 480)
+    answers(monkeypatch)
+    assert film(1) == 1 and "Cannot film: the seat map was drawn on" in capsys.readouterr().err
+    assert len(folder[1]) == 1
+
+
+def test_when_the_seats_do_not_fit_it_also_says_that_this_is_not_the_demos_camera(folder, camera, capsys):
+    film_day.bench.remember_camera(1)
+    camera.size = (640, 480)
+    assert film_day.main(["film", "--day", "1", "--setup", "1", "--camera", "0"]) == 1
+    err = capsys.readouterr().err
+    assert err.index("WARNING: you are filming camera 0, but the demo last used camera 1") < err.index("Cannot film:")
+
+
+def test_a_camera_that_gives_no_picture_stops_a_setup_with_the_camera_help(folder, camera, capsys):
+    camera.size = None
+    assert film(1) == 1
+    err = capsys.readouterr().err
+    assert "Could not get a picture from camera 0" in err and "Is the demo still running?" in err
+    assert folder[1] == [] and not film_day.seats_path(1, 1).exists()
+
+
+def test_the_other_refusals_come_before_the_camera_is_opened(folder, camera, capsys):
+    (film_day.bench.BENCH_DIR / "seats.json").unlink()
+    assert film(1) == 1 and camera.asked == []
+
+
+def test_it_films_the_camera_the_demo_last_used_and_says_which_camera_and_seats(folder, camera, monkeypatch, capsys):
+    film_day.bench.remember_camera(2)
+    answers(monkeypatch, "", "", "q")
+    assert film(1) == 0
+    said = capsys.readouterr()
+    assert camera.asked == [2] and camera.commands[0][1:] == ["--seconds", "20", "--camera", "2", "--setup-clip"]
+    assert "Filming camera 2, picture 640x360." in said.out
+    assert f"Seats: {film_day.bench.BENCH_DIR / 'seats.json'}, drawn " in said.out and "WARNING" not in said.err
+    answers(monkeypatch, "q")
+    assert film_day.main(["film", "--day", "1", "--setup", "1", "--camera", "1"]) == 0 and camera.asked == [2, 1]
+    assert "WARNING: you are filming camera 1, but the demo last used camera 2" in capsys.readouterr().err
+
+
+def test_seats_that_were_not_drawn_today_are_pointed_out_before_the_first_clip(folder, monkeypatch, capsys):
+    drawn = time.time() - 3 * 86400
+    os.utime(film_day.bench.BENCH_DIR / "seats.json", (drawn, drawn))
+    answers(monkeypatch, "q")
+    assert film(1) == 0
+    err = capsys.readouterr().err
+    assert "WARNING: these seats were not drawn today" in err and "use a new --setup number" in err
+
+
+def test_one_clip_filmed_with_record_py_does_not_block_the_days_import(folder, monkeypatch, capsys):
+    answers(monkeypatch)
+    film(1)
+    clip(folder[0] / "day1_setup07_bar-down_belt-off.mp4")  # record.py's own example name: no seat map for setup 7
+    capsys.readouterr()
+    commands = film_day.import_commands(1, "c1", "mock-seat")
+    assert sorted(Path(c[2]).name for c in commands) == sorted(f"day1_setup01_{shot}.mp4" for shot in film_day.SHOTS)
+    out = capsys.readouterr().out
+    assert "Skipped day1_setup07_bar-down_belt-off.mp4: setup 7 has no seat map of its own" in out
+    assert "Import it by hand" in out and "damaged" not in out
+
+
+def test_a_day_of_only_record_py_clips_says_so_instead_of_importing_nothing(folder, monkeypatch, capsys):
+    clip(folder[0] / "day1_setup07_bar-down_belt-off.mp4")
+    clip(folder[0] / "day1_setup01_bar-up.mp4")
+    monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
+    assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
+    said = capsys.readouterr()
+    assert "no clip of day 1 was filmed with film_day.py" in said.err and "docs/OWN_FOOTAGE.md" in said.err
+    assert said.out.count("Skipped ") == 2 and "Imported" not in said.out
+    assert (film_day.bench.REPO / "docs" / "OWN_FOOTAGE.md").is_file()
 
 
 def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monkeypatch, capsys):
