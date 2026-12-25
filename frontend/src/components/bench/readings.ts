@@ -96,6 +96,9 @@ export function phoneReading(s: OverlaySeat, o: Pick<VisionOverlay, "tracks" | "
       tone: "alert",
       score: phones.length ? Math.max(...phones.map((p) => p.conf)) : null,
     };
+  // The app does not say which rider's hands it could not read, so no seat may claim "no phone".
+  if (o.notes.includes("phone check failed"))
+    return { text: "Can't check", tone: "none", score: null, note: "phone check failed: look for phones yourself" };
   return {
     text: "No phone detected",
     tone: "none",

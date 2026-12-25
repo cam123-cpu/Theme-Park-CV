@@ -76,6 +76,10 @@ describe("bench readings", () => {
     const off = overlay(undefined);
     off.model.detector = "yolox/1 (unavailable)";
     expect(phoneReading(off.seats[0], off).text).toBe("Can't check");
+    const failed = { ...overlay({}), notes: ["phone check failed"] };
+    expect(phoneReading(failed.seats[0], failed).text).toBe("Can't check");
+    const seen = { ...overlay({}, [phone]), notes: ["phone check failed"] };
+    expect(phoneReading(seen.seats[0], seen).text).toBe("Phone seen"); // a phone that was seen still counts
   });
 
   it("says nobody is there only when it really looked and saw nobody", () => {

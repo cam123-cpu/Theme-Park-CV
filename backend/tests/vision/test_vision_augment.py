@@ -129,6 +129,7 @@ def test_failed_phone_check_blocks_and_is_never_read_as_no_phone(ride_config, mo
             obs, check = step(i)
         assert obs.articles == []  # nothing was seen, but only because nobody could look
         assert check.status.value == "FAULT" and "hands could not be read" in check.explanation
+        assert "phone check failed" in vs.latest_overlay.notes  # exact text: readings.ts looks for it
 
         vs.settings.hand_crops_max = 0  # no new check: the old failure still counts
         assert step(4)[1].status.value == "FAULT"
@@ -137,6 +138,7 @@ def test_failed_phone_check_blocks_and_is_never_read_as_no_phone(ride_config, mo
         obs, check = step(5)
         # WARN first, not PASS: a fresh evaluator wants a steady run of good frames
         assert check.status.value != "FAULT" and obs.health.model_available and "hands" not in (obs.health.error or "")
+        assert "phone check failed" not in vs.latest_overlay.notes
     finally:
         vs.close()
 

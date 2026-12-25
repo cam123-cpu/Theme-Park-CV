@@ -1306,6 +1306,8 @@ class VideoSource:
             notes.append(f"crowd: {s.tile_cols}-tile detection pass ({self.last_tile_ms:.0f} ms)")
         if self.last_hand_crops:
             notes.append(f"wrist crops: {self.last_hand_crops} small-object detection crop(s) ({self.last_hand_ms:.0f} ms)")
+        if self._hand_unread:
+            notes.append("phone check failed")  # the bench screen reads this
         notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
         if privacy_text:
             notes.append(privacy_text)
