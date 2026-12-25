@@ -45,6 +45,7 @@ LARGE_DETECTOR = "yolox_s.onnx"
 MAX_ASPECT_DIFF = 0.02
 MAX_SEAT_FILE = 100_000  # bytes; a real one is under 1 kB
 MIN_SEAT_SHARE = 0.005  # of the picture
+RESET_HINT = " (run with --reset-seats first)"  # the filming tools, which have no such option, swap this for their own
 DASHBOARD = REPO / "frontend" / "dist" / "index.html"
 CAMERA_HELP = (
     "Could not get a picture from camera {n}.\n"
@@ -111,16 +112,23 @@ def open_camera(index: int):
     return cv2.VideoCapture(index, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
 
 
-def first_picture(cap, attempts: int = 40, wait_s: float = 0.1) -> tuple[int, int] | None:
-    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up."""
+def first_picture(cap, give_up_s: float = 10.0, wait_s: float = 0.1, say_after_s: float = 3.0) -> tuple[int, int] | None:
+    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up.
+    By the clock and not by tries: on a Mac every failed read takes a second, so 40 tries were 44 silent seconds."""
     if not cap.isOpened():
         return None
-    for _ in range(attempts):
+    started, said = time.monotonic(), False
+    while True:
         ok, frame = cap.read()
         if ok and frame is not None:
             return frame.shape[1], frame.shape[0]
+        waited = time.monotonic() - started
+        if waited >= give_up_s:
+            return None
+        if not said and waited >= say_after_s:
+            print("Still waiting for the first picture from the camera ...", flush=True)
+            said = True
         time.sleep(wait_s)
-    return None
 
 
 def probe(target) -> tuple[int, int] | None:
@@ -178,6 +186,26 @@ def newest_download(folder: Path | None = None) -> Path:
         raise ValueError(f"there is no seats.json in {folder}. Click Download seats.json in the app first") from None
 
 
+def remember_camera(index: int) -> None:
+    """So the filming tools film the camera the demo showed, without anyone having to repeat --camera."""
+    try:
+        (BENCH_DIR / "camera.json").write_text(json.dumps({"camera": index}), encoding="utf-8")
+    except OSError:
+        pass  # only a convenience: filming then asks for camera 0, and says so
+
+
+def last_camera() -> int | None:
+    """The webcam number the demo last ran with, or None when it never did (or the note cannot be read)."""
+    path = BENCH_DIR / "camera.json"
+    try:
+        if path.stat().st_size > 1000:
+            return None
+        n = json.loads(path.read_text(encoding="utf-8"))["camera"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return n if type(n) is int and 0 <= n <= 9 else None
+
+
 def seat_age(path: Path | None) -> str:
     if path is None:
         return "default left / right halves"
@@ -216,7 +244,7 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
     if abs((mw / mh) / (width / height) - 1) > MAX_ASPECT_DIFF:
         raise ValueError(
             f"the seat map was drawn on a {mw:.0f}x{mh:.0f} picture, but this camera gives {width}x{height}. "
-            "Draw the seats again (run with --reset-seats first)"
+            f"Draw the seats again{RESET_HINT}"
         )
     seats = assign_seats(drawn, ids)
     for points in seats.values():
@@ -294,6 +322,32 @@ def start_video(base: str, source: str) -> str | None:
         return str(e)
 
 
+def node_fits(version: str) -> bool:
+    """True when this Node can build the screen. The build tool needs "^20.19.0 || >=22.12.0" (scripts/_common.sh)."""
+    m = re.match(r"v?(\d+)\.(\d+)", version)
+    if not m:
+        return False
+    major, minor = int(m[1]), int(m[2])
+    return major > 22 or (major == 22 and minor >= 12) or (major == 20 and minor >= 19)
+
+
+def node_version() -> str:
+    """What "node --version" prints here, or "" when there is no Node."""
+    try:
+        return subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def no_screen_text(node: str) -> str:
+    need = "Node 22.12 or newer (Mac: brew install node ; others: nodejs.org)"
+    if not node:
+        return f"The screen has not been built: there is no Node on this computer. Install {need}, then run this again."
+    if not node_fits(node):
+        return f"The screen has not been built: Node here is {node}, which is too old. Install {need}, then run this again."
+    return f"The screen has not been built, although Node here ({node}) is new enough. The reason is in the lines above."
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="run_bench", description="Bench demo: a webcam pointed at two chairs.")
     ap.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
@@ -308,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= a.port <= 65535:
         ap.error("--port must be between 1 and 65535")
     if not DASHBOARD.is_file() and not a.no_browser:
-        print("The screen has not been built. Install Node 20 or newer (nodejs.org), then run this again.", file=sys.stderr)
+        print(no_screen_text(node_version()), file=sys.stderr)
         return 1
 
     import yaml
@@ -359,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
         os.utime(saved, (drawn_at, drawn_at))  # so the next start still shows when it was drawn
     print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
+    if not a.sample:
+        remember_camera(a.camera)
 
     detector = {}
     if a.better_phones:

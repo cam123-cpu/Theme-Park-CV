@@ -3,7 +3,8 @@
     .venv/bin/python scripts/record.py day1_setup03_bar-up                 # 20 seconds
     .venv/bin/python scripts/record.py day1_setup03_bar-half --seconds 30 --camera 1
 
-(Windows: .venv\\Scripts\\python.) Stop the demo first: only one program can use the webcam. Clips go to
+(Windows: .venv\\Scripts\\python.) Stop the demo first: only one program can use the webcam. Without --camera it films
+the camera the demo last used, and says which one. Clips go to
 data/footage/, which git ignores. There is no sound. Everyone in view must have signed the consent form.
 Import a clip with training/data/import_footage.py and the same seats.json as the demo, if the camera did not move.
 """
@@ -11,6 +12,7 @@ Import a clip with training/data/import_footage.py and the same seats.json as th
 from __future__ import annotations
 
 import argparse
+import datetime
 import functools
 import re
 import sys
@@ -22,6 +24,38 @@ import bench  # the demo launcher next to this file: same way of opening the cam
 FOLDER = bench.REPO / "data" / "footage"
 FPS = 10  # the import uses 1 or 2 pictures a second, so this is plenty
 NAME = re.compile(r"day[0-9]+_setup[0-9]+_[a-z0-9-]+(_[a-z0-9-]+)*")
+REDRAW = ": stop here, start the demo with --reset-seats, and do Step 2 of docs/team/JOSEPH.md"
+
+
+class NoPicture(ValueError):
+    """The camera gave no picture at all."""
+
+
+def which_camera(asked: int | None) -> tuple[int, str | None]:
+    """(the camera to film, a warning or None). Without --camera that is the one the demo last used: on a Mac the
+    webcam is often not number 0, and filming the laptop's own camera by mistake looks fine until somebody watches."""
+    last = bench.last_camera()
+    if asked is None:
+        return (0 if last is None else last), None
+    if last is not None and asked != last:
+        return asked, f"you are filming camera {asked}, but the demo last used camera {last}. Is this the camera you want?"
+    return asked, None
+
+
+def no_picture_help(camera: int) -> str:
+    return bench.CAMERA_HELP.format(n=camera, app=bench.camera_app()) + "\n  - Is the demo still running? Stop it first."
+
+
+def seats_line() -> tuple[str, str | None]:
+    """(which seat map is used and when it was drawn, a warning when that was not today or None)."""
+    path = bench.BENCH_DIR / "seats.json"
+    line = f"Seats: {bench.seat_age(path)}."
+    if datetime.date.fromtimestamp(path.stat().st_mtime) == datetime.date.today():
+        return line, None
+    return line, (
+        "these seats were not drawn today. If the camera or the chairs were set up again since then, "
+        "draw the seats again first (Step 2 of docs/team/JOSEPH.md)"
+    )
 
 
 def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) -> tuple[int, tuple[int, int]]:
@@ -81,7 +115,10 @@ def saved_seats(width: int, height: int) -> dict:
     import yaml
 
     template = yaml.safe_load((bench.REPO / "config" / "rides" / "webcam_bench.yaml").read_text(encoding="utf-8"))
-    config = bench.build_config(template, width, height, bench.read_seats(bench.BENCH_DIR / "seats.json"))
+    try:
+        config = bench.build_config(template, width, height, bench.read_seats(bench.BENCH_DIR / "seats.json"))
+    except ValueError as e:  # the launcher's advice names an option only the launcher has
+        raise ValueError(str(e).replace(bench.RESET_HINT, REDRAW)) from None
     return next(c for c in config["cameras"] if c["camera_id"] == bench.CAMERA_ID)["seat_regions"]
 
 
@@ -107,8 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Film one training clip with the demo's webcam.")
     ap.add_argument("name", help="like day1_setup03_bar-up or day1_setup03_bar-down_belt-off. Never a person's name")
     ap.add_argument("--seconds", type=float, default=20)
-    ap.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
+    ap.add_argument("--camera", type=int, choices=range(10), metavar="0-9", help="default: the camera the demo last used")
     ap.add_argument("--wait", type=int, default=5, help="seconds to get ready")
+    # film_day.py films a whole setup: it says which camera and seats once, and its clips must fit the setup's seat map.
+    ap.add_argument("--setup-clip", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if not NAME.fullmatch(a.name):
         ap.error("the name must look like day1_setup03_bar-up (small letters, numbers and dashes)")
@@ -119,19 +158,33 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{path} already exists. Use another setup number, or delete it first.", file=sys.stderr)
         return 1
 
-    cap = bench.open_camera(a.camera)
+    camera, other_camera = which_camera(a.camera)
+    if other_camera and not a.setup_clip:
+        print(f"WARNING: {other_camera}", file=sys.stderr, flush=True)
+    cap = bench.open_camera(camera)
     try:
         size = bench.first_picture(cap)
         if size is None:
-            print(bench.CAMERA_HELP.format(n=a.camera, app=bench.camera_app()), file=sys.stderr)
-            print("  - Is the demo still running? Stop it first.", file=sys.stderr)
+            print(no_picture_help(camera), file=sys.stderr)
             return 1
+        if not a.setup_clip:
+            print(f"Filming camera {camera}, picture {size[0]}x{size[1]}.", flush=True)
         seats = {}
         if (bench.BENCH_DIR / "seats.json").is_file():
             try:
                 seats = saved_seats(*size)
             except ValueError as e:
-                print(f"WARNING: single seats are not checked: {e}.", file=sys.stderr)
+                if a.setup_clip:
+                    print(f"Not filmed: {e}.", file=sys.stderr)
+                    return 1
+                print(f"WARNING: single seats are not checked: {e}. The clip is filmed anyway, but it cannot be "
+                      "imported with this seat map.", file=sys.stderr)  # fmt: skip
+            else:
+                if not a.setup_clip:
+                    line, old = seats_line()
+                    print(line, flush=True)
+                    if old:
+                        print(f"WARNING: {old}.", file=sys.stderr, flush=True)
         else:
             print("No seat map yet, so single seats are not checked. Draw the seats in the demo first.")
         found = []
