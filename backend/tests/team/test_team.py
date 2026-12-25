@@ -127,6 +127,31 @@ def test_teammates_file_refused_even_when_moved(clone):
         ("training/eval/learning_curve.png", False),
         ("docs/img/dashboard.png", False),
         ("training/data/belt_manifest.jsonl", False),
+        # less common formats of the same things
+        ("demo.gif", True),  # a GIF of the demo for the README or a pitch shows whoever sat in the chairs
+        ("docs/img/Demo.GIF", True),
+        ("photo.webp", True),
+        ("photo.bmp", True),
+        ("scan.tif", True),
+        ("Scan.TIFF", True),
+        ("IMG_0001.HEIF", True),
+        ("photo.avif", True),
+        ("raw.dng", True),
+        ("old_phone.3gp", True),
+        ("clip.wmv", True),
+        ("consent_form.docx", True),
+        ("Consent.DOC", True),
+        ("consent.pages", True),
+        ("training/train/best.pth", True),
+        ("last.ckpt", True),
+        ("model.safetensors", True),
+        # ordinary project files still go in
+        ("docs/team/NEW.md", False),
+        ("frontend/src/components/bench/New.tsx", False),
+        ("frontend/src/components/livecv/new.cases.json", False),
+        ("training/label_tool/new.html", False),
+        ("scripts/new_tool.py", False),
+        ("config/rides/new_ride.yaml", False),
     ],
 )
 def test_git_never_picks_up_footage_photos_or_models(path, ignored):
