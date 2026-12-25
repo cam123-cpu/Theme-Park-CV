@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import hashlib
 import json
 import math
 import os
@@ -64,15 +63,32 @@ def load_models(a: argparse.Namespace) -> dict:
 
 
 def model_files(models: dict) -> dict:
-    return {t: {"file": public_path(m.model_path, REPO), "sha256": hashlib.sha256(m.model_path.read_bytes()).hexdigest()}
-            for t, m in models.items()}
+    """The hash is of the bytes that were loaded and timed; the file on disk may have been replaced since."""
+    return {t: {"file": public_path(m.model_path, REPO), "sha256": m.sha256} for t, m in models.items()}
+
+
+def new_report(file_name: str) -> Path:
+    """Where to write a report. An earlier one is never replaced (a slow run could vanish behind a lucky one). Names that
+    differ only in capitals are the same file on Windows and Mac. Call it before the long run; write with ``save``."""
+    if REPORTS.is_dir() and file_name.casefold() in {p.name.casefold() for p in REPORTS.iterdir()}:
+        raise SystemExit(f"{file_name} already exists; choose another --name")
+    return REPORTS / file_name
+
+
+def save(path: Path, out: dict) -> None:
+    text = json.dumps(out, indent=1, allow_nan=False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8", newline="\n") as f:  # "x": refuses a file that appeared during the run
+        f.write(text)
 
 
 # ------------------------------------------------------------------ timing
 
 
 def two_seats(models: dict, frame: np.ndarray) -> dict[str, list[float]]:
-    """One round, in ms: every answer for two seats (cutting, resizing, model, decision) and the whole round."""
+    """One round, in ms: every answer for two seats (cutting, resizing, model, decision) and the whole round.
+    Stops when a model did not really answer: the app's classes catch the error, and failing is fast."""
+    failed = []
     ms: dict[str, list[float]] = {t: [] for t in models}
     start = time.perf_counter_ns()
     for task, box in [(t, b) for b in SEATS for t in ("restraint", "belt")] + [("phone", b) for b in WRISTS]:
@@ -81,11 +97,16 @@ def two_seats(models: dict, frame: np.ndarray) -> dict[str, list[float]]:
         crop = frame[y1:y2, x1:x2]
         if task == "phone":
             models[task].evidence(crop)
+            ok = models[task].read_error is None
         else:
             models[task].classify(crop)
-            models[task].detail()
+            ok = f"{task}_probs" in models[task].detail()
         ms[task].append((time.perf_counter_ns() - t0) / 1e6)
+        if not ok:
+            failed.append(task)
     ms["two_seats"] = [(time.perf_counter_ns() - start) / 1e6]
+    if failed:
+        raise SystemExit(f"no real answer from: {', '.join(sorted(set(failed)))}; a failing model is not a fast model, nothing written")
     return ms
 
 
@@ -93,8 +114,10 @@ def model_only(models: dict, inputs: dict) -> dict[str, list[float]]:
     ms = {}
     for task, m in models.items():
         t0 = time.perf_counter_ns()
-        m._session.run(None, {m._input: inputs[task]})
+        scores = m._session.run(None, {m._input: inputs[task]})[0]
         ms[task + "_model_only"] = [(time.perf_counter_ns() - t0) / 1e6]
+        if not np.all(np.isfinite(scores)):
+            raise SystemExit(f"{task}: the model gave scores that are not numbers, nothing written")
     return ms
 
 
@@ -218,6 +241,7 @@ def main() -> None:
     if a.child:
         print(json.dumps(run(a)))
         return
+    path = new_report(f"bench_{a.name}.json")
     runs = []
     for i in range(a.procs):
         r = subprocess.run([sys.executable, __file__, *sys.argv[1:], "--child"], stdout=subprocess.PIPE, text=True)
@@ -230,8 +254,7 @@ def main() -> None:
     out = {"name": a.name, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "computer": computer(), "models": runs[0]["models"],
            "seconds_per_run": a.seconds, "pace_ms": a.pace_ms,
            "not_included": "person detector, pose, tracking, reading the video", **report(runs)}
-    REPORTS.mkdir(parents=True, exist_ok=True)
-    (REPORTS / f"bench_{a.name}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    save(path, out)
     print(json.dumps(out, indent=1))
 
 

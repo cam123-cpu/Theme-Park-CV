@@ -120,10 +120,11 @@ class OnnxPhoneClassifier:
         if out.size != len(PHONE_CLASSES) or not np.all(np.isfinite(out)):
             raise ValueError(f"phone model output has shape {tuple(out.shape)}; expected 2 finite scores (no_phone, phone)")
         # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
+        self.sha256 = hashlib.sha256(model_bytes).hexdigest()
         self.gate = phone_gate(
             self.model_path,
             Path(gate_path) if gate_path is not None else None,
-            file_sha256=hashlib.sha256(model_bytes).hexdigest(),
+            file_sha256=self.sha256,
         )
         self.read_error: str | None = None  # why the last crop could not be judged; None = it was judged
 

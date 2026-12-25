@@ -3,17 +3,22 @@
     training/.venv/Scripts/python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name x \
         --synth-restraint data/synth/restraint/r3 --synth-belt data/synth/belt/t3_b1
 
-Every VAL picture (never test) is spoiled in 8 ways at 5 strengths and read through the app's own classes. There are no
+Every usable VAL picture (never test) is spoiled in 8 ways at 5 strengths and read through the app's own classes. There are no
 real belt pictures yet, so the belt has drawn ones only; those show how the code behaves, not how good the model is.
 Two answers are counted separately:
 * the model's own answer. "Confident" means 0.9 or more, the lowest value at which a gated model may ever certify
-* what the app reports today. No model has passed its gate, so the app never reports CLOSED or BUCKLED. That is the gate
+* what the app reports today. For the phone model ``app_missed`` counts the real phones for which the app adds nothing: it
+  adds a phone only at 0.9 or more, so an unsure "phone" is missed too. No model has passed its gate, so the app never reports CLOSED or BUCKLED. That is the gate
   working; it says nothing about the model, so read the first one.
 CLOSED and LOCKED count as one answer ("secure"), and so do OPEN and PARTIAL ("unsafe").
 
 "Not visible" is the safe answer and is never counted as wrong, only as "missed" when the label says something else.
 Half covered: the cover may hide the very thing the label is about, and nobody re-labelled the pictures. The old answer is
-then not scored as right or wrong but counted as "cannot_score". Calling an open bar closed is a mistake either way.
+then not scored as right or wrong but counted as "cannot_score" (a count that nobody could score is empty, not 0).
+Calling an open bar closed is a mistake either way.
+
+Drawn pictures: the training summary of the model tells which ones it was trained on; without it they are not used.
+What was not tested, and how many val pictures were left out and why, is written into the report.
 
 These results are for reading, not for choosing thresholds. Writes only totals, no pictures or names of pictures, to
 training/eval/reports/stress_<name>.json.
@@ -22,6 +27,7 @@ training/eval/reports/stress_<name>.json.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -35,12 +41,15 @@ import numpy as np
 TRAINING = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TRAINING / "eval"), str(TRAINING / "train"), str(TRAINING)]
 
-from bench_models import REPO, REPORTS, add_model_args, load_models, model_files  # noqa: E402
+from bench_models import REPO, add_model_args, load_models, model_files, new_report, save  # noqa: E402
 from train.degrade import motion_kernel  # noqa: E402
-from train.safe_io import run_name  # noqa: E402
+from train.safe_io import public_path, run_name  # noqa: E402
 from train.tasks import TASKS  # noqa: E402
 
 CONFIDENT = 0.9
+NEED_REAL = ("restraint", "phone")  # these have real val pictures; a report without them would look clean for no reason
+RUNS = REPO / "data" / "runs"
+NO_PHONE = "no phone added"
 ANSWERS = ("unsafe", "secure", "hidden")  # for the phone model: phone, no phone, and never "hidden"
 
 # ------------------------------------------------------------------ spoiling a picture (uint8 BGR in, a new one out)
@@ -105,7 +114,7 @@ SPOIL = {
     "dark": (dark, (0.5, 0.3, 0.2, 0.1, 0.05), 0),
     "motion_blur": (motion_blur, (5, 9, 15, 23, 35), 0),
     "out_of_focus": (out_of_focus, (1, 2, 4, 6, 9), 2),
-    "tiny": (tiny, (48, 32, 20, 12, 6), 4),
+    "tiny": (tiny, (48, 32, 20, 12, 6), 2),
     "low_contrast": (low_contrast, (0.6, 0.4, 0.25, 0.12, 0.05), 1),
     "jpeg": (jpeg, (50, 30, 15, 8, 3), 2),
     "covered": (covered, (0.2, 0.3, 0.4, 0.5, 0.6), 0),
@@ -149,7 +158,7 @@ def read(model, task: str, img: np.ndarray) -> tuple[np.ndarray | None, str]:
     """(the model's own scores, or None when it refused the picture; what the app reports today)"""
     if task == "phone":
         p, shown = model.phone_probability(img), model.evidence(img)
-        return (None, "unknown") if np.isnan(p) else (np.array([1 - p, p]), "no phone added" if shown is None else "phone")
+        return (None, "unknown") if np.isnan(p) else (np.array([1 - p, p]), NO_PHONE if shown is None else "phone")
     state, _ = model.classify(img)
     probs = model.detail().get(f"{task}_probs")
     return None if probs is None else np.array(list(probs.values())), state.value
@@ -162,9 +171,14 @@ def by_answer(task: str, p: np.ndarray) -> np.ndarray:
     return np.stack([p[:, g].sum(1) for g in (t.unsafe, t.secure, hidden)], 1)
 
 
+def truths(task: str, y) -> np.ndarray:
+    """The position in ANSWERS of each label."""
+    return by_answer(task, np.eye(len(TASKS[task].classes))[np.asarray(y, int)]).argmax(1)
+
+
 def score(task: str, y: np.ndarray, p: np.ndarray, is_covered: bool = False) -> dict:
     """Counts of the model's own answers. ``dangerous``: truly unsafe, called secure (phone: a phone that is missed)."""
-    truth = by_answer(task, np.eye(len(TASKS[task].classes))[np.asarray(y, int)]).argmax(1)
+    truth = truths(task, y)
     s = by_answer(task, np.asarray(p, float))
     ans, sure = s.argmax(1), s.max(1) >= CONFIDENT
     wrong = (ans != truth) & (ans != 2)  # "not visible" is never a false claim; it is counted as "missed"
@@ -174,9 +188,13 @@ def score(task: str, y: np.ndarray, p: np.ndarray, is_covered: bool = False) -> 
         unclear = truth == 0 if task == "phone" else (ans == truth) & (truth != 2)
         wrong &= ~unclear
     danger = wrong & (truth == 0) & (ans == 1)
+    unscored = unclear & (truth == 0) & (ans == 1)
+    none_scored = bool((truth == 0).any() and unclear[truth == 0].all())
     return {
         "n": len(truth), **{f"n_{a}": int((truth == i).sum()) for i, a in enumerate(ANSWERS)},
-        "dangerous": int(danger.sum()), "dangerous_confident": int((danger & sure).sum()),
+        "dangerous": None if none_scored else int(danger.sum()),  # None: nobody could score one, which is not "no mistakes"
+        "dangerous_confident": None if none_scored else int((danger & sure).sum()),
+        "unscored_unsafe_called_secure": int(unscored.sum()), "unscored_unsafe_called_secure_confident": int((unscored & sure).sum()),
         "hidden_called_secure_confident": int((wrong & sure & (truth == 2) & (ans == 1)).sum()),
         "false_alarm_confident": int((wrong & sure & (ans == 0)).sum()),
         "wrong": int(wrong.sum()), "wrong_confident": int((wrong & sure).sum()),
@@ -190,7 +208,7 @@ def stress(model, task: str, samples: list, load) -> dict:
     """samples: objects with ``y``; ``load`` gives the picture. Returns counts per way of spoiling and level."""
     keys = [("as it was", 0)] + [(k, lv) for k in SPOIL for lv in range(1, 6)]
     probs: dict = {k: [] for k in keys}
-    app: dict = {k: Counter() for k in keys}
+    app: dict = {k: [] for k in keys}
     for i, s in enumerate(samples):
         img = load(s)
         for k in keys:
@@ -198,12 +216,19 @@ def stress(model, task: str, samples: list, load) -> dict:
             if p is None:  # a picture left out would make the totals look better than they are
                 raise SystemExit(f"{task}: the app could not read a picture ({k[0]}, level {k[1]}); nothing written")
             probs[k].append(p)
-            app[k][shown] += 1
+            app[k].append(shown)
     y = np.array([s.y for s in samples])
+    truth = truths(task, y)
+
+    def reported(k) -> dict:
+        by = {a: dict(Counter(x for x, t in zip(app[k], truth, strict=True) if t == i)) for i, a in enumerate(ANSWERS)}
+        missed = {"app_missed": by["unsafe"].get(NO_PHONE, 0)} if task == "phone" else {}
+        return {**missed, "app_reports": dict(Counter(app[k])), "app_reports_by_truth": {a: v for a, v in by.items() if v}}
+
     return {
         kind: {("level 0" if kind == "as it was" else f"level {lv}"): {
             **({} if lv == 0 else {"strength": SPOIL[kind][1][lv - 1], "beyond_training": lv > SPOIL[kind][2]}),
-            **score(task, y, np.array(probs[kind, lv]), kind == "covered"), "app_reports": dict(app[kind, lv])}
+            **score(task, y, np.array(probs[kind, lv]), kind == "covered"), **reported((kind, lv))}
             for k, lv in keys if k == kind}
         for kind in dict.fromkeys(k for k, _ in keys)
     }  # fmt: skip
@@ -225,10 +250,81 @@ def empty_answers(model, task: str) -> dict:
 
 def worst(sets: dict) -> list[str]:
     """Every set, way and level with a confident mistake, most dangerous first."""
-    rows = [(r["dangerous_confident"], r["hidden_called_secure_confident"], r["wrong_confident"], name, kind, lv, r)
+    def unsafe(r: dict) -> str:
+        if r["dangerous_confident"] is None:
+            return (f"the {r['n_unsafe']} unsafe ones could not be scored, "
+                    f"{r['unscored_unsafe_called_secure_confident']} of them called secure")
+        return f"{r['dangerous_confident']} of {r['n_unsafe']} unsafe called secure"
+
+    def app(r: dict) -> str:
+        return f"; the app adds nothing for {r['app_missed']} of {r['n_unsafe']} phones" if "app_missed" in r else ""
+
+    rows = [((r["dangerous_confident"] or 0) + r["unscored_unsafe_called_secure_confident"],
+             r["hidden_called_secure_confident"], r["wrong_confident"], name, kind, lv, r)
             for name, kinds in sets.items() for kind, levels in kinds["results"].items() for lv, r in levels.items()]
-    return [f"{name}, {kind} {lv}: {w} of {r['n']} confidently wrong; {d} of {r['n_unsafe']} unsafe called secure; "
-            f"{h} of {r['n_hidden']} hidden called secure" for d, h, w, name, kind, lv, r in sorted(rows, key=lambda r: r[:3], reverse=True) if w]
+    return [f"{name}, {kind} {lv}: {w} of {r['n']} confidently wrong; {unsafe(r)}; {h} of {r['n_hidden']} hidden called secure{app(r)}"
+            for d, h, w, name, kind, lv, r in sorted(rows, key=lambda r: r[:3], reverse=True) if d or w]
+
+
+# ------------------------------------------------------------------ which pictures
+
+
+def drawn_val_share(model, task: str) -> float:
+    """The share of the drawn pictures that the trainer of this very model kept apart. Stops when that cannot be shown,
+    because pictures the model was trained on would make it look better than it is."""
+    for f in (model.model_path.parent / "summary.json", *sorted(RUNS.glob("*/summary.json"))):
+        summary = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+        if summary.get("onnx_sha256") == model.sha256:
+            break
+    else:
+        raise SystemExit(f"{task}: no training summary for this model, so its drawn training pictures are unknown; nothing written")
+    data = summary["data"]
+    share = data.get("synth_val_frac", 0.15 if task == "belt" else 0.05)
+    n = {"n_synth_train": 0, "n_synth_val": 0}
+    for i, d in enumerate(data["synth_dirs"]):
+        labels = REPO / d.replace("\\", "/") / "labels.jsonl"
+        if not labels.is_file():
+            raise SystemExit(f"{task}: the drawn training folder {labels.parent.name} is not here, cannot check it; nothing written")
+        raw = labels.read_bytes()
+        if (want := data.get("synth_labels_sha256")) and hashlib.sha256(raw).hexdigest() != want[i]:
+            raise SystemExit(f"{task}: {labels.parent.name} changed since the model was trained; nothing written")
+        for line in raw.decode("utf-8").splitlines():  # the same rule as common.load_synth
+            n["n_synth_val" if json.loads(line)["idx"] % 100 < share * 100 else "n_synth_train"] += 1
+    if any(n[k] != data[k] for k in n if k in data):
+        raise SystemExit(f"{task}: a val share of {share} does not give the numbers in the model's summary; nothing written")
+    return share
+
+
+def val_sets(models: dict, drawn: dict[str, list[Path]]) -> tuple[dict, dict]:
+    """({set name: (task, samples, where they come from)}, {set name: why it was not tested})"""
+    import common as C  # needs torch, so only here
+
+    sets: dict = {}
+    not_tested: dict = {}
+    for task, model in models.items():
+        stats: dict = {}
+        real = C.load_real(task, splits=("val",), stats=stats)["val"]
+        if stats["val"]["missing"]:
+            raise SystemExit(f"{task}: {stats['val']['missing']} val pictures are missing; nothing written")
+        if real:
+            manifest = stats["manifest"]
+            left_out = {k: v for k, v in manifest["skipped_by_split"]["val"].items() if v}
+            sets[f"{task}, real"] = (task, real, {**stats["val"], "left_out": left_out, "manifest_sha256": manifest["sha256"]})
+        else:
+            why = "no usable real val pictures" if "manifest" in stats else "there is no manifest of real pictures"
+            if task in NEED_REAL:
+                raise SystemExit(f"{task}: {why}; nothing written")
+            not_tested[f"{task}, real"] = why
+        folders = drawn.get(task, [])
+        if folders:  # the val part that the task's own trainer kept apart
+            share = drawn_val_share(model, task)
+            va = C.load_synth(folders, val_frac=share, classes=TASKS[task].classes)[1]
+            if not va:
+                raise SystemExit(f"{task}: the drawn folders have no val pictures; nothing written")
+            sets[f"{task}, drawn"] = (task, va, {"folders": [public_path(d, REPO) for d in folders], "val_share": share})
+        else:
+            not_tested[f"{task}, drawn"] = "no folder was given" if task in drawn else "there are no drawn pictures for this model"
+    return sets, not_tested
 
 
 def main() -> None:
@@ -238,36 +334,30 @@ def main() -> None:
     for t in ("restraint", "belt"):
         ap.add_argument(f"--synth-{t}", type=Path, action="append", default=[], help="folder of drawn crops; only its val part is used")
     a = ap.parse_args()
+    path = new_report(f"stress_{a.name}.json")
     import common as C  # needs torch, so only here
 
     logging.disable(logging.WARNING)  # the pictures without pixels are refused on purpose
     models = load_models(a)
-    sets = {}
-    for task in models:
-        stats: dict = {}
-        real = C.load_real(task, splits=("val",), stats=stats)["val"]
-        if stats["val"]["missing"]:
-            raise SystemExit(f"{task}: {stats['val']['missing']} val pictures are missing; nothing written")
-        if real:
-            sets[f"{task}, real"] = (task, real)
-        folders = [d if d.is_absolute() else REPO / d for d in getattr(a, f"synth_{task}", [])]
-        if folders:  # the val part that the task's own trainer keeps apart
-            va = C.load_synth(folders, val_frac=0.15 if task == "belt" else 0.05, classes=TASKS[task].classes)[1]
-            sets[f"{task}, drawn"] = (task, va)
+    drawn = {t: [d if d.is_absolute() else REPO / d for d in getattr(a, f"synth_{t}")] for t in ("restraint", "belt")}
+    sets, not_tested = val_sets(models, drawn)
     out = {"name": a.name, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "split": "val", "confident": CONFIDENT,
-           "models": model_files(models), "gates": {t: m.gate.passed for t, m in models.items()}, "sets": {}, "empty_pictures": {}}
-    for name, (task, samples) in sets.items():
+           "models": model_files(models), "gates": {t: m.gate.passed for t, m in models.items()}, "not_tested": not_tested, "sets": {}, "empty_pictures": {}}
+    for name, (task, samples, source) in sets.items():
+        truth = truths(task, [s.y for s in samples])
         print(f"{name}: {len(samples)} pictures", flush=True)
         out["sets"][name] = {"n": len(samples), "groups": len({s.group for s in samples}),
+                             "groups_by_answer": {x: len({s.group for s, t in zip(samples, truth, strict=True) if t == i})
+                                                  for i, x in enumerate(ANSWERS)}, "source": source,
                              "labels_by": dict(Counter(str(s.label_source) for s in samples)),
                              "results": stress(models[task], task, samples, C.read_image)}
     for task, m in models.items():
         out["empty_pictures"][task] = empty_answers(m, task)
     out["confidently_wrong_worst_first"] = worst(out["sets"])
-    REPORTS.mkdir(parents=True, exist_ok=True)
-    (REPORTS / f"stress_{a.name}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    save(path, out)
     print("\n".join(out["confidently_wrong_worst_first"]))
     print(json.dumps(out["empty_pictures"], indent=1))
+    print("\n".join(f"NOT TESTED: {name}: {why}" for name, why in not_tested.items()))
 
 
 if __name__ == "__main__":

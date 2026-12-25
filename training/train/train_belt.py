@@ -236,7 +236,7 @@ def main() -> None:
            (("real_val", np.arange(len(y)) < len(sel_real)), ("synthetic_val", np.arange(len(y)) >= len(sel_real)))}
     summary = {
         "task": TASK, "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth],
+        "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "synth_val_frac": a.synth_val_frac,
                  "synth_labels_sha256": [C.sha256_file(d / "labels.jsonl") for d in synth_dirs], "n_synth_train": len(syn_tr),
                  "n_synth_val": len(syn_va), "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
                  "train_class_counts": counts.tolist(), "n_real_val": len(real["val"]), "n_real_test": n_test,
