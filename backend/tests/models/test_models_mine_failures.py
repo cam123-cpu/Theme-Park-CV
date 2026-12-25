@@ -209,7 +209,8 @@ def test_every_picture_goes_through_the_checked_writer_and_the_real_repo_ignores
     if not (repo / ".git").exists():
         pytest.skip("not a git checkout")
     mine.m.refuse_if_git_sees(repo / "data" / "runs" / "t6_restraint_x_train" / "sheet_real.png")
-    for public in ("training/eval/x.png", "docs/x.png", "data/clips/manifest.json", "models/README.md"):
+    # files git would pick up: new ones it does not ignore, tracked ones, and a picture named as an exception in .gitignore
+    for public in ("training/eval/x.json", "docs/x.md", "data/clips/manifest.json", "models/README.md", "docs/img/hold.png"):
         with pytest.raises(SystemExit, match="REFUSED"):
             mine.m.refuse_if_git_sees(repo / public)
 

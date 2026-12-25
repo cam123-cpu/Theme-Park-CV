@@ -55,13 +55,14 @@ def main() -> None:
                     help="head-only warm-up epochs (backbone frozen) before the full fine-tune; 0 = off (p1)")
     ap.add_argument("--init", type=Path, default=None)
     ap.add_argument("--init-sha256", default=None, help="required when --init is outside data/runs")
+    ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.P_CLASSES)
-    out = C.new_run_dir(a.name)
     stats: dict = {}
     real = C.load_real("phone", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
+    files = C.require_files(stats, a.allow_missing)
     train, val = real["train"], real["val"]
     if not train or not val:
         raise SystemExit(f"phone: need real train and val crops (have train={len(train)} val={len(val)})")
@@ -69,6 +70,7 @@ def main() -> None:
           f"val={len(val)} test listed={n_test} (not opened)", flush=True)
     # selection = mean of balanced accuracy on all real val and on the wrist-style (runtime-like) val crops
     val_wrist = [s for s in val if s.crop and ("wrist" in s.crop or "0.45*person" in s.crop)]
+    out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     model = C.make_model(k)
     init_sha = C.IMAGENET_SHA256
     if a.init is not None:
@@ -139,6 +141,7 @@ def main() -> None:
     summary = {
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"n_real_train": len(train), "n_real_val": len(val), "n_real_test": n_test, "manifest": stats.get("manifest"),
+                 "files": files, "train_class_counts": np.bincount([s.y for s in train], minlength=k).tolist(),
                  "train_label_sources": sorted({s.label_source for s in train})},
         "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "degrade_p": a.degrade_p,
                    "zoomout_p": a.zoomout_p, "crop_min_area": a.crop_min_area,

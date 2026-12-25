@@ -71,13 +71,26 @@ REAL_LABEL_SOURCES = ("human", "ai_assisted", "open_images_bbox")
 
 
 def new_run_dir(name: str) -> Path:
-    """data/runs/<name>, new or empty. An earlier run is never overwritten (on Windows P1 and p1 are one folder):
+    """data/runs/<name>, new or empty, for this one caller: two trainers started together never share it. An earlier run is never overwritten (on Windows P1 and p1 are one folder):
     its best.pt and .onnx are the only copies, and history.jsonl names them by hash."""
     out = RUNS / run_name(name)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"data/runs/{name} already holds a run: choose another --name, or move that folder away yourself")
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        (out / "claimed").open("x").close()
+    except FileExistsError:
+        raise SystemExit(f"data/runs/{name} was just taken by another training run: choose another --name") from None
     return out
+
+
+def require_files(stats: dict, allow_missing: bool) -> dict:
+    """{train, val: listed/found/missing} for summary.json. A picture that is not on this disk stops the training,
+    or a model could be trained on far less than anyone thinks."""
+    files = {s: stats[s] for s in ("train", "val")}
+    if any(f["missing"] for f in files.values()) and not allow_missing:
+        raise SystemExit(f"listed pictures are missing on this disk: {files}. Get them, or give --allow-missing")
+    return files
 
 
 def finite_loss(loss) -> float:
@@ -111,6 +124,7 @@ class Sample:
     rid: str | None = None
     crop: str | None = None  # manifest crop_method (used to up-weight domain-matched crops)
     sha256: str | None = None  # of the file, checked when it was listed
+    parent: str | None = None  # the photo it was cut from
 
 
 def origin(path: str) -> str:
@@ -229,7 +243,8 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
             raise SystemExit(f"{task} manifest, record {r['id']!r}: {e}; refusing to use this data") from e
         stats[split]["found"] += 1
         out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _fold(r["group_id"]), r["id"],
-                                 r.get("crop_method"), r.get("sha256")))
+                                 r.get("crop_method"), r.get("sha256"),
+                                 None if r.get("parent_image_id") is None else _fold(r["parent_image_id"])))
     print(f"{task} records left out: " + " ".join(f"{k}={v}" for k, v in skipped.items()), flush=True)
     for s in splits:
         n = stats[s]
