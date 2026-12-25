@@ -51,6 +51,24 @@ training/data/__pycache__/
 *.[oO][nN][nN][xX]
 *.[pP][tT]
 *.[tT][aA][sS][kK]
+# Less common formats of the same things. A demo GIF or a picture saved from a chat app can show a face, a consent
+# form can be a Word or Pages file, and a training run can save its weights under another name.
+*.[gG][iI][fF]
+*.[wW][eE][bB][pP]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[hH][eE][iI][fF]
+*.[aA][vV][iI][fF]
+*.[dD][nN][gG]
+*.3[gG][pP]
+*.[wW][mM][vV]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[pP][aA][gG][eE][sS]
+*.[pP][tT][hH]
+*.[cC][kK][pP][tT]
+*.[sS][aA][fF][eE][tT][eE][nN][sS][oO][rR][sS]
 # Archives: the picture handoff is a zip of crops of real people (training/data/zip_images.py), and unzipping starts
 # with a copy of it somewhere. No archive belongs in this repo, so none can be added by accident.
 *.[zZ][iI][pP]
