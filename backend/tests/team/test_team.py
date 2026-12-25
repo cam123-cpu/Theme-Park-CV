@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -165,3 +166,39 @@ def test_shell_scripts_parse():
         if path.endswith(".sh") or path.startswith(".githooks/"):
             r = subprocess.run(["bash", "-n", path], cwd=REPO, capture_output=True, text=True)
             assert r.returncode == 0 and not r.stderr, f"{path}: {r.stderr}"
+
+
+# What the bash on every Mac (version 3.2) cannot do. Linux and the automatic checks run bash 5, so nothing else
+# notices: scripts/dev.sh used "wait -n", and on a Mac that line did nothing.
+NOT_IN_MAC_BASH = {
+    "wait -n": r"\bwait\s+-[a-z]*n",
+    "an associative array (declare -A)": r"\b(declare|local|typeset)\s+-[a-zA-Z]*A",
+    "mapfile, readarray or coproc": r"\b(mapfile|readarray|coproc)\b",
+    "${name,,} or ${name^^}": r"\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?(,|\^)",
+    "${name@Q}": r"\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?@[A-Za-z]\}",
+    "&>> or |&": r"&>>|\|&",
+    "case fall-through (;& or ;;&)": r";;?&",
+}
+MAC_BASH_CANNOT = ["wait -n \"$a\" \"$b\"", "declare -A seen", "local -A m=()", "mapfile -t lines < f", "x=${name,,}",
+                   "x=${arr[0]^^}", "echo ${v@Q}", "cmd &>> log", "cmd |& tee log", "a) x ;;&", "a) x ;&"]  # fmt: skip
+MAC_BASH_CAN = ['for p in ${pids[@]+"${pids[@]}"}; do', "local -a list=()", 'wait "$pid"', "wait", "cmd 2>&1 | tee log",
+                "a || b &", "a) x ;;", 'x="${1:-}"', "echo ${#pids[@]}", "cmd >/dev/null 2>&1 &", "declare -a seen"]  # fmt: skip
+
+
+def _not_in_mac_bash(line: str) -> list[str]:
+    if line.lstrip().startswith("#"):
+        return []
+    return [what for what, pattern in NOT_IN_MAC_BASH.items() if re.search(pattern, line)]
+
+
+def test_scripts_use_only_what_the_bash_on_a_mac_can_do():
+    for line in MAC_BASH_CANNOT:
+        assert _not_in_mac_bash(line), f"the check misses: {line}"
+    for line in MAC_BASH_CAN:
+        assert not _not_in_mac_bash(line), f"the check wrongly refuses: {line}"
+    bad = []
+    for path in _stored_line_ends():
+        text = (REPO / path).read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            bad += [f"{path}:{number}: {what}" for what in _not_in_mac_bash(line)]
+    assert not bad, f"macOS ships bash 3.2, which cannot run this: {bad}"
