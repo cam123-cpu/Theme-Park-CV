@@ -122,3 +122,46 @@ def test_git_never_picks_up_footage_photos_or_models(path, ignored):
     # core.ignorecase=false: a Mac ignores case by itself, GitHub's Linux machines do not
     cmd = ["git", "-c", "core.ignorecase=false", "check-ignore", "-q", "--no-index", path]
     assert subprocess.run(cmd, cwd=REPO).returncode == (0 if ignored else 1)
+
+
+RUN_BY_A_SHELL = ("*.sh", ".githooks", "Makefile")
+
+
+def _stored_line_ends() -> dict[str, tuple[str, str]]:
+    """path -> (line ends as stored in git, the eol attribute) for every file a shell or make runs."""
+    out = subprocess.run(
+        ["git", "ls-files", "--eol", "--", *RUN_BY_A_SHELL],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    rows = {}
+    for line in out.splitlines():
+        info, path = line.split("\t", 1)
+        stored, _worktree, *attr = info.split()
+        rows[path] = (stored, " ".join(attr))
+    return rows
+
+
+def test_scripts_are_stored_with_unix_line_ends():
+    """A Mac or Linux cannot run a script saved with Windows line ends. `make dev` and `make verify` died at once
+    ("bash\\r: No such file or directory") because dev.sh and verify_all.sh were stored that way."""
+    rows = _stored_line_ends()
+    for must in ("scripts/setup.sh", "scripts/run_bench.sh", "scripts/dev.sh", "scripts/verify_all.sh",
+                 "scripts/_common.sh", ".githooks/pre-push", "Makefile"):  # fmt: skip
+        assert must in rows, f"{must} is not in the list, so this test looks at too little"
+    wrong = {p: stored for p, (stored, _) in rows.items() if stored != "i/lf"}
+    assert not wrong, f"stored with Windows line ends, a Mac cannot run them: {wrong}"
+    # the attribute is what keeps them that way when someone commits from Windows
+    unprotected = [p for p, (_, attr) in rows.items() if "eol=lf" not in attr]
+    assert not unprotected, f".gitattributes does not force Unix line ends for: {unprotected}"
+
+
+def test_shell_scripts_parse():
+    if sys.platform == "win32" or not shutil.which("bash"):
+        pytest.skip("needs bash (Linux or macOS)")
+    for path in _stored_line_ends():
+        if path.endswith(".sh") or path.startswith(".githooks/"):
+            r = subprocess.run(["bash", "-n", path], cwd=REPO, capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr, f"{path}: {r.stderr}"
