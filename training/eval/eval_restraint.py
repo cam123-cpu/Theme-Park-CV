@@ -39,7 +39,7 @@ SOURCES = ("human", "ai_assisted", "open_images_bbox")
 NO_THRESHOLD = 0.9999  # what choose_threshold gives when none worked
 
 
-def report_name(text: str) -> str:
+def report_run_name(text: str) -> str:
     """A --name for a report. ``x_val`` would be the file of model ``x`` on val."""
     if C.run_name(text).casefold().endswith(("_val", "_test", "_synth")):
         raise ValueError(f"name must not end in _val, _test or _synth: {text!r}")
@@ -143,7 +143,7 @@ def block(y: np.ndarray, p: np.ndarray, thr: float, groups: np.ndarray | None = 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, required=True)
-    ap.add_argument("--name", type=report_name, required=True)
+    ap.add_argument("--name", type=report_run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
     ap.add_argument("--write-gate", action="store_true", help="needs --split test")

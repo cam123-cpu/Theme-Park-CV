@@ -25,7 +25,7 @@ from eval_restraint import (  # noqa: E402
     SOURCES,
     evidence,
     keep_earlier_report,
-    report_name,
+    report_run_name,
     require_gate_data,
     write_gate,
 )
@@ -58,7 +58,7 @@ def block(y: np.ndarray, p1: np.ndarray, thr: float, groups: np.ndarray | None =
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, required=True)
-    ap.add_argument("--name", type=report_name, required=True)
+    ap.add_argument("--name", type=report_run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
     ap.add_argument("--write-gate", action="store_true", help="needs --split test")
