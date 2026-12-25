@@ -14,7 +14,9 @@ its rider, pose runs on the rider's box, and ``app.vision.augment.wrist_crop_reg
 around the visible wrists, exactly as the live app does (``pipeline._hand_crop_detections``). Each one is
 listed in phone_manifest.jsonl with ``seat_crop_id`` = the seat crop of the same seat and frame, so
 excluding that seat picture excludes its wrist picture too. No rider or no visible wrist: no wrist crop.
-Pose needs MediaPipe (README, "Model setup and licenses"); without it the import refuses unless --no-phone.
+Pose needs MediaPipe (README, "Model setup and licenses"). Without it (or without the person detector) the
+import still cuts bar and belt crops, skips the wrist crops and says so loudly; import again once pose is
+installed and the wrist crops are added (confirmed labels are kept). --no-phone skips them on purpose.
 
 What it guarantees:
   * Crops are cut by the live pipeline's own code (960 px downscale, calibration, ``_crop``) and stored
@@ -91,23 +93,22 @@ def check_seats_unchanged(group: str, camera_name: str, clip: str, polygons: dic
                                  "Import it with the same seats file as before.")  # fmt: skip
 
 
-def phone_tools(no_phone: bool = False):
-    """(person detector, pose estimator) for wrist crops, or (None, None) with --no-phone.
-    Refuses rather than silently importing without phones when either model is missing."""
+def phone_tools(no_phone: bool = False) -> tuple[object, object, str | None]:
+    """(person detector, pose estimator, None) for wrist crops, or (None, None, why they are skipped).
+    Never fakes wrists: a missing model means no wrist crops, and the reason is shown to the person."""
     if no_phone:
-        return None, None
+        return None, None, "skipped (--no-phone)"
     from app.vision.detectors import create_detector
     from app.vision.pose import create_pose_estimator
 
     pose = create_pose_estimator()
     if not pose.available:
-        raise SystemExit(f"pose is not available ({pose.error}). Install it from the README, "
-                         "'Model setup and licenses', or pass --no-phone to import only bar and belt crops.")  # fmt: skip
+        return None, None, f"pose is not available ({pose.error})"
     det = create_detector()
     if not getattr(det, "available", True):
-        raise SystemExit(f"no person detector ({det.error}); run scripts/download_models.py, "
-                         "or pass --no-phone")  # fmt: skip
-    return det, pose
+        pose.close()
+        return None, None, f"no person detector ({det.error})"
+    return det, pose, None
 
 
 def wrist_crops(frame, calib, detector, pose) -> dict[str, tuple[float, float, float, float]]:
@@ -258,7 +259,11 @@ def main() -> None:
     ap.add_argument("--no-phone", action="store_true", help="skip the wrist (phone) crops; no pose needed")
     a = ap.parse_args()
     C.add_backend_to_path()
-    detector, pose = phone_tools(a.no_phone)
+    detector, pose, skipped = phone_tools(a.no_phone)
+    if skipped and not a.no_phone:
+        C.log(f"WARNING: NO PHONE (WRIST) CROPS: {skipped}. Install pose from the README, 'Model setup and "
+              "licenses', then import this clip again: the wrist crops are added and confirmed labels are kept. "
+              "Pass --no-phone to skip them on purpose.")  # fmt: skip
     try:
         recs = import_clip(a.video, load_camera(a.seats, a.config_camera), ride=a.ride, day=a.day,
                            camera_name=a.camera, split=a.split, consent_ref=a.consent_ref, state=a.state,
@@ -267,7 +272,7 @@ def main() -> None:
     finally:
         if pose is not None:
             pose.close()
-    phones = "skipped (--no-phone)" if a.no_phone else f"{len(recs['phone'])} wrist crops"
+    phones = f"SKIPPED, {skipped}" if skipped else f"{len(recs['phone'])} wrist crops"
     C.log(f"imported {len(recs['restraint'])} seat crops into '{a.split}' (lap bar and belt manifests); phone: {phones}. "
           f"Next: {sys.executable} training/label_tool/server.py")  # fmt: skip
 

@@ -156,15 +156,31 @@ def test_without_pose_no_phone_records(imp, clip, camera):
     assert imp.C.read_manifest("phone") == []
 
 
-def test_cli_refuses_without_pose_unless_no_phone(imp, monkeypatch):
+def test_missing_pose_skips_wrist_crops_and_says_why(imp, monkeypatch):
     import app.vision.pose as pose_mod
 
     monkeypatch.setattr(
         pose_mod, "create_pose_estimator", lambda: pose_mod.BBoxHeuristicPose("mediapipe is not installed")
     )
-    with pytest.raises(SystemExit, match="--no-phone"):
-        imp.phone_tools()
-    assert imp.phone_tools(no_phone=True) == (None, None)
+    det, pose, why = imp.phone_tools()
+    assert (det, pose) == (None, None) and "mediapipe is not installed" in why
+    assert imp.phone_tools(no_phone=True) == (None, None, "skipped (--no-phone)")
+
+
+def test_cli_without_pose_imports_bar_and_belt_and_warns(imp, clip, camera, tmp_path, monkeypatch, capsys):
+    import app.vision.pose as pose_mod
+
+    monkeypatch.setattr(
+        pose_mod, "create_pose_estimator", lambda: pose_mod.BBoxHeuristicPose("mediapipe is not installed")
+    )
+    seats = tmp_path / "seats.json"
+    monkeypatch.setattr(sys, "argv", ["import_footage.py", str(clip), "--seats", str(seats), "--ride", "mock",
+                                      "--day", "2027-01-05", "--camera", "cam1", "--split", "train", "--consent-ref", "c-1"])  # fmt: skip
+    imp.main()
+    out = capsys.readouterr().out
+    assert "WARNING: NO PHONE (WRIST) CROPS" in out and "phone: SKIPPED" in out
+    assert len(imp.C.read_manifest("restraint")) == len(imp.C.read_manifest("belt")) == 8
+    assert imp.C.read_manifest("phone") == []
 
 
 def test_reimport_keeps_confirmed_phone_labels(imp, clip, camera):
