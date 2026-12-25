@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.vision.onnx_guard import OnnxRejected, check_onnx_bytes, load_checked_onnx
+from app.vision.onnx_guard import OnnxRejected, check_classifier_ops, check_onnx_bytes, load_checked_onnx
 
 
 def _varint(n: int) -> bytes:
@@ -125,3 +125,188 @@ def test_restraint_classifier_refuses_external_data(tmp_path):
     p.write_bytes(_model(initializer=_tensor("w", external="weights.bin")))
     with pytest.raises(OnnxRejected, match="external"):
         OnnxRestraintClassifier(p)
+
+
+# ------------------------------------------------------------------ pen-test (task 1): guard bypasses
+
+
+def _tag_hi(field: int, wire_type: int) -> bytes:
+    """A field key with bit 32 set: protobuf (onnxruntime) truncates keys to 32 bits and reads ``field``."""
+    return _varint((field << 3 | wire_type) | (1 << 32))
+
+
+def _tensor_hidden_tags(name: str, external: str) -> bytes:
+    payload = _s(1, "location") + _s(2, external)
+    t = _vi(1, 1) + _vi(2, 1) + _s(8, name)
+    t += _tag_hi(13, 2) + _varint(len(payload)) + payload  # external_data, key with bit 32 set
+    t += _tag_hi(14, 0) + _varint(1)  # data_location = EXTERNAL, key with bit 32 set
+    return t
+
+
+def _function_with_default(default_tensor: bytes) -> bytes:
+    """Local function F whose Constant body takes its value from F's *default* attribute (attribute_proto)."""
+    body = _s(2, "o") + _s(4, "Constant") + _ld(5, _s(1, "value") + _vi(20, 4) + _s(21, "v"))  # ref_attr_name v
+    default = _s(1, "v") + _vi(20, 4) + _ld(5, default_tensor)
+    return _s(1, "F") + _s(5, "o") + _ld(7, body) + _ld(9, _s(1, "") + _vi(2, 13)) + _s(10, "local") + _ld(11, default)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        _model(initializer=_tensor_hidden_tags("w", "weights.bin")),
+        _model(node_attr=_s(1, "value") + _ld(5, _tensor_hidden_tags("c", "weights.bin"))),
+        _model(function=_function_with_default(_tensor("c", external="weights.bin"))),
+        _model(function=_function_with_default(_tensor("c", location_flag=True))),
+        _model(initializer=_vi(1, 1) + _vi(2, 1) + _s(8, "w") + _vi(14, 1 + (1 << 32))),  # int32-truncates to 1
+        _model() + _ld(20, _ld(1, _ld(5, _tensor("w", external="weights.bin")))),  # training_info initialization
+    ],
+    ids=["key-bit32-initializer", "key-bit32-attr", "function-default-attr", "function-default-location",
+         "data_location-overflow", "training_info"],
+)
+def test_external_data_hidden_from_the_walker_is_refused(model):
+    with pytest.raises(OnnxRejected):
+        check_onnx_bytes(model)
+
+
+def test_function_default_attribute_cannot_read_a_local_file_through_the_belt_loader(tmp_path, monkeypatch):
+    """Demonstrated exploit: onnxruntime 1.32 resolves a function's default-attribute external tensor against
+    the process working directory and loads that file's bytes as model output (shown as belt_probs)."""
+    pytest.importorskip("onnxruntime")
+    import struct
+
+    import numpy as np
+
+    from app.vision import belt as B
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "local_secret.bin").write_bytes(struct.pack("<3f", 0.01, 0.98, 0.01))
+    k3 = _vi(1, 1) + _vi(1, 3) + _vi(2, 1) + _s(8, "c")
+    ext = k3 + _ld(13, _s(1, "location") + _s(2, "local_secret.bin")) + _ld(13, _s(1, "length") + _s(2, "12"))
+    ext += _vi(14, 1)
+
+    def vi(name, dims):
+        shape = b"".join(_ld(1, _vi(1, d)) for d in dims)
+        return _s(1, name) + _ld(2, _ld(1, _vi(1, 1) + _ld(2, shape)))
+
+    graph = _ld(1, _s(2, "y") + _s(4, "F") + _s(7, "local")) + _s(2, "g")
+    graph += _ld(11, vi("x", [1, 3, 128, 128])) + _ld(12, vi("y", [1, 3]))
+    model = _vi(1, 8) + _ld(7, graph) + _ld(8, _s(1, "") + _vi(2, 13)) + _ld(8, _s(1, "local") + _vi(2, 1))
+    model += _ld(25, _function_with_default(ext))
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / B.BELT_MODEL_FILE).write_bytes(model)
+
+    clf = B.create_belt_classifier(tmp_path / "models")
+    clf.classify(np.full((60, 50, 3), 90, np.uint8))
+    assert "belt_probs" not in clf.detail()
+    assert isinstance(clf, B.PlaceholderBeltClassifier)
+    assert "external data" in clf.detail()["belt_model_error"]
+
+
+# ------------------------------------------------------------------ the same holes, with onnxruntime behind the guard
+
+
+def _secret_reading_models() -> dict[str, bytes]:
+    def vi(name, dims):
+        shape = b"".join(_ld(1, _vi(1, d)) for d in dims)
+        return _s(1, name) + _ld(2, _ld(1, _vi(1, 1) + _ld(2, shape)))
+
+    k3 = _vi(1, 1) + _vi(1, 3) + _vi(2, 1) + _s(8, "c")
+    loc = _s(1, "location") + _s(2, "local_secret.bin")
+    plain = k3 + _ld(13, loc) + _vi(14, 1)
+    hidden = k3 + _tag_hi(13, 2) + _varint(len(loc)) + loc + _tag_hi(14, 0) + _varint(1)
+    overflow = k3 + _ld(13, loc) + _vi(14, 1 + (1 << 32))
+    io = _s(2, "g") + _ld(11, vi("x", [1])) + _ld(12, vi("y", [1, 3]))
+    head = _vi(1, 8) + _ld(8, _s(1, "") + _vi(2, 13))
+
+    def init(t):
+        return head + _ld(7, _ld(1, _s(1, "c") + _s(2, "y") + _s(4, "Identity")) + _ld(5, t) + io)
+
+    def attr(t):
+        return head + _ld(7, _ld(1, _s(2, "y") + _s(4, "Constant") + _ld(5, _s(1, "value") + _vi(20, 4) + _ld(5, t))) + io)
+
+    call = _ld(1, _s(2, "y") + _s(4, "F") + _s(7, "local"))
+    function = head + _ld(8, _s(1, "local") + _vi(2, 1)) + _ld(7, call + io) + _ld(25, _function_with_default(plain))
+    return {"initializer": init(plain), "initializer-bit32": init(hidden), "attribute-bit32": attr(hidden),
+            "location-overflow": init(overflow), "function-default": function,
+            "training-info": attr(k3 + _ld(9, b"\0" * 12)) + _ld(20, _ld(1, _ld(5, plain)))}
+
+
+@pytest.mark.parametrize("level", ["ORT_ENABLE_ALL", "ORT_DISABLE_ALL"])  # the default, and no optimisation
+@pytest.mark.parametrize("hole", list(_secret_reading_models()))
+def test_no_optimisation_level_lets_a_model_read_a_local_file(tmp_path, monkeypatch, hole, level):
+    """Checked bytes are the only ones run. Without the guard, onnxruntime 1.32 returns the file's content for
+    attribute-bit32 and function-default at both levels, and for the initializer cases at ORT_DISABLE_ALL."""
+    ort = pytest.importorskip("onnxruntime")
+    import struct
+
+    import numpy as np
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "local_secret.bin").write_bytes(struct.pack("<3f", 0.01, 0.98, 0.01))
+    p = tmp_path / "m.onnx"
+    p.write_bytes(_secret_reading_models()[hole])
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = getattr(ort.GraphOptimizationLevel, level)
+    leaked = None
+    try:
+        sess = ort.InferenceSession(load_checked_onnx(p), opts, providers=["CPUExecutionProvider"])
+        leaked = sess.run(None, {"x": np.zeros(1, np.float32)})[0]
+    except OnnxRejected as e:
+        assert "external data" in str(e)
+    assert leaked is None, f"the model ran and returned {leaked}"
+
+
+def test_onnx_file_that_onnxruntime_reads_as_its_own_format_is_refused():
+    """Bytes 4..8 == "ORTM" send onnxruntime to its flatbuffer parser, though the file is also valid protobuf."""
+    polyglot = _ld(2, b"\0\0ORTM" + b"A" * 60) + _model(initializer=_tensor("w"))
+    assert polyglot[4:8] == b"ORTM"
+    with pytest.raises(OnnxRejected, match="ORT-format"):
+        check_onnx_bytes(polyglot)
+    check_onnx_bytes(_ld(2, b"\0\0\0ORTM" + b"A" * 60) + _model(initializer=_tensor("w")))  # elsewhere it is harmless
+
+
+def _classifier(node: bytes, extra: bytes = b"") -> bytes:
+    graph = _ld(1, node) + _s(2, "g") + _ld(11, _value_info("x")) + _ld(12, _value_info("y"))
+    return _vi(1, 8) + _ld(8, _s(1, "") + _vi(2, 13)) + _ld(7, graph) + extra
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        *(_classifier(_s(2, "y") + _s(4, op)) for op in ("Loop", "Scan", "If")),
+        _classifier(_s(2, "y") + _s(4, "Identity") + _s(4, "Loop")),  # protobuf keeps the last value
+        _classifier(_s(2, "y") + _s(4, "Other") + _ld(5, _s(1, "body") + _ld(6, _s(2, "sub")))),
+        _classifier(_s(2, "y") + _s(4, "Other") + _ld(5, _s(1, "bodies") + _ld(11, _s(2, "sub")))),
+        _classifier(_s(4, "f"), _ld(25, _s(1, "f") + _ld(7, _s(4, "Loop")))),
+        _classifier(_s(4, "Identity")) + _ld(7, _ld(1, _s(4, "Loop"))),  # protobuf merges a second graph field
+    ],
+    ids=["Loop", "Scan", "If", "op-type-twice", "subgraph", "subgraphs", "function", "second-graph"],
+)
+def test_classifiers_refuse_models_that_could_run_for_ever(model, tmp_path, monkeypatch):
+    check_onnx_bytes(model)  # no external data: only the classifier check refuses it
+    with pytest.raises(OnnxRejected):
+        check_classifier_ops(model)
+    pytest.importorskip("onnxruntime")
+    import numpy as np
+
+    from app.domain.models import BeltState, RestraintState
+    from app.vision import belt, phone_classifier, restraint
+
+    monkeypatch.setattr(phone_classifier, "_cache", {})
+    monkeypatch.setattr("onnxruntime.InferenceSession", lambda *a, **k: pytest.fail("model reached onnxruntime"))
+    for name in (restraint.RESTRAINT_MODEL_FILE, belt.BELT_MODEL_FILE, phone_classifier.PHONE_MODEL_FILE):
+        (tmp_path / name).write_bytes(model)
+    crop = np.full((40, 40, 3), 200, np.uint8)
+    lap, bel = restraint.create_restraint_classifier(tmp_path), belt.create_belt_classifier(tmp_path)
+    assert lap.classify(crop) == (RestraintState.UNKNOWN, 0.0) and not lap.trained
+    assert bel.classify(crop) == (BeltState.NOT_VISIBLE, 0.0) and not bel.trained
+    assert phone_classifier.get_phone_classifier(tmp_path) is None
+
+
+def test_plain_classifiers_pass_the_loop_check():
+    from app.vision.paths import models_dir
+
+    check_classifier_ops(_model(initializer=_tensor("w")))
+    for name in ("restraint_classifier.onnx", "phone_classifier.onnx"):
+        if (models_dir() / name).is_file():
+            check_classifier_ops((models_dir() / name).read_bytes())

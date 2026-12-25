@@ -22,7 +22,6 @@ import sys
 import time
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -62,12 +61,13 @@ def evaluate(model, samples, k, unsafe=C.R_UNSAFE, secure=C.R_SECURE, task="rest
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", type=C.run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--synth", type=Path, nargs="*", default=[])
     ap.add_argument("--real", action="store_true", help="mix real train crops in")
     ap.add_argument("--real-frac", type=float, default=0.35)
     ap.add_argument("--init", type=Path, default=None)
+    ap.add_argument("--init-sha256", default=None, help="required when --init is outside data/runs")
     ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--samples-per-epoch", type=int, default=8000)
     ap.add_argument("--bs", type=int, default=64)
@@ -83,7 +83,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
-    real = C.load_real("restraint")
+    stats: dict = {}
+    real = C.load_real("restraint", splits=("train", "val"), stats=stats)  # test pictures are never opened here
+    n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
     train = syn_tr + (real["train"] if a.real else [])
     if not train:
         raise SystemExit("no training data")
@@ -104,12 +106,14 @@ def main() -> None:
     use_real_val = selection == "real"
     sel_set = real["val"] if use_real_val else syn_va[:1500]
     print(f"train synth={len(syn_tr)} real={len(real['train']) if a.real else 0} (real_frac={real_frac}) | "
-          f"real val={len(real['val'])} {rv_counts.tolist()} test={len(real['test'])} | selection: {selection}",
+          f"real val={len(real['val'])} {rv_counts.tolist()} test listed={n_test} (not opened) | selection: {selection}",
           flush=True)
 
     model = C.make_model(k)
+    init_sha = None
     if a.init is not None:
-        model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
+        model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
+        init_sha = a.init_sha256 or C.sha256_file(a.init)
     ds = C.CropDataset(train, "restraint", train=True, seed=a.seed)
     w = sampler_weights(train, real_frac, k)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -153,7 +157,7 @@ def main() -> None:
                 print(f"early stop at epoch {ep} (best {best_ep})", flush=True)
                 break
 
-    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu")["state_dict"])
+    model.load_state_dict(C.load_ckpt(out / "best.pt")["state_dict"])
     cal_set = real["val"] if use_real_val else (real["val"] + syn_va[:1500])
     logits = C.predict_logits(model, cal_set, "restraint")
     y = np.array([s.y for s in cal_set])
@@ -166,14 +170,14 @@ def main() -> None:
     parity = onnx_parity(model, T, onnx_path, (real["val"] or syn_va)[:64], C.preprocess_restraint_crop)
     summary = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "data": {"synth_dirs": [str(d) for d in a.synth], "n_synth_train": len(syn_tr),
+        "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
                  "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
-                 "n_real_val": len(real["val"]), "n_real_test": len(real["test"])},
+                 "n_real_val": len(real["val"]), "n_real_test": n_test, "manifest": stats.get("manifest")},
         "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
         "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs,
         "temperature": T, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
-        "init": str(a.init) if a.init else "imagenet",
+        "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha,
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
@@ -182,16 +186,14 @@ def main() -> None:
 
 def onnx_parity(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) -> float:
     """Max |torch - onnxruntime| probability difference on real preprocessed crops."""
-    import onnxruntime as ort
-
-    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    net = C.load_onnx(onnx_path)
     m = C.Calibrated(model, T).eval()
     worst = 0.0
     with torch.no_grad():
         for s in samples:
-            x = pre(cv2.imread(s.path))
+            x = pre(C.read_image(s))
             a = m(torch.from_numpy(x)).numpy()
-            b = sess.run(None, {"input": x})[0]
+            b = net.session.run(None, {net.input: x})[0]
             worst = max(worst, float(np.abs(a - b).max()))
     if worst > 1e-4:
         raise SystemExit(f"ONNX parity failed: max abs diff {worst}")
