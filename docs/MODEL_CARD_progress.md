@@ -6,7 +6,7 @@ Written 2026-12-24, checked against the branches. The task list is [team/CAM.md]
 waiting for review. Tasks 9 to 13 have not started: 9 to 12 need our own footage. **No model has passed its safety gate, so the app cannot report a
 bar as closed or a belt as buckled.** There is no usable belt model yet.
 
-"Built, waiting for review" means: finished on a branch on Cam's laptop, not in `main`.
+"Built, waiting for review" means: finished on a branch with an open pull request, not in `main`.
 "val" is the set of pictures for choosing between models. Results on drawn pictures only show that the code runs.
 
 ## The 13 tasks
@@ -83,19 +83,19 @@ On the branches waiting for review:
 
 ## Known problems
 
-1. **Fix before task 12.** `train_all.py --final-test` refuses test pictures the model was trained on. The separate
-   `eval_*.py --write-gate` compares only with today's list. If a training day is later moved to "test", it can write a
-   passing entry on pictures the model already knows. No real model has done this. Until it is fixed, do not write a gate,
-   and never move a day from one split to another after training.
+1. **Fixed in the last branch, needed before task 12.** `eval_*.py --write-gate` could write a passing entry on pictures the
+   model already knew, if a training day was later moved to "test". No real model has done this. With
+   `cam/task-4b-gate-proof`, each trainer writes down every picture it saw, and the gate is refused when a test picture, its day
+   or its photo is on that list, or when there is no list. So models trained before that branch cannot get a gate: train again.
+   Still never move a day from one split to another after training.
 2. **Phones are missed.** At the app's 0.9 limit the phone model misses 55 of 124 real val phones, and all 124 in the
    darkest version of the pictures. Silence never means "no phone". It needs better pictures, not a lower limit.
 3. **Open bars.** The shipped lap-bar model's likeliest answer for 2 of the 3 open val crops is "closed". All 3 come from one photo, so
    this is too little to give a rate. There are no real halfway bars in val.
 4. **Hidden belts.** On drawn pictures the trial belt model's likeliest answer was "buckled" for 27 of 137 hidden belts.
-5. The mistakes tool starts the first program called `git` that Windows finds, which can be one in the current folder.
-   Until that is fixed, do not start it from a folder with unpacked downloads.
-6. The bad-picture script can count drawn pictures as new although an earlier version of the model had learned them. No
-   gate uses that result.
+5. Fixed in the same branch: the mistakes tool could start a program called `git` that lies in the current folder.
+6. Fixed in the same branch: the bad-picture script could count drawn pictures as new although an earlier version of the
+   model had learned them.
 7. `gate.json` is not signed. Only careful review protects it.
 
 ## How to run the new commands
@@ -122,7 +122,7 @@ Except for the first one, they work only after the branches above are merged. Re
 ## What teammates need to know
 
 **Joseph**
-* Merge in this order: task 5, 3, 4, 6, 7. Each branch contains the ones before it. Use normal merge commits, not squash.
+* Merge in this order: task 5 (pull request 34), 3 (35), 4 (36), 6 (37), 7 (38), then `cam/task-4b-gate-proof`. Use normal merge commits, not squash.
 * All five together, with `main` as of `4ca4e37`: 2,409 backend tests passed, 9 skipped, 0 failed.
 * No model is ready for the demo. Lap bar and belt readings are not to be trusted yet.
 
