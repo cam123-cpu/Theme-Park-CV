@@ -215,6 +215,7 @@ def test_another_copy_answering_on_the_port_is_not_ours():
 
 def test_without_a_built_screen_it_says_what_to_install(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(bench, "DASHBOARD", tmp_path / "missing.html")
+    monkeypatch.setattr(bench, "node_version", lambda: "")
     monkeypatch.setattr(bench, "probe", lambda *a, **k: pytest.fail("must stop before the camera"))
     assert bench.main(["--port", "8997"]) == 1
     assert "Install Node" in capsys.readouterr().err

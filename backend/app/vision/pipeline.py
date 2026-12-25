@@ -91,7 +91,7 @@ from .motion import (
     pts_to_keypoints,
     to_coco17,
 )
-from .overlay import finite, provisional_seat_status, view_problem, with_readings
+from .overlay import WEBCAM_BACK_NOTE, finite, provisional_seat_status, view_problem, with_readings
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
@@ -527,6 +527,7 @@ class VideoSource:
         self._last_seen_seq = 0
         self._seen_reconnects = 0
         self._loading_restarted = False  # tell the station with the next frame
+        self._webcam_back = False  # the webcam was lost and came back, and nobody has begun checks since
         self.dropped_frames = 0  # LOST: captured frames overwritten before the pipeline ever saw them
         self.skipped_frames = 0  # BUDGET-SKIPPED: frames seen but not processed (max_process_fps)
         self._source_size: tuple[int, int] | None = None
@@ -585,6 +586,7 @@ class VideoSource:
             # "false detection" to a different, real object.
             self._restart_loading(restart_ids=False)
             self._loading_restarted = True
+            self._webcam_back = True
         self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
             return None  # CPU budget: skip, newer frames keep arriving
@@ -604,6 +606,7 @@ class VideoSource:
         action = str(command.get("action_type", "")).strip().upper()
         if ctype.lower() == "begin_checks" or (ctype.lower() == "operator_action" and action == "BEGIN_CHECKS"):
             self._loading_complete = True
+            self._webcam_back = False  # a person looked at the picture and went on
             return {"ok": True, "message": "Loading complete: checks begin on the next frame"}
         if ctype.lower() in ("begin_loading", "reset", "restart"):
             self._restart_loading()
@@ -1308,6 +1311,8 @@ class VideoSource:
             notes.append(f"wrist crops: {self.last_hand_crops} small-object detection crop(s) ({self.last_hand_ms:.0f} ms)")
         if self._hand_unread:
             notes.append("phone check failed")  # the bench screen reads this
+        if self._webcam_back:
+            notes.append(WEBCAM_BACK_NOTE)  # a Mac can come back on another camera: the bench screen says so
         notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
         if privacy_text:
             notes.append(privacy_text)
