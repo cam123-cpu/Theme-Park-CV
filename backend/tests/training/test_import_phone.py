@@ -137,7 +137,9 @@ def test_frame_without_hands_gives_no_wrist_crop_but_keeps_seat_crops(imp, clip,
 
 
 def test_low_confidence_wrists_and_empty_seats_give_no_crop(imp, clip, camera):
-    assert run(imp, clip, camera, pose=FakePose(wrist_conf=0.3))["phone"] == []  # below wrist_crop_regions' 0.5
+    assert (
+        run(imp, clip, camera, pose=FakePose(wrist_conf=0.3))["phone"] == []
+    )  # below wrist_crop_regions' 0.5
     recs = run(imp, clip, camera, detector=FakeDetector(seats=("S2",)))  # nobody in S1
     assert {r["seat_id"] for r in recs["phone"]} == {"S2"}
 
@@ -157,7 +159,9 @@ def test_without_pose_no_phone_records(imp, clip, camera):
 def test_cli_refuses_without_pose_unless_no_phone(imp, monkeypatch):
     import app.vision.pose as pose_mod
 
-    monkeypatch.setattr(pose_mod, "create_pose_estimator", lambda: pose_mod.BBoxHeuristicPose("mediapipe is not installed"))
+    monkeypatch.setattr(
+        pose_mod, "create_pose_estimator", lambda: pose_mod.BBoxHeuristicPose("mediapipe is not installed")
+    )
     with pytest.raises(SystemExit, match="--no-phone"):
         imp.phone_tools()
     assert imp.phone_tools(no_phone=True) == (None, None)
@@ -225,7 +229,11 @@ def test_redrawn_seats_refused_once_a_wrist_picture_is_labelled(imp, clip, camer
     imp.C.write_manifest("phone", rows)
     for task in ("restraint", "belt"):
         imp.C.write_manifest(task, [])  # only the wrist picture holds the person's answer
-    moved = camera.model_copy(update={"seat_regions": {**camera.seat_regions, "S1": [[120, 100], [500, 100], [500, 500], [120, 500]]}})
+    moved = camera.model_copy(
+        update={
+            "seat_regions": {**camera.seat_regions, "S1": [[120, 100], [500, 100], [500, 500], [120, 500]]}
+        }
+    )
     with pytest.raises(SystemExit, match="drawn differently"):
         run(imp, clip, moved)
     assert imp.C.read_manifest("phone")[0]["label"] == "phone"
