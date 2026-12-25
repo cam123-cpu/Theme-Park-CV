@@ -103,11 +103,20 @@ def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monk
     assert "damaged" in capsys.readouterr().err
 
 
+def test_phone_pictures_are_on_unless_switched_off(folder, monkeypatch):
+    answers(monkeypatch)
+    film(1)
+    assert all("--no-phone" not in c for c in film_day.import_commands(1, "c1", "mock-seat"))
+    assert all(c[-1] == "--no-phone" for c in film_day.import_commands(1, "c1", "mock-seat", no_phone=True))
+
+
 def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes_them(folder, monkeypatch, tmp_path):
     """Runs Ryan's import_footage.py for real, on a throwaway copy of its manifests."""
     answers(monkeypatch)
     film(3)
-    commands = film_day.import_commands(3, "consent-01", "mock-seat")
+    # Phone pictures need the detector and pose model files, which a test computer may not have.
+    importer = (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
+    commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer)
     assert len(commands) == 7
     copy = tmp_path / "repo"
     (copy / "training").mkdir(parents=True)

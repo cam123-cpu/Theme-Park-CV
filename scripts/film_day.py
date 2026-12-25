@@ -107,7 +107,7 @@ def film(a: argparse.Namespace) -> int:
     return 0
 
 
-def import_commands(day: int, consent_ref: str, ride: str) -> list[list[str]]:
+def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False) -> list[list[str]]:
     """One import_footage.py command per clip. Raises ValueError before anything is imported."""
     found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
     if not found:
@@ -123,13 +123,14 @@ def import_commands(day: int, consent_ref: str, ride: str) -> list[list[str]]:
             sys.executable, str(bench.REPO / "training" / "data" / "import_footage.py"), str(path),
             "--seats", str(seats), "--ride", ride, "--day", read_note(seats)["filmed_on"], "--camera", "cam1",
             "--split", SPLIT[day], "--consent-ref", consent_ref, "--state", BAR[m[3]], "--belt-state", BELT[m[4]],
+            *(["--no-phone"] if no_phone else []),
         ])  # fmt: skip
     return out
 
 
 def import_day(a: argparse.Namespace) -> int:
     try:
-        commands = import_commands(a.day, a.consent_ref, a.ride)
+        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone)
     except ValueError as e:
         print(f"Cannot import: {e}.", file=sys.stderr)
         return 1
@@ -153,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("import", help="import every clip of one day with the labels from the file names")
     i.add_argument("--consent-ref", required=True, help="number of the signed consent forms, never a name")
     i.add_argument("--ride", default="mock-seat")
+    i.add_argument("--no-phone", action="store_true", help="only bar and belt pictures (if the importer asks for it)")
     for p in (f, i):
         p.add_argument("--day", type=int, required=True, choices=sorted(SPLIT))
     a = ap.parse_args(argv)
