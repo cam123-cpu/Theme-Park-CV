@@ -23,13 +23,12 @@ from lib import REPO_ROOT, ensure_backend_on_path  # noqa: E402
 
 ensure_backend_on_path()
 
-from lib.harness import run_scenario  # noqa: E402
-from lib.metrics import article_metrics, preset_metrics, run_metrics, summary  # noqa: E402
-from lib.report import console_table, html_report  # noqa: E402
-
 from app.config import load_ride_config  # noqa: E402
 from app.simulator import load_scenarios  # noqa: E402
 from app.simulator.faults import FAULT_PRESETS  # noqa: E402
+from lib.harness import run_scenario  # noqa: E402
+from lib.metrics import article_metrics, preset_metrics, run_metrics, summary  # noqa: E402
+from lib.report import console_table, html_report  # noqa: E402
 
 # Presets that are not hazards on their own (resolution) or take effect next cycle by design.
 PRESET_NOTES = {
