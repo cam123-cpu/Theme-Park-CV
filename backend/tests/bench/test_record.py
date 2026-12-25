@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -158,3 +160,90 @@ def test_a_seat_map_from_another_camera_is_said_not_guessed(tmp_path, monkeypatc
     seats = {"width": 480, "height": 640, "seats": {"C1-R1-S1": LEFT, "C1-R1-S2": RIGHT}}
     warnings = film(monkeypatch, tmp_path, capsys, lambda now: busy_picture(), seats)
     assert len(warnings) == 1 and "single seats are not checked" in warnings[0]
+
+
+FITS = {"width": 640, "height": 480, "seats": {"C1-R1-S1": LEFT, "C1-R1-S2": RIGHT}}  # the pretend camera is 4:3 too
+ONE_CLIP = ["day1_setup01_bar-up", "--seconds", "1", "--wait", "0"]
+
+
+def start(monkeypatch, tmp_path, seats=None, demo_note=None):
+    """A pretend camera and an own data folder. Returns the list of camera numbers that get opened."""
+    cam, opened = Camera(), []
+    (tmp_path / "bench").mkdir()
+    if seats:
+        (tmp_path / "bench" / "seats.json").write_text(json.dumps(seats))
+    if demo_note is not None:
+        (tmp_path / "bench" / "camera.json").write_text(demo_note)
+    monkeypatch.setattr(record.bench, "BENCH_DIR", tmp_path / "bench")
+    monkeypatch.setattr(record, "FOLDER", tmp_path)
+    monkeypatch.setattr(record.bench, "open_camera", lambda n: opened.append(n) or cam)
+    monkeypatch.setattr(record.time, "monotonic", cam.clock)
+    monkeypatch.setattr(record.record, "__defaults__", (cam.clock,))
+    return opened
+
+
+def test_the_demo_notes_its_camera_for_the_filming_tools(tmp_path, monkeypatch):
+    monkeypatch.setattr(record.bench, "BENCH_DIR", tmp_path)
+    assert record.bench.last_camera() is None and record.which_camera(None) == (0, None)
+    record.bench.remember_camera(2)
+    assert record.bench.last_camera() == 2 and record.which_camera(None) == (2, None)
+
+
+def test_it_films_the_camera_the_demo_last_used_and_says_which(tmp_path, monkeypatch, capsys):
+    opened = start(monkeypatch, tmp_path, demo_note='{"camera": 3}')
+    assert record.main(ONE_CLIP) == 0 and opened == [3]
+    said = capsys.readouterr()
+    assert "Filming camera 3, picture 64x48." in said.out and "you are filming" not in said.err
+
+
+def test_another_camera_than_the_demos_is_filmed_with_a_warning(tmp_path, monkeypatch, capsys):
+    opened = start(monkeypatch, tmp_path, demo_note='{"camera": 3}')
+    assert record.main([*ONE_CLIP, "--camera", "1"]) == 0 and opened == [1]
+    assert "WARNING: you are filming camera 1, but the demo last used camera 3" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "note",
+    [None, "", "{", "[]", '{"other": 1}', '{"camera": "1"}', '{"camera": 12}', '{"camera": -1}', '{"camera": true}',
+     '{"camera": 1.0}', '{"camera": 1, "pad": "' + "x" * 2000 + '"}'],
+)  # fmt: skip
+def test_without_a_readable_note_from_the_demo_it_films_camera_0(tmp_path, monkeypatch, capsys, note):
+    opened = start(monkeypatch, tmp_path, demo_note=note)
+    assert record.main(ONE_CLIP) == 0 and opened == [0]
+    said = capsys.readouterr()
+    assert "Filming camera 0, picture 64x48." in said.out and "you are filming" not in said.err
+
+
+@pytest.mark.parametrize("days_ago", [0, 3])
+def test_it_says_which_seats_it_uses_and_warns_when_they_were_not_drawn_today(tmp_path, monkeypatch, capsys, days_ago):
+    start(monkeypatch, tmp_path, seats=FITS)
+    drawn = time.time() - days_ago * 86400
+    os.utime(tmp_path / "bench" / "seats.json", (drawn, drawn))
+    assert record.main(ONE_CLIP) == 0
+    said = capsys.readouterr()
+    assert f"Seats: {tmp_path / 'bench' / 'seats.json'}, drawn " in said.out
+    assert ("WARNING: these seats were not drawn today" in said.err) is bool(days_ago)
+
+
+def test_a_clip_of_a_whole_setup_is_not_filmed_when_the_seats_do_not_fit_the_camera(tmp_path, monkeypatch, capsys):
+    start(monkeypatch, tmp_path, seats={**FITS, "width": 480, "height": 640})  # drawn on an upright picture
+    assert record.main([*ONE_CLIP, "--setup-clip"]) == 1
+    err = capsys.readouterr().err
+    assert "Not filmed: the seat map was drawn on a 3:4 picture, but this camera gives a 4:3 picture (64x48)" in err
+    assert "Step 2 of docs/team/JOSEPH.md" in err and "run with --reset-seats first" not in err
+    assert not list(tmp_path.glob("*.mp4"))
+    assert record.main(ONE_CLIP) == 0  # one clip by hand is filmed, and it says what that costs
+    err = capsys.readouterr().err
+    assert "cannot be imported with this seat map" in err and "run with --reset-seats first" not in err
+
+
+def test_a_clip_of_a_whole_setup_leaves_the_camera_and_seat_lines_to_film_day(tmp_path, monkeypatch, capsys):
+    opened = start(monkeypatch, tmp_path, seats=FITS, demo_note='{"camera": 3}')
+    assert record.main([*ONE_CLIP, "--camera", "1", "--setup-clip"]) == 0 and opened == [1]
+    said = capsys.readouterr()
+    assert "Filming camera" not in said.out and "Seats:" not in said.out and "you are filming" not in said.err
+
+
+def test_the_step_it_sends_people_to_exists():
+    guide = (record.bench.REPO / "docs" / "team" / "JOSEPH.md").read_text(encoding="utf-8")
+    assert "### Step 2. Fit the seats to your chairs" in guide and "Step 2 of docs/team/JOSEPH.md" in record.REDRAW
