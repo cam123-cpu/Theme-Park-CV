@@ -368,6 +368,9 @@ def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
     assert e["manifest_sha256"] == _sha((ev.dir / "restraint_manifest.jsonl").read_bytes())
     assert "PARTIAL 0/0, restraint not visible 2/2" in capsys.readouterr().out
     _crops(ev, (200, 10, "OPEN"), (5, 245, "PARTIAL"))
+    with pytest.raises(SystemExit, match="choose another --name"):  # other data under the same name
+        _run(ev, monkeypatch, m)
+    (ev.restraint.REPORTS / "restraint_t.json").unlink()
     e = _run(ev, monkeypatch, m)
     assert not e["passed"] and e["false_secure_human"] == e["false_secure_human_partial"] == 5
 

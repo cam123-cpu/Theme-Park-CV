@@ -32,10 +32,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
-from eval_restraint import REPORTS, SOURCES, evidence, require_gate_data, write_gate  # noqa: E402
+from eval_restraint import REPORTS, SOURCES, evidence, keep_earlier_report, require_gate_data, write_gate  # noqa: E402
+from train import run_record  # noqa: E402
 
 from app.vision import belt as B  # noqa: E402
-from eval.metrics import balanced_accuracy, confusion, ece, per_class, upper95  # noqa: E402
+from eval.metrics import balanced_accuracy, confusion, ece, per_class, tally, upper95  # noqa: E402
 
 K = len(C.B_CLASSES)
 UNBUCKLED, BUCKLED, NOT_VISIBLE = range(K)
@@ -89,6 +90,10 @@ def block(y: np.ndarray, p: np.ndarray, groups: np.ndarray, thr: float) -> dict:
         "not_visible_called_buckled": count(y, called, groups, NOT_VISIBLE),
         # availability, not safety: how many fastened belts the app would accept, and how many it would HOLD
         "buckled_accepted": count(y, called, groups, BUCKLED),
+        # the same counts as the other two evaluations give, for the table of train_all.py
+        "danger": {C.B_CLASSES[i]: {"best_guess": tally(y == i, p.argmax(1) == BUCKLED, groups),
+                                    "at_limit": tally(y == i, called, groups)} for i in (UNBUCKLED, NOT_VISIBLE)},
+        "accepted": {"BUCKLED": tally(y == BUCKLED, called, groups)},
         "buckled_called_unbuckled": int((p[y == BUCKLED][:, UNBUCKLED] >= 0.5).sum()),
         "unbuckled_raised": int((p[y == UNBUCKLED][:, UNBUCKLED] >= 0.5).sum()),
         "acc": float((p.argmax(1) == y).mean()),
@@ -154,28 +159,8 @@ def synth_modes(d: Path, ids: list[str]) -> np.ndarray:
 
 
 def trained_on(model: Path, model_sha256: str, folder: Path, labels_sha256: str) -> bool | None:
-    """Was this model trained on ``folder``? From the summary.json beside it; None when that cannot be known."""
-    try:
-        s = json.loads((model.parent / "summary.json").read_text(encoding="utf-8"))
-        if s["onnx_sha256"] != model_sha256:
-            return None
-        dirs, labels = s["data"]["synth_dirs"], s["data"].get("synth_labels_sha256", [])
-        return C.public_path(folder, C.REPO).casefold() in {str(d).casefold() for d in dirs} or labels_sha256 in labels
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-
-
-def keep_earlier_report(path: Path, report: dict) -> None:
-    """Writing the same evaluation again is fine; another model or other data needs its own --name."""
-    if not path.is_file():
-        return
-    try:
-        old = json.loads(path.read_text(encoding="utf-8"))
-        same = all(old.get(k) == json.loads(json.dumps(report.get(k))) for k in ("model_sha256", "data", "synth_labels_sha256"))
-    except (ValueError, AttributeError):
-        same = False
-    if not same:
-        raise SystemExit(f"reports/{path.name} is about another model or other data: choose another --name")
+    """Was this model trained on ``folder``? From the summary.json of its run; None when that cannot be known."""
+    return run_record.trained_on(run_record.read_record(model, model_sha256, C.RUNS), folder, labels_sha256, C.REPO)
 
 
 def main() -> None:
@@ -234,7 +219,7 @@ def main() -> None:
     if files and files["missing"]:
         lines = [f"{x}; INCOMPLETE: {files['missing']} of {files['listed']} listed pictures missing" for x in lines]
     if a.synth and leaked is None:
-        lines.append("no matching summary.json beside the model: unknown whether it was trained on these crops")
+        lines.append("no record of everything this model was trained on: unknown whether it was trained on these crops")
     if a.synth:
         mode, called = synth_modes(folder, [str(s.rid) for s in samples]), called_buckled(p, thr)
         report["false_buckled_by_belt_mode"] = {
@@ -259,7 +244,7 @@ def main() -> None:
     (REPORTS / f"belt_{a.name}_{tag}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     C.append_history({
         "kind": "eval", "task": "belt", "name": a.name, "round": a.round, "time": report["time"], "split": where,
-        "model_sha256": net.sha256, "threshold": thr, "n": overall["n"], "n_human": int(h.sum()),
+        "manifest_sha256": stats.get("manifest", {}).get("sha256"), "model_sha256": net.sha256, "threshold": thr, "n": overall["n"], "n_human": int(h.sum()),
         "files": files, "trained_on_this_folder": leaked,
         "false_buckled": overall.get("false_buckled"), "false_buckled_human": human.get("false_buckled"),
         "acc": overall.get("acc"), "bal_acc": overall.get("bal_acc_present_classes"),

@@ -7,6 +7,7 @@ evaluate on a picture that is not the one that was labelled.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections.abc import Iterable
@@ -48,6 +49,26 @@ def safe_data_path(text: str, roots: Iterable[Path], base: Path = REPO) -> Path:
         if path != r and path.is_relative_to(r):
             return path
     raise UnsafeData(f"path leaves the allowed data folders: {text!r}")
+
+
+def json_records(raw: bytes, name: str) -> list[dict]:
+    """The records of a .jsonl file. A broken line is named by file and number, never by its text or full path."""
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeDecodeError as e:
+        raise UnsafeData(f"{name}: line {raw[: e.start].count(10) + 1} is not UTF-8 text") from None
+    out = []
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except (ValueError, RecursionError):
+            r = None
+        if not isinstance(r, dict):
+            raise UnsafeData(f"{name}: line {n} is not a JSON record")
+        out.append(r)
+    return out
 
 
 def run_name(text: str) -> str:

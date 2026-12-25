@@ -22,6 +22,7 @@ the image store under `data/train/` (gitignored) with the commands below.
 | Path | What it is |
 |---|---|
 | `training/data/restraint_manifest.jsonl`, `training/data/phone_manifest.jsonl` | One record per crop (committed) |
+| `training/data/belt_manifest.jsonl` | Belt labels for our own footage; created by the first `import_footage.py` run |
 | `training/data/common.py` | Shared helpers, label vocabularies, the manifest schema and polite HTTP |
 | `training/data/fetch_commons.py` | Wikimedia Commons: search, then license filter, download, person / full / manual crops, manifest |
 | `training/data/commons_manual_crops.json` | Hand-drawn seat boxes for Commons photos of empty trains, where the detector finds no rider |
@@ -287,13 +288,16 @@ phone distinct parent images/clips by source: {'clip': 7, 'open_images': 4019}
 .venv/Scripts/python training/label_tool/server.py      # then open http://127.0.0.1:8765/
 ```
 
-* Choose the task (restraint or phone), a filter (default "needs human": unlabelled,
-  `ai_assisted` or `unsure`) and optionally a source.
+* Choose the task (restraint, belt or phone), a filter (default "needs human": every crop no person has
+  labelled yet) and optionally a source. "unsure only" lists the ones to look at again.
+* The top line counts done, left and excluded crops for the chosen source. A person's `unsure` counts as done.
 * Keys, restraint: `1` LOCKED, `2` CLOSED_UNVERIFIED, `3` PARTIAL, `4` OPEN,
   `5` no_restraint_visible, `0` unsure.
+* Keys, belt: `1` UNBUCKLED, `2` BUCKLED, `3` no_belt_visible, `0` unsure.
 * Keys, phone: `1` phone, `2` no_phone, `0` unsure.
 * `Enter` accepts the shown label as human-verified. `←`/`→` move between crops. `x` excludes a
   crop (child subject, irrelevant or broken). `z` removes the exclusion.
+  Both also apply to the same picture in the other lists (a seat crop is in the bar and the belt list).
 * The panel shows the current `label`, its `label_source` (colour-coded), the crop method,
   attribution and a link to the source page.
 * Every change is written to the manifest immediately (`label_source: "human"`, `labeled_at`) and

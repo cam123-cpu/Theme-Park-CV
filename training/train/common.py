@@ -44,6 +44,7 @@ from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
 from train.safe_io import (  # noqa: E402, F401
     UnsafeData,
     check_sha256,
+    json_records,
     picture_size,
     public_path,
     read_verified,
@@ -70,13 +71,26 @@ REAL_LABEL_SOURCES = ("human", "ai_assisted", "open_images_bbox")
 
 
 def new_run_dir(name: str) -> Path:
-    """data/runs/<name>, new or empty. An earlier run is never overwritten (on Windows P1 and p1 are one folder):
+    """data/runs/<name>, new or empty, for this one caller: two trainers started together never share it. An earlier run is never overwritten (on Windows P1 and p1 are one folder):
     its best.pt and .onnx are the only copies, and history.jsonl names them by hash."""
     out = RUNS / run_name(name)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"data/runs/{name} already holds a run: choose another --name, or move that folder away yourself")
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        (out / "claimed").open("x").close()
+    except FileExistsError:
+        raise SystemExit(f"data/runs/{name} was just taken by another training run: choose another --name") from None
     return out
+
+
+def require_files(stats: dict, allow_missing: bool) -> dict:
+    """{train, val: listed/found/missing} for summary.json. A picture that is not on this disk stops the training,
+    or a model could be trained on far less than anyone thinks."""
+    files = {s: stats[s] for s in ("train", "val")}
+    if any(f["missing"] for f in files.values()) and not allow_missing:
+        raise SystemExit(f"listed pictures are missing on this disk: {files}. Get them, or give --allow-missing")
+    return files
 
 
 def finite_loss(loss) -> float:
@@ -110,6 +124,7 @@ class Sample:
     rid: str | None = None
     crop: str | None = None  # manifest crop_method (used to up-weight domain-matched crops)
     sha256: str | None = None  # of the file, checked when it was listed
+    parent: str | None = None  # the photo it was cut from
 
 
 def origin(path: str) -> str:
@@ -141,7 +156,11 @@ def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: di
         skipped[split][why] = skipped[split].get(why, 0) + 1
 
     recs = []
-    for r in (json.loads(x) for x in raw.decode("utf-8").splitlines() if x.strip()):
+    try:
+        rows = json_records(raw, f"{task} manifest")
+    except UnsafeData as e:
+        raise SystemExit(f"{e}; refusing to use this data") from None
+    for r in rows:
         rid, label, source = r.get("id"), r.get("label"), r.get("label_source")
         if r.get("excluded"):
             leave_out(r, "excluded")
@@ -224,7 +243,8 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
             raise SystemExit(f"{task} manifest, record {r['id']!r}: {e}; refusing to use this data") from e
         stats[split]["found"] += 1
         out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _fold(r["group_id"]), r["id"],
-                                 r.get("crop_method"), r.get("sha256")))
+                                 r.get("crop_method"), r.get("sha256"),
+                                 None if r.get("parent_image_id") is None else _fold(r["parent_image_id"])))
     print(f"{task} records left out: " + " ".join(f"{k}={v}" for k, v in skipped.items()), flush=True)
     for s in splits:
         n = stats[s]
@@ -246,10 +266,13 @@ def load_synth(dirs: list[Path], val_frac: float = 0.05,
     seen: set[tuple[str, object]] = set()
     unhashed = 0
     for n, d in enumerate(dirs):
-        for line in (d / "labels.jsonl").read_text().splitlines():
-            r = json.loads(line)
+        try:
+            rows = json_records((d / "labels.jsonl").read_bytes(), f"{d.name}/labels.jsonl")
+        except UnsafeData as e:
+            raise SystemExit(f"{e}; refusing to use this data") from None
+        for r in rows:
             try:
-                path = safe_data_path(r["path"], [d], base=d)
+                path = safe_data_path(r.get("path"), [d], base=d)
                 y, label = r.get("class"), r.get("label")
                 if type(y) is not int or not 0 <= y < len(classes) or label != classes[y]:
                     raise UnsafeData(f"{r['path']}: class {y!r} does not match label {label!r}")

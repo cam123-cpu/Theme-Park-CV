@@ -60,7 +60,10 @@ def test_val_scripts_refuse_a_name_that_is_a_path(ev, name):  # noqa: F811
 def test_training_never_reuses_a_run_folder(common, tmp_path):  # noqa: F811
     out = common.new_run_dir("casex")
     assert out == tmp_path / "data" / "runs" / "casex" and out.is_dir()
-    assert common.new_run_dir("casex") == out  # still empty: nothing to lose
+    with pytest.raises(SystemExit, match="already"):  # nothing saved yet, but another trainer may be at work in it
+        common.new_run_dir("casex")
+    (tmp_path / "data" / "runs" / "empty").mkdir()
+    assert common.new_run_dir("empty").is_dir()  # an empty folder nobody claimed: nothing to lose
     (out / "best.pt").write_bytes(b"old")
     with pytest.raises(SystemExit, match="already"):
         common.new_run_dir("casex")
