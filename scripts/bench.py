@@ -111,16 +111,23 @@ def open_camera(index: int):
     return cv2.VideoCapture(index, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
 
 
-def first_picture(cap, attempts: int = 40, wait_s: float = 0.1) -> tuple[int, int] | None:
-    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up."""
+def first_picture(cap, give_up_s: float = 10.0, wait_s: float = 0.1, say_after_s: float = 3.0) -> tuple[int, int] | None:
+    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up.
+    By the clock and not by tries: on a Mac every failed read takes a second, so 40 tries were 44 silent seconds."""
     if not cap.isOpened():
         return None
-    for _ in range(attempts):
+    started, said = time.monotonic(), False
+    while True:
         ok, frame = cap.read()
         if ok and frame is not None:
             return frame.shape[1], frame.shape[0]
+        waited = time.monotonic() - started
+        if waited >= give_up_s:
+            return None
+        if not said and waited >= say_after_s:
+            print("Still waiting for the first picture from the camera ...", flush=True)
+            said = True
         time.sleep(wait_s)
-    return None
 
 
 def probe(target) -> tuple[int, int] | None:

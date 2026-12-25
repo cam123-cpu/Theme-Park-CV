@@ -141,7 +141,9 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
 | "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
-| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, Terminal says why: see the next two rows |
+| Terminal: "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |
+| Terminal: "the webcam keeps sending the same picture" | The camera sends one still picture: it is paused or frozen. Check the camera itself (wake it, or unplug it and plug it in), or use another camera with `--camera 1` |
 | A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
 | "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
