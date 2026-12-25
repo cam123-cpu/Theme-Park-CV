@@ -59,8 +59,9 @@ check is weaker. Run the real demo on a Mac with an M chip, and update it to mac
 
 ### Step 2. Fit the seats to your chairs
 1. Put two chairs in view. Click **Live CV**, then **Edit seat zones**.
-2. Drag the corners so each box fits one chair, then click **Download seats.json**.
-3. Stop the app with Ctrl+C and run:
+2. Drag the corners so each box fits one chair, then click **Download seats.json**. If a box is too small, its sides
+   cross, or both boxes are on one chair, the app says so and the button stays grey until you fix it.
+3. Stop the app with Ctrl+C and run (the app shows this command after the download):
 ```bash
 scripts/run_bench.sh --seats
 ```
