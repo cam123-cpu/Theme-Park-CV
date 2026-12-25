@@ -20,6 +20,7 @@ import argparse
 import json
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +28,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 import torch  # noqa: E402
-import torch.nn.functional as F  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, false_secure, fit_temperature, nll, softmax  # noqa: E402
+from losses import make_loss  # noqa: E402
+
+SYNTH_VAL_FRAC = 0.05  # share of each synthetic folder kept out of training
 
 
 def sampler_weights(samples: list[C.Sample], real_frac: float, k: int) -> np.ndarray:
@@ -43,6 +46,33 @@ def sampler_weights(samples: list[C.Sample], real_frac: float, k: int) -> np.nda
         for i in idx:
             w[i] = share / (present * counts[samples[i].y])
     return w / w.sum()
+
+
+def lpft_warmup(model, ds, w, a, loss_fn) -> None:
+    """LP-FT stage 1: ``a.lpft_epochs`` epochs training only the classifier head (backbone frozen,
+    BatchNorm statistics kept), at a constant ``a.lr``. Nothing is selected or saved here: early
+    stopping and the checkpoint choice happen in the normal full fine-tune that follows."""
+    C.set_backbone_trainable(model, False)
+    head = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(head, lr=a.lr, weight_decay=1e-4)
+    for ep in range(a.lpft_epochs):
+        ds.epoch = 10_000 + ep
+        sampler = torch.utils.data.WeightedRandomSampler(w, a.samples_per_epoch, replacement=True,
+                                                         generator=torch.Generator().manual_seed(a.seed * 1000 + 500 + ep))
+        dl = torch.utils.data.DataLoader(ds, batch_size=a.bs, sampler=sampler, num_workers=a.workers, drop_last=True)
+        model.train()
+        model.features.eval()  # frozen backbone: do not move its BatchNorm running statistics either
+        t0, tot, n = time.time(), 0.0, 0
+        for x, y in dl:
+            loss = loss_fn(model(x), y)
+            step_loss = C.finite_loss(loss)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            tot += step_loss * len(y)
+            n += len(y)
+        print(json.dumps({"lpft_epoch": ep, "train_loss": tot / max(n, 1), "secs": round(time.time() - t0, 1)}), flush=True)
+    C.set_backbone_trainable(model, True)
 
 
 def evaluate(model, samples, k, unsafe=C.R_UNSAFE, secure=C.R_SECURE, task="restraint") -> dict:
@@ -76,16 +106,23 @@ def main() -> None:
     ap.add_argument("--min-real-val", type=int, default=30)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--loss", choices=("ce", "focal"), default="ce")
+    ap.add_argument("--focal-gamma", type=float, default=2.0)
+    ap.add_argument("--unsafe-secure-penalty", type=float, default=0.0,
+                    help="extra loss lambda * -log(1 - p_secure) on truly OPEN/PARTIAL crops (more conservative); 0 = off (r3)")
+    ap.add_argument("--degrade-p", type=float, default=0.0, help="second-order camera degradation probability; 0 = off (r3)")
+    ap.add_argument("--lpft-epochs", type=int, default=0, help="head-only warm-up epochs; 0 = off (r3)")
+    ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.R_CLASSES)
-    out = C.RUNS / a.name
-    out.mkdir(parents=True, exist_ok=True)
-
-    syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
+    synth_dirs = [C.REPO / d for d in a.synth]
+    synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
+    syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=SYNTH_VAL_FRAC)
     stats: dict = {}
     real = C.load_real("restraint", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
+    files = C.require_files(stats, a.allow_missing)
     train = syn_tr + (real["train"] if a.real else [])
     if not train:
         raise SystemExit("no training data")
@@ -109,13 +146,18 @@ def main() -> None:
           f"real val={len(real['val'])} {rv_counts.tolist()} test listed={n_test} (not opened) | selection: {selection}",
           flush=True)
 
+    out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     model = C.make_model(k)
-    init_sha = None
+    init_sha = C.IMAGENET_SHA256
     if a.init is not None:
         model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
         init_sha = a.init_sha256 or C.sha256_file(a.init)
-    ds = C.CropDataset(train, "restraint", train=True, seed=a.seed)
+    ds = C.CropDataset(train, "restraint", train=True, seed=a.seed, degrade_p=a.degrade_p)
     w = sampler_weights(train, real_frac, k)
+    loss_fn = make_loss(a.loss, gamma=a.focal_gamma, unsafe_secure_penalty=a.unsafe_secure_penalty,
+                        unsafe=C.R_UNSAFE, secure=C.R_SECURE)
+    if a.lpft_epochs > 0:
+        lpft_warmup(model, ds, w, a, loss_fn)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = a.epochs * (a.samples_per_epoch // a.bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.15)
@@ -129,12 +171,13 @@ def main() -> None:
         model.train()
         t0, tot, n = time.time(), 0.0, 0
         for x, y in dl:
-            loss = F.cross_entropy(model(x), y, label_smoothing=0.05)
+            loss = loss_fn(model(x), y)
+            step_loss = C.finite_loss(loss)
             opt.zero_grad()
             loss.backward()
             opt.step()
             sched.step()
-            tot += loss.item() * len(y)
+            tot += step_loss * len(y)
             n += len(y)
         ev_sel = evaluate(model, sel_set, k)
         ev_syn = evaluate(model, syn_va[:600], k) if use_real_val else ev_sel
@@ -171,6 +214,11 @@ def main() -> None:
     summary = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
+                 "n_synth_val": len(syn_va), "synth_val_frac": SYNTH_VAL_FRAC,
+                 "synth_labels_sha256": synth_sha, "files": files,
+                 "train_class_counts": np.bincount([s.y for s in train], minlength=k).tolist(),
+                 # epochs are judged on the first 1,500 synthetic val crops only: r1 and half of r2, none of r3
+                 "synth_val_used": dict(Counter(s.group for s in syn_va[:1500])),
                  "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
                  "n_real_val": len(real["val"]), "n_real_test": n_test, "manifest": stats.get("manifest")},
         "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
@@ -178,8 +226,10 @@ def main() -> None:
         "temperature": T, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
         "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha,
+        "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
+                   "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs},
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))
 
@@ -194,9 +244,9 @@ def onnx_parity(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) 
             x = pre(C.read_image(s))
             a = m(torch.from_numpy(x)).numpy()
             b = net.session.run(None, {net.input: x})[0]
-            worst = max(worst, float(np.abs(a - b).max()))
-    if worst > 1e-4:
-        raise SystemExit(f"ONNX parity failed: max abs diff {worst}")
+            worst = max(worst, C.prob_gap(a, b))
+    if not samples or not worst <= 1e-4:
+        raise SystemExit(f"ONNX parity failed: max abs diff {worst} on {len(samples)} crops")
     return worst
 
 

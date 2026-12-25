@@ -1,0 +1,48 @@
+{
+ "task": "phone",
+ "name": "p1",
+ "split": "real val only",
+ "time": "2026-12-24T15:27:29",
+ "model_sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405",
+ "data": {
+  "val": {
+   "listed": 1343,
+   "found": 1343,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975",
+   "skipped": {
+    "excluded": 204,
+    "unlabelled": 64,
+    "unsure": 213,
+    "staged": 0
+   },
+   "usable": {
+    "train": 6814,
+    "val": 1343,
+    "test": 1082
+   }
+  }
+ },
+ "label_sources": {
+  "open_images_bbox": 1343
+ },
+ "n_groups": 592,
+ "real_val": {
+  "n": 1343,
+  "n_positive": 124,
+  "n_wrist_style": 563,
+  "n_wrist_style_positive": 82,
+  "bal_acc@0.5": 0.8764951440895499,
+  "wrist_bal_acc@0.5": 0.8673748795700016,
+  "sel_score": 0.8719350118297757,
+  "threshold": 0.9,
+  "tp": 69,
+  "fp": 22,
+  "fn": 55,
+  "precision": 0.7582417582417582,
+  "recall": 0.5564516129032258,
+  "ece": 0.009093329771635981
+ }
+}
