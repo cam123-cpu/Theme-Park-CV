@@ -16,10 +16,21 @@ VPY="$(venv_python)"
 export CTD_BACKEND="http://localhost:$PORT"
 
 pids=()
+stopping=0
+# Stop a process and everything it started, children first. A plain kill of npm leaves Vite running where
+# npm starts it through a shell (npm -> sh -> vite on Linux), and the next start then refuses to run.
+kill_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do
+    kill_tree "$child"
+  done
+  kill "$1" 2>/dev/null || true
+}
 cleanup() {
+  stopping=1
   trap - INT TERM EXIT
   local pid wpid
-  for pid in "${pids[@]}"; do
+  for pid in ${pids[@]+"${pids[@]}"}; do
     # Git Bash on Windows: kill the whole native process tree (node/vite, uvicorn reloader + worker);
     # a plain kill leaves node.exe children running.
     wpid=""
@@ -29,8 +40,7 @@ cleanup() {
     if [[ -n "$wpid" ]]; then
       taskkill //F //T //PID "$wpid" >/dev/null 2>&1 || true
     else
-      pkill -TERM -P "$pid" 2>/dev/null || true
-      kill "$pid" 2>/dev/null || true
+      kill_tree "$pid"
     fi
   done
   wait 2>/dev/null || true
@@ -46,5 +56,16 @@ if [[ -f "$FRONTEND_DIR/package.json" ]] && have_npm; then
 else
   warn "frontend not available; backend only on http://localhost:$PORT"
 fi
-# Exit when either process exits (bash >= 4.3 has wait -n).
-wait -n "${pids[@]}" 2>/dev/null || wait
+# Stop when either server stops. This polls: the bash that macOS ships (3.2) has no "wait -n", and
+# "wait -n ... || wait" kept waiting for the other server whenever the first one had crashed.
+while [[ "$stopping" -eq 0 ]]; do
+  for pid in "${pids[@]}"; do
+    kill -0 "$pid" 2>/dev/null || break 2
+  done
+  sleep 1 || true
+done
+if [[ "$stopping" -eq 0 ]]; then
+  warn "one of the two servers stopped (see its messages above), so the other one is stopped too"
+  exit 1
+fi
+exit 130

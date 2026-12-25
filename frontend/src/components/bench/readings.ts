@@ -1,5 +1,5 @@
 /** Turns raw model scores into words for the bench screen. Nothing here feeds a safety check. */
-import type { OverlaySeat, VisionOverlay } from "../../lib/contracts";
+import type { OverlaySeat, OverlayTrack, VisionOverlay } from "../../lib/contracts";
 
 /** "seen" is deliberately not green: an unvalidated model must never look like an all-clear. */
 export type Tone = "alert" | "seen" | "none";
@@ -7,23 +7,49 @@ export type Tone = "alert" | "seen" | "none";
 export interface Reading {
   text: string;
   tone: Tone;
-  /** 0..1 score of the winning class, or null when there is no score. */
+  /** 0..1 score behind the words (for "not secured": those classes together), or null when there is none. */
   score: number | null;
   note?: string;
 }
 
-const RESTRAINT: Record<string, [string, Tone]> = {
-  OPEN: ["Bar up", "alert"],
-  PARTIAL: ["Bar halfway", "alert"],
-  CLOSED: ["Bar looks down", "seen"],
-  LOCKED: ["Bar looks down and locked", "seen"],
-  UNKNOWN: ["Not sure", "none"],
+interface Kind {
+  words: Record<string, [string, Tone]>;
+  /** The classes that mean "not secured". The first one wins when two score the same. */
+  hazards: readonly string[];
+  /** The classes that mean "secured". */
+  secure: readonly string[];
+}
+const RESTRAINT: Kind = {
+  words: {
+    OPEN: ["Bar up", "alert"],
+    PARTIAL: ["Bar halfway", "alert"],
+    CLOSED: ["Bar looks down", "seen"],
+    LOCKED: ["Bar looks down and locked", "seen"],
+    UNKNOWN: ["Not sure", "none"],
+  },
+  hazards: ["OPEN", "PARTIAL"],
+  secure: ["CLOSED", "LOCKED"],
 };
-const BELT: Record<string, [string, Tone]> = {
-  UNBUCKLED: ["Belt off", "alert"],
-  BUCKLED: ["Belt looks buckled", "seen"],
-  NOT_VISIBLE: ["Belt not visible", "none"],
+const BELT: Kind = {
+  words: {
+    UNBUCKLED: ["Belt off", "alert"],
+    BUCKLED: ["Belt looks buckled", "seen"],
+    NOT_VISIBLE: ["Belt not visible", "none"],
+  },
+  hazards: ["UNBUCKLED"],
+  secure: ["BUCKLED"],
 };
+
+/**
+ * The backend's own rule (decide() in backend/app/vision/restraint.py and belt.py): the classes that mean "not
+ * secured" win when together they reach this score, whichever single class scores highest. A bar halfway splits
+ * its score between OPEN and PARTIAL, so "down and locked" can be the highest single score while the app itself
+ * calls the bar up. The scores arrive rounded to four places. That never takes a sum that reached 0.5 below 0.5
+ * (backend/tests/bench/test_rehearse.py checks it), so the screen is never less strict than the backend here.
+ */
+export const HAZARD_MIN = 0.5;
+/** A note of the live feed: the webcam was lost and came back, and nobody has begun checks since. */
+export const WEBCAM_BACK = "webcam came back";
 
 /** After "Can't see", the view must stay clear this long before readings come back. */
 export const CLEAR_MS = 1000;
@@ -52,23 +78,59 @@ function cannotSee(s: OverlaySeat): Reading | null {
   return why ? { text: "Can't see", tone: "none", score: null, note: why } : null;
 }
 
+/** `state` is what the app itself decided from the same scores. The words here are never more reassuring than it. */
 function fromProbs(
   probs: Record<string, number> | null | undefined,
   gate: string | null | undefined,
-  words: Record<string, [string, Tone]>,
+  state: string | null | undefined,
+  notLoaded: boolean | undefined,
+  { words, hazards, secure }: Kind,
 ): Reading {
-  if (!probs)
+  const note = gate === "passed" ? undefined : "unvalidated model";
+  const of = (name: string) => probs?.[name] ?? 0;
+  const risk = hazards.reduce((sum, name) => sum + of(name), 0);
+  // 1. Not secured: the app decided so, or its rule says so for the scores that arrived.
+  const decided = state && hazards.includes(state) ? state : null;
+  if (decided || (probs && risk >= HAZARD_MIN)) {
+    const [text, tone] = words[decided ?? hazards.reduce((a, b) => (of(b) > of(a) ? b : a))];
+    return { text, tone, score: probs ? Math.min(1, risk) : null, note };
+  }
+  if (!probs) {
+    if (notLoaded)
+      return { text: "Model file did not load", tone: "none", score: null, note: "the Terminal says why" };
     return { text: gate ? "No reading on this frame" : "No model yet", tone: "none", score: null };
+  }
   const top = Object.entries(probs).reduce((a, b) => (b[1] > a[1] ? b : a));
-  const [text, tone] = words[top[0]] ?? ["Not sure", "none" as Tone];
-  return { text, tone, score: top[1], note: gate === "passed" ? undefined : "unvalidated model" };
+  // 2. Secured, said by a model that passed its gate: only when the app decided so too. Below the model's own
+  //    limit the app says "unknown", and so does the screen.
+  if (gate === "passed" && secure.includes(top[0]) && state && !secure.includes(state))
+    return { text: "Not sure", tone: "none", score: top[1], note: "score is below this model's limit" };
+  // Own names only: a class named "constructor" or "toString" would otherwise find a built-in part of every object
+  // and crash the screen. (hasOwnProperty.call and not Object.hasOwn, which older browsers do not have.)
+  const known = Object.prototype.hasOwnProperty.call(words, top[0]);
+  const [text, tone] = known ? words[top[0]] : ["Not sure", "none" as Tone];
+  return { text, tone, score: top[1], note };
 }
 
 export const restraintReading = (s: OverlaySeat): Reading =>
-  cannotSee(s) ?? fromProbs(s.readings?.restraint_probs, s.readings?.restraint_gate, RESTRAINT);
+  cannotSee(s) ??
+  fromProbs(
+    s.readings?.restraint_probs,
+    s.readings?.restraint_gate,
+    s.readings?.restraint_state,
+    s.readings?.restraint_not_loaded,
+    RESTRAINT,
+  );
 
 export const beltReading = (s: OverlaySeat): Reading =>
-  cannotSee(s) ?? fromProbs(s.readings?.belt_probs, s.readings?.belt_gate, BELT);
+  cannotSee(s) ??
+  fromProbs(
+    s.readings?.belt_probs,
+    s.readings?.belt_gate,
+    s.readings?.belt_state,
+    s.readings?.belt_not_loaded,
+    BELT,
+  );
 
 const detectorOff = (o: Pick<VisionOverlay, "model">) => o.model.detector.endsWith("(unavailable)");
 
@@ -81,20 +143,33 @@ export function personText(s: OverlaySeat, o: Pick<VisionOverlay, "model">): str
 }
 
 /** Phones are normal object detections: this seat's phone object, or its rider flagged as holding one. */
-export function phoneReading(s: OverlaySeat, o: Pick<VisionOverlay, "tracks" | "model" | "notes">): Reading {
+export function phoneReading(
+  s: OverlaySeat,
+  o: Pick<VisionOverlay, "tracks" | "model" | "notes" | "seats">,
+): Reading {
   const hidden = cannotSee(s);
   if (hidden) return hidden;
   if (detectorOff(o))
     return { text: "Can't check", tone: "none", score: null, note: "object detector not running" };
   // "new" boxes are one-frame guesses; "lost" ones are no longer in the picture.
   const live = o.tracks.filter((t) => !t.flags.includes("lost") && !t.flags.includes("new"));
-  const phones = live.filter((t) => t.kind === "object" && t.article_class === "PHONE" && t.seat_id === s.seat_id);
-  const held = live.some((t) => t.kind === "person" && t.seat_id === s.seat_id && t.flags.includes("phone_in_hand"));
+  const isPhone = (t: OverlayTrack) => t.kind === "object" && t.article_class === "PHONE";
+  const holdsOne = (t: OverlayTrack) => t.kind === "person" && t.flags.includes("phone_in_hand");
+  const best = (boxes: OverlayTrack[]) => (boxes.length ? Math.max(...boxes.map((p) => p.conf)) : null);
+  const phones = live.filter((t) => isPhone(t) && t.seat_id === s.seat_id);
+  const held = live.some((t) => holdsOne(t) && t.seat_id === s.seat_id);
   if (phones.length || held)
+    return { text: held ? "Phone in hand" : "Phone seen", tone: "alert", score: best(phones) };
+  // A phone between the seat areas, or held out to the side, is in no seat. The app still saw a phone, so no seat
+  // may say "No phone detected".
+  const shown = new Set(o.seats.map((seat) => seat.seat_id));
+  const near = live.filter((t) => (isPhone(t) || holdsOne(t)) && (t.seat_id === null || !shown.has(t.seat_id)));
+  if (near.length)
     return {
-      text: held ? "Phone in hand" : "Phone seen",
+      text: "Phone seen near the seats",
       tone: "alert",
-      score: phones.length ? Math.max(...phones.map((p) => p.conf)) : null,
+      score: best(near.filter(isPhone)),
+      note: "outside the seat areas",
     };
   // The app does not say which rider's hands it could not read, so no seat may claim "no phone".
   if (o.notes.includes("phone check failed"))

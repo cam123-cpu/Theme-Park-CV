@@ -2,7 +2,7 @@
 # ClearToDispatch setup (bash: Linux, macOS, Git Bash on Windows).
 #
 # Idempotent and fast on re-runs:
-#   1. create .venv if missing (Python >= 3.11)
+#   1. create .venv if missing, or made with a Python that does not fit (it needs Python 3.11 to 3.14)
 #   2. pip install backend/requirements.lock (--require-hashes; Python 3.11 or CTD_NO_LOCK=1:
 #      loose backend/requirements.txt) when it changed (hash stamp in .venv)
 #   3. npm ci/install in frontend/ when package-lock.json changed
