@@ -10,6 +10,7 @@ domain raises a ``model.health`` FAULT instead of treating "no detections" as
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -19,7 +20,7 @@ import numpy as np
 
 from app.loose_articles.taxonomy import map_detector_label
 
-from .model_table import BY_FILENAME, allow_unverified, verify_cached
+from .model_table import BY_FILENAME, ModelSpec, allow_unverified, verify_bytes, verify_cached
 from .onnx_guard import load_checked_onnx
 from .paths import SETUP_INSTRUCTIONS, models_dir
 
@@ -216,6 +217,7 @@ class YoloxOnnxDetector:
         num_threads: int = 4,
         version: str | None = None,
         person_score_threshold: float = PERSON_BLUR_MIN_SCORE,
+        spec: ModelSpec | None = None,
     ) -> None:
         import onnxruntime as ort  # optional dependency
 
@@ -227,6 +229,8 @@ class YoloxOnnxDetector:
         # Bytes, not the path: refused if the model uses external data (onnx_guard), and the
         # bytes checked are the bytes loaded.
         model_bytes = load_checked_onnx(self.model_path)
+        if spec is not None and (problem := verify_bytes(model_bytes, spec)) is not None:
+            raise ValueError(f"the file changed after it was checked ({problem})")
         self._session = ort.InferenceSession(model_bytes, sess_options=opts, providers=["CPUExecutionProvider"])
         inp = self._session.get_inputs()[0]
         self._input_name = inp.name
@@ -284,7 +288,10 @@ def detector_candidates(directory: Path | None = None) -> list[DetectorCandidate
     """Detector files present in ``directory``, in preference order, with verification result."""
     d = directory or models_dir()
     out: list[DetectorCandidate] = []
-    for filename in DETECTOR_MODELS:
+    wanted = os.environ.get("CTD_DETECTOR", "")
+    if wanted and wanted not in DETECTOR_MODELS:
+        log.warning("CTD_DETECTOR=%s is not one of %s; ignored", wanted, ", ".join(DETECTOR_MODELS))
+    for filename in sorted(DETECTOR_MODELS, key=lambda f: f != wanted):  # the wanted one first, else as listed
         p = d / filename
         if not p.is_file():
             continue
@@ -318,7 +325,8 @@ def create_detector(directory: Path | None = None, **kwargs) -> Detector:
             problems.append(f"{c.path.name} failed verification ({c.problem}); re-run download_models.py")
             continue
         try:
-            det = YoloxOnnxDetector(c.path, name=c.name, version=c.version, **kwargs)
+            spec = BY_FILENAME[c.path.name] if c.problem is None else None  # None: unverified, allowed by env
+            det = YoloxOnnxDetector(c.path, name=c.name, version=c.version, spec=spec, **kwargs)
         except ImportError:
             return UnavailableDetector("onnxruntime is not installed (pip install onnxruntime)")
         except Exception as e:  # corrupt file, wrong opset, ...

@@ -228,8 +228,10 @@ class ByteTracker:
         self._last_t: float | None = None
         self.tracks: list[KTrack] = []
 
-    def reset(self) -> None:
-        self._next_id = 1
+    def reset(self, *, restart_ids: bool = True) -> None:
+        """``restart_ids=False`` when something outside still remembers the old ids."""
+        if restart_ids:
+            self._next_id = 1
         self._last_t = None
         self.tracks = []
 

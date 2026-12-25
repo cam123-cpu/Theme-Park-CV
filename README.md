@@ -42,8 +42,8 @@ Three people, three separate jobs, each with their own AI agent. **Read your own
 **Goal, about 2 weeks:** a webcam on a two-seat mock ride shows, live and per seat, whether the lap bar is down, the belt is
 buckled and a phone is out, using models trained on our own footage.
 
-**Where we are:** the simulator, dashboard, video pipeline and training code work. There is **no real footage yet**, so no model
-is reliable on a real seat, and there is no belt model at all.
+**Where we are:** the simulator, dashboard, video pipeline and training code work, and the app can load a belt model. There is
+**no real footage yet**, so no model is reliable on a real seat, and nobody has trained a belt model yet.
 
 | Days | What happens |
 |---|---|
@@ -93,6 +93,7 @@ the ride manufacturer's involvement and independent safety validation (see [Safe
 | Windows (PowerShell) | `scripts\run_demo.ps1` (if scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1`) |
 | Linux / macOS / Git Bash | `scripts/run_demo.sh` |
 | With make | `make demo` |
+| **Two chairs and a webcam** | `scripts/run_bench.sh` (Windows: `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`), see [JOSEPH.md](docs/team/JOSEPH.md) |
 
 Then open **http://localhost:8000**.
 
@@ -163,8 +164,8 @@ with `evidence.note = "not observed"`.
 | Check / signal | Simulator mode | Video mode |
 |---|---|---|
 | Person detection, seat occupancy | Simulated (confidences synthesized from lighting and occlusion, with seeded noise) | **Real** YOLOX-Nano person detections. A seat with no detected person is reported EMPTY at 0.6 confidence, below `occupancy_min_conf` 0.7, so it becomes UNKNOWN and holds. A detector miss can never certify a seat as empty. With the detector unavailable every seat is UNKNOWN at 0.0 |
-| Lap bar / restraint | Simulated | **Placeholder**: always UNKNOWN, "not observed by this camera" (no trained restraint model exists). Cannot be overridden. Loads `models/restraint_classifier.onnx` only if you supply one |
-| Seatbelt | Simulated | Not implemented: NOT_VISIBLE, so UNKNOWN for occupied seats. Cannot be overridden |
+| Lap bar / restraint | Simulated | **Placeholder** without `models/restraint_classifier.onnx`: always UNKNOWN, "not observed by this camera". Cannot be overridden. With a model that has not passed its gate, it can only add a HOLD (open or partly closed), never a PASS |
+| Seatbelt | Simulated | **Placeholder** without `models/belt_classifier.onnx` (nobody has trained one yet): NOT_VISIBLE, so UNKNOWN for occupied seats. Cannot be overridden. A model must pass its gate before BUCKLED is ever reported |
 | Posture | Simulated | Rules on MediaPipe keypoints (if installed), otherwise a bbox heuristic. Both are unevaluated, so confidence is capped at 0.6 (below `pass_min_conf` 0.8): posture can never PASS on its own |
 | Loose articles | Simulated objects and locations | **Real** COCO detections mapped to article classes (phone, bag, bottle, umbrella, plush, some handhelds). COCO has no hat, keys, sunglasses, camera or clothing class |
 | Air gates | Simulated | Not observed: UNKNOWN, cannot be overridden |
@@ -444,10 +445,10 @@ cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e
 # Frontend: typecheck, vitest unit tests, ESLint
 cd frontend && npm run typecheck && npm test && npm run lint
 
-# Frontend end to end: Playwright, 8 specs in frontend/e2e (all-clear, HOLD, fault flows, loose
+# Frontend end to end: Playwright, 10 specs in frontend/e2e (bench demo screen, all-clear, HOLD, fault flows, loose
 # articles, replay, audit export, clean console, stream lost). Needs `npx playwright install chromium`
 # once. Starts its own backend on :8010 unless CTD_BASE_URL points at a running server.
-cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT)
+cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT, then without the bench screen test)
 
 # Verify an exported audit bundle offline (recomputes the keyed chain, signed manifest, config and
 # snapshot hashes and summary counters; ignores the bundle's own chain_verification block).
@@ -567,14 +568,14 @@ every check and on the audit export.
 `run_demo` scripts start uvicorn from `backend/`.
 
 ```bash
-CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts/run_demo.sh    # 1 car x 1 row x 2 seats, webcam:0
-# PowerShell: $env:CTD_RIDE_CONFIG = "$PWD\config\rides\webcam_bench.yaml"; scripts\run_demo.ps1
+CTD_ALLOW_WEBCAM=1 CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts/run_demo.sh    # 1 car x 1 row x 2 seats, webcam:0
+# PowerShell: $env:CTD_ALLOW_WEBCAM = "1"; $env:CTD_RIDE_CONFIG = "$PWD\config\rides\webcam_bench.yaml"; scripts\run_demo.ps1
 ```
 
 `config/rides/webcam_bench.yaml` is a two-chair bench for webcam experiments. Its simulator layout has
 only two seats, so most scenarios and fault presets, which name seats such as C2-R1-S2, do not apply to it.
 
-Other environment variables: `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
+Other environment variables: `CTD_DETECTOR=yolox_s.onnx` (use the larger detector first), `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
 `CTD_UPLOAD_DIR` (default `data/uploads`), `CTD_MODELS_DIR`, `CTD_SAMPLE_DATA_DIR`, and
 `CTD_BACKEND` (Vite dev proxy target).
 
@@ -612,7 +613,8 @@ python scripts/download_models.py --all     # + YOLOX-S ONNX (~36 MB) + MediaPip
 python scripts/download_models.py --check   # verify size + SHA-256 of what is present
 ```
 
-Optional pose support (not installed by `setup.sh` / `setup.ps1`; without it the bbox heuristic is used):
+Optional pose support (without it the bbox heuristic is used): `scripts/setup.sh --with-pose` or `scripts\setup.ps1 -WithPose`.
+`run_bench` does this for you. By hand:
 
 ```bash
 pip install --no-deps mediapipe && pip install absl-py flatbuffers matplotlib sounddevice
@@ -622,15 +624,19 @@ The `--no-deps` is deliberate, because MediaPipe's `opencv-contrib-python` depen
 `opencv-python-headless` (DECISIONS #4); the second command installs the runtime dependencies it
 still needs.
 
-| Model | Use | License |
+| Model | Use | License of the code (for the weights, see below) |
 |---|---|---|
 | YOLOX-Nano ONNX (Megvii, release 0.1.1rc0) | Person and loose-article detection (default) | Apache-2.0 |
 | YOLOX-S ONNX (Megvii) | Optional; used only if Nano is absent. Too slow for 10 Hz on CPU | Apache-2.0 |
 | MediaPipe Pose Landmarker lite (Google) | Optional rider keypoints for posture | Apache-2.0 |
-| Restraint classifier | **Does not exist.** A placeholder reports UNKNOWN. An IO contract for a model you train yourself is in `backend/app/vision/restraint.py` | n/a |
+| Lap-bar, belt and phone classifiers | Trained by us, never committed. Without the file, a placeholder reports UNKNOWN (the phone check then uses the detector only) | see below |
+
+**Not cleared for commercial use.** An open license on the code does not settle the weights or the photos they were trained on.
+[docs/MODEL_CARD_licences.md](docs/MODEL_CARD_licences.md) lists every model and dataset, and marks most of the weights "ask a lawyer".
+Do that before selling anything built on them.
 
 **Why not Ultralytics YOLO:** it is AGPL-3.0, or requires a paid enterprise license, which would create
-license risk for any future commercial use. YOLOX plus onnxruntime is permissively licensed and runs
+license risk for any future commercial use. The YOLOX and onnxruntime code is permissively licensed and runs
 at about 14 ms per frame on CPU on an idle development machine (see CV_PIPELINE §5).
 
 Without weights, the app still starts. Simulator mode is unaffected, and video mode reports a
@@ -705,6 +711,7 @@ list, failure modes, and what a real pilot would require are in
 
 **No license has been chosen yet**, and the repository has no LICENSE file. Until one is added, no
 rights to use, copy or distribute the code are granted. Third-party components keep their own
-licenses: YOLOX and MediaPipe are Apache-2.0, and the npm and PyPI dependencies have their respective
+licenses: the YOLOX and MediaPipe code is Apache-2.0 (model weights are a separate question, see
+[docs/MODEL_CARD_licences.md](docs/MODEL_CARD_licences.md)), and the npm and PyPI dependencies have their respective
 licenses. Do not add theme-park footage or footage of identifiable members of the public to this
 repository (see `sample_data/README.md`).

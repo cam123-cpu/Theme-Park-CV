@@ -486,7 +486,11 @@ def test_upload_in_use_uses_canonical_name(tmp_path):
         ctx = c.app.state.ctx
         stored = tmp_path / "uploads" / up["filename"]
         assert _canonical(stored) in uploads_in_use(ctx)
+        # A second name for the same file. On Windows and most Macs the upper-case name already is one.
         upper = stored.with_name(stored.name.upper())
-        if upper.exists():  # case-insensitive filesystem (Windows, default macOS)
-            assert _canonical(upper) == _canonical(stored)
-            assert os.path.normcase(str(upper.resolve())) == _canonical(stored)
+        if not upper.exists():
+            os.link(stored, upper)
+        assert _canonical(upper) == _canonical(stored)
+        other = stored.with_name("other.mp4")
+        other.write_bytes(stored.read_bytes())  # same content, different file
+        assert _canonical(other) != _canonical(stored)

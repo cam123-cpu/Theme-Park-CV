@@ -40,16 +40,13 @@ test-backend: ## backend pytest
 test-frontend: ## frontend typecheck + vitest
 	cd "$(ROOT)/frontend" && npm run typecheck && npm test
 
-e2e: ## Playwright e2e against a demo server on :$(PORT) (starts one if none is running)
+e2e: ## Playwright e2e on :$(PORT) and the next port (a server already on :$(PORT) is reused, without the bench test)
 	@bash "$(ROOT)/scripts/setup.sh" --no-models
 	@set -e; cd "$(ROOT)/frontend"; \
 	if "$(PY)" -c 'import socket,sys; s=socket.socket(); s.settimeout(0.5); sys.exit(0 if s.connect_ex(("127.0.0.1",$(PORT)))==0 else 1)'; then \
-	  echo "using server already on :$(PORT)"; CTD_BASE_URL=http://localhost:$(PORT) npx playwright test; \
+	  echo "using server already on :$(PORT). The bench screen is not tested this way: stop that server to test it too"; CTD_BASE_URL=http://localhost:$(PORT) npx playwright test; \
 	else \
-	  mkdir -p test-results; CTD_SKIP_SETUP=1 bash "$(ROOT)/scripts/run_demo.sh" >"$(ROOT)/frontend/test-results/e2e-server.log" 2>&1 & pid=$$!; \
-	  trap 'kill $$pid 2>/dev/null || true' EXIT; \
-	  for i in $$(seq 1 60); do curl -sf "http://127.0.0.1:$(PORT)/api/health" >/dev/null && break; sleep 0.5; done; \
-	  CTD_BASE_URL=http://localhost:$(PORT) npx playwright test; \
+	  CTD_E2E_PORT=$(PORT) npx playwright test; \
 	fi
 
 eval: ## simulator evaluation -> eval/reports/latest.{json,html}

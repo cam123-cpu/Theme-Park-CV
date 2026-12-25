@@ -359,6 +359,38 @@ def test_m5_create_detector_falls_back_on_load_failure(tmp_path, monkeypatch):
     assert "fell back to yolox_s.onnx" in det.notes[0] and "bad opset" in det.notes[0]
 
 
+@pytest.mark.parametrize("filename", ["yolox_nano.onnx", "pose_landmarker_lite.task"])
+def test_m5_file_swapped_between_check_and_load_is_refused(tmp_path, monkeypatch, filename):
+    """The check passed, then the file was replaced: the bytes that are loaded are checked again."""
+    import app.vision.detectors as dmod
+    import app.vision.pose as pmod
+
+    real = models_dir() / filename
+    if not real.is_file():
+        pytest.skip(f"{filename} not downloaded")
+    if filename.endswith(".task"):
+        pytest.importorskip("mediapipe")
+    mod, create = (dmod, dmod.create_detector) if filename.endswith(".onnx") else (pmod, pmod.create_pose_estimator)
+    f = tmp_path / filename
+    f.write_bytes(real.read_bytes())
+    ok = create(tmp_path)
+    assert ok.available  # untouched file: loads
+    getattr(ok, "close", lambda: None)()
+
+    data = bytearray(real.read_bytes())
+    data[len(data) // 2] ^= 1  # one changed weight: same size, still a working model
+    f.write_bytes(data)
+    monkeypatch.setattr(mod, "verify_cached", lambda p, spec: None)  # the earlier check said "fine"
+    bad = create(tmp_path)
+    assert not bad.available and "changed after it was checked" in bad.error
+
+
+def test_status_names_the_belt_model_only_when_its_file_is_there(tmp_path):
+    assert vision_status(tmp_path)["belt_model"] == "none"
+    (tmp_path / "belt_classifier.onnx").write_bytes(b"x")
+    assert vision_status(tmp_path)["belt_model"] == "onnx:belt_classifier.onnx"
+
+
 def test_m5_unverified_allowed_only_by_env(tmp_path, monkeypatch):
     (tmp_path / "yolox_nano.onnx").write_bytes(b"x")
     monkeypatch.setenv(model_table.ALLOW_UNVERIFIED_ENV, "1")
