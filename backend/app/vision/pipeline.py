@@ -514,6 +514,7 @@ class VideoSource:
         self.last_hand_crops = 0
         self._last_person_count = 0
         self._hand_rr: dict[str, int] = {}
+        self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
@@ -991,6 +992,12 @@ class VideoSource:
         if light < hc.min_lighting_score or global_occ > hc.max_global_occlusion or fps < hc.min_fps or calib_mismatch:
             status = CameraStatus.DEGRADED
         notes = list(getattr(self.detector, "notes", None) or [])
+        # A hand check that failed must not end as "no loose articles": block until that person's
+        # hands are read again or the person has left.
+        self._hand_unread &= {t.track_id for t in self.person_tracker.live()}
+        hands_ok = not self._hand_unread
+        if not hands_ok:
+            notes.append("phone check failed: a rider's hands could not be read, check for phones in person")
         slow = self._too_slow_message()
         if slow:
             notes.append(slow)
@@ -1004,7 +1011,7 @@ class VideoSource:
             dropped_frames=self.dropped_frames,
             lighting_score=round(light, 3),
             global_occlusion=round(global_occ, 3),
-            model_available=model_ok,
+            model_available=model_ok and hands_ok,
             model_name=self.detector.name,
             model_version=self.detector.version,
             error="; ".join(e for e in (calib_msg, model_err, *notes) if e) or None,
@@ -1140,10 +1147,14 @@ class VideoSource:
                 break
             tc = time.perf_counter()
             self._hand_rr[region[0]] = fid
+            unread: set[str] = set()
             try:
-                out += detect_articles_in_crops(self.detector, frame, [region])
+                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread)
             except Exception as e:
                 log.warning("wrist-crop detection failed: %s", e)
+                unread.add(region[0])
+            self._hand_unread.discard(region[0])
+            self._hand_unread |= unread
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
