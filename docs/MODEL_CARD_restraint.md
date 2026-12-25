@@ -56,8 +56,15 @@ turns LOCKED into CLOSED, a hidden restraint becomes NOT_VISIBLE. Domain randomi
   gradients, gamma, colour cast, desaturation, cast shadows, glare, motion / defocus blur, resolution loss
   (32–170 px source), sensor noise, JPEG q25–95;
 * occluders (neighbour heads and arms, operator torso);
-* backgrounds: procedural, 1,098 person-free patches of the demo clips (`training/synth/bg_patches.py`,
-  YOLOX persons masked at score ≥ 0.10), and from r4 on real TRAIN-split crops labelled no-restraint.
+* backgrounds: procedural, 1,098 patches of the demo clips (`training/synth/bg_patches.py`, YOLOX persons masked
+  at score ≥ 0.10; the detector misses people, so some patches do contain people), and from r4 on real
+  TRAIN-split crops labelled no-restraint.
+* **Known leak:** four of those demo clips (i305, gatekeeper, ttd, bleachers) also supply real TEST crops. Sets
+  r1–r4 used their patches as backgrounds, r3 and r4 also as photo textures, so the test numbers below may be
+  too good. The size of the effect was not measured. The renderer now draws procedural backgrounds by default
+  and refuses patches of any clip that a manifest tests on. All current demo clips are test clips, so
+  rebuilding r3 stops with that error. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
+  old sets (r3 checked: the first 40 images are byte-identical).
 
 Sets r1 (plain), r2 (+ rider framing and standing-person negatives), r3 (+ photo textures, up-weighted dark /
 low-res / phone / hands-on-bar) and r4 (+ real train negatives as backgrounds, more OPEN / PARTIAL / empty).
