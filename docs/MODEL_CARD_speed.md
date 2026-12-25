@@ -102,7 +102,9 @@ covered 1 and glare 3.
 
 **Lap bar, drawn:** open or partial called closed, confidently, in 2 of 325 before spoiling and at most 8 of 325 after (motion
 blur level 4). Counting unsure answers too, it was 30 before and at most 70 after (motion blur level 4), 68 in strong
-glare. A hidden bar was called closed, confidently, in 5 of 291 before and at most 9 after.
+glare. A hidden bar was called closed, confidently, in 5 of 291 before and at most 9 after. Mistakes in the safer direction (a bar
+called open or partial when it was not), confidently: 15 of 675 before and at most 28 after (tiny, level 4). On the real pictures
+that was at most 1 of 230.
 
 **Belt, drawn (trial model):** never confidently wrong about an unbuckled belt (0 of 46 at every setting), but only because it is
 almost never sure of anything. Without the 0.9 limit it called 13 of 46 unbuckled belts buckled before spoiling, and at most
