@@ -9,6 +9,8 @@ also your backup if the webcam fails.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
 Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` running in another window as the backup.
+While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window (add `--port 8010` if the demo uses it) walks you
+through these rows, twice, and says **SHOW IT** or **DO NOT SHOW** for each.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
 
 | # | Do | The seat should show | Say |
