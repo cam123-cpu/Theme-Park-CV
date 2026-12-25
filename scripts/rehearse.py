@@ -1,7 +1,7 @@
 """Rehearse the bench demo: it tells you what to do, watches the live app, and says which rows are ready to show.
 
     scripts/run_bench.sh                                     # start the demo first, in another window
-    .venv/bin/python scripts/rehearse.py                     # add --port 8010 if the demo uses that port
+    .venv/bin/python scripts/rehearse.py                     # add --port and its number if the demo uses another one
     .venv/bin/python scripts/rehearse.py --auto --wait 10    # alone: no Enter needed. It beeps, and a Mac speaks
 
 (Windows: .venv\\Scripts\\python.) Everyone sitting does the same thing in each step. Alone? Add --seat C1-R1-S1.
@@ -41,31 +41,44 @@ NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this
 
 DOWN = {BAR["CLOSED"], BAR["LOCKED"]}
 BUCKLED = {BELT["BUCKLED"]}
+# Somebody sits there in every step. "No person detected" would wave the seat through as empty.
+SEATED = ({PERSON}, {NOBODY})
+# These chairs have no lock, so "down and locked" claims what nobody can see. The demo script says: it "looks down".
+LOOKS_DOWN = ({BAR["CLOSED"]}, {BAR["LOCKED"]})
 # (what to do, {reading: (right answers, dangerous answers)}). Dangerous = it looks fine while it is not.
 STEPS = [
     ("Sit down. Bar UP, belt OFF, hands empty", {
-        "person": ({PERSON}, {NOBODY}), "bar": ({BAR["OPEN"]}, DOWN), "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
-    ("Bar HALFWAY, belt ON", {"bar": ({BAR["PARTIAL"]}, DOWN), "belt": (BUCKLED, set())}),
-    ("Bar DOWN, belt OFF", {"bar": (DOWN, set()), "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
-    ("Bar DOWN, belt ON", {"bar": (DOWN, set()), "belt": (BUCKLED, set())}),
-    ("Hold a PHONE up in your hand", {"phone": ({IN_HAND, PHONE_SEEN}, {NO_PHONE})}),
-    ("Put the phone AWAY, hands empty", {"phone": ({NO_PHONE}, set())}),
+        "person": SEATED, "bar": ({BAR["OPEN"]}, DOWN), "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
+    ("Bar HALFWAY, belt ON", {"person": SEATED, "bar": ({BAR["PARTIAL"]}, DOWN), "belt": (BUCKLED, set())}),
+    ("Bar DOWN, belt OFF", {"person": SEATED, "bar": LOOKS_DOWN, "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
+    ("Bar DOWN, belt ON", {"person": SEATED, "bar": LOOKS_DOWN, "belt": (BUCKLED, set())}),
+    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN}, {NO_PHONE})}),
+    ("Put the phone AWAY, hands empty", {"person": SEATED, "phone": ({NO_PHONE}, set())}),
     ("COVER the camera with your hand", {
         "person": ({CANNOT_SEE}, {NOBODY}), "bar": ({CANNOT_SEE}, DOWN), "belt": ({CANNOT_SEE}, BUCKLED),
         "phone": ({CANNOT_SEE}, {NO_PHONE})}),
-    ("UNCOVER the camera and sit still", {"person": ({PERSON}, {NOBODY})}),
+    ("UNCOVER the camera and sit still", {"person": SEATED}),
 ]  # fmt: skip
 PHONE_UP, PHONE_AWAY = 4, 5  # "no phone" means nothing for a seat where the phone was never seen
+
+
+def _rows(*rows: tuple[int, str, list[tuple[int, str]]]) -> list[tuple[int, str, list[tuple[int, str]]]]:
+    """Adds the person line of each of its steps to every row: no row is ready while its seat says nobody sits there."""
+    return [(number, do, needs + [(step, "person") for step in sorted({step for step, _ in needs})
+                                  if (step, "person") not in needs]) for number, do, needs in rows]  # fmt: skip
+
+
 # The rows of the bench table in docs/DEMO_SCRIPT.md, and the lines each one needs: (step, reading).
-DEMO_ROWS = [
+DEMO_ROWS = _rows(
     (2, "One person sits down", [(0, "person")]),
     (3, "Bar up, then halfway", [(0, "bar"), (1, "bar")]),
     (4, "Bar down", [(2, "bar"), (3, "bar")]),
     (5, "Belt off, then on", [(step, "belt") for step in range(4)]),
     (6, "Hold up a phone, then put it away", [(PHONE_UP, "phone"), (PHONE_AWAY, "phone")]),
     (7, "Cover the camera", [(6, reading) for reading in READINGS]),
+    # All four lines leave "Can't see" together, so the person line shows that the readings are back.
     (8, "Uncover it", [(7, "person")]),
-]
+)
 
 SHOW, AGAIN, NOT_DONE, NO_MODEL_YET = "SHOW IT", "ONE MORE ROUND", "NOT REHEARSED", "NO MODEL YET"
 FEW, NOTHING, DO_NOT = "TOO FEW PICTURES", "PROVES NOTHING", "DO NOT SHOW"
@@ -132,7 +145,10 @@ def top_word(probs, gate, words: dict[str, str]) -> str:
 
 def hold_blocked(seat: dict, memory: dict[str, tuple[str, float]], now_ms: float) -> str | None:
     """Why this seat shows "Can't see" at this moment, or None. As holdBlocked() of the screen: it shows at once
-    and stays until the view has been clear for CLEAR_MS, so a view that flickers does not count as clear."""
+    and stays until the view has been clear for CLEAR_MS, so a view that flickers does not count as clear.
+    One difference is left: the screen also renews the hold from its 200 ms timer while the newest picture is a
+    covered one. Below about 7 pictures a second it can therefore say "Can't see" up to 0.4 s longer than this does,
+    which is at most one counted picture after an uncover."""
     readings = seat.get("readings")
     why = _text(readings.get("blocked")) if isinstance(readings, dict) else None
     if why:
@@ -187,6 +203,11 @@ def look(overlay, memory: dict, now_ms: float) -> dict[str, dict[str, str]] | No
     return {s["seat_id"]: answers(s, overlay, hold_blocked(s, memory, now_ms)) for s in seats}
 
 
+def _no_constant(name: str):
+    """NaN and Infinity are not JSON. The screen's JSON.parse drops a message that holds one, so it is no look here."""
+    raise ValueError(name)
+
+
 def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0) -> dict[str, dict[str, Counter]]:
     """{seat: {reading: how often each answer was given}} over the new pictures of the last ``seconds``.
     ``started`` is called when the getting-ready time is over. ``at_most`` stops after that many pictures."""
@@ -194,15 +215,16 @@ def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 
 
     seen: dict[str, dict[str, Counter]] = {}
     memory: dict[str, tuple[str, float]] = {}
-    last = None
+    last = object()  # no picture yet: also a first message without a frame number is a new picture
     counted = 0
     start = time.monotonic()
     # A new connection per step, so nothing old is waiting in it. No queue limit: with one, leaving while pictures
-    # are still waiting blocks for close_timeout.
-    with connect(url, max_size=None, max_queue=None, close_timeout=2) as feed:
+    # are still waiting blocks for close_timeout. No proxy: the app is on this computer, and a proxy setting in the
+    # terminal would send the connection somewhere else.
+    with connect(url, max_size=None, max_queue=None, close_timeout=2, proxy=None) as feed:
         while (left := start + wait_s + seconds - time.monotonic()) > 0:
             try:
-                message = json.loads(feed.recv(timeout=left))
+                message = json.loads(feed.recv(timeout=left), parse_constant=_no_constant)
             except TimeoutError:
                 break
             except ValueError:  # not JSON: not a message of the app
@@ -245,13 +267,15 @@ def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
                 danger = sum(total[w] for w in dangerous)
                 if n and total[NO_MODEL] == n:
                     verdict = NO_MODEL_YET
+                elif danger:  # before "too few pictures": one look that looked fine while it was not is enough
+                    verdict = DO_NOT
                 elif min(sum(c.values()) for c in rounds) < MIN_LOOKS:
                     verdict = FEW
-                elif min(shares) < SHOW_SHARE or danger:
+                elif min(shares) < SHOW_SHARE:
                     verdict = DO_NOT
                 else:
                     verdict = SHOW if len(rounds) >= MIN_ROUNDS else AGAIN
-                if number == PHONE_AWAY and verdict in (SHOW, AGAIN):
+                if (number, reading) == (PHONE_AWAY, "phone") and verdict in (SHOW, AGAIN):
                     up = [r["verdict"] for r in rows if (r["step_number"], r["reading"], r["seat"]) == (PHONE_UP, "phone", seat)]
                     proven = up[0] if up and up[0] in (SHOW, AGAIN) else NOTHING
                     verdict = min(verdict, proven, key=WORST_FIRST.index)
@@ -278,7 +302,7 @@ def demo_rows(rows: list[dict], seats: list[str]) -> list[dict]:
     return out
 
 
-def report(rows: list[dict], table: list[dict], models: dict[str, str] | None) -> str:
+def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, not_judged=(), models_changed=False) -> str:
     out, step = [], None
     for r in rows:
         if r["step"] != step:
@@ -298,18 +322,28 @@ def report(rows: list[dict], table: list[dict], models: dict[str, str] | None) -
     for t in table:
         out.append(f"  {t['row']}  {t['do']:<35}{t['verdict']}{'  (' + t['because'] + ')' if t['because'] else ''}")
     ready = sum(t["verdict"] == SHOW for t in table)
+    out.append(f"\n{ready} of {len(table)} rows are ready to show.")
+    if not_judged:
+        judged = ", ".join(sorted({r["seat"] for r in rows}))
+        out.append(f"That is for {judged} only. NOT judged: {', '.join(not_judged)}.")
     if models is None:
         found = "could not be read"
     else:
-        found = ", ".join(f"{name} {sha}" for name, sha in models.items()) or "none in this computer's models folder"
-    out.append(f"\n{ready} of {len(table)} rows are ready to show. Trained models: {found}.")
+        found = ", ".join(f"{name} {sha}" for name, sha in models.items()) or "none"
+    out.append(f"Model files in this computer's models folder now: {found}.")
+    if models_changed:
+        out.append("WARNING: the model files changed while you rehearsed. The app still runs the ones it read when it "
+                   "started.\nRestart scripts/run_bench.sh and rehearse again.")  # fmt: skip
+    else:
+        out.append("The app reads them when it starts: after you replace one, restart scripts/run_bench.sh, then rehearse again.")
     out.append("This is a rehearsal with these chairs, people and light, not an accuracy score.")
     return "\n".join(out)
 
 
 def model_fingerprints() -> dict[str, str] | None:
-    """{file: start of its SHA-256} of the trained models in this computer's models folder, so Cam can tell which
-    model was rehearsed. None when that cannot be read: the rehearsal result matters more."""
+    """{file: start of its SHA-256} of the trained models in this computer's models folder at this moment. The app
+    reads them when it starts, so these are the rehearsed models only if none was replaced since then.
+    None when they cannot be read, whatever the reason: the rehearsal result matters more."""
     try:
         from app.vision.belt import BELT_MODEL_FILE
         from app.vision.paths import models_dir
@@ -319,7 +353,7 @@ def model_fingerprints() -> dict[str, str] | None:
         folder = models_dir()
         files = [f for f in (RESTRAINT_MODEL_FILE, BELT_MODEL_FILE, PHONE_MODEL_FILE) if (folder / f).is_file()]
         return {f: hashlib.sha256((folder / f).read_bytes()).hexdigest()[:16] for f in files}
-    except (ImportError, OSError):
+    except Exception:  # anything at all: a missing package, a file that cannot be read, a broken models folder
         return None
 
 
@@ -358,16 +392,20 @@ def main(argv: list[str] | None = None) -> int:
 
     url = f"ws://127.0.0.1:{a.port}/ws/stream"
     looks: list[tuple[int, dict]] = []
+    everyone: list[str] = []
+    models_at_start = None
     try:
         seats = sorted(watch(url, 0, 3, at_most=1))  # the first live picture names the seats
         if not seats:
             print("The app runs, but there are no live camera readings. Start it with scripts/run_bench.sh.", file=sys.stderr)
             return 1
+        everyone = seats
         if a.seat:
             if a.seat not in seats:
                 print(f"There is no seat {a.seat}. Seats: {', '.join(seats)}.", file=sys.stderr)
                 return 1
             seats = [a.seat]
+        models_at_start = model_fingerprints()
         print(f"Seats: {', '.join(seats)}. In each step you get {a.wait:g} seconds to get into position, then hold still "
               f"for {a.seconds:g}.{' Stop with Ctrl+C.' if a.auto else ''}")  # fmt: skip
         for turn in range(1, a.rounds + 1):
@@ -389,7 +427,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nStopped.")
     except (OSError, WebSocketException) as e:
-        print(f"Lost the app on port {a.port} ({e}). Is scripts/run_bench.sh running? Another port? Add --port 8010.", file=sys.stderr)
+        print(f"Lost the app on port {a.port} ({e}). Is scripts/run_bench.sh running? On another port? Add --port and "
+              "its number.", file=sys.stderr)  # fmt: skip
         if not looks:
             return 1
     if not looks:
@@ -398,11 +437,18 @@ def main(argv: list[str] | None = None) -> int:
     rows = judge(looks, seats)
     table = demo_rows(rows, seats)
     models = model_fingerprints()
-    print(report(rows, table, models))
-    bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)
+    changed = models is not None and models_at_start is not None and models != models_at_start
+    not_judged = [s for s in everyone if s not in seats]
+    print(report(rows, table, models, not_judged, changed), flush=True)  # first: nothing below may lose it
+    result = {"show_share": SHOW_SHARE, "min_rounds": MIN_ROUNDS, "seats_judged": seats, "seats_not_judged": not_judged,
+              "models": models, "models_at_start": models_at_start, "demo_rows": table, "rows": rows}  # fmt: skip
     path = bench.BENCH_DIR / f"rehearsal_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    result = {"show_share": SHOW_SHARE, "min_rounds": MIN_ROUNDS, "models": models, "demo_rows": table, "rows": rows}
-    path.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    try:
+        bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    except OSError as e:
+        print(f"Could not save the result to {path} ({e}). The report above is complete.", file=sys.stderr)
+        return 0
     print(f"Saved: {path}")
     return 0
 
