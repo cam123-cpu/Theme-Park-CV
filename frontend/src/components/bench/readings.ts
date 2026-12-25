@@ -60,7 +60,10 @@ function fromProbs(
   if (!probs)
     return { text: gate ? "No reading on this frame" : "No model yet", tone: "none", score: null };
   const top = Object.entries(probs).reduce((a, b) => (b[1] > a[1] ? b : a));
-  const [text, tone] = words[top[0]] ?? ["Not sure", "none" as Tone];
+  // Own names only: a class named "constructor" or "toString" would otherwise find a built-in part of every object
+  // and crash the screen. (hasOwnProperty.call and not Object.hasOwn, which older browsers do not have.)
+  const known = Object.prototype.hasOwnProperty.call(words, top[0]);
+  const [text, tone] = known ? words[top[0]] : ["Not sure", "none" as Tone];
   return { text, tone, score: top[1], note: gate === "passed" ? undefined : "unvalidated model" };
 }
 

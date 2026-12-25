@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -84,10 +85,46 @@ def _list(value) -> list:
     return value if isinstance(value, list) else []
 
 
+# The screen (frontend/src/lib/vision.ts, normalizeOverlay) does not show a message without a picture size, a seat
+# without a name and three corner points, or a box without four numbers and an id. The four helpers below read a
+# message the same way, so a look here is a look at what the screen shows. The shared cases keep the two the same.
+
+
+def _num(value) -> float | None:
+    """A finite number as the screen reads one (true and "640" are not numbers), or None."""
+    if type(value) not in (int, float):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:  # a whole number too large for the screen to read
+        return None
+
+
+def _point(value) -> bool:
+    return isinstance(value, list) and len(value) >= 2 and _num(value[0]) is not None and _num(value[1]) is not None
+
+
+def _box_on_screen(track) -> bool:
+    if not isinstance(track, dict):
+        return False
+    box, name = track.get("bbox"), track.get("track_id")
+    if not isinstance(box, list) or len(box) < 4 or any(_num(x) is None for x in box[:4]):
+        return False
+    return _num(name) is not None or _text(name) is not None
+
+
+def _screen_order(names) -> list[str]:
+    """The names in the order the screen's JavaScript reads them: whole numbers first, smallest first, then the rest
+    as sent. It only matters when a class is named like a number and two scores are equal."""
+    whole = {n for n in names if isinstance(n, str) and len(n) <= 10 and n.isascii() and n.isdigit()
+             and str(int(n)) == n and int(n) < 2**32 - 1}  # fmt: skip
+    return sorted(whole, key=int) + [n for n in names if n not in whole]
+
+
 def top_word(probs, gate, words: dict[str, str]) -> str:
     """The class with the highest score, in the screen's words."""
-    usable = isinstance(probs, dict)
-    ok = {k: v for k, v in probs.items() if type(v) in (int, float) and 0 <= v <= 1} if usable else {}
+    probs = probs if isinstance(probs, dict) else {}
+    ok = {k: probs[k] for k in _screen_order(probs) if type(probs[k]) in (int, float) and 0 <= probs[k] <= 1}
     if not ok:
         return NO_READING if _text(gate) else NO_MODEL
     return words.get(max(ok, key=ok.get), NOT_SURE)
@@ -124,8 +161,8 @@ def answers(seat: dict, overlay: dict, blocked: str | None = None) -> dict[str, 
     taken = bool(_text(occupant)) or type(occupant) in (int, float)
     out["person"] = UNSURE_PERSON if _text(r.get("unsure")) else PERSON if taken else NOBODY
     in_hand = seen = False
-    for t in _list(overlay.get("tracks")):
-        flags = _list(t.get("flags")) if isinstance(t, dict) else ["lost"]
+    for t in filter(_box_on_screen, _list(overlay.get("tracks"))):
+        flags = _list(t.get("flags"))
         # "new" boxes are one-frame guesses; "lost" ones are no longer in the picture
         if "lost" in flags or "new" in flags or t.get("seat_id") != seat["seat_id"]:
             continue
@@ -140,9 +177,13 @@ def answers(seat: dict, overlay: dict, blocked: str | None = None) -> dict[str, 
     return out
 
 
-def look(overlay: dict, memory: dict, now_ms: float) -> dict[str, dict[str, str]]:
-    """{seat: {reading: answer}}: what the screen shows for this picture at this moment."""
-    seats = [s for s in _list(overlay.get("seats")) if isinstance(s, dict) and _text(s.get("seat_id"))]
+def look(overlay, memory: dict, now_ms: float) -> dict[str, dict[str, str]] | None:
+    """{seat: {reading: answer}}: what the screen shows for this picture at this moment. None for a message that the
+    screen does not show at all (no picture size): it is no look, and nothing in it is remembered."""
+    if not isinstance(overlay, dict) or not all((_num(overlay.get(side)) or 0) > 0 for side in ("width", "height")):
+        return None
+    seats = [s for s in _list(overlay.get("seats")) if isinstance(s, dict) and _text(s.get("seat_id"))
+             and sum(map(_point, _list(s.get("polygon")))) >= 3]  # fmt: skip
     return {s["seat_id"]: answers(s, overlay, hold_blocked(s, memory, now_ms)) for s in seats}
 
 
@@ -167,11 +208,12 @@ def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 
             except ValueError:  # not JSON: not a message of the app
                 continue
             overlay = message.get("data") if isinstance(message, dict) and message.get("type") == "vision" else None
-            if not isinstance(overlay, dict) or overlay.get("frame_id") == last:
+            now = time.monotonic()
+            # Every message the screen shows counts for "Can't see": also a repeated picture, and while getting ready.
+            said = look(overlay, memory, now * 1000)
+            if said is None or overlay.get("frame_id") == last:
                 continue
             last = overlay.get("frame_id")
-            now = time.monotonic()
-            said = look(overlay, memory, now * 1000)  # also while getting ready, so "Can't see" is remembered
             if now < start + wait_s:
                 continue
             if started:
@@ -304,6 +346,8 @@ def main(argv: list[str] | None = None) -> int:
     if not (2 <= a.seconds <= 120 and CLEAR_MS / 1000 <= a.wait <= 60):
         # shorter than CLEAR_MS, a "Can't see" from before the step could still be on the screen, unseen by this script
         ap.error("--seconds must be 2 to 120 and --wait 1 to 60")
+    if not 1 <= a.port <= 65535:
+        ap.error("--port must be 1 to 65535")
     try:
         from websockets.exceptions import WebSocketException
         from websockets.sync.client import connect  # noqa: F401

@@ -19,7 +19,8 @@ import {
 
 interface Case {
   name: string;
-  frames: { at: number; overlay: unknown; says: Record<string, Record<string, string>> }[];
+  /** `says` is null for a message that the screen does not show at all. */
+  frames: { at: number; overlay: unknown; says: Record<string, Record<string, string>> | null }[];
 }
 
 const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "readings.cases.json");
@@ -31,7 +32,11 @@ describe("bench screen words (cases shared with scripts/rehearse.py)", () => {
   it.each(cases)("$name", ({ frames }) => {
     const memory: BlockedMemory = new Map();
     for (const { at, overlay, says } of frames) {
-      const o = normalizeOverlay(overlay)!;
+      const o = normalizeOverlay(overlay);
+      if (o === null || says === null) {
+        expect(o, `at ${at} ms: only a message without a picture size is ignored`).toBe(says);
+        continue;
+      }
       const shown = { ...o, seats: holdBlocked(o.seats, memory, at) };
       const got = Object.fromEntries(
         shown.seats.map((s) => [

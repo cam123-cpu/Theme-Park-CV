@@ -21,13 +21,15 @@ CASES = json.loads((SCREEN / "readings.cases.json").read_text(encoding="utf-8"))
 WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.NO_PHONE,
          R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_SURE, R.NO_READING}  # fmt: skip
 SIT, HALFWAY, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = 0, 1, R.PHONE_UP, R.PHONE_AWAY, 6, 7
+SIZE = {"width": 100, "height": 100}  # the screen ignores a message without a picture size
+CORNERS = [[0, 0], [50, 0], [50, 100], [0, 100]]  # and a seat without three corner points
 
 
 def overlay(frame=1, bar="OPEN", belt="UNBUCKLED", **readings):
     r = {"restraint_probs": {bar: 0.9, "UNKNOWN": 0.1}, "restraint_gate": "not passed",
          "belt_probs": {belt: 0.8, "NOT_VISIBLE": 0.2}, "belt_gate": "not passed", **readings}  # fmt: skip
-    seats = [{"seat_id": s, "occupant": "P-1", "readings": r} for s in (A, B)]
-    return {"frame_id": frame, "model": {"detector": "yolox"}, "tracks": [], "notes": [], "seats": seats}
+    seats = [{"seat_id": s, "polygon": CORNERS, "occupant": "P-1", "readings": r} for s in (A, B)]
+    return {"frame_id": frame, **SIZE, "model": {"detector": "yolox"}, "tracks": [], "notes": [], "seats": seats}
 
 
 def looks(seat=A, **answers):
@@ -50,7 +52,8 @@ def test_it_says_what_the_screen_says(case):
 
 
 def test_every_word_is_in_a_shared_case_and_in_the_screen_code():
-    in_cases = {word for c in CASES for f in c["frames"] for seat in f["says"].values() for word in seat.values()}
+    said = [f["says"] for c in CASES for f in c["frames"] if f["says"] is not None]  # None: the screen ignores it
+    in_cases = {word for seats in said for seat in seats.values() for word in seat.values()}
     assert in_cases == WORDS  # no word is left untested, and the cases know no word that the helper does not
     code = (SCREEN / "readings.ts").read_text(encoding="utf-8")
     assert [w for w in sorted(WORDS) if f'"{w}"' not in code] == []
@@ -60,10 +63,20 @@ def test_every_word_is_in_a_shared_case_and_in_the_screen_code():
 
 
 def test_malformed_messages_do_not_crash_it():
-    for bad in ({}, {"seats": "x", "tracks": 5, "notes": "phone check failed"}, {"seats": [None, {"no": "id"}]}):
+    memory = {}
+    covered = overlay(blocked="camera looks covered")
+    for unseen in (None, "x", [], {}, {"width": 100}, {**covered, "height": 0}, {**covered, "width": "100"},
+                   {**covered, "width": True}, {**covered, "height": float("inf")}, {**covered, "width": 10**400}):  # fmt: skip
+        assert R.look(unseen, memory, 0) is None  # as the screen: without a picture size it is no picture at all
+    assert memory == {}  # and nothing in it is remembered
+    for bad in (SIZE, {**SIZE, "seats": "x", "tracks": 5, "notes": "phone check failed"},
+                {**SIZE, "seats": [None, {"no": "id"}, {"seat_id": A}, {"seat_id": A, "polygon": [[0, 0], [1, 1], "x"]}]}):  # fmt: skip
         assert R.look(bad, {}, 0) == {}
-    odd = {"seats": [{"seat_id": A, "occupant": 3, "readings": "x"}], "tracks": [None, {"flags": "lost", "seat_id": A}], "model": None}
+    odd = {**SIZE, "seats": [{"seat_id": A, "polygon": CORNERS, "occupant": 3, "readings": "x"}], "model": None,
+           "tracks": [None, {"flags": "lost", "seat_id": A}, {"flags": ["phone_in_hand"], "seat_id": A}]}  # fmt: skip
     assert R.look(odd, {}, 0) == {A: {"person": R.PERSON, "bar": R.NO_MODEL, "belt": R.NO_MODEL, "phone": R.NO_PHONE}}
+    wild = {"1" * 5000: 0.5, "²": 0.5, "OPEN": 0.5, 7: 0.5}  # names no number parser may choke on
+    assert R.top_word(wild, "not passed", R.BAR) == R.NOT_SURE
 
 
 # ---------------------------------------------------------------- judging
@@ -260,6 +273,34 @@ def test_watch_remembers_cant_see_from_the_getting_ready_time(feed):
     assert set(seen[A]["bar"]) == {R.CANNOT_SEE} and seen[A]["bar"].total() >= 3
 
 
+def test_watch_counts_only_what_the_screen_shows(feed):
+    def play(send, since):
+        for n in range(1, 11):
+            send({**overlay(100 + n, blocked="camera looks covered"), "width": 0})  # no picture size: the screen ignores it
+            send(overlay(n))
+
+    feed["play"] = play
+    seen = R.watch(feed["url"], 0, 1.0)
+    assert seen[A]["bar"] == Counter({"Bar up": 10})  # ten pictures, and the ignored "covered" ones left no trace
+
+
+def test_a_repeated_covered_picture_keeps_cant_see_on(feed):
+    def play(send, since):
+        while since() < 1.3:
+            send(overlay(1, blocked="camera looks covered"))  # the same picture, again and again
+            time.sleep(0.02)
+        for n in range(2, 12):
+            send(overlay(n))
+            time.sleep(0.02)
+
+    feed["play"] = play
+    seen = R.watch(feed["url"], 0, 1.9)
+    # The screen takes every message, so it says Can't see until a second after the LAST covered one (about 2.3 s),
+    # which is after the watching ends. Remembering the first one only (until 1.0 s), the clear pictures from 1.3 s
+    # on would count as "Bar up". A slow computer has 0.4 s of room at the end.
+    assert set(seen[A]["bar"]) == {R.CANNOT_SEE} and seen[A]["bar"].total() == 11
+
+
 # ---------------------------------------------------------------- the whole command
 
 
@@ -328,12 +369,23 @@ def test_an_app_that_stops_in_the_middle_still_gets_its_report(run, feed):
     assert {r["step_number"] for r in saved["rows"]} == {0} and "What to show" in out
 
 
-@pytest.mark.parametrize("args", [["--wait", "0.5"], ["--wait", "61"], ["--seconds", "1"], ["--rounds", "0"], ["--port", "x"]])
+@pytest.mark.parametrize(
+    "args",
+    [["--wait", "0.5"], ["--wait", "61"], ["--seconds", "1"], ["--rounds", "0"], ["--port", "x"], ["--port", "0"],
+     ["--port", "70000"], ["--port=-5"]],
+)  # fmt: skip
 def test_options_that_would_give_a_wrong_result_are_refused(args, capsys):
     """A getting-ready time under a second could miss a "Can't see" that the screen still shows."""
     with pytest.raises(SystemExit) as stop:
         R.main(args)
     assert stop.value.code == 2 and ": error: " in capsys.readouterr().err
+
+
+def test_a_port_setting_that_is_no_port_is_refused_too(monkeypatch, capsys):
+    monkeypatch.setenv("PORT", "80000")
+    with pytest.raises(SystemExit) as stop:
+        R.main([])
+    assert stop.value.code == 2 and "--port must be 1 to 65535" in capsys.readouterr().err
 
 
 def test_the_port_comes_from_the_same_setting_as_the_demo(monkeypatch, capsys, feed):
