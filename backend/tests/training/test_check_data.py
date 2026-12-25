@@ -36,6 +36,7 @@ def ready_set():
          for t, lab in (("restraint", "OPEN"), ("belt", "UNBUCKLED"), ("phone", "phone"))}  # fmt: skip
     s["restraint"] += [rec("restraint", i, "OPEN" if i % 2 else "PARTIAL", "test") for i in range(200)]
     s["belt"] += [rec("belt", i, "UNBUCKLED", "test") for i in range(200)]
+    s["belt"] += [rec("belt", i, "no_belt_visible", "test") for i in range(200)]
     s["phone"] += [rec("phone", i, "phone", "test") for i in range(50)]
     s["phone"] += [rec("phone", i, "no_phone", "test") for i in range(150)]
     return s
@@ -82,6 +83,33 @@ def test_one_short_of_the_test_day_is_not_ready(cd, tmp_path, capsys, task, labe
     assert code == 1 and need in out
     r = reasons(cd, tmp_path)
     assert r[task] and all(not v for t, v in r.items() if t != task)
+
+
+def with_hidden_belts(n):
+    s = ready_set()
+    s["belt"] = [r for r in s["belt"] if r["label"] != "no_belt_visible"]
+    s["belt"] += [rec("belt", i, "no_belt_visible", "test") for i in range(n)]
+    return s
+
+
+def test_no_hidden_belt_on_the_test_day_is_not_ready(cd, tmp_path, capsys):
+    s = with_hidden_belts(0)
+    s["belt"] += [rec("belt", i, "no_belt_visible", "train") for i in range(5)]  # another day does not help
+    s["belt"] += [rec("belt", i, "no_belt_visible", "test", label_source="staged") for i in range(5)]  # nor a suggestion
+    write(tmp_path, s)
+    assert reasons(cd, tmp_path)["belt"] == [
+        "the test day has 0 confirmed no_belt_visible (hidden belt), needs at least 1"
+    ]
+    code, out = run(cd, tmp_path, capsys)
+    assert code == 1 and "WARNING" not in out
+
+
+@pytest.mark.parametrize("n,warns", [(1, True), (199, True), (200, False)])
+def test_few_hidden_belts_warn_but_are_ready(cd, tmp_path, capsys, n, warns):
+    write(tmp_path, with_hidden_belts(n))
+    code, out = run(cd, tmp_path, capsys)
+    assert code == 0 and "Overall: READY" in out
+    assert (f"WARNING: the test day has {n} confirmed no_belt_visible" in out) is warns
 
 
 def test_phone_needs_50_phones(cd, tmp_path):

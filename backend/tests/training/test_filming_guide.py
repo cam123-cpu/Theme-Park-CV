@@ -18,15 +18,15 @@ def text():
 
 
 def clip_rows(text):
-    """The 'File ends with' column of the 9-clip table."""
-    block = text.split("## The 9 clips of every setup", 1)[1].split("\n## ", 1)[0]
-    return re.findall(r"^\| \d \| `([a-z_-]+)` \|", block, re.M)
+    """The 'File ends with' column of the 11-clip table."""
+    block = text.split("## The 11 clips of every setup", 1)[1].split("\n## ", 1)[0]
+    return re.findall(r"^\| \d+ \| `([a-z_-]+)` \|", block, re.M)
 
 
 def test_shot_list_numbers(text):
     for needed in ("3 separate days", "10 setups per day", "20 seconds"):
         assert needed in text
-    assert len(clip_rows(text)) == 9
+    assert len(clip_rows(text)) == 11
     assert all(f"| {n:02d} |" in text for n in range(1, 11))  # 10 setups listed
 
 
@@ -37,6 +37,15 @@ def test_every_bar_and_belt_combination_is_filmed(text):
             assert f"bar-{bar}_belt-{belt}" in rows
     assert {"phone", "no-phone", "mixed"} <= set(rows)
     assert "Why the mixed clips matter" in text
+
+
+def test_the_hidden_belt_is_filmed_and_never_suggested_as_buckled(text):
+    """Without test pictures of a hidden belt the belt gate gives a model no threshold."""
+    assert clip_rows(text)[9:] == ["bar-down_belt-covered", "lap-covered"]  # the names scripts/film_day.py uses
+    assert "Why the covered clips matter" in text
+    assert "| `*_belt-covered` | | `no_belt_visible` |" in text
+    assert "| `lap-covered` | `no_restraint_visible` | `no_belt_visible` |" in text
+    assert "jacket or hoodie and a bag" in text.split("## Camera position", 1)[0]  # on the checklist
 
 
 @pytest.mark.parametrize("change", ["clothes", "light", "Hands on the bar", "bag", "empty"])

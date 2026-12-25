@@ -1,7 +1,7 @@
 # Filming guide
 
 Print this page and hold it while filming. Everything is decided here, so nobody has to decide on the day.
-We film **3 separate days**, **10 setups per day**, **9 clips per setup**, **20 seconds per clip**.
+We film **3 separate days**, **10 setups per day**, **11 clips per setup**, **20 seconds per clip**.
 The consent form at the end is printed separately, one per person.
 
 ## Before anyone sits down
@@ -14,6 +14,7 @@ The consent form at the end is printed separately, one per person.
 - [ ] Chairs and tripod sit on their **tape marks**. The seat is the same one as on every other filming day.
 - [ ] **No plain wall behind the chairs.** The app can mistake a plain wall for a covered camera. Hang a patterned
       blanket or posters behind the chairs **before** drawing the seats, and leave them there all day.
+- [ ] Bring a **jacket or hoodie and a bag for each seat**, every filming day. Clips 10 and 11 need them.
 - [ ] Phone camera: 1080p, landscape, Settings > Camera > Formats > **Most Compatible**, no zoom, Do Not Disturb on.
       Tap and hold the screen to **lock focus and exposure** (AE/AF LOCK).
 - [ ] Film a 5-second **test clip**: both bars and both buckles are fully in the picture with the bar up and down.
@@ -38,7 +39,7 @@ High and in front, angled down, the same distance from both seats. Behind the ch
 never a plain wall. Never move the tripod during a day.
 If it moves even a little, redraw the seats with `training/label_tool/seats.html` before importing.
 
-## The 9 clips of every setup
+## The 11 clips of every setup
 
 Get into the position first, then press record, wait 2 seconds, hold for **20 seconds**, stop. Small natural movement is
 good (talking, shifting, looking around). Both seats show the same thing unless the clip says otherwise.
@@ -54,10 +55,16 @@ good (talking, shifting, looking around). Both seats show the same thing unless 
 | 7 | `phone` | down | on | phone in hand: low on the lap, raised to film, both hands |
 | 8 | `no-phone` | down | on | empty hands moving, or holding a wallet or sunglasses case (not a phone) |
 | 9 | `mixed` | seat 1 up, seat 2 down | seat 1 on, seat 2 off | seat 1 phone, seat 2 no phone |
+| 10 | `bar-down_belt-covered` | down, **in view** | on, **hidden**: a jacket or hoodie over the whole belt, strap and buckle | resting, no phone |
+| 11 | `lap-covered` | down, **hidden** | on, **hidden**: a jacket or bag over the lap covers the bar and the whole belt | resting, no phone |
 
 **Why the mixed clips matter.** Clips 3, 4, 5 and 9 combine states that do not usually go together, like bar down with belt
 off. If the belt is only ever off when the bar is up, the AI learns to look at the bar instead of the buckle, and it will
 miss an open belt under a closed bar. Never skip them.
+
+**Why the covered clips matter.** The AI must say "I cannot see it" when a belt is hidden, never "buckled". It can only be
+tested on that with pictures of hidden belts, and without them on day 3 the belt AI cannot pass its safety check. Look at
+the picture before recording: **no part** of the belt may show. On an empty seat, lay the jacket or bag on the seat itself.
 
 ## What changes between the 10 setups
 
@@ -94,7 +101,8 @@ else. Rename each clip right after filming it, and tick it off on the paper log.
 ## The same day, after filming
 
 1. Copy every clip to the private drive. Check the copy plays before deleting anything from the phone.
-2. Import each clip with its day's split. Clips 1 to 6 can carry a suggestion; clips 7 to 9 are labelled by hand:
+2. Import each clip with its day's split. Clips 1 to 6, 10 and 11 can carry a suggestion; clips 7 to 9 are
+   labelled by hand:
 
 | File ends with | `--state` | `--belt-state` |
 |---|---|---|
@@ -103,6 +111,8 @@ else. Rename each clip right after filming it, and tick it off on the paper log.
 | `bar-down_*` | `CLOSED_UNVERIFIED` | |
 | `*_belt-off` | | `UNBUCKLED` |
 | `*_belt-on` | | `BUCKLED` |
+| `*_belt-covered` | | `no_belt_visible` |
+| `lap-covered` | `no_restraint_visible` | `no_belt_visible` |
 | `phone`, `no-phone`, `mixed` | none | none |
 
 ```bash

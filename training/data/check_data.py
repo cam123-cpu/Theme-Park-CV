@@ -18,7 +18,8 @@ What counts:
   * A record with an "excluded" key never counts, whatever its value.
 
 READY needs a train, a val and a test day with confirmed images, no day in two splits, none of our own
-images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. A missing or unreadable
+images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. Fewer than the numbers in
+TEST_DAY_WARN_BELOW gives a WARNING but can still be READY. A missing or unreadable
 manifest is NOT READY. Exit code 0 only when every task is READY.
 """
 
@@ -44,9 +45,15 @@ LABELS = {
 # The test day needs at least this many confirmed images: (what, labels that count, how many).
 TEST_DAY_NEEDS = {
     "restraint": [("OPEN or PARTIAL", ("OPEN", "PARTIAL"), 200)],
-    "belt": [("UNBUCKLED", ("UNBUCKLED",), 200)],
+    # Without a hidden belt on the test day, the belt gate (training/eval/eval_belt.py) gives the model no threshold.
+    "belt": [("UNBUCKLED", ("UNBUCKLED",), 200), ("no_belt_visible (hidden belt)", ("no_belt_visible",), 1)],
     "phone": [("wrist crops (phone or no_phone)", ("phone", "no_phone"), 200), ("phone", ("phone",), 50)],
 }
+# Enough to be READY, but risky below this number: (what, labels that count, how many, why).
+TEST_DAY_WARN_BELOW = {
+    "belt": [("no_belt_visible (hidden belt)", ("no_belt_visible",), 200,
+              "with fewer, a single wrong answer fails the belt gate")],
+}  # fmt: skip
 NO_LABEL = "(no label)"
 SHOW_MISSING = 10
 
@@ -151,6 +158,12 @@ def check_task(
         if not problem and have < need:
             reasons.append(f"the test day has {have} confirmed {what}, needs at least {need}")
 
+    warnings = []
+    for what, labels, enough, why in TEST_DAY_WARN_BELOW.get(task, []):
+        have = sum(confirmed.get((lab, "test"), 0) for lab in labels)
+        if 0 < have < enough:  # 0 is already a reason above
+            warnings.append(f"the test day has {have} confirmed {what}; aim for {enough}: {why}")
+
     missing_own, missing_other = missing_on_disk(recs, root)
     if missing_own:
         reasons.append(f"{len(missing_own)} of our images are listed but missing on disk")
@@ -159,6 +172,7 @@ def check_task(
         "task": task, "own": len(own), "excluded": len(own) - len(live), "other": len(recs) - len(own),
         "counts": counts, "confirmed": confirmed, "per_split": per_split, "test_needs": test_needs,
         "missing_own": missing_own, "missing_other": missing_other, "reasons": reasons,
+        "warnings": warnings,
     }  # fmt: skip
 
 
@@ -192,6 +206,7 @@ def report(res: dict) -> str:
         lines.append(f"  ... and {len(res['missing_own']) - SHOW_MISSING} more")
     if res["missing_other"]:
         lines.append(f"  ({res['missing_other']} internet images are not on this computer; not counted)")
+    lines += [f"WARNING: {w}" for w in res["warnings"]]
     if res["reasons"]:
         lines.append("NOT READY, because:")
         lines += [f"  - {r}" for r in res["reasons"]]
