@@ -1,0 +1,48 @@
+{
+ "task": "phone",
+ "name": "t5_phone_deg",
+ "split": "real val only",
+ "time": "2026-12-24T15:27:49",
+ "model_sha256": "ec66634718b5fca3ff5d8ee5096a8e25d9c59e21377db60a3447b076cdbca336",
+ "data": {
+  "val": {
+   "listed": 1343,
+   "found": 1343,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975",
+   "skipped": {
+    "excluded": 204,
+    "unlabelled": 64,
+    "unsure": 213,
+    "staged": 0
+   },
+   "usable": {
+    "train": 6814,
+    "val": 1343,
+    "test": 1082
+   }
+  }
+ },
+ "label_sources": {
+  "open_images_bbox": 1343
+ },
+ "n_groups": 592,
+ "real_val": {
+  "n": 1343,
+  "n_positive": 124,
+  "n_wrist_style": 563,
+  "n_wrist_style_positive": 82,
+  "bal_acc@0.5": 0.8790951070417317,
+  "wrist_bal_acc@0.5": 0.8716723289894022,
+  "sel_score": 0.8753837180155669,
+  "threshold": 0.9,
+  "tp": 71,
+  "fp": 14,
+  "fn": 53,
+  "precision": 0.8352941176470589,
+  "recall": 0.5725806451612904,
+  "ece": 0.01052520619457517
+ }
+}

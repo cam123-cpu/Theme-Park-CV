@@ -3,6 +3,8 @@
     training/.venv/Scripts/python training/train/build_models.py            # full rebuild (hours on CPU)
     training/.venv/Scripts/python training/train/build_models.py --promote-only   # copy existing run outputs
 
+A full rebuild stops if data/runs already holds a run of the same name: the trainers never overwrite one.
+
 Steps (recipe: training/train/recipe.json, the exact stages that produced the shipped models):
   1. synthetic restraint datasets (training/synth/restraint_synth.py, fixed seeds / conditions)
      [background patches need training/synth/bg_patches.py run once with the backend venv]

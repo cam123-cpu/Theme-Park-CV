@@ -26,6 +26,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "training"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # torchvision unpickles its cached ImageNet weights without weights_only: force it for every torch.load.
 os.environ.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
@@ -34,6 +35,7 @@ os.environ["TORCH_FORCE_WEIGHTS_ONLY_LOAD"] = "1"
 import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 import torchvision  # noqa: E402
+from degrade import degrade  # noqa: E402  (training/train/degrade.py, numpy / OpenCV only)
 
 from app.vision.belt import preprocess_belt_crop  # noqa: E402
 from app.vision.onnx_guard import check_classifier_ops, load_checked_onnx  # noqa: E402
@@ -339,14 +341,28 @@ def load_init(path: Path, sha256: str | None = None) -> dict:
 # --------------------------------------------------------------------------- augmentation
 
 
-def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3) -> np.ndarray:
+def zoom_out(img: np.ndarray, rng: np.random.Generator, max_scale: float = 2.0) -> np.ndarray:
+    """Place the WHOLE crop smaller and off-centre on a canvas filled with its mean colour, so the object
+    can sit small and near an edge as in the runtime wrist crops. Nothing is cut, so no label can change."""
+    h, w = img.shape[:2]
+    s = rng.uniform(1.1, max_scale)
+    nh, nw = max(1, int(round(h / s))), max(1, int(round(w / s)))
+    out = np.empty_like(img)
+    out[:] = np.round(img.reshape(-1, img.shape[2]).mean(0)).astype(img.dtype)
+    y0, x0 = int(rng.integers(0, h - nh + 1)), int(rng.integers(0, w - nw + 1))
+    out[y0 : y0 + nh, x0 : x0 + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    return out
+
+
+def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3,
+            crop_min_area: float = 0.6) -> np.ndarray:
     """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation (no label-changing
     occlusion: a cutout over a restraint could turn CLOSED into 'not visible')."""
     h, w = img.shape[:2]
     # random resized crop (seat-box jitter)
-    area = rng.uniform(0.6, 1.0)
+    area = rng.uniform(crop_min_area, 1.0)
     ar = np.exp(rng.uniform(np.log(0.75), np.log(1.33)))
-    cw, ch = int(min(w, round(w * np.sqrt(area * ar)))), int(min(h, round(h * np.sqrt(area / ar))))
+    cw, ch = max(1, int(min(w, round(w * np.sqrt(area * ar))))), max(1, int(min(h, round(h * np.sqrt(area / ar)))))
     x0, y0 = int(rng.integers(0, w - cw + 1)), int(rng.integers(0, h - ch + 1))
     img = img[y0 : y0 + ch, x0 : x0 + cw]
     if rng.random() < 0.5:
@@ -382,9 +398,14 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
 
 
 class CropDataset(torch.utils.data.Dataset):
-    def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3) -> None:
+    def __init__(self, samples: list[Sample], task: str, train: bool, seed: int = 0, lowres_p: float = 0.3,
+                 degrade_p: float = 0.0, zoomout_p: float = 0.0, crop_min_area: float = 0.6) -> None:
+        if not (all(0.0 <= p <= 1.0 for p in (lowres_p, degrade_p, zoomout_p)) and 0.0 < crop_min_area <= 1.0):
+            raise ValueError("lowres_p, degrade_p and zoomout_p must be in [0, 1] and crop_min_area in (0, 1]")
+        self.zoomout_p, self.crop_min_area = zoomout_p, crop_min_area  # same for every class; defaults = shipped recipe
         self.samples, self.task, self.train, self.seed, self.lowres_p = samples, task, train, seed, lowres_p
         self.pre = PREPROCESS[task]
+        self.degrade_p = degrade_p  # probability of the second-order camera degradation (training/train/degrade.py)
         self.epoch = 0
 
     def __len__(self) -> int:
@@ -395,7 +416,11 @@ class CropDataset(torch.utils.data.Dataset):
         img = read_image(s)
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
-            img = augment(img, rng, lowres_p=self.lowres_p)
+            img = augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+            if self.zoomout_p > 0 and rng.random() < self.zoomout_p:
+                img = zoom_out(img, rng)
+            if self.degrade_p > 0 and rng.random() < self.degrade_p:
+                img = degrade(img, rng)
         x = self.pre(img)[0]
         return torch.from_numpy(x), s.y
 
@@ -411,6 +436,12 @@ def _imagenet_weights() -> dict:
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.hub.download_url_to_file(url, str(path), hash_prefix=IMAGENET_SHA256)
     return load_ckpt(path, IMAGENET_SHA256)
+
+
+def set_backbone_trainable(model: nn.Module, trainable: bool) -> None:
+    """LP-FT (Kumar et al. 2022): freeze the pretrained features for a head-only warm-up, then unfreeze."""
+    for prm in model.features.parameters():
+        prm.requires_grad_(trainable)
 
 
 def make_model(k: int, pretrained: bool = True) -> nn.Module:

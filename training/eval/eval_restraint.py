@@ -57,11 +57,15 @@ def require_gate_data(stats: dict, real: dict[str, list[C.Sample]]) -> None:
         seen[key] = s.rid
 
 
-def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray) -> dict:
-    """What a reviewer needs to repeat the run: the manifest, the counts and a hash of every per-crop result."""
+def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray, classes: tuple[str, ...]) -> dict:
+    """What a reviewer needs to repeat the run: the manifest, the counts and a hash of every per-crop result.
+    Also how many independent groups the human crops come from: 200 crops of one photo are one piece of evidence."""
+    human = [s for s in samples if s.label_source == "human"]
+    by_class = {classes[y]: len({s.group for s in human if s.y == y}) for y in sorted({s.y for s in human})}
     rows = "".join(f"{s.rid}\t{s.sha256}\t{s.y}\t{np.round(q, 4).tolist()}\n" for s, q in zip(samples, p, strict=True))
     return {"manifest_sha256": stats.get("manifest", {}).get("sha256"), "val_files": stats["val"], "test_files": stats["test"],
             "left_out": stats.get("manifest", {}).get("skipped_by_split"),  # records nobody scored, and why
+            "n_human_groups": len({s.group for s in human}), "n_human_groups_by_class": by_class,
             "per_crop_results_sha256": hashlib.sha256(rows.encode()).hexdigest()}
 
 
@@ -152,7 +156,7 @@ def main() -> None:
         "test_n_human": n_h, "test_label_sources": {s: int((srcs == s).sum()) for s in set(srcs)},
     })
     if a.write_gate:
-        write_gate("restraint_classifier.onnx", gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p))
+        write_gate("restraint_classifier.onnx", gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p, C.R_CLASSES))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "class_support", "acc", "bal_acc_present_classes", "ece", "false_secure",
                                               "secure_called_hazard", "not_visible_called_secure")}, indent=1))

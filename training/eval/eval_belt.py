@@ -265,7 +265,7 @@ def main() -> None:
         "acc": overall.get("acc"), "bal_acc": overall.get("bal_acc_present_classes"),
     })
     if a.write_gate:
-        entry = gate_entry(report, y, p, srcs, groups, thr, works) | evidence(stats, samples, p)
+        entry = gate_entry(report, y, p, srcs, groups, thr, works) | evidence(stats, samples, p, C.B_CLASSES)
         write_gate(C.TASKS["belt"].onnx, entry)
         for why in entry["refused_because"]:
             print(f"REFUSED, the entry gets no threshold: {why}")
