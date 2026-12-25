@@ -101,6 +101,23 @@ Same seat crop, labelled separately from the bar. Label what you **see**, never 
 | `no_belt_visible` | there is no seatbelt in the crop |
 | `unsure` | a belt is there but you cannot tell. Never guess `BUCKLED` |
 
+### 2.6 Second opinion
+A teammate labels 100 of our own pictures without seeing the first answers. Use `belt`, `restraint` or `phone`:
+
+```bash
+.venv/bin/python training/data/second_opinion.py start --task belt
+```
+```bash
+.venv/bin/python training/data/second_opinion.py compare --task belt
+```
+```bash
+.venv/bin/python training/data/second_opinion.py fix --task belt
+```
+
+`start` is for the teammate, `compare` counts the disagreements and `fix` shows them one by one. If you disagree on more than
+5 in 100, make the rule in this guide clearer, fix the labels and check new pictures with `--round 2`. When you still cannot
+agree, choose `unsure`. The teammate's answers never go into the real manifests.
+
 ## 3. Dataset splits (avoid leakage)
 
 Frames from the same cycle are near-duplicates, so random frame-level splits massively overstate accuracy.

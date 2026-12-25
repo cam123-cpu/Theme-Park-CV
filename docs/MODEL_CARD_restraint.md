@@ -28,6 +28,13 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
    the reading an overridable "degraded" observation (the evaluator refuses overrides below 0.2). The model must
    not loosen video mode compared with having no model.
 
+**What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
+it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
+reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again and compare `manifest_sha256`, `model_sha256` and
+`per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
+The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
+that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
+
 `detail.restraint_probs` shows the raw probabilities. `detail.restraint_gate` / `restraint_gate_reason` show
 why the model is ungated. A rebuilt file has a different SHA-256, so it is not the pinned file and stays
 ungated until it is re-evaluated and re-pinned.
@@ -49,8 +56,15 @@ turns LOCKED into CLOSED, a hidden restraint becomes NOT_VISIBLE. Domain randomi
   gradients, gamma, colour cast, desaturation, cast shadows, glare, motion / defocus blur, resolution loss
   (32–170 px source), sensor noise, JPEG q25–95;
 * occluders (neighbour heads and arms, operator torso);
-* backgrounds: procedural, 1,098 person-free patches of the demo clips (`training/synth/bg_patches.py`,
-  YOLOX persons masked at score ≥ 0.10), and from r4 on real TRAIN-split crops labelled no-restraint.
+* backgrounds: procedural, 1,098 patches of the demo clips (`training/synth/bg_patches.py`, YOLOX persons masked
+  at score ≥ 0.10; the detector misses people, so some patches do contain people), and from r4 on real
+  TRAIN-split crops labelled no-restraint.
+* **Known leak:** four of those demo clips (i305, gatekeeper, ttd, bleachers) also supply real TEST crops. Sets
+  r1–r4 used their patches as backgrounds, r3 and r4 also as photo textures, so the test numbers below may be
+  too good. The size of the effect was not measured. The renderer now draws procedural backgrounds by default
+  and refuses patches of any clip that a manifest tests on. All current demo clips are test clips, so
+  rebuilding r3 stops with that error. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
+  old sets (r3 checked: the first 40 images are byte-identical).
 
 Sets r1 (plain), r2 (+ rider framing and standing-person negatives), r3 (+ photo textures, up-weighted dark /
 low-res / phone / hands-on-bar) and r4 (+ real train negatives as backgrounds, more OPEN / PARTIAL / empty).
