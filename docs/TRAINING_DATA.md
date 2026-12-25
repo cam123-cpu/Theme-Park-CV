@@ -288,13 +288,16 @@ phone distinct parent images/clips by source: {'clip': 7, 'open_images': 4019}
 .venv/Scripts/python training/label_tool/server.py      # then open http://127.0.0.1:8765/
 ```
 
-* Choose the task (restraint or phone), a filter (default "needs human": unlabelled,
-  `ai_assisted` or `unsure`) and optionally a source.
+* Choose the task (restraint, belt or phone), a filter (default "needs human": every crop no person has
+  labelled yet) and optionally a source. "unsure only" lists the ones to look at again.
+* The top line counts done, left and excluded crops for the chosen source. A person's `unsure` counts as done.
 * Keys, restraint: `1` LOCKED, `2` CLOSED_UNVERIFIED, `3` PARTIAL, `4` OPEN,
   `5` no_restraint_visible, `0` unsure.
+* Keys, belt: `1` UNBUCKLED, `2` BUCKLED, `3` no_belt_visible, `0` unsure.
 * Keys, phone: `1` phone, `2` no_phone, `0` unsure.
 * `Enter` accepts the shown label as human-verified. `←`/`→` move between crops. `x` excludes a
   crop (child subject, irrelevant or broken). `z` removes the exclusion.
+  Both also apply to the same picture in the other lists (a seat crop is in the bar and the belt list).
 * The panel shows the current `label`, its `label_source` (colour-coded), the crop method,
   attribution and a link to the source page.
 * Every change is written to the manifest immediately (`label_source: "human"`, `labeled_at`) and
