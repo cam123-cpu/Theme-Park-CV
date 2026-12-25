@@ -3,7 +3,7 @@
 **Speed: the three models are well inside the 50 ms target on this laptop.** Two seats took 8 to 11 ms typically and 33 ms at
 the slowest. That is the cost of our models only, not of the whole live screen.
 **Bad pictures: the phone model is the weak one, and it already misses many phones in normal ones.** Of 124 real phones the
-app adds **no phone for 55 before anything is spoiled**, because it needs the model to be 0.9 sure. In very dark pictures it
+app adds, from this model, **no phone for 55 before anything is spoiled**, because it needs the model to be 0.9 sure. In very dark pictures it
 adds none for all 124, and for 120 of them the model is confident there is no phone. It has no way to say "I cannot tell".
 The lap-bar model mostly falls back to "not visible".
 Nothing was changed because of these results: no model, threshold or gate.
@@ -74,6 +74,7 @@ The lap-bar model used an earlier val set of 92 real pictures, plus drawn ones. 
 ### Where the models are confidently wrong
 **Phone: missed real phones, of 124.** Each cell has three counts: **the app adds no phone** / the model says "no phone" / it is
 0.9 or more sure of that. The first is what matters on the screen: a phone the model is not sure about is missed too.
+This is the phone model alone. The app's general object detector may still find some of these phones; that was not tested here.
 **Before spoiling: 55 / 23 / 8.**
 
 | Way | Level 1 | 2 | 3 | 4 | 5 | What level 1 to 5 means |
