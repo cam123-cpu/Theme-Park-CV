@@ -1,6 +1,7 @@
-"""Evaluate the phone-in-hand ONNX model on the REAL test split only.
+"""Evaluate the phone-in-hand ONNX model on REAL crops of one split (default test).
 
     training/.venv/Scripts/python training/eval/eval_phone.py --model data/runs/p1/phone_classifier.onnx --name p1 [--write-gate]
+    ... --split val   # while choosing a model: never opens test
 
 Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
 reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
@@ -38,7 +39,9 @@ def block(y: np.ndarray, p1: np.ndarray, thr: float) -> dict:
     e, table = ece(y, probs)
     return {"n": int(len(y)), "n_positive": int(y.sum()), "tp": tp, "fp": fp, "fn": fn,
             "precision": tp / (tp + fp) if tp + fp else None, "recall": tp / (tp + fn) if tp + fn else None,
-            "confusion": {"rows_true_cols_pred": list(C.P_CLASSES), "matrix": cm.tolist()}, "ece": e, "reliability": table}
+            "confusion": {"rows_true_cols_pred": list(C.P_CLASSES), "matrix": cm.tolist()},
+            # the likelier of the two answers, without the threshold
+            "top_answer": {"matrix": confusion(y, (p1 >= 0.5).astype(int), 2).tolist()}, "ece": e, "reliability": table}
 
 
 def main() -> None:
@@ -46,11 +49,15 @@ def main() -> None:
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--name", type=C.run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
-    ap.add_argument("--write-gate", action="store_true")
+    ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
+    ap.add_argument("--write-gate", action="store_true", help="needs --split test")
     a = ap.parse_args()
+    if a.write_gate and a.split != "test":
+        raise SystemExit("--write-gate needs --split test: val chose the threshold")
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
-    real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test"), stats=stats)
+    real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
+                       stats=stats)
     if a.write_gate:
         require_gate_data(stats, real)
     net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
@@ -62,32 +69,34 @@ def main() -> None:
         if b.get("precision") is not None and b["precision"] >= 0.95:
             thr, why = float(t), "smallest threshold >= 0.5 with >= 95 % phone precision on real val"
             break
-    test = real["test"]
-    y = np.array([s.y for s in test], int)
-    p1 = onnx_p(net, test)
+    test = real[a.split]
+    y, p1 = (yv, pv) if a.split == "val" else (np.array([s.y for s in test], int), onnx_p(net, test))
     srcs = np.array([s.label_source for s in test])
     origs = np.array([C.origin(s.path) for s in test])
     n_h = int((srcs == "human").sum())
     report = {
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats, "threshold": thr, "threshold_rule": why,
-        "split": "real test (group-held-out)", "real_val": block(yv, pv, thr), "overall": block(y, p1, thr),
+        "split": "real test (group-held-out)" if a.split == "test" else
+        "real val (it also chose the epoch and the threshold, so it flatters the model)",
+        "real_val": block(yv, pv, thr), "overall": block(y, p1, thr),
         "by_label_source": {s: block(y[srcs == s], p1[srcs == s], thr) for s in SOURCES if (srcs == s).any()},
         # clip crops are consecutive frames (correlated): also report per clip / per source folder
         "by_origin": {o: block(y[origs == o], p1[origs == o], thr) for o in sorted(set(origs))},
         "label_warning": None if n_h == len(test) else
-        f"{len(test) - n_h} of {len(test)} test labels are NOT human-verified ({', '.join(sorted(set(srcs) - {'human'}))}).",
+        f"{len(test) - n_h} of {len(test)} {a.split} labels are NOT human-verified ({', '.join(sorted(set(srcs) - {'human'}))}).",
     }
     REPORTS.mkdir(parents=True, exist_ok=True)
-    (REPORTS / f"phone_{a.name}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    (REPORTS / f"phone_{a.name}{'' if a.split == 'test' else '_val'}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     ov = report["overall"]
+    tested = {"test_n": ov.get("n"), "test_precision": ov.get("precision"), "test_recall": ov.get("recall"),
+              "test_ece": ov.get("ece"), "test_n_human": n_h,
+              "test_by_source": {s: {k: v.get(k) for k in ("n", "precision", "recall")} for s, v in report["by_label_source"].items()}}
     C.append_history({"kind": "eval", "task": "phone", "name": a.name, "round": a.round, "time": report["time"],
+                      "split": a.split, "manifest_sha256": stats.get("manifest", {}).get("sha256"),
                       "model_sha256": report["model_sha256"], "threshold": thr,
                       "real_val_n": int(len(yv)), "real_val_precision": report["real_val"].get("precision"),
-                      "real_val_recall": report["real_val"].get("recall"),
-                      "test_n": ov.get("n"), "test_precision": ov.get("precision"), "test_recall": ov.get("recall"),
-                      "test_ece": ov.get("ece"), "test_n_human": n_h,
-                      "test_by_source": {s: {k: v.get(k) for k in ("n", "precision", "recall")} for s, v in report["by_label_source"].items()}})
+                      "real_val_recall": report["real_val"].get("recall")} | (tested if a.split == "test" else {}))
     if a.write_gate:
         h = srcs == "human"
         bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}

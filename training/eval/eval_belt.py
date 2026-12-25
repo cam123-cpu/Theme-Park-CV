@@ -259,7 +259,7 @@ def main() -> None:
     (REPORTS / f"belt_{a.name}_{tag}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     C.append_history({
         "kind": "eval", "task": "belt", "name": a.name, "round": a.round, "time": report["time"], "split": where,
-        "model_sha256": net.sha256, "threshold": thr, "n": overall["n"], "n_human": int(h.sum()),
+        "manifest_sha256": stats.get("manifest", {}).get("sha256"), "model_sha256": net.sha256, "threshold": thr, "n": overall["n"], "n_human": int(h.sum()),
         "files": files, "trained_on_this_folder": leaked,
         "false_buckled": overall.get("false_buckled"), "false_buckled_human": human.get("false_buckled"),
         "acc": overall.get("acc"), "bal_acc": overall.get("bal_acc_present_classes"),
