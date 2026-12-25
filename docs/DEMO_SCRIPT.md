@@ -68,7 +68,8 @@ or certification. Say this in the first 15 seconds and again at the close.
    can watch the 8-frame counter. Faults can be injected at any speed. Do not use **Pause** to "freeze
    a good moment": while paused, **Confirm all clear** and **Dispatch** are refused ("Paused — resume
    to dispatch").
-5. For video mode: run `python scripts/download_models.py` beforehand, and open the **Video mode** menu
+5. For video mode: run `.venv/bin/python scripts/download_models.py` beforehand (Windows: `.venv\Scripts\python`),
+   and open the **Video mode** menu
    once to confirm **Model available**.
 6. Know the timing at 1×. A boarding cycle reaches CLEAR about 6.5 s after LOADING starts. A recovered
    check needs 5 stable frames (0.5 s), and a loose article needs 8 fresh frames (0.8 s). After

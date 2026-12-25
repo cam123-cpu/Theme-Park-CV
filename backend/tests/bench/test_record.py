@@ -229,7 +229,7 @@ def test_a_clip_of_a_whole_setup_is_not_filmed_when_the_seats_do_not_fit_the_cam
     start(monkeypatch, tmp_path, seats={**FITS, "width": 480, "height": 640})  # drawn on an upright picture
     assert record.main([*ONE_CLIP, "--setup-clip"]) == 1
     err = capsys.readouterr().err
-    assert "Not filmed: the seat map was drawn on a 480x640 picture, but this camera gives 64x48" in err
+    assert "Not filmed: the seat map was drawn on a 3:4 picture, but this camera gives a 4:3 picture (64x48)" in err
     assert "Step 2 of docs/team/JOSEPH.md" in err and "run with --reset-seats first" not in err
     assert not list(tmp_path.glob("*.mp4"))
     assert record.main(ONE_CLIP) == 0  # one clip by hand is filmed, and it says what that costs

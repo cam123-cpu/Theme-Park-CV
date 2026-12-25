@@ -47,6 +47,8 @@ scripts/run_bench.sh
 
 The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
 minute for you. Your browser opens on the bench screen. Stop it with Ctrl+C.
+The first start also prints that it created an audit key and that you should back it up. That is normal, and for the
+bench demo you do not need to do anything with it.
 On an Intel Mac (Apple menu > About This Mac says "Processor: Intel") hand tracking cannot be installed, so the phone
 check is weaker. Run the real demo on a Mac with an M chip, and update it to macOS 15 or newer first.
 
@@ -63,6 +65,7 @@ check is weaker. Run the real demo on a Mac with an M chip, and update it to mac
 scripts/run_bench.sh --seats
 ```
 It picks the seat map you downloaded last and prints when it was drawn, so check that time.
+If your Mac asks whether Terminal may access the Downloads folder, say yes (**Allow**, or **OK** on an older Mac).
 It remembers the seats. Do this again whenever the camera moves.
 
 ### Phones: try the larger detector
@@ -146,8 +149,9 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | You see | Do this |
 |---|---|
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
-| "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
+| "Port 8000 is busy" | Close the other copy, or add the `--port` number it suggests |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
+| "two seats cover the same place" | Both boxes are on one chair. Do Step 2 again and draw one box around each chair |
 | The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The filming tools then film that camera too. Draw the seats again |
 | Filming says "you are filming camera 0, but the demo last used camera 1" | You gave `--camera` yourself. Leave it out to film the demo's camera |
 | "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, Terminal says why: see the next two rows |
@@ -163,11 +167,14 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "picture too dark or too bright" | Change the light |
 | "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
 | "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
+| "FAULT, Camera fault" while the picture still moves | The app gets fewer than 5 pictures a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
 
 The small grey "score 0.98" beside a reading is the model's raw score. It is not a chance of being right, so do not
 read it as "98% sure". "Bar up" and "Bar halfway" show the two scores added together, as the app itself counts them.
 
-No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
+No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip. With the clip, both seats say
+"No person detected", and every 8 seconds every line says "Can't see" for about 2 seconds. That is the clip, which has a
+dark stretch. It means the app runs.
 
 ## Pictures the demo keeps
 While it runs, the demo saves small pictures of what the camera saw, with the heads of detected people blurred, in

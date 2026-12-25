@@ -43,7 +43,7 @@ def which_camera(asked: int | None) -> tuple[int, str | None]:
 
 
 def no_picture_help(camera: int) -> str:
-    return bench.CAMERA_HELP.format(n=camera, app=bench.camera_app()) + "\n  - Is the demo still running? Stop it first."
+    return bench.camera_help(camera) + "\n  - Is the demo still running? Stop it first."
 
 
 def seats_line() -> tuple[str, str | None]:
