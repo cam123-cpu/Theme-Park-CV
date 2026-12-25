@@ -53,15 +53,23 @@ def _log(entry: dict) -> None:
         f.write(json.dumps(entry) + "\n")
 
 
+def _same_picture(task: str, rec: dict, other: str, r: dict) -> bool:
+    """The same picture in another list, or a wrist crop cut from this seat picture (same seat, same frame)."""
+    if r["path"] == rec["path"]:
+        return True
+    return other == "phone" and task != "phone" and r.get("seat_crop_id") == rec["id"]
+
+
 def _exclude_same_picture(task: str, rec: dict, was: str | None, now: str) -> None:
-    """A seat crop is one picture listed for both the bar and the belt. Excluding it (for example, the
-    person may not be used) must hold in every list; un-excluding undoes only that same exclusion."""
+    """A seat crop is one picture listed for both the bar and the belt, and its rider's wrist crop comes
+    from the same frame. Excluding it (for example, the person may not be used) must hold for all of
+    them; un-excluding undoes only that same exclusion. Excluding a wrist crop leaves the seat crop."""
     new = rec.get("excluded")
     for other in TASKS:
         if other == task:
             continue
         rows = read_manifest(other)
-        hits = [r for r in rows if r["path"] == rec["path"] and r.get("excluded") == (None if new else was)]
+        hits = [r for r in rows if _same_picture(task, rec, other, r) and r.get("excluded") == (None if new else was)]
         if not hits or new == was:
             continue
         for r in hits:
