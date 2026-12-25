@@ -1,9 +1,10 @@
 """Rehearse the bench demo: it tells you what to do, watches the live app, and says which rows are ready to show.
 
-    scripts/run_bench.sh                      # start the demo first, in another window
-    .venv/bin/python scripts/rehearse.py      # add --port 8010 if the demo uses that port
+    scripts/run_bench.sh                                     # start the demo first, in another window
+    .venv/bin/python scripts/rehearse.py                     # add --port 8010 if the demo uses that port
+    .venv/bin/python scripts/rehearse.py --auto --wait 10    # alone: no Enter needed. It beeps, and a Mac speaks
 
-(Windows: .venv\\Scripts\\python.) Everyone sitting does the same thing in each step. Alone? Use --seat C1-R1-S1.
+(Windows: .venv\\Scripts\\python.) Everyone sitting does the same thing in each step. Alone? Add --seat C1-R1-S1.
 It reads the same feed as the bench screen and changes nothing in the app. The result goes to data/bench/ (never
 committed) as numbers only, no pictures. It says what to show in a demo. It does not prove that a model is accurate or safe.
 """
@@ -11,23 +12,31 @@ committed) as numbers only, no pictures. It says what to show in a demo. It does
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import shutil
+import subprocess
 import sys
 import time
 from collections import Counter
-from pathlib import Path
 
 import bench
 
-SHOW_SHARE = 0.9  # a row is ready when at least this share of looks is right in every round, and no look is dangerous
+SHOW_SHARE = 0.9  # ready when at least this share of looks is right in every round, and no look is dangerous
 MIN_LOOKS = 10  # fewer new pictures than this in one step proves nothing
+MIN_ROUNDS = 2  # the demo script says: rehearse every row twice
+CLEAR_MS = 1000  # as on the screen: after "Can't see", the view must stay clear this long before readings come back
+READINGS = ("person", "bar", "belt", "phone")
 
-# The words of the bench screen (frontend/src/components/bench/readings.ts). A test compares the two.
-BAR = {"OPEN": "Bar up", "PARTIAL": "Bar halfway", "CLOSED": "Bar looks down", "LOCKED": "Bar looks down and locked"}
+# The words of the bench screen (frontend/src/components/bench/readings.ts). Tests compare the two on the same cases.
+BAR = {"OPEN": "Bar up", "PARTIAL": "Bar halfway", "CLOSED": "Bar looks down", "LOCKED": "Bar looks down and locked",
+       "UNKNOWN": "Not sure"}  # fmt: skip
 BELT = {"UNBUCKLED": "Belt off", "BUCKLED": "Belt looks buckled", "NOT_VISIBLE": "Belt not visible"}
-PERSON, NOBODY, CANNOT_SEE = "Person in seat", "No person detected", "Can't see"
+PERSON, NOBODY, UNSURE_PERSON = "Person in seat", "No person detected", "Not sure if someone is here"
 IN_HAND, PHONE_SEEN, NO_PHONE = "Phone in hand", "Phone seen", "No phone detected"
-NO_MODEL, NOT_SURE, NO_READING, CANNOT_CHECK = "No model yet", "Not sure", "No reading on this frame", "Can't check"
+CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
+NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
 
 DOWN = {BAR["CLOSED"], BAR["LOCKED"]}
 BUCKLED = {BELT["BUCKLED"]}
@@ -46,63 +55,139 @@ STEPS = [
     ("UNCOVER the camera and sit still", {"person": ({PERSON}, {NOBODY})}),
 ]  # fmt: skip
 PHONE_UP, PHONE_AWAY = 4, 5  # "no phone" means nothing for a seat where the phone was never seen
+# The rows of the bench table in docs/DEMO_SCRIPT.md, and the lines each one needs: (step, reading).
+DEMO_ROWS = [
+    (2, "One person sits down", [(0, "person")]),
+    (3, "Bar up, then halfway", [(0, "bar"), (1, "bar")]),
+    (4, "Bar down", [(2, "bar"), (3, "bar")]),
+    (5, "Belt off, then on", [(step, "belt") for step in range(4)]),
+    (6, "Hold up a phone, then put it away", [(PHONE_UP, "phone"), (PHONE_AWAY, "phone")]),
+    (7, "Cover the camera", [(6, reading) for reading in READINGS]),
+    (8, "Uncover it", [(7, "person")]),
+]
+
+SHOW, AGAIN, NOT_DONE, NO_MODEL_YET = "SHOW IT", "ONE MORE ROUND", "NOT REHEARSED", "NO MODEL YET"
+FEW, NOTHING, DO_NOT = "TOO FEW PICTURES", "PROVES NOTHING", "DO NOT SHOW"
+WORST_FIRST = [DO_NOT, NOTHING, FEW, NO_MODEL_YET, NOT_DONE, AGAIN, SHOW]
+WHY = {
+    AGAIN: "right once: rehearse it a second time",
+    FEW: "the app sent too few new pictures: is the camera still working?",
+    NOTHING: "the phone was not reliably seen in the step before",
+}
 
 
-def top_word(probs: dict | None, gate: str | None, words: dict[str, str]) -> str:
-    if not probs:
-        return NO_READING if gate else NO_MODEL
-    return words.get(max(probs, key=probs.get), NOT_SURE)
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
 
 
-def answers(seat: dict, overlay: dict) -> dict[str, str]:
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def top_word(probs, gate, words: dict[str, str]) -> str:
+    """The class with the highest score, in the screen's words."""
+    usable = isinstance(probs, dict)
+    ok = {k: v for k, v in probs.items() if type(v) in (int, float) and 0 <= v <= 1} if usable else {}
+    if not ok:
+        return NO_READING if _text(gate) else NO_MODEL
+    return words.get(max(ok, key=ok.get), NOT_SURE)
+
+
+def hold_blocked(seat: dict, memory: dict[str, tuple[str, float]], now_ms: float) -> str | None:
+    """Why this seat shows "Can't see" at this moment, or None. As holdBlocked() of the screen: it shows at once
+    and stays until the view has been clear for CLEAR_MS, so a view that flickers does not count as clear."""
+    readings = seat.get("readings")
+    why = _text(readings.get("blocked")) if isinstance(readings, dict) else None
+    if why:
+        memory[seat["seat_id"]] = (why, now_ms + CLEAR_MS)
+        return why
+    held = memory.get(seat["seat_id"])
+    if not isinstance(readings, dict) or held is None or now_ms >= held[1]:
+        return None
+    return held[0]
+
+
+def answers(seat: dict, overlay: dict, blocked: str | None = None) -> dict[str, str]:
     """What the bench screen says about one seat for one picture."""
-    r = seat.get("readings") or {}
-    if r.get("blocked"):
-        return dict.fromkeys(("person", "bar", "belt", "phone"), CANNOT_SEE)
+    r = seat.get("readings")
+    r = r if isinstance(r, dict) else {}
+    if blocked or _text(r.get("blocked")):
+        return dict.fromkeys(READINGS, CANNOT_SEE)
     out = {
         "bar": top_word(r.get("restraint_probs"), r.get("restraint_gate"), BAR),
         "belt": top_word(r.get("belt_probs"), r.get("belt_gate"), BELT),
     }
-    if overlay["model"]["detector"].endswith("(unavailable)"):
-        return {**out, "person": CANNOT_CHECK, "phone": CANNOT_CHECK}
-    out["person"] = NOT_SURE if r.get("unsure") else PERSON if seat.get("occupant") else NOBODY
-    mine = [t for t in overlay["tracks"] if t.get("seat_id") == seat["seat_id"] and not {"lost", "new"} & set(t["flags"])]
-    if any(t["kind"] == "person" and "phone_in_hand" in t["flags"] for t in mine):
-        out["phone"] = IN_HAND
-    elif any(t["kind"] == "object" and t.get("article_class") == "PHONE" for t in mine):
-        out["phone"] = PHONE_SEEN
+    model = overlay.get("model")
+    if str(model.get("detector") if isinstance(model, dict) else "").endswith("(unavailable)"):
+        return {**out, "person": CANNOT_CHECK_PEOPLE, "phone": CANNOT_CHECK}
+    occupant = seat.get("occupant")
+    taken = bool(_text(occupant)) or type(occupant) in (int, float)
+    out["person"] = UNSURE_PERSON if _text(r.get("unsure")) else PERSON if taken else NOBODY
+    in_hand = seen = False
+    for t in _list(overlay.get("tracks")):
+        flags = _list(t.get("flags")) if isinstance(t, dict) else ["lost"]
+        # "new" boxes are one-frame guesses; "lost" ones are no longer in the picture
+        if "lost" in flags or "new" in flags or t.get("seat_id") != seat["seat_id"]:
+            continue
+        if t.get("kind") != "object":
+            in_hand = in_hand or "phone_in_hand" in flags
+        elif t.get("article_class") == "PHONE":
+            seen = True
+    if in_hand or seen:
+        out["phone"] = IN_HAND if in_hand else PHONE_SEEN
     else:
-        out["phone"] = CANNOT_CHECK if "phone check failed" in overlay["notes"] else NO_PHONE
+        out["phone"] = CANNOT_CHECK if "phone check failed" in _list(overlay.get("notes")) else NO_PHONE
     return out
 
 
-def watch(url: str, wait_s: float, seconds: float) -> dict[str, dict[str, Counter]]:
-    """{seat: {reading: how often each answer was given}} over the new pictures of the last ``seconds``."""
+def look(overlay: dict, memory: dict, now_ms: float) -> dict[str, dict[str, str]]:
+    """{seat: {reading: answer}}: what the screen shows for this picture at this moment."""
+    seats = [s for s in _list(overlay.get("seats")) if isinstance(s, dict) and _text(s.get("seat_id"))]
+    return {s["seat_id"]: answers(s, overlay, hold_blocked(s, memory, now_ms)) for s in seats}
+
+
+def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0) -> dict[str, dict[str, Counter]]:
+    """{seat: {reading: how often each answer was given}} over the new pictures of the last ``seconds``.
+    ``started`` is called when the getting-ready time is over. ``at_most`` stops after that many pictures."""
     from websockets.sync.client import connect
 
     seen: dict[str, dict[str, Counter]] = {}
+    memory: dict[str, tuple[str, float]] = {}
     last = None
+    counted = 0
     start = time.monotonic()
-    with connect(url, max_size=None) as feed:  # a new connection per step, so nothing old is waiting in it
+    # A new connection per step, so nothing old is waiting in it. No queue limit: with one, leaving while pictures
+    # are still waiting blocks for close_timeout.
+    with connect(url, max_size=None, max_queue=None, close_timeout=2) as feed:
         while (left := start + wait_s + seconds - time.monotonic()) > 0:
             try:
                 message = json.loads(feed.recv(timeout=left))
             except TimeoutError:
                 break
-            if message.get("type") != "vision":
+            except ValueError:  # not JSON: not a message of the app
                 continue
-            overlay = message["data"]
-            new, last = overlay["frame_id"] != last, overlay["frame_id"]
-            if not new or time.monotonic() < start + wait_s:
+            overlay = message.get("data") if isinstance(message, dict) and message.get("type") == "vision" else None
+            if not isinstance(overlay, dict) or overlay.get("frame_id") == last:
                 continue
-            for seat in overlay["seats"]:
-                for reading, answer in answers(seat, overlay).items():
-                    seen.setdefault(seat["seat_id"], {}).setdefault(reading, Counter())[answer] += 1
+            last = overlay.get("frame_id")
+            now = time.monotonic()
+            said = look(overlay, memory, now * 1000)  # also while getting ready, so "Can't see" is remembered
+            if now < start + wait_s:
+                continue
+            if started:
+                started()
+                started = None
+            for seat, words in said.items():
+                for reading, answer in words.items():
+                    seen.setdefault(seat, {}).setdefault(reading, Counter())[answer] += 1
+            counted += 1
+            if counted == at_most:
+                break
     return seen
 
 
 def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
-    """One row per step, reading and seat, over all rounds. The worst round counts."""
+    """One line per step, reading and seat, over all rounds. The worst round counts."""
     rows = []
     for number, (words, wanted) in enumerate(STEPS):
         for reading, (right, dangerous) in wanted.items():
@@ -115,63 +200,115 @@ def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
                 shares = [sum(c[w] for w in right) / max(1, sum(c.values())) for c in rounds]
                 wrong = Counter({w: k for w, k in total.items() if w not in right})
                 danger = sum(total[w] for w in dangerous)
-                enough = min(sum(c.values()) for c in rounds) >= MIN_LOOKS
                 if n and total[NO_MODEL] == n:
-                    verdict = "NO MODEL YET"
-                elif not enough:
-                    verdict = "TOO FEW PICTURES"
+                    verdict = NO_MODEL_YET
+                elif min(sum(c.values()) for c in rounds) < MIN_LOOKS:
+                    verdict = FEW
+                elif min(shares) < SHOW_SHARE or danger:
+                    verdict = DO_NOT
                 else:
-                    verdict = "SHOW IT" if min(shares) >= SHOW_SHARE and not danger else "DO NOT SHOW"
-                if number == PHONE_AWAY and verdict == "SHOW IT":
-                    up = [r["verdict"] for r in rows if r["step"] == STEPS[PHONE_UP][0] and r["seat"] == seat]
-                    verdict = "SHOW IT" if up == ["SHOW IT"] else "PROVES NOTHING"
+                    verdict = SHOW if len(rounds) >= MIN_ROUNDS else AGAIN
+                if number == PHONE_AWAY and verdict in (SHOW, AGAIN):
+                    up = [r["verdict"] for r in rows if r["step_number"] == PHONE_UP and r["seat"] == seat]
+                    proven = up[0] if up and up[0] in (SHOW, AGAIN) else NOTHING
+                    verdict = min(verdict, proven, key=WORST_FIRST.index)
                 rows.append({
-                    "step": words, "reading": reading, "seat": seat, "looks": n, "worst_round_right": round(min(shares), 3),
-                    "answers": dict(total), "most_common_mistake": wrong.most_common(1)[0][0] if wrong else None,
+                    "step_number": number, "step": words, "reading": reading, "seat": seat, "rounds": len(rounds),
+                    "looks": n, "worst_round_right": round(min(shares), 3), "answers": dict(total),
+                    "most_common_mistake": wrong.most_common(1)[0][0] if wrong else None,
                     "dangerous_looks": danger, "verdict": verdict,
                 })  # fmt: skip
     return rows
 
 
-def report(rows: list[dict]) -> str:
+def demo_rows(rows: list[dict], seats: list[str]) -> list[dict]:
+    """One verdict per row of the demo script: the worst of the lines it needs, in every seat."""
+    by = {(r["step_number"], r["reading"], r["seat"]): r for r in rows}
+    out = []
+    for number, words, needs in DEMO_ROWS:
+        lines = [by.get((step, reading, seat)) for step, reading in needs for seat in seats]
+        verdict = min((line["verdict"] if line else NOT_DONE for line in lines), key=WORST_FIRST.index)
+        first = next((line for line in lines if line and line["verdict"] == verdict), None)
+        because = f"{first['seat']} {first['reading']}, when you did: {first['step']}" if first else "a step was skipped"
+        out.append({"row": number, "do": words, "verdict": verdict, "because": None if verdict == SHOW else because})
+    return out
+
+
+def report(rows: list[dict], table: list[dict], models: dict[str, str]) -> str:
     out, step = [], None
     for r in rows:
         if r["step"] != step:
             step = r["step"]
             out.append(f"\n{step}")
-        note = {
-            "DO NOT SHOW": f"  mostly wrong as: {r['most_common_mistake']}",
-            "PROVES NOTHING": "  the phone was not reliably seen in the step before",
-        }.get(r["verdict"], "")
-        out.append(f"  {r['reading']:<7}{r['seat']:<10}{r['worst_round_right']:>5.0%} right  {r['verdict']}{note}")
+        why = f"mostly wrong as: {r['most_common_mistake']}" if r["verdict"] == DO_NOT and r["most_common_mistake"] else ""
+        why = why or ("it was right, but a dangerous answer showed up" if r["verdict"] == DO_NOT else WHY.get(r["verdict"], ""))
+        out.append(f"  {r['reading']:<7}{r['seat']:<10}{r['worst_round_right']:>5.0%} right  {r['verdict']}{'  ' + why if why else ''}")
     danger = [r for r in rows if r["dangerous_looks"]]
     if danger:
         out.append("\nDANGEROUS MISTAKES: it looked fine while it was not. Tell Cam and Ryan:")
         for r in danger:
             out.append(f"  {r['seat']} {r['reading']}, {r['dangerous_looks']} of {r['looks']} looks. You did: {r['step']}")
-    ready = sum(r["verdict"] == "SHOW IT" for r in rows)
-    out.append(f"\n{ready} of {len(rows)} lines are ready to show. This is a rehearsal with these chairs, people and light, "
-               "not an accuracy score.")  # fmt: skip
+    out.append("\nWhat to show (the rows of the bench table in docs/DEMO_SCRIPT.md):")
+    for t in table:
+        out.append(f"  {t['row']}  {t['do']:<35}{t['verdict']}{'  (' + t['because'] + ')' if t['because'] else ''}")
+    ready = sum(t["verdict"] == SHOW for t in table)
+    found = ", ".join(f"{name} {sha}" for name, sha in models.items()) or "none in this computer's models folder"
+    out.append(f"\n{ready} of {len(table)} rows are ready to show. Trained models: {found}.")
+    out.append("This is a rehearsal with these chairs, people and light, not an accuracy score.")
     return "\n".join(out)
+
+
+def model_fingerprints() -> dict[str, str]:
+    """{file: start of its SHA-256} of the trained models in this computer's models folder, so Cam can tell which
+    model was rehearsed. Empty when that cannot be read: the rehearsal result matters more."""
+    try:
+        from app.vision.belt import BELT_MODEL_FILE
+        from app.vision.paths import models_dir
+        from app.vision.phone_classifier import PHONE_MODEL_FILE
+        from app.vision.restraint import RESTRAINT_MODEL_FILE
+
+        folder = models_dir()
+        files = [f for f in (RESTRAINT_MODEL_FILE, BELT_MODEL_FILE, PHONE_MODEL_FILE) if (folder / f).is_file()]
+        return {f: hashlib.sha256((folder / f).read_bytes()).hexdigest()[:16] for f in files}
+    except (ImportError, OSError):
+        return {}
+
+
+def speak(words: str) -> None:
+    """Rings the terminal bell and, on a Mac, says the step aloud: in --auto you sit away from the screen."""
+    print("\a", end="", flush=True)
+    say = shutil.which("say")
+    if say:
+        try:
+            subprocess.run([say, words], timeout=20, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Rehearse the bench demo and see which rows are ready to show.")
-    ap.add_argument("--port", type=int, default=8000, help="the port the demo runs on")
-    ap.add_argument("--rounds", type=int, default=2, choices=range(1, 6), metavar="1-5")
+    ap.add_argument("--port", type=int, default=os.environ.get("PORT") or "8000", help="the port the demo runs on")
+    ap.add_argument("--rounds", type=int, default=MIN_ROUNDS, choices=range(1, 6), metavar="1-5")
     ap.add_argument("--seconds", type=float, default=6, help="how long to watch each step")
-    ap.add_argument("--wait", type=float, default=4, help="seconds to get into position after Enter")
+    ap.add_argument("--wait", type=float, default=5, help="seconds to get into position")
     ap.add_argument("--seat", help="judge only this seat, like C1-R1-S1")
+    ap.add_argument("--auto", action="store_true", help="do not wait for Enter: say each step, then watch (for when you are alone)")
     a = ap.parse_args(argv)
-    if not (2 <= a.seconds <= 120 and 0 <= a.wait <= 60):
-        ap.error("--seconds must be 2 to 120 and --wait 0 to 60")
-
-    from websockets.exceptions import WebSocketException
+    if not (2 <= a.seconds <= 120 and CLEAR_MS / 1000 <= a.wait <= 60):
+        # shorter than CLEAR_MS, a "Can't see" from before the step could still be on the screen, unseen by this script
+        ap.error("--seconds must be 2 to 120 and --wait 1 to 60")
+    try:
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect  # noqa: F401
+    except ImportError:
+        print("The app's packages are missing here. Run scripts/setup.sh (Windows: scripts\\setup.ps1) and use .venv's Python.",
+              file=sys.stderr)  # fmt: skip
+        return 1
 
     url = f"ws://127.0.0.1:{a.port}/ws/stream"
     looks: list[tuple[int, dict]] = []
     try:
-        seats = sorted(watch(url, 0, 3))
+        seats = sorted(watch(url, 0, 3, at_most=1))  # the first live picture names the seats
         if not seats:
             print("The app runs, but there are no live camera readings. Start it with scripts/run_bench.sh.", file=sys.stderr)
             return 1
@@ -180,16 +317,22 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"There is no seat {a.seat}. Seats: {', '.join(seats)}.", file=sys.stderr)
                 return 1
             seats = [a.seat]
-        print(f"Seats: {', '.join(seats)}. Each step: press Enter, get into position within {a.wait:.0f} seconds, hold still.")
+        print(f"Seats: {', '.join(seats)}. In each step you get {a.wait:.0f} seconds to get into position, then hold still "
+              f"for {a.seconds:.0f}.{' Stop with Ctrl+C.' if a.auto else ''}")  # fmt: skip
         for turn in range(1, a.rounds + 1):
             for number, (words, _) in enumerate(STEPS):
-                line = f"\nRound {turn} of {a.rounds}, step {number + 1} of {len(STEPS)}: {words}\nEnter = go, s = skip, q = stop: "
-                answer = input(line).strip().lower()
-                if answer == "q":
-                    raise EOFError
-                if answer != "s":
-                    looks.append((number, watch(url, a.wait, a.seconds)))
-                    print("Done.")
+                print(f"\nRound {turn} of {a.rounds}, step {number + 1} of {len(STEPS)}: {words}", flush=True)
+                if a.auto:
+                    speak(words)
+                else:
+                    answer = input("Enter = go, s = skip, q = stop: ").strip().lower()
+                    if answer == "q":
+                        raise EOFError
+                    if answer == "s":
+                        continue
+                print("  Get into position ...", flush=True)
+                looks.append((number, watch(url, a.wait, a.seconds, lambda: print("  Hold still ...\a", flush=True))))
+                print("  Done.\a", flush=True)
     except EOFError:
         print("Stopped.")
     except KeyboardInterrupt:
@@ -198,14 +341,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Lost the app on port {a.port} ({e}). Is scripts/run_bench.sh running? Another port? Add --port 8010.", file=sys.stderr)
         if not looks:
             return 1
-    rows = judge(looks, seats) if looks else []
-    if not rows:
+    if not looks:
         print("Nothing was rehearsed.")
         return 0
-    print(report(rows))
+    rows = judge(looks, seats)
+    table = demo_rows(rows, seats)
+    models = model_fingerprints()
+    print(report(rows, table, models))
     bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)
-    path: Path = bench.BENCH_DIR / f"rehearsal_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    path.write_text(json.dumps({"show_share": SHOW_SHARE, "models": bench.model_report(), "rows": rows}, indent=1), encoding="utf-8")
+    path = bench.BENCH_DIR / f"rehearsal_{time.strftime('%Y%m%d_%H%M%S')}.json"
+    result = {"show_share": SHOW_SHARE, "min_rounds": MIN_ROUNDS, "models": models, "demo_rows": table, "rows": rows}
+    path.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"Saved: {path}")
     return 0
 

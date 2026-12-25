@@ -1,6 +1,8 @@
-"""The rehearsal helper: does it judge the live readings honestly, and use the screen's own words?"""
+"""The rehearsal helper: does it say what the bench screen says, and judge the live readings honestly?"""
 
+import hashlib
 import json
+import re
 import sys
 import threading
 import time
@@ -14,149 +16,325 @@ sys.path.insert(0, str(REPO / "scripts"))
 import rehearse as R  # noqa: E402
 
 A, B = "C1-R1-S1", "C1-R1-S2"
+SCREEN = REPO / "frontend" / "src" / "components" / "bench"
+CASES = json.loads((SCREEN / "readings.cases.json").read_text(encoding="utf-8"))["cases"]
+WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.NO_PHONE,
+         R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_SURE, R.NO_READING}  # fmt: skip
+SIT, HALFWAY, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = 0, 1, R.PHONE_UP, R.PHONE_AWAY, 6, 7
 
 
-def overlay(frame=1, bar="OPEN", belt="UNBUCKLED", tracks=(), notes=(), detector="yolox", **readings):
+def overlay(frame=1, bar="OPEN", belt="UNBUCKLED", **readings):
     r = {"restraint_probs": {bar: 0.9, "UNKNOWN": 0.1}, "restraint_gate": "not passed",
          "belt_probs": {belt: 0.8, "NOT_VISIBLE": 0.2}, "belt_gate": "not passed", **readings}  # fmt: skip
-    seats = [{"seat_id": s, "occupant": "p1", "readings": r} for s in (A, B)]
-    return {"frame_id": frame, "model": {"detector": detector}, "tracks": list(tracks), "notes": list(notes), "seats": seats}
+    seats = [{"seat_id": s, "occupant": "P-1", "readings": r} for s in (A, B)]
+    return {"frame_id": frame, "model": {"detector": "yolox"}, "tracks": [], "notes": [], "seats": seats}
 
 
-def says(o, seat=0):
-    return R.answers(o["seats"][seat], o)
+def looks(seat=A, **answers):
+    return {seat: {k: Counter(v) for k, v in answers.items()}}
 
 
-def looks(**answers):
-    return {A: {k: Counter(v) for k, v in answers.items()}}
+def line(rows, step, reading, seat=A):
+    return next(r for r in rows if (r["step_number"], r["reading"], r["seat"]) == (step, reading, seat))
 
 
-def rows_of(rows, step, reading):
-    return next(r for r in rows if r["step"] == R.STEPS[step][0] and r["reading"] == reading)
+# ---------------------------------------------------------------- the same words as the screen
 
 
-def test_the_words_are_the_words_of_the_screen():
-    code = (REPO / "frontend/src/components/bench/readings.ts").read_text(encoding="utf-8")
-    words = [*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.CANNOT_SEE, R.IN_HAND, R.PHONE_SEEN, R.NO_PHONE,
-             R.NO_MODEL, R.NOT_SURE, R.NO_READING, R.CANNOT_CHECK]  # fmt: skip
-    assert [w for w in words if f'"{w}"' not in code] == []
+@pytest.mark.parametrize("case", CASES, ids=[c["name"][:70] for c in CASES])
+def test_it_says_what_the_screen_says(case):
+    """The screen's own test (readings.cases.test.ts) reads the same file, with the same expected words."""
+    memory = {}
+    for frame in case["frames"]:
+        assert R.look(frame["overlay"], memory, frame["at"]) == frame["says"], f"at {frame['at']} ms"
+
+
+def test_every_word_is_in_a_shared_case_and_in_the_screen_code():
+    in_cases = {word for c in CASES for f in c["frames"] for seat in f["says"].values() for word in seat.values()}
+    assert in_cases == WORDS  # no word is left untested, and the cases know no word that the helper does not
+    code = (SCREEN / "readings.ts").read_text(encoding="utf-8")
+    assert [w for w in sorted(WORDS) if f'"{w}"' not in code] == []
     for name, word in {**R.BAR, **R.BELT}.items():
         assert f'{name}: ["{word}"' in code
+    assert f"CLEAR_MS = {R.CLEAR_MS};" in code
 
 
-def test_readings_become_the_answers_on_the_screen():
-    assert says(overlay()) == {"person": R.PERSON, "bar": "Bar up", "belt": "Belt off", "phone": R.NO_PHONE}
-    assert says(overlay(restraint_probs=None))["bar"] == R.NO_READING
-    assert says(overlay(restraint_probs=None, restraint_gate=None))["bar"] == R.NO_MODEL
-    assert says(overlay(unsure="edge"))["person"] == R.NOT_SURE
-    assert set(says(overlay(blocked="camera looks covered")).values()) == {R.CANNOT_SEE}
-    off = says(overlay(detector="yolox (unavailable)"))
-    assert off["person"] == off["phone"] == R.CANNOT_CHECK
-    assert says(overlay(notes=["phone check failed"]))["phone"] == R.CANNOT_CHECK
+def test_malformed_messages_do_not_crash_it():
+    for bad in ({}, {"seats": "x", "tracks": 5, "notes": "phone check failed"}, {"seats": [None, {"no": "id"}]}):
+        assert R.look(bad, {}, 0) == {}
+    odd = {"seats": [{"seat_id": A, "occupant": 3, "readings": "x"}], "tracks": [None, {"flags": "lost", "seat_id": A}], "model": None}
+    assert R.look(odd, {}, 0) == {A: {"person": R.PERSON, "bar": R.NO_MODEL, "belt": R.NO_MODEL, "phone": R.NO_PHONE}}
 
 
-def test_a_phone_counts_only_for_its_own_seat_and_only_while_it_is_there():
-    phone = {"kind": "object", "article_class": "PHONE", "seat_id": A, "flags": []}
-    o = overlay(tracks=[phone])
-    assert (says(o)["phone"], says(o, 1)["phone"]) == (R.PHONE_SEEN, R.NO_PHONE)
-    for flag in ("lost", "new"):
-        assert says(overlay(tracks=[{**phone, "flags": [flag]}]))["phone"] == R.NO_PHONE
-    held = {"kind": "person", "seat_id": A, "flags": ["phone_in_hand"]}
-    assert says(overlay(tracks=[phone, held]))["phone"] == R.IN_HAND
+# ---------------------------------------------------------------- judging
 
 
-def test_the_worst_round_decides():
+def test_ready_only_after_two_good_rounds_and_the_worst_round_decides():
     good, bad = {"Bar up": 20}, {"Bar up": 10, "Not sure": 10}
-    assert rows_of(R.judge([(0, looks(bar=good))] * 2, [A]), 0, "bar")["verdict"] == "SHOW IT"
-    row = rows_of(R.judge([(0, looks(bar=good)), (0, looks(bar=bad))], [A]), 0, "bar")
-    assert (row["verdict"], row["worst_round_right"], row["most_common_mistake"]) == ("DO NOT SHOW", 0.5, "Not sure")
+    assert line(R.judge([(SIT, looks(bar=good))], [A]), SIT, "bar")["verdict"] == R.AGAIN
+    assert line(R.judge([(SIT, looks(bar=good))] * 2, [A]), SIT, "bar")["verdict"] == R.SHOW
+    row = line(R.judge([(SIT, looks(bar=good)), (SIT, looks(bar=bad)), (SIT, looks(bar=good))], [A]), SIT, "bar")
+    assert (row["verdict"], row["worst_round_right"], row["most_common_mistake"], row["rounds"]) == (R.DO_NOT, 0.5, "Not sure", 3)
+    edge = {"Bar up": 9, "Not sure": 1}  # exactly 90% is enough, a little less is not
+    assert line(R.judge([(SIT, looks(bar=edge))] * 2, [A]), SIT, "bar")["verdict"] == R.SHOW
+    assert line(R.judge([(SIT, looks(bar={"Bar up": 89, "Not sure": 11}))] * 2, [A]), SIT, "bar")["verdict"] == R.DO_NOT
 
 
 def test_few_pictures_or_no_model_is_never_ready_to_show():
-    assert rows_of(R.judge([(0, looks(bar={"Bar up": R.MIN_LOOKS - 1}))], [A]), 0, "bar")["verdict"] == "TOO FEW PICTURES"
-    assert rows_of(R.judge([(0, {})], [A]), 0, "bar")["verdict"] == "TOO FEW PICTURES"
+    assert line(R.judge([(SIT, looks(bar={"Bar up": R.MIN_LOOKS - 1}))] * 2, [A]), SIT, "bar")["verdict"] == R.FEW
+    assert line(R.judge([(SIT, {})] * 2, [A]), SIT, "bar")["verdict"] == R.FEW
     # one good round must not hide a round without pictures
-    assert rows_of(R.judge([(0, looks(bar={"Bar up": 50})), (0, {})], [A]), 0, "bar")["verdict"] == "TOO FEW PICTURES"
-    assert rows_of(R.judge([(0, looks(bar={R.NO_MODEL: 20}))], [A]), 0, "bar")["verdict"] == "NO MODEL YET"
+    assert line(R.judge([(SIT, looks(bar={"Bar up": 50})), (SIT, {})], [A]), SIT, "bar")["verdict"] == R.FEW
+    assert line(R.judge([(SIT, looks(bar={R.NO_MODEL: 20}))] * 2, [A]), SIT, "bar")["verdict"] == R.NO_MODEL_YET
 
 
 @pytest.mark.parametrize(
     "step, reading, answer",
-    [(0, "bar", "Bar looks down"), (1, "bar", "Bar looks down and locked"), (0, "belt", "Belt looks buckled"),
-     (2, "belt", "Belt looks buckled"), (4, "phone", R.NO_PHONE), (6, "phone", R.NO_PHONE), (0, "person", R.NOBODY)],
+    [(SIT, "bar", "Bar looks down"), (HALFWAY, "bar", "Bar looks down and locked"), (SIT, "belt", "Belt looks buckled"),
+     (2, "belt", "Belt looks buckled"), (PHONE_UP, "phone", R.NO_PHONE), (COVER, "phone", R.NO_PHONE),
+     (COVER, "bar", "Bar looks down"), (COVER, "person", R.NOBODY), (SIT, "person", R.NOBODY), (UNCOVER, "person", R.NOBODY)],
 )  # fmt: skip
-def test_looking_fine_while_it_is_not_is_always_reported(step, reading, answer):
+def test_looking_fine_while_it_is_not_is_always_reported_and_never_shown(step, reading, answer):
     right = next(iter(R.STEPS[step][1][reading][0]))
-    rows = R.judge([(step, looks(**{reading: {right: 99, answer: 1}}))], [A])
-    row = rows_of(rows, step, reading)
-    assert (row["dangerous_looks"], row["verdict"]) == (1, "DO NOT SHOW")  # 99% right is not good enough here
-    text = R.report(rows)
-    assert "DANGEROUS MISTAKES" in text and "1 of 100 looks" in text and "not an accuracy score" in text
+    rows = R.judge([(step, looks(**{reading: {right: 99, answer: 1}}))] * 2, [A])
+    row = line(rows, step, reading)
+    assert (row["dangerous_looks"], row["verdict"]) == (2, R.DO_NOT)  # 99% right is not good enough here
+    text = R.report(rows, R.demo_rows(rows, [A]), {})
+    assert "DANGEROUS MISTAKES" in text and "2 of 200 looks" in text and "not an accuracy score" in text
+
+
+def test_every_dangerous_answer_is_a_wrong_answer_that_looks_fine():
+    fine = {R.NOBODY, R.NO_PHONE, *R.DOWN, *R.BUCKLED}
+    for _, wanted in R.STEPS:
+        for right, dangerous in wanted.values():
+            assert not right & dangerous and dangerous <= fine and right <= WORDS
 
 
 def test_no_phone_proves_nothing_when_the_phone_was_never_seen():
-    away = (R.PHONE_AWAY, looks(phone={R.NO_PHONE: 20}))
-    for up, verdict in ((R.IN_HAND, "SHOW IT"), (R.NO_PHONE, "PROVES NOTHING")):
-        rows = R.judge([(R.PHONE_UP, looks(phone={up: 20})), away], [A])
-        assert rows_of(rows, R.PHONE_AWAY, "phone")["verdict"] == verdict
-    assert rows_of(R.judge([away], [A]), R.PHONE_AWAY, "phone")["verdict"] == "PROVES NOTHING"
+    away = (PHONE_AWAY, looks(phone={R.NO_PHONE: 20}))
+    for up, verdict in ((R.IN_HAND, R.SHOW), (R.PHONE_SEEN, R.SHOW), (R.NO_PHONE, R.NOTHING), (R.CANNOT_CHECK, R.NOTHING)):
+        rows = R.judge([(PHONE_UP, looks(phone={up: 20})), away] * 2, [A])
+        assert line(rows, PHONE_AWAY, "phone")["verdict"] == verdict
+    assert line(R.judge([away] * 2, [A]), PHONE_AWAY, "phone")["verdict"] == R.NOTHING  # the phone step was skipped
+    # seen once but put away twice: still only as good as the weaker of the two
+    rows = R.judge([(PHONE_UP, looks(phone={R.IN_HAND: 20})), away, away], [A])
+    assert line(rows, PHONE_AWAY, "phone")["verdict"] == R.AGAIN
+    # the other seat's phone does not count for this seat
+    rows = R.judge([(PHONE_UP, {**looks(A, phone={R.NO_PHONE: 20}), **looks(B, phone={R.IN_HAND: 20})}),
+                    (PHONE_AWAY, {**looks(A, phone={R.NO_PHONE: 20}), **looks(B, phone={R.NO_PHONE: 20})})] * 2, [A, B])  # fmt: skip
+    assert [line(rows, PHONE_AWAY, "phone", s)["verdict"] for s in (A, B)] == [R.NOTHING, R.SHOW]
 
 
 def test_skipped_steps_are_left_out():
-    assert {r["step"] for r in R.judge([(3, looks(bar={"Bar looks down": 20}))], [A])} == {R.STEPS[3][0]}
+    assert {r["step_number"] for r in R.judge([(3, looks(bar={"Bar looks down": 20}))], [A])} == {3}
+
+
+# ---------------------------------------------------------------- the rows of the demo script
+
+
+def perfect(seats=(A, B)):
+    """Two rounds in which every seat gives the first right answer of every line."""
+    out = []
+    for number, (_, wanted) in enumerate(R.STEPS):
+        seen = {s: {reading: Counter({sorted(right)[0]: 30}) for reading, (right, _) in wanted.items()} for s in seats}
+        out += [(number, seen)] * 2
+    return out
+
+
+def test_the_rows_are_the_rows_of_the_demo_script():
+    text = (REPO / "docs" / "DEMO_SCRIPT.md").read_text(encoding="utf-8")
+    table = dict(re.findall(r"^\| (\d) \| ([^|]+?) \|", text.split("## Simulator scripts")[0], flags=re.M))
+    assert {str(n): do for n, do, _ in R.DEMO_ROWS} == {n: do for n, do in table.items() if n != "1"}  # row 1 is the banner
+    judged = {(n, reading) for n, (_, wanted) in enumerate(R.STEPS) for reading in wanted}
+    needed = [pair for _, _, needs in R.DEMO_ROWS for pair in needs]
+    assert set(needed) == judged and len(needed) == len(judged)  # every judged line belongs to exactly one row
+
+
+def test_a_row_is_as_good_as_its_worst_line_in_any_seat():
+    table = R.demo_rows(R.judge(perfect(), [A, B]), [A, B])
+    assert [t["verdict"] for t in table] == [R.SHOW] * 7 and not any(t["because"] for t in table)
+    spoiled = perfect()
+    spoiled[2] = (HALFWAY, {**spoiled[2][1], B: {"bar": Counter({"Bar looks down": 30}), "belt": Counter({"Belt looks buckled": 30})}})
+    rows = R.judge(spoiled, [A, B])
+    table = {t["row"]: t for t in R.demo_rows(rows, [A, B])}
+    assert table[3]["verdict"] == R.DO_NOT and table[3]["because"] == f"{B} bar, when you did: Bar HALFWAY, belt ON"
+    assert [table[n]["verdict"] for n in (2, 4, 5, 6, 7, 8)] == [R.SHOW] * 6
+    text = R.report(rows, list(table.values()), {"restraint_classifier.onnx": "0123456789abcdef"})
+    assert "6 of 7 rows are ready to show. Trained models: restraint_classifier.onnx 0123456789abcdef." in text
+    assert re.search(r"3  Bar up, then halfway\s+DO NOT SHOW  \(C1-R1-S2 bar, when you did: Bar HALFWAY, belt ON\)", text)
+
+
+def test_a_row_with_a_skipped_step_or_one_round_is_not_ready():
+    table = {t["row"]: t for t in R.demo_rows(R.judge([p for p in perfect([A]) if p[0] != 3], [A]), [A])}
+    assert (table[4]["verdict"], table[4]["because"]) == (R.NOT_DONE, "a step was skipped")  # bar down needs steps 3 and 4
+    assert table[5]["verdict"] == R.NOT_DONE and table[3]["verdict"] == R.SHOW
+    once = R.demo_rows(R.judge(perfect([A])[::2], [A]), [A])
+    assert {t["verdict"] for t in once} == {R.AGAIN}
+    assert "0 of 7 rows are ready" in R.report(R.judge(perfect([A])[::2], [A]), once, {})
+
+
+# ---------------------------------------------------------------- watching the live feed
+
+
+def forever(send, since):
+    n = 0
+    while True:
+        n += 1
+        send(overlay(n))
+        time.sleep(0.02)
 
 
 @pytest.fixture
 def feed():
-    """A stand-in for the app: sends every picture twice, like a feed that repeats itself."""
+    """A stand-in for the app's live feed. ``feed["play"](send, seconds since connecting)`` decides what it sends."""
     from websockets.exceptions import ConnectionClosed
     from websockets.sync.server import serve
 
-    state = {"overlay": overlay}
+    state = {"play": forever, "connections": 0}
 
-    def send(ws):
-        n = 0
+    def handler(ws):
+        state["connections"] += 1
+        start = time.monotonic()
         try:
-            while True:
-                n += 1
-                ws.send(json.dumps({"type": "snapshot", "data": {}}))
-                for _ in range(2):
-                    ws.send(json.dumps({"type": "vision", "data": state["overlay"](n)}))
-                time.sleep(0.02)
+            ws.send(json.dumps({"type": "snapshot", "data": {}}))
+            ws.send("not json at all" if state.get("garbage") else json.dumps(["a list"]))
+            state["play"](lambda o: ws.send(json.dumps({"type": "vision", "data": o})), lambda: time.monotonic() - start)
+            for _ in ws:  # then stay connected, silent, until the client leaves
+                pass
         except ConnectionClosed:
             pass
 
-    with serve(send, "127.0.0.1", 0) as server:
+    with serve(handler, "127.0.0.1", 0) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        state["port"] = server.socket.getsockname()[1]
+        state["url"] = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/ws/stream"
+        state["port"] = str(server.socket.getsockname()[1])
         yield state
         server.shutdown()
 
 
-def test_watch_counts_each_picture_once_and_skips_the_getting_ready_time(feed):
-    url = f"ws://127.0.0.1:{feed['port']}/ws/stream"
-    start = time.monotonic()
-    feed["overlay"] = lambda n: overlay(n, bar="OPEN" if time.monotonic() < start + 0.5 else "CLOSED")
-    seen = R.watch(url, 0.8, 0.6)
-    assert set(seen) == {A, B}
-    assert set(seen[A]["bar"]) == {"Bar looks down"}
-    assert 5 <= seen[A]["bar"].total() <= 31  # 0.6 s of a picture every 0.02 s, not twice that
+def test_watch_counts_each_picture_once(feed):
+    def play(send, since):
+        for n in range(1, 21):
+            send(overlay(n))
+            send(overlay(n))  # the same picture again
+
+    feed["play"] = play
+    feed["garbage"] = True  # a message that is not JSON is skipped, like every message that is not a camera reading
+    seen = R.watch(feed["url"], 0, 1.0)
+    assert set(seen) == {A, B} and seen[A]["bar"] == Counter({"Bar up": 20}) and seen[B]["person"] == Counter({R.PERSON: 20})
+    assert R.watch(feed["url"], 0, 5, at_most=1)[A]["belt"] == Counter({"Belt off": 1})  # stops at once, not after 5 s
 
 
-def test_a_whole_run_saves_numbers_and_stops_with_q(feed, tmp_path, monkeypatch, capsys):
+def test_watch_leaves_out_the_getting_ready_time_and_says_when_it_starts(feed):
+    def play(send, since):
+        for n in range(1, 11):
+            send(overlay(n, bar="OPEN"))
+        time.sleep(max(0.0, 1.0 - since()))
+        for n in range(11, 21):
+            send(overlay(n, bar="CLOSED"))
+
+    feed["play"] = play
+    started = []
+    seen = R.watch(feed["url"], 0.5, 1.2, lambda: started.append(time.monotonic()))
+    assert seen[A]["bar"] == Counter({"Bar looks down": 10}) and len(started) == 1
+
+
+def test_watch_remembers_cant_see_from_the_getting_ready_time(feed):
+    def play(send, since):
+        n = 0
+        while since() < 2.0:
+            n += 1
+            send(overlay(n, blocked="camera looks covered") if since() < 0.6 else overlay(n))
+            time.sleep(0.02)
+
+    feed["play"] = play
+    seen = R.watch(feed["url"], 1.2, 0.3)  # uncovered 0.6 s before the counting starts: the screen still says Can't see
+    assert set(seen[A]["bar"]) == {R.CANNOT_SEE} and seen[A]["bar"].total() >= 3
+
+
+# ---------------------------------------------------------------- the whole command
+
+
+@pytest.fixture
+def run(feed, tmp_path, monkeypatch, capsys):
+    """Runs the command against the stand-in feed. Returns (exit code, saved result or None, output, errors)."""
     monkeypatch.setattr(R.bench, "BENCH_DIR", tmp_path)
-    monkeypatch.setattr(R.bench, "model_report", lambda: ["  Lap bar: ready"])
-    keys = iter(["", "s", "q"])
-    monkeypatch.setattr("builtins.input", lambda _: next(keys))
-    assert R.main(["--port", str(feed["port"]), "--wait", "0", "--seconds", "2", "--seat", A]) == 0
-    saved = json.loads(next(tmp_path.glob("rehearsal_*.json")).read_text(encoding="utf-8"))
+    monkeypatch.setenv("CTD_MODELS_DIR", str(tmp_path / "models"))
+    spoken = []
+    monkeypatch.setattr(R, "speak", spoken.append)
+
+    def go(*args, keys=()):
+        typed = iter(keys)
+        monkeypatch.setattr("builtins.input", lambda _: next(typed))
+        code = R.main(["--port", feed["port"], "--wait", "1", "--seconds", "2", *args])
+        saved = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("rehearsal_*.json")]
+        out = capsys.readouterr()
+        return code, (saved[0] if saved else None), out.out, out.err
+
+    go.spoken = spoken
+    return go
+
+
+def test_a_run_saves_numbers_only_and_stops_with_q(run, tmp_path):
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "restraint_classifier.onnx").write_bytes(b"model")
+    code, saved, out, _ = run("--seat", A, keys=["", "s", "q"])
+    assert code == 0
     assert {(r["seat"], r["reading"], r["verdict"]) for r in saved["rows"]} == {
-        (A, "person", "SHOW IT"), (A, "bar", "SHOW IT"), (A, "belt", "SHOW IT")}  # fmt: skip
-    assert "3 of 3 lines are ready" in capsys.readouterr().out
+        (A, "person", R.AGAIN), (A, "bar", R.AGAIN), (A, "belt", R.AGAIN)}  # fmt: skip
+    assert saved["models"] == {"restraint_classifier.onnx": hashlib.sha256(b"model").hexdigest()[:16]}
+    assert [t["verdict"] for t in saved["demo_rows"]] == [R.AGAIN] + [R.NOT_DONE] * 6
+    assert "0 of 7 rows are ready to show" in out and "right once: rehearse it a second time" in out
+    assert set(saved) == {"show_share", "min_rounds", "models", "demo_rows", "rows"}  # no pictures, no names
 
 
-def test_no_app_or_a_wrong_seat_is_explained(feed, capsys):
-    assert R.main(["--port", "1"]) == 1
-    assert "run_bench.sh" in capsys.readouterr().err
-    assert R.main(["--port", str(feed["port"]), "--seat", "X"]) == 1
-    assert "There is no seat X" in capsys.readouterr().err
+def test_auto_needs_no_keys_and_two_good_rounds_make_a_row_ready(run, monkeypatch):
+    monkeypatch.setattr(R, "STEPS", R.STEPS[:1])  # one step, to keep the test short
+    code, saved, out, _ = run("--auto")  # any question would fail: there are no keys
+    assert code == 0 and run.spoken == [R.STEPS[0][0]] * 2
+    assert saved["demo_rows"][0] == {"row": 2, "do": "One person sits down", "verdict": R.SHOW, "because": None}
+    assert saved["models"] == {} and "Trained models: none in this computer's models folder." in out
+    assert "Round 2 of 2, step 1 of 1" in out
+
+
+def test_no_app_a_wrong_seat_or_no_camera_is_explained(run, feed):
+    code, saved, _, err = run("--seat", "X")
+    assert (code, saved) == (1, None) and f"There is no seat X. Seats: {A}, {B}." in err
+    feed["play"] = lambda send, since: None  # the app runs, but sends no camera readings
+    code, saved, _, err = run()
+    assert (code, saved) == (1, None) and "no live camera readings" in err
+    feed["port"] = "1"
+    code, saved, _, err = run()
+    assert (code, saved) == (1, None) and "Is scripts/run_bench.sh running?" in err
+
+
+def test_an_app_that_stops_in_the_middle_still_gets_its_report(run, feed):
+    def play(send, since):
+        if feed["connections"] < 3:  # 1: which seats are there, 2: the first step, 3: gone
+            forever(send, since)
+        raise OSError("the app stopped")
+
+    feed["play"] = play
+    code, saved, out, err = run(keys=["", ""])
+    assert code == 0 and "Lost the app" in err
+    assert {r["step_number"] for r in saved["rows"]} == {0} and "What to show" in out
+
+
+@pytest.mark.parametrize("args", [["--wait", "0.5"], ["--wait", "61"], ["--seconds", "1"], ["--rounds", "0"], ["--port", "x"]])
+def test_options_that_would_give_a_wrong_result_are_refused(args, capsys):
+    """A getting-ready time under a second could miss a "Can't see" that the screen still shows."""
+    with pytest.raises(SystemExit) as stop:
+        R.main(args)
+    assert stop.value.code == 2 and ": error: " in capsys.readouterr().err
+
+
+def test_the_port_comes_from_the_same_setting_as_the_demo(monkeypatch, capsys, feed):
+    monkeypatch.setenv("PORT", "1")  # scripts/bench.py reads PORT too; nothing listens on port 1
+    assert R.main([]) == 1 and "Lost the app on port 1 " in capsys.readouterr().err
+
+
+def test_speaking_never_stops_the_rehearsal(monkeypatch, capsys):
+    for say in (None, "/no/such/say"):
+        monkeypatch.setattr(R.shutil, "which", lambda name, say=say: say)
+        R.speak("Bar DOWN, belt ON")
+    assert capsys.readouterr().out == "\a\a"

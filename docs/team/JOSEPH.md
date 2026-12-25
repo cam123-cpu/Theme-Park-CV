@@ -102,9 +102,13 @@ Those labels are only suggestions. A person must still confirm every picture in 
 ```bash
 .venv/bin/python scripts/rehearse.py
 ```
-   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it says what to show and what
-   not. Send Cam and Ryan the lines under **DANGEROUS MISTAKES**: there it looked fine while it was not. Sitting alone? Add
-   `--seat C1-R1-S1`. It saves numbers only, no pictures, and it is a rehearsal, not an accuracy score.
+   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it lists the rows of the demo
+   script (`docs/DEMO_SCRIPT.md`) with **SHOW IT** or **DO NOT SHOW**. It judges the same words the screen shows.
+   Send Cam and Ryan the lines under **DANGEROUS MISTAKES** (there it looked fine while it was not), with the "Trained models"
+   line, so Cam knows which model it was.
+   Alone? Add `--seat C1-R1-S1 --auto --wait 10`: it needs no Enter and beeps, and a Mac says each step aloud.
+   Without Cam's models it still checks the person, phone and cover rows.
+   It saves numbers only, no pictures. It is a rehearsal, not an accuracy score.
 
 ## If something goes wrong
 
