@@ -98,15 +98,22 @@ Those labels are only suggestions. A person must still confirm every picture in 
 1. Put the model files in the `models/` folder. Never commit them.
 2. Run `scripts/run_bench.sh`. It lists each model as ready, missing, or there but not loading. On the screen,
    "No model yet" turns into readings.
-3. Keep the demo running and rehearse it from a second Terminal window (add `--port 8010` if the demo uses that port):
+3. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
+   and its number):
 ```bash
 .venv/bin/python scripts/rehearse.py
 ```
-   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it lists the rows of the demo
-   script (`docs/DEMO_SCRIPT.md`) with **SHOW IT** or **DO NOT SHOW**. It judges the same words the screen shows.
-   Send Cam and Ryan the lines under **DANGEROUS MISTAKES** (there it looked fine while it was not), with the "Trained models"
-   line, so Cam knows which model it was.
-   Alone? Add `--seat C1-R1-S1 --auto --wait 10`: it needs no Enter and beeps, and a Mac says each step aloud.
+   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it lists rows 2 to 8 of
+   the demo script (`docs/DEMO_SCRIPT.md`) with a verdict each. Only **SHOW IT** means ready. Every other verdict says why
+   not: **DO NOT SHOW**, **ONE MORE ROUND**, **NO MODEL YET**, **TOO FEW PICTURES**, **PROVES NOTHING** or **NOT REHEARSED**.
+   It judges the same words the screen shows.
+   Send Cam and Ryan the lines under **DANGEROUS MISTAKES** (there it looked fine while it was not), with the "Model files"
+   line. That line names the files in your `models/` folder at that moment. The app reads them when it starts, so after you
+   replace a model, restart `scripts/run_bench.sh` and rehearse again.
+   A row is also not ready while its seat says "No person detected" with somebody sitting there, or "Bar looks down and
+   locked": these chairs have no lock.
+   Alone? Add `--seat C1-R1-S1 --auto --wait 10`: it needs no Enter and beeps, and a Mac says each step aloud. It then
+   judges that seat only, and says so.
    Without Cam's models it still checks the person, phone and cover rows.
    It saves numbers only, no pictures. It is a rehearsal, not an accuracy score.
 
