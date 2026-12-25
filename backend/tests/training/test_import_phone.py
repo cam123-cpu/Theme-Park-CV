@@ -215,3 +215,17 @@ def test_dedupe_leaves_own_phone_footage_in_its_split(imp, clip, camera, monkeyp
     assert [r.get("excluded") for r in after] == [r.get("excluded") for r in rows]  # no near-duplicate marks
     assert {r["split"] for r in imp.C.read_manifest("restraint")} == {"val"}
     run(imp, clip, camera, split="val")  # the day can still be imported again into its own split
+
+
+def test_redrawn_seats_refused_once_a_wrist_picture_is_labelled(imp, clip, camera):
+    run(imp, clip, camera)
+    rows = imp.C.read_manifest("phone")
+    assert all(r["seat_polygon"] for r in rows)
+    rows[0].update(label="phone", label_source="human")
+    imp.C.write_manifest("phone", rows)
+    for task in ("restraint", "belt"):
+        imp.C.write_manifest(task, [])  # only the wrist picture holds the person's answer
+    moved = camera.model_copy(update={"seat_regions": {**camera.seat_regions, "S1": [[120, 100], [500, 100], [500, 500], [120, 500]]}})
+    with pytest.raises(SystemExit, match="drawn differently"):
+        run(imp, clip, moved)
+    assert imp.C.read_manifest("phone")[0]["label"] == "phone"

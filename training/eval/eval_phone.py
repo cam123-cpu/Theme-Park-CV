@@ -15,21 +15,17 @@ import sys
 import time
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
-from eval_restraint import REPORTS, SOURCES, write_gate  # noqa: E402
+from eval_restraint import REPORTS, SOURCES, evidence, require_gate_data, write_gate  # noqa: E402
 
 from eval.metrics import confusion, ece  # noqa: E402
 
 
-def onnx_p(model: Path, samples: list[C.Sample]) -> np.ndarray:
-    import onnxruntime as ort
-
-    sess = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
-    return np.array([float(sess.run(None, {"input": C.preprocess_phone_crop(cv2.imread(s.path))})[0][0][1]) for s in samples])
+def onnx_p(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray:
+    return C.onnx_scores(model, samples, C.preprocess_phone_crop, len(C.P_CLASSES))[:, 1]
 
 
 def block(y: np.ndarray, p1: np.ndarray, thr: float) -> dict:
@@ -48,14 +44,18 @@ def block(y: np.ndarray, p1: np.ndarray, thr: float) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, required=True)
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", type=C.run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--write-gate", action="store_true")
     a = ap.parse_args()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
-    real = C.load_real("phone")
+    stats: dict = {}
+    real = C.load_real("phone", splits=("val", "test"), stats=stats)
+    if a.write_gate:
+        require_gate_data(stats, real)
+    net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
     yv = np.array([s.y for s in real["val"]], int)
-    pv = onnx_p(model, real["val"])
+    pv = onnx_p(net, real["val"])
     thr, why = 0.9, "no threshold reached 95 % precision on real val; using 0.9"
     for t in np.round(np.arange(0.5, 0.99, 0.01), 3):
         b = block(yv, pv, float(t))
@@ -64,13 +64,13 @@ def main() -> None:
             break
     test = real["test"]
     y = np.array([s.y for s in test], int)
-    p1 = onnx_p(model, test)
+    p1 = onnx_p(net, test)
     srcs = np.array([s.label_source for s in test])
     origs = np.array([C.origin(s.path) for s in test])
     n_h = int((srcs == "human").sum())
     report = {
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "model_sha256": C.sha256_file(model), "threshold": thr, "threshold_rule": why,
+        "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats, "threshold": thr, "threshold_rule": why,
         "split": "real test (group-held-out)", "real_val": block(yv, pv, thr), "overall": block(y, p1, thr),
         "by_label_source": {s: block(y[srcs == s], p1[srcs == s], thr) for s in SOURCES if (srcs == s).any()},
         # clip crops are consecutive frames (correlated): also report per clip / per source folder
@@ -99,7 +99,7 @@ def main() -> None:
             "passed": bool(bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
             "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
             "evaluated": report["time"],
-        })
+        } | evidence(stats, test, p1))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "n_positive", "precision", "recall", "ece")}, indent=1))
     for s, b in report["by_label_source"].items():

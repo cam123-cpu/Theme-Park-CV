@@ -73,9 +73,12 @@ let task = "restraint", items = [], view = [], idx = 0, saving = false;
 const $ = (id) => document.getElementById(id);
 
 async function load() {
-  task = $("task").value;
-  const r = await fetch(`/api/items?task=${task}`);
+  const want = task = $("task").value;
+  items = view = [];  // a seat picture has the same id for bar and belt: never label the old list under the new task
+  render();
+  const r = await fetch(`/api/items?task=${want}`);
   const d = await r.json();
+  if (want !== task) return;  // the task was switched again meanwhile
   items = d.items;
   const srcs = [...new Set(items.map(i => i.source))].sort();
   const cur = $("source").value;
@@ -132,7 +135,10 @@ async function post(body) {
   } catch { alert("Not saved. Is the label tool still running?"); return false; }
   finally { saving = false; }
 }
-async function setLabel(l) { if (await post({ label: l })) { idx = Math.min(idx + 1, view.length - 1); render(); } }
+async function setLabel(l) {
+  const list = view;
+  if (await post({ label: l }) && view === list) { idx = Math.min(idx + 1, view.length - 1); render(); }
+}
 document.addEventListener("keydown", async (e) => {
   if (e.target.tagName === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
   if (saving || (e.repeat && !e.key.startsWith("Arrow"))) return;  // a held key must not label a run of crops
@@ -142,10 +148,12 @@ document.addEventListener("keydown", async (e) => {
   if (e.key === "ArrowRight") { idx = Math.min(idx + 1, view.length - 1); render(); }
   else if (e.key === "ArrowLeft") { idx = Math.max(idx - 1, 0); render(); }
   else if (e.key === "Enter" && it && it.label) setLabel(it.label);
-  else if (e.key === "x" && it) { if (await post({ exclude: "human_excluded" })) { idx = Math.min(idx + 1, view.length - 1); render(); } }
+  else if (e.key === "x" && it) { const list = view; if (await post({ exclude: "human_excluded" }) && view === list) { idx = Math.min(idx + 1, view.length - 1); render(); } }
   else if (e.key === "z" && it) { if (await post({ exclude: "" })) render(); }
 });
-$("task").onchange = load; $("filter").onchange = applyFilter; $("source").onchange = applyFilter;
+// blur: while a drop-down has the focus, the number keys go to it instead of labelling
+for (const [id, fn] of [["task", load], ["filter", applyFilter], ["source", applyFilter]])
+  $(id).onchange = (e) => { e.target.blur(); fn(); };
 load();
 </script>
 </body>
