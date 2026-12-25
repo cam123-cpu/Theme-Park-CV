@@ -250,11 +250,13 @@ def test_watch_remembers_cant_see_from_the_getting_ready_time(feed):
         n = 0
         while since() < 2.0:
             n += 1
-            send(overlay(n, blocked="camera looks covered") if since() < 0.6 else overlay(n))
+            send(overlay(n, blocked="camera looks covered") if since() < 0.9 else overlay(n))
             time.sleep(0.02)
 
     feed["play"] = play
-    seen = R.watch(feed["url"], 1.2, 0.3)  # uncovered 0.6 s before the counting starts: the screen still says Can't see
+    # uncovered 0.3 s before the counting starts, so the screen still says Can't see until about 1.9 s. The counting
+    # ends at 1.5 s, which leaves a slow computer 0.4 s of room.
+    seen = R.watch(feed["url"], 1.2, 0.3)
     assert set(seen[A]["bar"]) == {R.CANNOT_SEE} and seen[A]["bar"].total() >= 3
 
 
