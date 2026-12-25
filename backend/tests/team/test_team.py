@@ -202,3 +202,20 @@ def test_scripts_use_only_what_the_bash_on_a_mac_can_do():
         for number, line in enumerate(text.splitlines(), 1):
             bad += [f"{path}:{number}: {what}" for what in _not_in_mac_bash(line)]
     assert not bad, f"macOS ships bash 3.2, which cannot run this: {bad}"
+
+
+# "make lint", "make verify" and scripts\verify_all.ps1 also lint scripts/ and eval/. The automatic checks only lint
+# backend/, so one import block in eval/run_eval.py failed that step on every computer and nothing noticed.
+LINT_SETTINGS = ["--config", "pyproject.toml", "--config", "src = ['.', '../eval']"]
+
+
+def test_the_lint_step_of_make_verify_passes_for_scripts_and_eval():
+    r = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", *LINT_SETTINGS, "../scripts", "../eval"],
+                       cwd=REPO / "backend", capture_output=True, text=True)  # fmt: skip
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-500:]
+
+
+@pytest.mark.parametrize("name", ["Makefile", "scripts/verify_all.sh", "scripts/verify_all.ps1"])
+def test_each_lint_step_uses_the_settings_that_are_tested(name):
+    text = (REPO / name).read_text(encoding="utf-8")
+    assert all(part in text for part in LINT_SETTINGS), f"{name} lints with other settings than the test above"
