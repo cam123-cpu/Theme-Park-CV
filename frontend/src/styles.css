@@ -2802,6 +2802,30 @@ b {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A seat the launcher would refuse, and the next step after a download: these must be readable in full,
+   so in a narrow window the note takes a row of its own above the buttons. */
+.lcv-toolbar:has(.lcv-edit-problem, .lcv-edit-next) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.lcv-toolbar:has(.lcv-edit-problem, .lcv-edit-next) .sv-spacer {
+  display: none;
+}
+.lcv-edit-problem,
+.lcv-edit-next {
+  flex: 1 1 300px;
+  white-space: normal;
+  overflow: visible;
+  min-width: 0;
+  line-height: 1.3;
+}
+.lcv-edit-problem {
+  color: var(--warn);
+  font-weight: 600;
+}
+.lcv-edit-next {
+  color: var(--ok);
+}
 .lcv-viewport {
   position: relative;
   flex: 1;
