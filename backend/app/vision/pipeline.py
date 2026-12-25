@@ -5,9 +5,9 @@ Implements ``app.domain.interfaces.FrameSource`` for video mode.
 
 Honesty rules baked in here (see docs/CV_PIPELINE.md):
 * Restraint comes from the restraint classifier; the default placeholder always
-  says UNKNOWN / 0.0. Belt likewise (belt.py: NOT_VISIBLE until a model exists). No gates are observed. The
-  train is NOT observed by this camera: present=False, aligned=False,
-  confidence 0.0 (the domain reports train alignment UNKNOWN -> HOLD).
+  says UNKNOWN / 0.0. Belt likewise (belt.py: NOT_VISIBLE without a model; BUCKLED only once it
+  passed its gate). No gates are observed. The train is NOT observed by this camera:
+  present=False, aligned=False, confidence 0.0 (the domain reports train alignment UNKNOWN -> HOLD).
 * A seat with no calibration polygon is omitted, so the domain marks it UNKNOWN.
 * EMPTY is reported with confidence 0.6, below occupancy_min_conf, so the domain
   reports UNKNOWN; the annotation says "UNKNOWN (no person detected 0.60)". A seat
