@@ -48,13 +48,20 @@ def repo(tmp_path):
                             ("b", ("UNBUCKLED", "BUCKLED", "NOT_VISIBLE")), ("b2", ("UNBUCKLED", "BUCKLED", "NOT_VISIBLE"))):
         d = tmp_path / "data" / "synth" / folder
         d.mkdir(parents=True)
-        rows = [{"path": f"{c}{i}.jpg", "idx": i, "class": y, "label": c} for y, c in enumerate(classes) for i in range(20)]
-        for r in rows:
-            (d / r["path"]).write_bytes(b"x")
-        (d / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        write_drawn(d, classes, {"r": 22, "b": 25, "b2": 20}[folder])  # 20 per class are left to train on
     for task in ("restraint", "phone"):
         write_manifest(tmp_path, task)
     return tmp_path
+
+
+def write_drawn(d, classes, n):
+    rows = []
+    for idx in range(n * len(classes)):
+        y = idx % len(classes)
+        data = _png(100 + len(d.name) + 20 * (d.name == "r"), idx) + d.name.encode()
+        rows.append({"path": f"{classes[y]}{idx}.png", "idx": idx, "class": y, "label": classes[y], "sha256": _sha(data)})
+        (d / rows[-1]["path"]).write_bytes(data)
+    (d / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
 def write_manifest(root, task, test="damaged", train=20, labels=None):
@@ -69,6 +76,14 @@ def write_manifest(root, task, test="damaged", train=20, labels=None):
                     (root / "data" / "train" / name).write_bytes(b"never open me")
     (root / f"{task}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
     return recs
+
+
+def tally(k, n):
+    """As if every crop had a filming day of its own."""
+    import numpy as np
+    from eval.metrics import tally as real
+
+    return real(np.arange(n) < n, np.arange(n) < k, np.arange(n))
 
 
 class Fakes:
@@ -86,18 +101,29 @@ class Fakes:
         kind, task = Path(script).stem.split("_", 1)
         m = C.MANIFESTS / f"{task}_manifest.jsonl"
         manifest = {"sha256": _sha(m.read_bytes())} if m.is_file() else None
-        if kind == "train":
+        spec = self.ta.TASKS[task]
+        if kind == "train":  # reads its data with the real loaders, like the real trainers
+            folders = [C.REPO / f for f in self.ta.synth_of(args)]
+            drawn = C.load_synth(folders, {"belt": 0.15}.get(task, 0.05), spec.classes)[0] if folders else []
+            stats = {}
+            real = C.load_real(task, splits=("train", "val"), stats=stats)["train"]
+            y = [s.y for s in drawn + (real if task == "phone" or "--real" in args else [])]
+            data = {"manifest": manifest, "files": {s: stats[s] for s in ("train", "val")},
+                    "synth_labels_sha256": [_sha((f / "labels.jsonl").read_bytes()) for f in folders],
+                    "train_class_counts": [y.count(i) for i in range(len(spec.classes))]}
             d = C.new_run_dir(opt["--name"])
+            (d / "best.pt").write_bytes(f"weights {opt['--name']}".encode())
             onnx = d / self.ta.TASKS[task].onnx
             onnx.write_bytes(f"model {opt['--name']}".encode())
             (d / "summary.json").write_text(json.dumps({
-                "task": task, "name": opt["--name"], "onnx_sha256": _sha(onnx.read_bytes()), "data": {"manifest": manifest},
+                "task": task, "name": opt["--name"], "onnx_sha256": _sha(onnx.read_bytes()), "data": data,
                 "selection_on": "real", "best_epoch": 0} | self.lie))
             return
         split = "synth" if "--synth" in args else opt["--split"]
         k = len(self.ta.TASKS[task].classes)
         if split == "synth":
             n = [20] * k
+            labels = _sha((C.REPO / opt["--synth"] / "labels.jsonl").read_bytes())
         else:
             recs = [json.loads(x) for x in m.read_text().splitlines()]
             y = [self.ta.TASKS[task].label_map[r["label"]] for r in recs if r["split"] == split]
@@ -108,10 +134,12 @@ class Fakes:
         bad, good = self.ta.TASKS[task].unsafe[0], self.ta.TASKS[task].secure[0]
         if n[bad]:
             cm[bad][bad], cm[bad][good] = n[bad] - 1, 1  # one dangerous mistake
-        ov = {"confusion": {"matrix": cm}, "top_answer": {"matrix": cm}, "fn": 2, "n_positive": n[-1],
-              "false_buckled": {"called_buckled": 0, "n": n[0]},
-              "called_secure_by_class": {c: {"called_secure": 0, "n": n[i]} for i, c in ((0, "OPEN"), (1, "PARTIAL"))}}
-        r = {"model_sha256": _sha((C.REPO / opt["--model"]).read_bytes()), "data": {"manifest": manifest}, "threshold": 0.9, "overall": ov}
+        ov = {"confusion": {"matrix": cm}, "top_answer": {"matrix": cm}, "accepted": {},
+              "danger": {c: {"best_guess": tally(sum(cm[i][s] for s in spec.secure), n[i]),
+                             "at_limit": tally(2 if task == "phone" else 0, n[i])}
+                         for i, c in enumerate(spec.classes) if i in spec.unsafe or c == "NOT_VISIBLE"}}
+        r = {"model_sha256": _sha((C.REPO / opt["--model"]).read_bytes()), "data": {"manifest": manifest}, "threshold": 0.9, "overall": ov,
+             "threshold_works": True, "synth_labels_sha256": labels if split == "synth" else None}
         tag = {"synth": "_synth", "val": "_val", "test": "_test" if task == "belt" else ""}[split]
         (C.REPO / "training/eval/reports" / f"{task}_{opt['--name']}{tag}.json").write_text(json.dumps(r | self.lie))
         C.append_history({"kind": "eval", "task": task, "split": split, "model_sha256": r["model_sha256"],
@@ -139,11 +167,12 @@ def test_whole_run_trains_all_three_and_prints_one_table(ta, repo, fakes, capsys
     assert "restraint real pictures: listed=112 found=112 missing=0 (of these test=12, not opened)" in out
     line = {(a[0], a[1]): a for a in ([c.strip() for c in x.split(" | ")] for x in out.splitlines()) if len(a) > 2}
     assert line["restraint", "OPEN"][2:] == ["20 real (20 human) + 20 drawn", "5 (5 human, 5 groups)", "4 of 5",
-                                             "called closed: 1 of 5, up to 65.7%", "0 of 5, up to 45.1% (limit 0.9)"]
+                                             "called closed: 1 of 5 (1 of 5 groups), up to 65.7%",
+                                             "called closed: 0 of 5 (0 of 5 groups), up to 45.1% (limit 0.9)"]
     assert line["restraint", "PARTIAL"][5].startswith("called closed: 0 of 5")
     assert line["restraint", "LOCKED"][4] == "no data"  # never "0 %"
     assert line["belt", "UNBUCKLED"][3] == "20 DRAWN" and "BELT: trained and scored on DRAWN pictures only" in out
-    assert line["phone", "phone"][5].startswith("missed: 1 of 5") and line["phone", "phone"][6].startswith("2 of 5")
+    assert line["phone", "phone"][5].startswith("missed: 1 of 5") and line["phone", "phone"][6].startswith("missed: 2 of 5")
     assert line["phone", "all"][4] == "9 of 10 = 90.0%"
     d = repo / "data" / "runs" / run_name(repo)
     state = json.loads((d / "run.json").read_text())
@@ -165,7 +194,7 @@ def test_one_missing_picture_stops_before_any_training(ta, repo, fakes, split, c
 
 
 def test_missing_drawn_picture_or_folder_stops(ta, repo, fakes):
-    (repo / "data/synth/b2/BUCKLED3.jpg").unlink()
+    (repo / "data/synth/b2/BUCKLED4.png").unlink()
     with pytest.raises(SystemExit, match="belt: 1 missing"):
         ta.main([])
     (repo / "data/synth/r/labels.jsonl").unlink()
@@ -193,7 +222,7 @@ def test_belt_uses_real_pictures_when_there_is_a_manifest(ta, repo, fakes, capsy
     write_manifest(repo, "belt")
     ta.main(["--tasks", "belt"])
     assert "--real" in fakes.calls[0][1] and fakes.calls[1][1][-2:] == ["--split", "val"]
-    assert "DRAWN" not in capsys.readouterr().out
+    assert "DRAWN" not in capsys.readouterr().out.split("RESULTS ON VAL")[1]
 
 
 # ------------------------------------------------------------------ the test split
@@ -218,13 +247,13 @@ def test_final_test_warns_first_counts_uses_and_scores_once(ta, repo, fakes, cap
     capsys.readouterr()
     ta.main(["--resume", name, "--final-test"])
     out = capsys.readouterr().out
-    assert out.lstrip().startswith("WARNING: --final-test") and "phone: the test split was scored 0 times before" in out
+    assert out.lstrip().startswith("WARNING: --final-test") and "phone: the test split was scored at least 0 times before" in out
     assert [c[0] for c in fakes.calls] == ["eval_phone"] and fakes.calls[0][1][-2:] == ["--split", "test"]
-    assert out.count("RESULTS ON TEST") == 1 and "scored 1 times in all" in out
+    assert out.count("RESULTS ON TEST") == 1 and "scored at least 1 times in all" in out
     use = [json.loads(x) for x in (repo / "training/eval/history.jsonl").read_text().splitlines()][-2]
     assert use["kind"] == "test_use" and {"model_sha256", "manifest_sha256", "threshold", "git_commit", "time"} <= set(use)
     ta.main(["--resume", name, "--final-test"])  # shows the same result, scores nothing again
-    assert len(fakes.calls) == 1 and "scored 1 times in all" in capsys.readouterr().out
+    assert len(fakes.calls) == 1 and "scored at least 1 times in all" in capsys.readouterr().out
 
 
 def test_crashed_final_test_still_counts(ta, repo, fakes, common):  # noqa: F811
@@ -249,6 +278,8 @@ def test_final_test_refuses_pictures_the_model_was_made_with_and_unfinished_runs
         ta.main(["--resume", name, "--final-test"])
     state = json.loads((repo / "data/runs" / name / "run.json").read_text())
     state["steps"] = {}
+    for f in (repo / "data/runs" / name).glob("*.done.json"):
+        f.unlink()
     (repo / "data/runs" / name / "run.json").write_text(json.dumps(state))
     with pytest.raises(SystemExit, match="not finished training"):
         ta.main(["--resume", name, "--final-test"])
@@ -335,7 +366,7 @@ def test_shipped_recipe_has_what_train_all_needs(ta):
         done = {}
         for s in ta.train_steps(r, task, False):
             assert ta.with_names(s["args"], "new", done)[:2] == ["--name", "new"]
-            done[s["key"].split(":")[-1]] = "x"
+            done[s["key"].split(":")[-1]] = {"name": "x", "best_sha256": "0" * 64}
     r["belt"]["synth_test"] = r["belt"]["synth"][0]["out"]
     with pytest.raises(SystemExit, match="scored on the drawn pictures it is trained on"):
         ta.synth_folders(r, "belt", True)
@@ -380,12 +411,13 @@ def test_open_bar_called_closed_is_counted_per_class_like_the_app_does(common, m
     p = np.array([[0.02, 0.02, 0.96, 0, 0], [0.9, 0.05, 0.05, 0, 0], [0.01, 0.01, 0.5, 0.48, 0], [0, 0, 1, 0, 0]])
     b = r.block(np.array([0, 0, 1, 2]), p, 0.9)
     assert b["called_secure_by_class"] == {"OPEN": {"called_secure": 1, "n": 2}, "PARTIAL": {"called_secure": 1, "n": 1}}
+    assert {c: d["at_limit"]["k"] for c, d in b["danger"].items()} == {"OPEN": 1, "PARTIAL": 1, "NOT_VISIBLE": 0}
 
 
 # ------------------------------------------------------------------ --smoke
 
 
-def test_smoke_copy_has_no_real_results_and_its_test_pictures_are_damaged(tmp_path, monkeypatch):
+def test_smoke_copy_has_no_real_results_and_its_test_pictures_are_damaged(tmp_path, monkeypatch, capsys):
     s = _load("ctd_smoke_under_test", TRAINING / "train" / "smoke.py")
     s.copy_code(tmp_path)
     assert (tmp_path / s.SMOKE_MARK).is_file() and not (TRAINING.parent / s.SMOKE_MARK).exists()
@@ -408,6 +440,31 @@ def test_smoke_copy_has_no_real_results_and_its_test_pictures_are_damaged(tmp_pa
         s.run_smoke()
     assert kept[0].is_dir()
     kept[0].rmdir()
+
+    def full(root):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(s, "make_data", full)  # any other failure also says where the copy is
+    with pytest.raises(OSError):
+        s.run_smoke()
+    assert f"kept in {kept[1]}" in capsys.readouterr().err
+    kept[1].rmdir()
+
+
+def test_smoke_does_not_say_all_ran_when_a_task_was_skipped(ta, repo, fakes, tmp_path, capsys, monkeypatch):
+    s = _load("ctd_smoke_under_test", TRAINING / "train" / "smoke.py")
+    monkeypatch.setattr(s, "RECIPE", {"restraint_stages": RECIPE["restraint_stages"]})
+    write_manifest(repo, "phone", train=19)
+    write_manifest(repo, "belt")
+    ta.main([])
+    with pytest.raises(SystemExit, match="not run: train:phone, eval:phone:val:. Skipped: .*fewer than 20"):
+        s.require_all_ran(repo)
+    import shutil
+
+    shutil.rmtree(repo / "data" / "runs")
+    write_manifest(repo, "phone")
+    ta.main([])
+    s.require_all_ran(repo)
 
 
 def test_missing_torch_is_explained(tmp_path):

@@ -32,10 +32,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
-from eval_restraint import REPORTS, SOURCES, evidence, require_gate_data, write_gate  # noqa: E402
+from eval_restraint import REPORTS, SOURCES, evidence, keep_earlier_report, require_gate_data, write_gate  # noqa: E402
 
 from app.vision import belt as B  # noqa: E402
-from eval.metrics import balanced_accuracy, confusion, ece, per_class, upper95  # noqa: E402
+from eval.metrics import balanced_accuracy, confusion, ece, per_class, tally, upper95  # noqa: E402
 
 K = len(C.B_CLASSES)
 UNBUCKLED, BUCKLED, NOT_VISIBLE = range(K)
@@ -89,6 +89,10 @@ def block(y: np.ndarray, p: np.ndarray, groups: np.ndarray, thr: float) -> dict:
         "not_visible_called_buckled": count(y, called, groups, NOT_VISIBLE),
         # availability, not safety: how many fastened belts the app would accept, and how many it would HOLD
         "buckled_accepted": count(y, called, groups, BUCKLED),
+        # the same counts as the other two evaluations give, for the table of train_all.py
+        "danger": {C.B_CLASSES[i]: {"best_guess": tally(y == i, p.argmax(1) == BUCKLED, groups),
+                                    "at_limit": tally(y == i, called, groups)} for i in (UNBUCKLED, NOT_VISIBLE)},
+        "accepted": {"BUCKLED": tally(y == BUCKLED, called, groups)},
         "buckled_called_unbuckled": int((p[y == BUCKLED][:, UNBUCKLED] >= 0.5).sum()),
         "unbuckled_raised": int((p[y == UNBUCKLED][:, UNBUCKLED] >= 0.5).sum()),
         "acc": float((p.argmax(1) == y).mean()),
@@ -163,19 +167,6 @@ def trained_on(model: Path, model_sha256: str, folder: Path, labels_sha256: str)
         return C.public_path(folder, C.REPO).casefold() in {str(d).casefold() for d in dirs} or labels_sha256 in labels
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-
-
-def keep_earlier_report(path: Path, report: dict) -> None:
-    """Writing the same evaluation again is fine; another model or other data needs its own --name."""
-    if not path.is_file():
-        return
-    try:
-        old = json.loads(path.read_text(encoding="utf-8"))
-        same = all(old.get(k) == json.loads(json.dumps(report.get(k))) for k in ("model_sha256", "data", "synth_labels_sha256"))
-    except (ValueError, AttributeError):
-        same = False
-    if not same:
-        raise SystemExit(f"reports/{path.name} is about another model or other data: choose another --name")
 
 
 def main() -> None:

@@ -105,13 +105,33 @@ def make_data(root: Path) -> None:
                              for i in range(160)])
 
 
+def require_all_ran(root: Path) -> None:
+    """No failed step is not enough: a skipped task would also end without an error."""
+    runs = list((root / "data" / "runs").glob("t4_*/run.json"))
+    if len(runs) != 1:
+        raise SystemExit(f"SMOKE RUN FAILED: {len(runs)} runs instead of 1. Everything it made is kept in {root}")
+    state = json.loads(runs[0].read_text(encoding="utf-8"))
+    want = [f"train:restraint:{s['name']}" for s in RECIPE["restraint_stages"]] + ["train:belt", "train:phone"]
+    want += [f"eval:{t}:val:" for t in ("restraint", "belt", "phone")]
+    lost = [w for w in want if not any(k == w or (w[-1] == ":" and k.startswith(w)) for k in state["steps"])]
+    if lost or not (runs[0].parent / "table_val.txt").is_file():
+        why = {t: d["skipped"] for t, d in state["data"].items() if d["skipped"]}
+        raise SystemExit(f"SMOKE RUN FAILED: not run: {', '.join(lost) or 'the table'}. Skipped: {why or 'nothing'}. "
+                         f"Everything it made is kept in {root}")
+
+
 def run_smoke() -> None:
     root = Path(tempfile.mkdtemp(prefix="ctd_smoke_")).resolve()
+    print(f"temporary copy: {root}", flush=True)
     try:
         copy_code(root)
         make_data(root)
         _run(root, "training/train/train_all.py")
+        require_all_ran(root)
     except subprocess.CalledProcessError as e:
         raise SystemExit(f"SMOKE RUN FAILED (exit code {e.returncode}). Everything it made is kept in {root}") from e
+    except (Exception, KeyboardInterrupt):
+        print(f"SMOKE RUN FAILED. Everything it made is kept in {root}", file=sys.stderr, flush=True)
+        raise
     shutil.rmtree(root)
     print("smoke run finished: check, train, export and score all ran. The temporary copy was deleted.", flush=True)

@@ -68,7 +68,7 @@ def check_real(C, task: str, opened: Iterable[str]) -> dict:
     empty = {s: {"listed": 0, "found": 0, "missing": 0} for s in C.SPLITS}
     if not path.is_file():
         return {"manifest_sha256": None, "files": empty, "classes": {s: summary([], classes) for s in C.SPLITS},
-                "samples": {s: [] for s in C.SPLITS}}
+                "samples": {s: [] for s in C.SPLITS}, "left_out": {}}
     opened = tuple(opened)
     raw, stats = path.read_bytes(), {}
     real = C.load_real(task, splits=opened, stats=stats)
@@ -77,11 +77,12 @@ def check_real(C, task: str, opened: Iterable[str]) -> dict:
         raise SystemExit(f"{path.name} changed while it was being read; run this again")
     files = {s: stats[s] if s in opened else test_files(C, task, raw) for s in C.SPLITS}
     return {"manifest_sha256": sha, "files": files, "classes": {s: summary(real[s], classes) for s in C.SPLITS},
-            "samples": real}
+            "samples": real, "left_out": stats["manifest"]["skipped_by_split"]}
 
 
 def check_synth(C, task: str, folder: str) -> dict:
-    """Drawn pictures of one folder: every listed file must be there, and every class name must be known."""
+    """Drawn pictures of one folder: every listed file must be there, and every class name must be known. ``trained``
+    is filled by ``check_usable``."""
     d = C.REPO / folder
     labels = d / "labels.jsonl"
     if not labels.is_file():
@@ -99,7 +100,25 @@ def check_synth(C, task: str, folder: str) -> dict:
         except C.UnsafeData as e:
             raise SystemExit(f"{folder}: {e}; refusing to use this data") from e
     return {"labels_sha256": hashlib.sha256(raw).hexdigest(), "listed": sum(n.values()),
-            "found": sum(n.values()) - missing, "missing": missing, "classes": dict(n)}
+            "found": sum(n.values()) - missing, "missing": missing, "trained": {}}
+
+
+def check_usable(C, task: str, synth: dict[str, dict], scored_only: str | None, val_frac: float) -> None:
+    """Would the trainer and the evaluation accept these drawn pictures? By the trainer's own loader, and by opening
+    every one, so a bad picture is found now and not after hours of training other tasks. ``scored_only`` is the folder
+    that is not trained on. Fills ``trained``: pictures per class, without those the trainer holds out for choosing."""
+    classes, need = C.TASKS[task].classes, task == "belt"
+    tr, va = C.load_synth([C.REPO / f for f in synth], val_frac=val_frac, classes=classes, need_sha256=need)
+    for s in tr + va:
+        try:
+            C.read_image(s)
+        except C.UnsafeData as e:
+            raise SystemExit(f"{task} drawn pictures: {e}; refusing to use this data") from e
+    for folder, info in synth.items():
+        if folder != scored_only:
+            here = (C.REPO / folder).resolve()
+            n = Counter(s.y for s in tr if Path(s.path).is_relative_to(here))
+            info["trained"] = {c: n[y] for y, c in enumerate(classes) if n[y]}
 
 
 def not_enough(task: str, spec, real: dict, drawn: dict[str, int], drawn_only: bool = False) -> str | None:
@@ -120,16 +139,46 @@ def not_enough(task: str, spec, real: dict, drawn: dict[str, int], drawn_only: b
 
 
 def used_pictures(real: dict) -> dict:
-    """What a model of this run has seen: hashes and groups of train and val (checked again before a final test)."""
+    """What a model of this run has seen: hashes, groups and photos of train and val, and val by itself (all checked
+    again before a final test)."""
     seen = real["samples"]["train"] + real["samples"]["val"]
-    return {"sha256": sorted({s.sha256.lower() for s in seen}), "groups": sorted({s.group for s in seen})}
+    return {"sha256": sorted({s.sha256.lower() for s in seen}), "groups": sorted({s.group for s in seen}),
+            "parents": sorted({s.parent for s in seen if s.parent is not None}), "val": labels_of(real["samples"]["val"])}
+
+
+def labels_of(samples: list) -> dict[str, list]:
+    """{sha256: [id, class number]}"""
+    return {s.sha256.lower(): [s.rid, s.y] for s in samples}
+
+
+def shown(ids: list) -> str:
+    """The first ids, for the terminal and the table. They are free text from another person: a line break or an
+    escape code in one must not forge or hide a line."""
+    return ", ".join(ascii(str(i))[:80] for i in ids[:5])
 
 
 def require_unseen(task: str, test: list, used: dict) -> None:
-    sha, groups = set(used["sha256"]), set(used["groups"])
-    if bad := [s.rid for s in test if s.sha256.lower() in sha or s.group in groups]:
-        raise SystemExit(f"{task}: {len(bad)} test pictures, or others of their filming day, were train or val pictures when "
-                         f"this model was made (e.g. {bad[0]!r}); its test score would not be honest")
+    sha, groups, parents = set(used["sha256"]), set(used["groups"]), set(used["parents"])
+    if bad := [s.rid for s in test if s.sha256.lower() in sha or s.group in groups or s.parent in parents]:
+        raise SystemExit(f"{task}: {len(bad)} test pictures, or others of their filming day or photo, were train or val pictures "
+                         f"when this model was made (e.g. {bad[0]!r}); its test score would not be honest")
+
+
+def require_same_val(task: str, val: list, used: dict) -> None:
+    """The final test chooses the limit on val again, so val must still be what it was: pictures the model was fitted to
+    would give a limit that looks safe and is not."""
+    new, old = labels_of(val), used["val"]
+    if bad := [v[0] for s, v in (old | new).items() if s not in old or s not in new or old[s][1] != new[s][1]]:
+        raise SystemExit(f"{task}: the val pictures are not the ones this run started with ({len(bad)} differ, e.g. "
+                         f"{shown(bad[:1])}), so its limit would be chosen on other pictures; start a new run")
+
+
+def changed_since(earlier: list[dict], now: list) -> list[str]:
+    """Ids of pictures that an earlier final test scored and that are now gone from the test split or labelled otherwise."""
+    new, bad = labels_of(now), {}
+    for test in earlier:
+        bad |= {s: rid for s, (rid, y) in test["pictures"].items() if s not in new or new[s][1] != y}
+    return sorted(map(str, bad.values()))
 
 
 def file_sha256(p: Path) -> str:

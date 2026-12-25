@@ -110,15 +110,17 @@ def main() -> None:
                     help="extra loss lambda * -log(1 - p_secure) on truly OPEN/PARTIAL crops (more conservative); 0 = off (r3)")
     ap.add_argument("--degrade-p", type=float, default=0.0, help="second-order camera degradation probability; 0 = off (r3)")
     ap.add_argument("--lpft-epochs", type=int, default=0, help="head-only warm-up epochs; 0 = off (r3)")
+    ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.R_CLASSES)
-    out = C.new_run_dir(a.name)
-
-    syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
+    synth_dirs = [C.REPO / d for d in a.synth]
+    synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
+    syn_tr, syn_va = C.load_synth(synth_dirs)
     stats: dict = {}
     real = C.load_real("restraint", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
+    files = C.require_files(stats, a.allow_missing)
     train = syn_tr + (real["train"] if a.real else [])
     if not train:
         raise SystemExit("no training data")
@@ -142,6 +144,7 @@ def main() -> None:
           f"real val={len(real['val'])} {rv_counts.tolist()} test listed={n_test} (not opened) | selection: {selection}",
           flush=True)
 
+    out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     model = C.make_model(k)
     init_sha = C.IMAGENET_SHA256
     if a.init is not None:
@@ -209,6 +212,8 @@ def main() -> None:
     summary = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
+                 "synth_labels_sha256": synth_sha, "files": files,
+                 "train_class_counts": np.bincount([s.y for s in train], minlength=k).tolist(),
                  # epochs are judged on the first 1,500 synthetic val crops only: r1 and half of r2, none of r3
                  "synth_val_used": dict(Counter(s.group for s in syn_va[:1500])),
                  "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,

@@ -31,11 +31,33 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
 
-from eval.metrics import balanced_accuracy, confusion, ece, false_secure, per_class  # noqa: E402
+from eval.metrics import balanced_accuracy, claimed_secure, confusion, ece, false_secure, per_class, tally  # noqa: E402
 
 GATE = C.REPO / "training" / "eval" / "gate.json"
 REPORTS = C.REPO / "training" / "eval" / "reports"
 SOURCES = ("human", "ai_assisted", "open_images_bbox")
+NO_THRESHOLD = 0.9999  # what choose_threshold gives when none worked
+
+
+def report_name(text: str) -> str:
+    """A --name for a report. ``x_val`` would be the file of model ``x`` on val."""
+    if C.run_name(text).casefold().endswith(("_val", "_test", "_synth")):
+        raise ValueError(f"name must not end in _val, _test or _synth: {text!r}")
+    return text
+
+
+def keep_earlier_report(path: Path, report: dict) -> None:
+    """Writing the same evaluation again is fine; another model, split or other data needs its own --name."""
+    if not path.is_file():
+        return
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+        same = all(old.get(k) == json.loads(json.dumps(report.get(k)))
+                   for k in ("model_sha256", "data", "synth_labels_sha256", "split"))
+    except (ValueError, AttributeError):
+        same = False
+    if not same:
+        raise SystemExit(f"reports/{path.name} is about another model or other data: choose another --name")
 
 
 def onnx_probs(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray:
@@ -76,13 +98,16 @@ def choose_threshold(y: np.ndarray, p: np.ndarray) -> tuple[float, str]:
     for t in np.round(np.arange(0.90, 0.9999, 0.005), 4):
         if false_secure(y, p, C.R_UNSAFE, C.R_SECURE, float(t))["false_secure"] == 0:
             return float(t), "smallest threshold >= 0.90 with zero false-secure on real val"
-    return 0.9999, "no threshold < 0.9999 had zero false-secure on real val"
+    return NO_THRESHOLD, "no threshold < 0.9999 had zero false-secure on real val"
 
 
-def block(y: np.ndarray, p: np.ndarray, thr: float) -> dict:
+def block(y: np.ndarray, p: np.ndarray, thr: float, groups: np.ndarray | None = None) -> dict:
+    """``groups``: the independent group of each crop. Not given: all count as one, which promises the least."""
     k = len(C.R_CLASSES)
     if len(y) == 0:
         return {"n": 0}
+    groups = np.zeros(len(y), int) if groups is None else groups
+    top, claimed = np.isin(p.argmax(1), C.R_SECURE), claimed_secure(p, C.R_UNSAFE, C.R_SECURE, thr)
     cm = confusion(y, p.argmax(1), k)
     e, table = ece(y, p)
     return {
@@ -104,6 +129,10 @@ def block(y: np.ndarray, p: np.ndarray, thr: float) -> dict:
                               "is not statistically meaningful (even 0 mistakes in 200 only shows a true rate below about "
                               "1.5 %; showing 0.5 % takes about 600 without a mistake)"
                               if np.isin(y, C.R_UNSAFE).sum() < 200 else None),
+        # called closed or locked although it is open, half open or cannot be seen
+        "danger": {C.R_CLASSES[i]: {"best_guess": tally(y == i, top, groups), "at_limit": tally(y == i, claimed, groups)}
+                   for i in (*C.R_UNSAFE, C.R_CLASSES.index("NOT_VISIBLE"))},
+        "accepted": {C.R_CLASSES[i]: tally(y == i, claimed, groups) for i in C.R_SECURE},
         # how often a truly secure crop would be called OPEN/PARTIAL (spurious HOLD; availability, not safety)
         "secure_called_hazard": (float((p[np.isin(y, C.R_SECURE)][:, C.R_UNSAFE].sum(1) >= 0.5).mean())
                                  if np.isin(y, C.R_SECURE).any() else None),
@@ -114,7 +143,7 @@ def block(y: np.ndarray, p: np.ndarray, thr: float) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, required=True)
-    ap.add_argument("--name", type=C.run_name, required=True)
+    ap.add_argument("--name", type=report_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
     ap.add_argument("--write-gate", action="store_true", help="needs --split test")
@@ -135,17 +164,18 @@ def main() -> None:
     y, p = (yv, pv) if a.split == "val" else (np.array([s.y for s in test], int), onnx_probs(net, test))
     srcs = np.array([s.label_source for s in test])
     origs = np.array([C.origin(s.path) for s in test])
+    groups = np.array([str(s.group) for s in test], str)
     report = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats,
         "split": "real test (group-held-out; never synthetic)" if a.split == "test" else
         "real val (it also chose the epoch and the threshold, so it flatters the model)",
-        "threshold": thr, "threshold_rule": why,
-        "real_val": block(yv, pv, thr),
-        "overall": block(y, p, thr),
-        "by_label_source": {s: block(y[srcs == s], p[srcs == s], thr) for s in SOURCES if (srcs == s).any()},
+        "threshold": thr, "threshold_rule": why, "threshold_works": thr < NO_THRESHOLD,
+        "real_val": block(yv, pv, thr, np.array([str(s.group) for s in real["val"]], str)),
+        "overall": block(y, p, thr, groups),
+        "by_label_source": {s: block(y[srcs == s], p[srcs == s], thr, groups[srcs == s]) for s in SOURCES if (srcs == s).any()},
         # clip crops are consecutive frames (correlated): also report per clip / per source folder
-        "by_origin": {o: block(y[origs == o], p[origs == o], thr) for o in sorted(set(origs))},
+        "by_origin": {o: block(y[origs == o], p[origs == o], thr, groups[origs == o]) for o in sorted(set(origs))},
     }
     n_h = int((srcs == "human").sum())
     report["label_warning"] = (
@@ -154,7 +184,9 @@ def main() -> None:
         f"({', '.join(sorted(set(srcs) - {'human'}))}); metrics on them are indicative only."
     )
     REPORTS.mkdir(parents=True, exist_ok=True)
-    (REPORTS / f"restraint_{a.name}{'' if a.split == 'test' else '_val'}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    path = REPORTS / f"restraint_{a.name}{'' if a.split == 'test' else '_val'}.json"
+    keep_earlier_report(path, report)
+    path.write_text(json.dumps(report, indent=1), encoding="utf-8")
     ov = report["overall"]
     tested = {
         "test_n": ov.get("n", 0), "test_acc": ov.get("acc"), "test_bal_acc": ov.get("bal_acc_present_classes"),

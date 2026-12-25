@@ -146,15 +146,14 @@ def main() -> None:
     C.seed_all(a.seed)
 
     synth_dirs = [C.REPO / d for d in a.synth]
+    synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
     syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=a.synth_val_frac, classes=C.B_CLASSES, need_sha256=True)
     stats: dict = {}
     real = C.load_real(TASK, splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
     if "manifest" not in stats:
         print("no belt_manifest.jsonl yet: no real belt crops", flush=True)
-    files = {s: stats[s] for s in ("train", "val")}
-    if any(f["missing"] for f in files.values()) and not a.allow_missing:
-        raise SystemExit(f"listed pictures are missing on this disk: {files}. Get them, or give --allow-missing")
+    files = C.require_files(stats, a.allow_missing)
     train = syn_tr + (real["train"] if a.real else [])
     counts = require_every_class(train)
     real_frac = (a.real_frac if syn_tr else 1.0) if (a.real and real["train"]) else 0.0
@@ -237,7 +236,7 @@ def main() -> None:
     summary = {
         "task": TASK, "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth],
-                 "synth_labels_sha256": [C.sha256_file(d / "labels.jsonl") for d in synth_dirs], "n_synth_train": len(syn_tr),
+                 "synth_labels_sha256": synth_sha, "n_synth_train": len(syn_tr),
                  "n_synth_val": len(syn_va), "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,
                  "train_class_counts": counts.tolist(), "n_real_val": len(real["val"]), "n_real_test": n_test,
                  "files": files, "manifest": stats.get("manifest")},

@@ -61,16 +61,27 @@ def ece(y: np.ndarray, p: np.ndarray, bins: int = 10) -> tuple[float | None, lis
     return float(e), table
 
 
+def claimed_secure(p: np.ndarray, unsafe: list[int], secure: list[int], threshold: float) -> np.ndarray:
+    """Per crop: would ``restraint.decide`` report it as secure if the model were gated?"""
+    return (np.isin(p.argmax(1), secure) & (p[:, secure].sum(1) >= threshold) & (p[:, unsafe].sum(1) < 0.5))
+
+
+def tally(among: np.ndarray, called: np.ndarray, groups: np.ndarray) -> dict:
+    """How many of the ``among`` crops were ``called`` so, per crop and per independent group (a filming day or photo;
+    a group counts if any of its crops does). 300 frames of one day are one piece of evidence, not 300."""
+    n, k = int(among.sum()), int((among & called).sum())
+    n_g, k_g = len(set(groups[among])), len(set(groups[among & called]))
+    return {"k": k, "n": n, "upper95": upper95(k, n), "groups_with_any": k_g, "n_groups": n_g,
+            "groups_upper95": upper95(k_g, n_g)}
+
+
 def false_secure(y: np.ndarray, p: np.ndarray, unsafe: list[int], secure: list[int], threshold: float) -> dict:
     """Safety metric: of the truly unsafe (OPEN/PARTIAL) crops, how many would be reported secure
     (top-1 CLOSED/LOCKED AND secure probability >= threshold AND hazard probability below 0.5, i.e.
     the backend's ``restraint.decide`` would certify them if the model were gated)."""
     y = np.asarray(y, int)
     is_unsafe = np.isin(y, unsafe)
-    sec = p[:, secure].sum(1)
-    haz = p[:, unsafe].sum(1)
-    top_secure = np.isin(p.argmax(1), secure)
-    claimed = top_secure & (sec >= threshold) & (haz < 0.5)
+    claimed = claimed_secure(p, unsafe, secure, threshold)
     n_unsafe = int(is_unsafe.sum())
     n_fs = int((claimed & is_unsafe).sum())
     return {
