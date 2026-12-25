@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,7 @@ def clone(tmp_path):
     run("add", "-A")
     run("commit", "-m", "base")
     assert run("push", "-u", "origin", "main").returncode == 0
-    subprocess.run(["python3", "scripts/team.py", "setup", "cam"], cwd=work, check=True, capture_output=True)
+    subprocess.run([sys.executable, "scripts/team.py", "setup", "cam"], cwd=work, check=True, capture_output=True)
     run("switch", "-c", "cam/work")
 
     def commit(rel):
@@ -62,7 +63,7 @@ def clone(tmp_path):
     return run, commit
 
 
-pytestmark = pytest.mark.skipif(not (shutil.which("git") and shutil.which("python3")), reason="needs git and python3")
+pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 
 
 def test_own_branch_and_files_can_be_pushed(clone):
@@ -93,3 +94,31 @@ def test_teammates_file_refused_even_when_moved(clone):
     run("commit", "-m", "steal")
     r = run("push", "origin", "cam/work")
     assert r.returncode != 0 and "training/data/a.py belongs to ryan" in r.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "ignored"),
+    [
+        ("sample_data/myclip.mp4", True),
+        ("day1_setup03_bar-up.mp4", True),
+        ("IMG_1234.MOV", True),
+        ("docs/photo.JPG", True),
+        ("photo.heic", True),
+        ("Screenshot 2026-12-24.png", True),
+        ("consent.pdf", True),
+        ("belt_classifier.onnx", True),
+        ("ctd.sqlite3-wal", True),
+        (".env.local", True),
+        ("sample_data/synthetic_station.mp4", False),
+        ("docs/img/new.png", True),
+        ("training/eval/reports/failures_r3.png", True),  # contact sheets of photos of people
+        ("training/eval/learning_curve.png", False),
+        ("docs/img/dashboard.png", False),
+        ("training/data/belt_manifest.jsonl", False),
+    ],
+)
+def test_git_never_picks_up_footage_photos_or_models(path, ignored):
+    """The repo is public: `git add .` must not take them, wherever they were saved."""
+    # core.ignorecase=false: a Mac ignores case by itself, GitHub's Linux machines do not
+    cmd = ["git", "-c", "core.ignorecase=false", "check-ignore", "-q", "--no-index", path]
+    assert subprocess.run(cmd, cwd=REPO).returncode == (0 if ignored else 1)

@@ -3,16 +3,17 @@
  * overlay drawn at requestAnimationFrame rate from the imperative VisionStore. React renders
  * the chrome (toolbar, track list, editor); per-frame drawing never goes through React.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { CameraConfig, Polygon, StationSnapshot, VisionOverlay } from "../../lib/contracts";
 import { attributionText, nowMs } from "../../lib/vision";
+import { useVideoStream } from "../../lib/useVideoStream";
 import { SyntheticVisionFeed } from "../../fixtures/syntheticVision";
 import { clipAttribution } from "../../fixtures/clipAttribution";
 import type { FootageAttribution } from "../../lib/contracts";
 import { Icon } from "../Icon";
 import { CalibrationLayer, YamlDialog } from "./CalibrationLayer";
-import { clonePolygons, seatRegionsYaml } from "./calibration";
+import { clonePolygons, seatRegionsYaml, seatsJson } from "./calibration";
 import { DEFAULT_LAYERS, drawOverlay, type Layers } from "./draw";
 import { Heatmap } from "./heatmap";
 import { TrackAnimator } from "./interp";
@@ -26,10 +27,6 @@ const LAYER_LABELS: [keyof Layers, string][] = [
   ["labels", "Labels"],
   ["heatmap", "Heatmap"],
 ];
-
-function withRawParam(url: string): string {
-  return `${url}${url.includes("?") ? "&" : "?"}annotate=0`;
-}
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -59,7 +56,6 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
   const [yaml, setYaml] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [hasBackendOverlay, setHasBackendOverlay] = useState(vision.backendCount > 0);
-  const [imgError, setImgError] = useState(false);
 
   const layersRef = useRef(layers);
   const selectedRef = useRef(selected);
@@ -255,6 +251,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
           }
         }
         if (H.stale) H.stale.hidden = !stale || !o;
+        frameRef.current?.classList.toggle("is-stale", stale && !!o); // the last picture must not look live
       }
     };
     raf = requestAnimationFrame(frame);
@@ -301,11 +298,18 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
     }
   };
 
-  const videoUrl = snapshot.video_stream_url;
-  const imgSrc = useMemo(
-    () => (videoUrl ? (hasBackendOverlay ? withRawParam(videoUrl) : videoUrl) : null),
-    [videoUrl, hasBackendOverlay],
-  );
+  const downloadSeats = () => {
+    if (!draft) return;
+    const text = seatsJson(draft, { width: dimsRef.current.w, height: dimsRef.current.h });
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "seats.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const video = useVideoStream(snapshot, hasBackendOverlay);
   const fw = vision.latest?.width ?? camera?.width ?? 1280;
   const fh = vision.latest?.height ?? camera?.height ?? 720;
 
@@ -333,7 +337,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
                 </button>
               ))}
               <span className="sv-spacer" />
-              <button type="button" className="btn btn-xs btn-quiet" onClick={startEdit}>
+              <button type="button" className="btn btn-xs btn-quiet" onClick={startEdit} disabled={!feed && !vision.latest}>
                 <Icon name="zone" size={13} /> Edit seat zones
               </button>
             </>
@@ -346,6 +350,14 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
               <span className="sv-spacer" />
               <button type="button" className="btn btn-xs" onClick={() => void copyYaml()}>
                 <Icon name="file" size={13} /> Copy YAML
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={downloadSeats}
+                title="Then run: scripts/run_bench.sh --seats"
+              >
+                <Icon name="file" size={13} /> Download seats.json
               </button>
               <button
                 type="button"
@@ -364,22 +376,24 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
           <div className="lcv-frame" ref={frameRef}>
             {feed ? (
               <canvas ref={videoCanvasRef} className="lcv-video" aria-hidden="true" />
-            ) : imgSrc && !imgError ? (
+            ) : video.url && !video.failed ? (
               <img
-                src={imgSrc}
+                key={video.url}
+                ref={video.ref}
+                src={video.url}
                 className="lcv-video"
                 alt={
                   hasBackendOverlay
                     ? "Camera stream (face-blurred, no burned-in graphics)"
                     : "Annotated camera stream (model inference)"
                 }
-                onError={() => setImgError(true)}
+                onError={video.onError}
               />
             ) : (
               <div className="lcv-video lcv-novideo">
                 <Icon name="video" size={28} />
                 <span>
-                  {imgSrc
+                  {video.url
                     ? "Video stream unavailable — check the backend video source."
                     : "No video stream URL in snapshot."}
                 </span>

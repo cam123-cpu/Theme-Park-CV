@@ -3183,7 +3183,13 @@ img.lcv-video {
   grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
   gap: 8px;
 }
+.bench-frozen {
+  position: absolute;
+  font-size: 20px;
+  font-weight: 600;
+}
 .bench-video {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -3193,6 +3199,10 @@ img.lcv-video {
 .bench-video img {
   max-width: 100%;
   max-height: 100%;
+}
+/* the last picture stays up when the camera is lost: it must not look live */
+.bench-video.is-stale img {
+  opacity: 0.25;
 }
 .bench-seats {
   overflow-y: auto;

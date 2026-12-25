@@ -100,6 +100,8 @@ function readings(v: unknown): SeatReadings | null {
     restraint_gate: strOrNull(v.restraint_gate),
     belt_probs: probs(v.belt_probs),
     belt_gate: strOrNull(v.belt_gate),
+    blocked: strOrNull(v.blocked),
+    unsure: strOrNull(v.unsure),
   };
 }
 

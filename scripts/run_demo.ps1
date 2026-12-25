@@ -51,6 +51,6 @@ Write-Host ''
 Push-Location -LiteralPath $BackendDir
 try {
     # --no-proxy-headers: never trust X-Forwarded-For (it would let a client pick its own rate-limit key).
-    & $py -m uvicorn app.main:app --host $HostAddress --port $Port --no-proxy-headers
+    & $py -m uvicorn app.main:app --host $HostAddress --port $Port --no-proxy-headers --timeout-graceful-shutdown 2
     exit $LASTEXITCODE
 } finally { Pop-Location }

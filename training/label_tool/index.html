@@ -25,22 +25,25 @@
 <body>
 <header>
   <strong>ClearToDispatch label tool</strong>
-  <label>Task <select id="task"><option>restraint</option><option>phone</option></select></label>
+  <label>Task <select id="task"><option>restraint</option><option>belt</option><option>phone</option></select></label>
   <label>Show <select id="filter">
-    <option value="todo">needs human (null / staged / ai_assisted / unsure)</option>
+    <option value="todo">needs human (null / staged / ai_assisted)</option>
     <option value="ai_assisted">ai_assisted only</option>
     <option value="null">unlabelled only</option>
     <option value="human">human-verified</option>
+    <option value="unsure">unsure only</option>
     <option value="all">all</option>
   </select></label>
   <label>Source <select id="source"><option value="">any</option></select></label>
   <span id="status"></span>
+  <strong id="progress"></strong>
 </header>
 <main>
   <div>
     <div id="imgbox"><img id="img" alt="crop"></div>
     <p class="note"><kbd>&larr;</kbd>/<kbd>&rarr;</kbd> previous / next &middot; <kbd>Enter</kbd> accept the shown label as human-verified &middot;
-      <kbd>x</kbd> exclude (child subject / irrelevant / broken crop) &middot; <kbd>z</kbd> un-exclude. Labels are written immediately.</p>
+      <kbd>x</kbd> exclude (child subject / irrelevant / broken crop) &middot; <kbd>z</kbd> un-exclude.
+      Excluding a seat picture excludes it for the bar and the belt, and the wrist picture of that seat and frame. Labels are written immediately.</p>
   </div>
   <div>
     <div class="keys" id="keys"></div>
@@ -50,6 +53,7 @@
 <script>
 const KEYS = {
   restraint: [["1","LOCKED"],["2","CLOSED_UNVERIFIED"],["3","PARTIAL"],["4","OPEN"],["5","no_restraint_visible"],["0","unsure"]],
+  belt: [["1","UNBUCKLED"],["2","BUCKLED"],["3","no_belt_visible"],["0","unsure"]],
   phone: [["1","phone"],["2","no_phone"],["0","unsure"]],
 };
 const HELP = {
@@ -58,17 +62,23 @@ const HELP = {
   PARTIAL: "restraint partly lowered / not snug",
   OPEN: "restraint fully up",
   no_restraint_visible: "no ride restraint in the crop",
-  unsure: "cannot tell",
+  UNBUCKLED: "you can see the belt is not fastened",
+  BUCKLED: "you can see the buckle is fastened",
+  no_belt_visible: "no seatbelt in the crop",
+  unsure: "cannot tell, for example the buckle is hidden",
   phone: "a phone is in / at the hand",
   no_phone: "empty hand or holding something else",
 };
-let task = "restraint", items = [], view = [], idx = 0;
+let task = "restraint", items = [], view = [], idx = 0, saving = false;
 const $ = (id) => document.getElementById(id);
 
 async function load() {
-  task = $("task").value;
-  const r = await fetch(`/api/items?task=${task}`);
+  const want = task = $("task").value;
+  items = view = [];  // a seat picture has the same id for bar and belt: never label the old list under the new task
+  render();
+  const r = await fetch(`/api/items?task=${want}`);
   const d = await r.json();
+  if (want !== task) return;  // the task was switched again meanwhile
   items = d.items;
   const srcs = [...new Set(items.map(i => i.source))].sort();
   const cur = $("source").value;
@@ -79,13 +89,23 @@ function applyFilter() {
   const f = $("filter").value, s = $("source").value;
   view = items.filter(i => (!s || i.source === s) && (
     f === "all" ? true :
-    f === "todo" ? (!i.excluded && (i.label_source !== "human" || i.label === "unsure")) :
+    f === "todo" ? (!i.excluded && i.label_source !== "human") :
     f === "null" ? i.label == null :
+    f === "unsure" ? i.label === "unsure" :
     i.label_source === f));
   idx = 0;
   render();
 }
+// Counts every crop of the chosen source, whatever "Show" is set to. A person's "unsure" is a finished decision.
+function progress() {
+  const s = $("source").value, all = items.filter(i => !s || i.source === s);
+  const live = all.filter(i => !i.excluded), done = live.filter(i => i.label_source === "human");
+  const unsure = done.filter(i => i.label === "unsure").length;
+  $("progress").textContent = `${done.length} done${unsure ? ` (${unsure} unsure)` : ""}, ${live.length - done.length} left` +
+    (all.length > live.length ? `, ${all.length - live.length} excluded` : "");
+}
 function render() {
+  progress();
   const keys = KEYS[task];
   const it = view[idx];
   $("status").textContent = view.length ? `${idx + 1} / ${view.length}` : "nothing to show";
@@ -103,27 +123,37 @@ function render() {
 }
 async function post(body) {
   const it = view[idx];
-  if (!it) return;
-  const r = await fetch("/api/label", { method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({ task, id: it.id, ...body }) });
-  const d = await r.json();
-  if (!d.ok) { alert(d.error || "error"); return false; }
-  Object.assign(it, d.item);
-  return true;
+  if (!it || saving) return false;  // one save at a time: a fast second key must not relabel this crop
+  saving = true;
+  try {
+    const r = await fetch("/api/label", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ task, id: it.id, ...body }) });
+    const d = await r.json();
+    if (!d.ok) { alert(d.error || "error"); return false; }
+    Object.assign(it, d.item);
+    return true;
+  } catch { alert("Not saved. Is the label tool still running?"); return false; }
+  finally { saving = false; }
 }
-async function setLabel(l) { if (await post({ label: l })) { idx = Math.min(idx + 1, view.length - 1); render(); } }
+async function setLabel(l) {
+  const list = view;
+  if (await post({ label: l }) && view === list) { idx = Math.min(idx + 1, view.length - 1); render(); }
+}
 document.addEventListener("keydown", async (e) => {
-  if (e.target.tagName === "SELECT") return;
+  if (e.target.tagName === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (saving || (e.repeat && !e.key.startsWith("Arrow"))) return;  // a held key must not label a run of crops
   const it = view[idx];
   const hit = KEYS[task].find(([k]) => k === e.key);
   if (hit) return setLabel(hit[1]);
   if (e.key === "ArrowRight") { idx = Math.min(idx + 1, view.length - 1); render(); }
   else if (e.key === "ArrowLeft") { idx = Math.max(idx - 1, 0); render(); }
   else if (e.key === "Enter" && it && it.label) setLabel(it.label);
-  else if (e.key === "x" && it) { if (await post({ exclude: "human_excluded" })) { idx = Math.min(idx + 1, view.length - 1); render(); } }
+  else if (e.key === "x" && it) { const list = view; if (await post({ exclude: "human_excluded" }) && view === list) { idx = Math.min(idx + 1, view.length - 1); render(); } }
   else if (e.key === "z" && it) { if (await post({ exclude: "" })) render(); }
 });
-$("task").onchange = load; $("filter").onchange = applyFilter; $("source").onchange = applyFilter;
+// blur: while a drop-down has the focus, the number keys go to it instead of labelling
+for (const [id, fn] of [["task", load], ["filter", applyFilter], ["source", applyFilter]])
+  $(id).onchange = (e) => { e.target.blur(); fn(); };
 load();
 </script>
 </body>

@@ -143,6 +143,12 @@ def _canonical(path: Path) -> str:
         resolved = path.resolve()
     except OSError:
         resolved = path.absolute()
+    try:
+        st = resolved.stat()
+        if st.st_ino:  # the file itself: macOS keeps the caller's spelling in resolve(), and normcase does nothing there
+            return f"{st.st_dev}:{st.st_ino}"
+    except OSError:
+        pass  # not on disk: compare by name
     return os.path.normcase(str(resolved))
 
 
