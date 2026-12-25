@@ -87,7 +87,9 @@ Ryan then imports the whole day with the right labels filled in, on the computer
 ```bash
 .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
 ```
-Those labels are only suggestions. A person must still confirm every picture in the label tool.
+Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
+the belt. It takes one picture every 4 seconds, about 900 per full day (10 setups, 2 seats). If Cam needs more, run it again with
+`--every 1`: it adds pictures (about 3,600 per day) and keeps the labels you already confirmed.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.

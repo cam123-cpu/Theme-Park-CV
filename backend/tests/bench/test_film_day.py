@@ -40,11 +40,11 @@ def folder(tmp_path, monkeypatch):
     return tmp_path / "footage", filmed
 
 
-def clip(path):
+def clip(path, frames=20):
     path.parent.mkdir(parents=True, exist_ok=True)
     w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (640, 360))
     rng = np.random.default_rng(list(path.name.encode()))
-    for _ in range(20):
+    for _ in range(frames):
         w.write(rng.integers(0, 255, (360, 640, 3), np.uint8))
     w.release()
 
@@ -112,6 +112,34 @@ def test_clips_match_the_printed_filming_guide():
     assert listed == list(film_day.SHOTS)
 
 
+def test_more_pictures_later_keep_the_labels_a_person_confirmed(folder, monkeypatch, tmp_path):
+    """--every 4 first, then --every 1, with Ryan's real import tool on a 9-second clip."""
+    answers(monkeypatch, "", "", "q")
+    film(1)
+    clip(folder[0] / "day1_setup01_bar-up_belt-off.mp4", frames=90)
+    copy = tmp_path / "repo"
+    shutil.copytree(REPO / "training" / "data", copy / "training" / "data", ignore=shutil.ignore_patterns("*.jsonl", "__pycache__"))
+    shutil.copytree(REPO / "backend" / "app", copy / "backend" / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    manifest = copy / "training" / "data" / "belt_manifest.jsonl"
+    no_phone = "--no-phone" in (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
+
+    def run(every):
+        (c,) = film_day.import_commands(1, "c1", "mock-seat", no_phone=no_phone, every=every)
+        c[1] = str(copy / "training" / "data" / "import_footage.py")
+        done = subprocess.run(c, cwd=copy, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-800:]
+        return {r["id"]: r for r in map(json.loads, manifest.read_text().splitlines())}
+
+    few = run(4)
+    assert len(few) == 3 * 2  # seconds 0, 4 and 8, two seats
+    for r in few.values():
+        r.update(label="BUCKLED", label_source="human")  # a person corrected the suggestion
+    manifest.write_text("".join(json.dumps(r) + "\n" for r in few.values()))
+    many = run(1)
+    assert len(many) == 9 * 2 and set(few) <= set(many)
+    assert all(many[i]["label"] == "BUCKLED" and many[i]["label_source"] == "human" for i in few)
+
+
 def test_phone_pictures_are_on_unless_switched_off(folder, monkeypatch):
     answers(monkeypatch)
     film(1)
@@ -125,7 +153,7 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
     film(3)
     # Phone pictures need the detector and pose model files, which a test computer may not have.
     importer = (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
-    commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer)
+    commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer, every=1)
     assert len(commands) == 9
     copy = tmp_path / "repo"
     (copy / "training").mkdir(parents=True)

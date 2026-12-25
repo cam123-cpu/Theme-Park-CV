@@ -110,7 +110,7 @@ def film(a: argparse.Namespace) -> int:
     return 0
 
 
-def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False) -> list[list[str]]:
+def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False, every: int = 4) -> list[list[str]]:
     """One import_footage.py command per clip. Raises ValueError before anything is imported."""
     found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
     if not found:
@@ -126,6 +126,7 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
             sys.executable, str(bench.REPO / "training" / "data" / "import_footage.py"), str(path),
             "--seats", str(seats), "--ride", ride, "--day", read_note(seats)["filmed_on"], "--camera", "cam1",
             "--split", SPLIT[day], "--consent-ref", consent_ref,
+            "--fps", str(1 / every),
             # phone, no-phone and mixed clips get no suggestion: a person labels them by hand
             *(["--state", BAR[m[3]], "--belt-state", BELT[m[4]]] if m[3] else []),
             *(["--no-phone"] if no_phone else []),
@@ -135,7 +136,7 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
 
 def import_day(a: argparse.Namespace) -> int:
     try:
-        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone)
+        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone, a.every)
     except ValueError as e:
         print(f"Cannot import: {e}.", file=sys.stderr)
         return 1
@@ -159,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("import", help="import every clip of one day with the labels from the file names")
     i.add_argument("--consent-ref", required=True, help="number of the signed consent forms, never a name")
     i.add_argument("--ride", default="mock-seat")
+    i.add_argument("--every", type=int, default=4, choices=(1, 2, 4), help="seconds between pictures. A person confirms every "
+                   "picture, so start with 4; a smaller number later adds pictures and keeps confirmed labels")  # fmt: skip
     i.add_argument("--no-phone", action="store_true", help="only bar and belt pictures (if the importer asks for it)")
     for p in (f, i):
         p.add_argument("--day", type=int, required=True, choices=sorted(SPLIT))
