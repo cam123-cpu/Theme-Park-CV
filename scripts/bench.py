@@ -45,6 +45,7 @@ LARGE_DETECTOR = "yolox_s.onnx"
 MAX_ASPECT_DIFF = 0.02
 MAX_SEAT_FILE = 100_000  # bytes; a real one is under 1 kB
 MIN_SEAT_SHARE = 0.005  # of the picture
+RESET_HINT = " (run with --reset-seats first)"  # the filming tools, which have no such option, swap this for their own
 DASHBOARD = REPO / "frontend" / "dist" / "index.html"
 CAMERA_HELP = (
     "Could not get a picture from camera {n}.\n"
@@ -185,6 +186,26 @@ def newest_download(folder: Path | None = None) -> Path:
         raise ValueError(f"there is no seats.json in {folder}. Click Download seats.json in the app first") from None
 
 
+def remember_camera(index: int) -> None:
+    """So the filming tools film the camera the demo showed, without anyone having to repeat --camera."""
+    try:
+        (BENCH_DIR / "camera.json").write_text(json.dumps({"camera": index}), encoding="utf-8")
+    except OSError:
+        pass  # only a convenience: filming then asks for camera 0, and says so
+
+
+def last_camera() -> int | None:
+    """The webcam number the demo last ran with, or None when it never did (or the note cannot be read)."""
+    path = BENCH_DIR / "camera.json"
+    try:
+        if path.stat().st_size > 1000:
+            return None
+        n = json.loads(path.read_text(encoding="utf-8"))["camera"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return n if type(n) is int and 0 <= n <= 9 else None
+
+
 def seat_age(path: Path | None) -> str:
     if path is None:
         return "default left / right halves"
@@ -223,7 +244,7 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
     if abs((mw / mh) / (width / height) - 1) > MAX_ASPECT_DIFF:
         raise ValueError(
             f"the seat map was drawn on a {mw:.0f}x{mh:.0f} picture, but this camera gives {width}x{height}. "
-            "Draw the seats again (run with --reset-seats first)"
+            f"Draw the seats again{RESET_HINT}"
         )
     seats = assign_seats(drawn, ids)
     for points in seats.values():
@@ -392,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
         os.utime(saved, (drawn_at, drawn_at))  # so the next start still shows when it was drawn
     print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
+    if not a.sample:
+        remember_camera(a.camera)
 
     detector = {}
     if a.better_phones:
