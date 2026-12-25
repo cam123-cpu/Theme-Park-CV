@@ -120,7 +120,7 @@ def test_seats_that_do_not_fit_the_camera_stop_a_setup_before_anything_is_filmed
     camera.size = (640, 480)  # the seats were drawn on a 640x360 picture: another camera, or the wrong number
     assert film(1) == 1
     err = capsys.readouterr().err
-    assert "Cannot film: the seat map was drawn on a 640x360 picture, but this camera gives 640x480" in err
+    assert "Cannot film: the seat map was drawn on a 16:9 picture, but this camera gives a 4:3 picture (640x480)" in err
     assert "start the demo with --reset-seats" in err and "run with --reset-seats first" not in err
     assert folder[1] == [] and not film_day.seats_path(1, 1).exists()  # so setup 1 can still be started properly
     camera.size = (1280, 720)  # the same shape at another size fits

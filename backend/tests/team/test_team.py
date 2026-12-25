@@ -230,3 +230,27 @@ def test_the_lint_step_of_make_verify_passes_for_scripts_and_eval():
 def test_each_lint_step_uses_the_settings_that_are_tested(name):
     text = (REPO / name).read_text(encoding="utf-8")
     assert all(part in text for part in LINT_SETTINGS), f"{name} lints with other settings than the test above"
+
+
+@pytest.mark.parametrize(("platform", "command"), [("darwin", "python3"), ("linux", "python3"), ("win32", "python")])
+def test_who_are_you_names_a_python_command_that_exists_on_that_computer(monkeypatch, tmp_path, platform, command):
+    # A Mac has no "python" command, so the advice printed there has to say python3.
+    monkeypatch.setattr(sys, "platform", platform)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.chdir(tmp_path)  # a clone where nobody ran "setup" yet
+    with pytest.raises(SystemExit) as told:
+        fresh.me()
+    assert str(told.value) == f"Who are you? Run: {command} scripts/team.py setup joseph|cam|ryan"
+
+
+def test_the_docs_never_tell_a_mac_to_run_plain_python():
+    # "python scripts/..." fails on a Mac ("command not found"). The .venv's own python, or python3, works.
+    plain = re.compile(r"(?<![\\/\w.])python (scripts[\\/]|-m venv)")
+    for name in ("AGENTS.md", "README.md", "docs/DEMO_SCRIPT.md", "docs/team/JOSEPH.md", "docs/team/CAM.md", "docs/team/RYAN.md"):
+        in_venv = False  # after an "activate" line, until that code block ends, "python" is the .venv's own
+        for number, line in enumerate((REPO / name).read_text(encoding="utf-8").splitlines(), 1):
+            in_venv = (in_venv or "activate" in line) and not line.startswith("```")
+            for found in plain.finditer(line):
+                assert in_venv or "Windows" in line[: found.start()], f"{name}:{number}: {line.strip()}"
