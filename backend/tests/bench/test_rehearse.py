@@ -78,6 +78,9 @@ def test_ready_only_after_two_good_rounds_and_the_worst_round_decides():
     edge = {"Bar up": 9, "Not sure": 1}  # exactly 90% is enough, a little less is not
     assert line(R.judge([(SIT, looks(bar=edge))] * 2, [A]), SIT, "bar")["verdict"] == R.SHOW
     assert line(R.judge([(SIT, looks(bar={"Bar up": 89, "Not sure": 11}))] * 2, [A]), SIT, "bar")["verdict"] == R.DO_NOT
+    rows = R.judge([(SIT, looks(bar={"Bar up": 8996, "Not sure": 1004}))] * 2, [A])  # 89.96% is not shown as 90%
+    assert (line(rows, SIT, "bar")["verdict"], line(rows, SIT, "bar")["worst_round_percent"]) == (R.DO_NOT, 89)
+    assert "  89% right  DO NOT SHOW  mostly wrong as: Not sure\n" in R.report(rows, R.demo_rows(rows, [A]), {})
 
 
 def test_few_pictures_or_no_model_is_never_ready_to_show():
@@ -99,8 +102,11 @@ def test_looking_fine_while_it_is_not_is_always_reported_and_never_shown(step, r
     rows = R.judge([(step, looks(**{reading: {right: 99, answer: 1}}))] * 2, [A])
     row = line(rows, step, reading)
     assert (row["dangerous_looks"], row["verdict"]) == (2, R.DO_NOT)  # 99% right is not good enough here
-    text = R.report(rows, R.demo_rows(rows, [A]), {})
-    assert "DANGEROUS MISTAKES" in text and "2 of 200 looks" in text and "not an accuracy score" in text
+    text = R.report(rows, R.demo_rows(rows, [A]), None)
+    assert "DANGEROUS MISTAKES" in text and "not an accuracy score" in text
+    assert f'{A} {reading} said "{answer}" in 2 of 200 looks. You did: {R.STEPS[step][0]}' in text
+    assert f"  99% right  DO NOT SHOW  mostly wrong as: {answer}; dangerous, see below" in text
+    assert "Trained models: could not be read." in text  # not "none": that would be a claim
 
 
 def test_every_dangerous_answer_is_a_wrong_answer_that_looks_fine():
@@ -331,6 +337,16 @@ def test_options_that_would_give_a_wrong_result_are_refused(args, capsys):
 def test_the_port_comes_from_the_same_setting_as_the_demo(monkeypatch, capsys, feed):
     monkeypatch.setenv("PORT", "1")  # scripts/bench.py reads PORT too; nothing listens on port 1
     assert R.main([]) == 1 and "Lost the app on port 1 " in capsys.readouterr().err
+
+
+def test_models_that_cannot_be_read_do_not_lose_the_result(monkeypatch, tmp_path):
+    monkeypatch.setenv("CTD_MODELS_DIR", str(tmp_path))
+    assert R.model_fingerprints() == {}  # an empty folder: really none
+    (tmp_path / "belt_classifier.onnx").mkdir()  # a folder with that name is not a model
+    (tmp_path / "phone_classifier.onnx").write_bytes(b"p")
+    assert R.model_fingerprints() == {"phone_classifier.onnx": hashlib.sha256(b"p").hexdigest()[:16]}
+    monkeypatch.setitem(sys.modules, "app.vision.belt", None)  # as if that file could not be loaded
+    assert R.model_fingerprints() is None
 
 
 def test_speaking_never_stops_the_rehearsal(monkeypatch, capsys):

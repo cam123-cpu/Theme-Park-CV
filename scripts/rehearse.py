@@ -198,6 +198,7 @@ def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
                 total = sum(rounds, Counter())
                 n = sum(total.values())
                 shares = [sum(c[w] for w in right) / max(1, sum(c.values())) for c in rounds]
+                percent = min(100 * sum(c[w] for w in right) // max(1, sum(c.values())) for c in rounds)  # rounded down
                 wrong = Counter({w: k for w, k in total.items() if w not in right})
                 danger = sum(total[w] for w in dangerous)
                 if n and total[NO_MODEL] == n:
@@ -209,12 +210,13 @@ def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
                 else:
                     verdict = SHOW if len(rounds) >= MIN_ROUNDS else AGAIN
                 if number == PHONE_AWAY and verdict in (SHOW, AGAIN):
-                    up = [r["verdict"] for r in rows if r["step_number"] == PHONE_UP and r["seat"] == seat]
+                    up = [r["verdict"] for r in rows if (r["step_number"], r["reading"], r["seat"]) == (PHONE_UP, "phone", seat)]
                     proven = up[0] if up and up[0] in (SHOW, AGAIN) else NOTHING
                     verdict = min(verdict, proven, key=WORST_FIRST.index)
                 rows.append({
                     "step_number": number, "step": words, "reading": reading, "seat": seat, "rounds": len(rounds),
-                    "looks": n, "worst_round_right": round(min(shares), 3), "answers": dict(total),
+                    "looks": n, "worst_round_right": round(min(shares), 3), "worst_round_percent": percent,
+                    "answers": dict(total),
                     "most_common_mistake": wrong.most_common(1)[0][0] if wrong else None,
                     "dangerous_looks": danger, "verdict": verdict,
                 })  # fmt: skip
@@ -234,33 +236,38 @@ def demo_rows(rows: list[dict], seats: list[str]) -> list[dict]:
     return out
 
 
-def report(rows: list[dict], table: list[dict], models: dict[str, str]) -> str:
+def report(rows: list[dict], table: list[dict], models: dict[str, str] | None) -> str:
     out, step = [], None
     for r in rows:
         if r["step"] != step:
             step = r["step"]
             out.append(f"\n{step}")
-        why = f"mostly wrong as: {r['most_common_mistake']}" if r["verdict"] == DO_NOT and r["most_common_mistake"] else ""
-        why = why or ("it was right, but a dangerous answer showed up" if r["verdict"] == DO_NOT else WHY.get(r["verdict"], ""))
-        out.append(f"  {r['reading']:<7}{r['seat']:<10}{r['worst_round_right']:>5.0%} right  {r['verdict']}{'  ' + why if why else ''}")
+        why = WHY.get(r["verdict"], "")
+        if r["verdict"] == DO_NOT:
+            why = f"mostly wrong as: {r['most_common_mistake']}" + ("; dangerous, see below" if r["dangerous_looks"] else "")
+        out.append(f"  {r['reading']:<7}{r['seat']:<10}{r['worst_round_percent']:>4}% right  {r['verdict']}{'  ' + why if why else ''}")
     danger = [r for r in rows if r["dangerous_looks"]]
     if danger:
         out.append("\nDANGEROUS MISTAKES: it looked fine while it was not. Tell Cam and Ryan:")
         for r in danger:
-            out.append(f"  {r['seat']} {r['reading']}, {r['dangerous_looks']} of {r['looks']} looks. You did: {r['step']}")
+            said = ", ".join(sorted(w for w in STEPS[r["step_number"]][1][r["reading"]][1] if r["answers"].get(w)))
+            out.append(f'  {r["seat"]} {r["reading"]} said "{said}" in {r["dangerous_looks"]} of {r["looks"]} looks. You did: {r["step"]}')
     out.append("\nWhat to show (the rows of the bench table in docs/DEMO_SCRIPT.md):")
     for t in table:
         out.append(f"  {t['row']}  {t['do']:<35}{t['verdict']}{'  (' + t['because'] + ')' if t['because'] else ''}")
     ready = sum(t["verdict"] == SHOW for t in table)
-    found = ", ".join(f"{name} {sha}" for name, sha in models.items()) or "none in this computer's models folder"
+    if models is None:
+        found = "could not be read"
+    else:
+        found = ", ".join(f"{name} {sha}" for name, sha in models.items()) or "none in this computer's models folder"
     out.append(f"\n{ready} of {len(table)} rows are ready to show. Trained models: {found}.")
     out.append("This is a rehearsal with these chairs, people and light, not an accuracy score.")
     return "\n".join(out)
 
 
-def model_fingerprints() -> dict[str, str]:
+def model_fingerprints() -> dict[str, str] | None:
     """{file: start of its SHA-256} of the trained models in this computer's models folder, so Cam can tell which
-    model was rehearsed. Empty when that cannot be read: the rehearsal result matters more."""
+    model was rehearsed. None when that cannot be read: the rehearsal result matters more."""
     try:
         from app.vision.belt import BELT_MODEL_FILE
         from app.vision.paths import models_dir
@@ -271,7 +278,7 @@ def model_fingerprints() -> dict[str, str]:
         files = [f for f in (RESTRAINT_MODEL_FILE, BELT_MODEL_FILE, PHONE_MODEL_FILE) if (folder / f).is_file()]
         return {f: hashlib.sha256((folder / f).read_bytes()).hexdigest()[:16] for f in files}
     except (ImportError, OSError):
-        return {}
+        return None
 
 
 def speak(words: str) -> None:
@@ -317,8 +324,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"There is no seat {a.seat}. Seats: {', '.join(seats)}.", file=sys.stderr)
                 return 1
             seats = [a.seat]
-        print(f"Seats: {', '.join(seats)}. In each step you get {a.wait:.0f} seconds to get into position, then hold still "
-              f"for {a.seconds:.0f}.{' Stop with Ctrl+C.' if a.auto else ''}")  # fmt: skip
+        print(f"Seats: {', '.join(seats)}. In each step you get {a.wait:g} seconds to get into position, then hold still "
+              f"for {a.seconds:g}.{' Stop with Ctrl+C.' if a.auto else ''}")  # fmt: skip
         for turn in range(1, a.rounds + 1):
             for number, (words, _) in enumerate(STEPS):
                 print(f"\nRound {turn} of {a.rounds}, step {number + 1} of {len(STEPS)}: {words}", flush=True)
