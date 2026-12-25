@@ -2,8 +2,10 @@
 
 **Speed: the three models are well inside the 50 ms target on this laptop.** Two seats took 8 to 11 ms typically and 33 ms at
 the slowest. That is the cost of our models only, not of the whole live screen.
-**Bad pictures: the phone model is the weak one.** In very dark pictures it said "no phone", confidently, for 120 of 124
-real phones. It has no way to say "I cannot tell". The lap-bar model mostly falls back to "not visible".
+**Bad pictures: the phone model is the weak one, and it already misses many phones in normal ones.** Of 124 real phones the
+app adds **no phone for 55 before anything is spoiled**, because it needs the model to be 0.9 sure. In very dark pictures it
+adds none for all 124, and for 120 of them the model is confident there is no phone. It has no way to say "I cannot tell".
+The lap-bar model mostly falls back to "not visible".
 Nothing was changed because of these results: no model, threshold or gate.
 
 | Model | File | SHA-256 (start) |
@@ -26,16 +28,20 @@ Time in milliseconds for **two seats** (2 lap-bar + 2 belt + 2 phone answers, wi
 
 Time in milliseconds for **one crop**:
 
-| Model | Typical / slowest, back to back (31,882 crops) | Typical / slowest, 10 rounds a second (3,582 crops) | Typical, model alone without preparing the crop |
-|---|---|---|---|
-| Lap bar | 1.4 / 17.0 | 2.1 / 7.2 | 0.8 |
-| Belt (trial) | 1.4 / 16.1 | 1.6 / 6.8 | 0.8 |
-| Phone | 1.1 / 16.0 | 1.1 / 5.7 | 0.7 |
+| Model | Typical / slowest, back to back (31,882 crops) | Typical / slowest, 10 rounds a second (3,582 crops) | Typical / slowest, 10-minute run (114,654 crops) | Model alone without preparing the crop: typical / slowest in any run |
+|---|---|---|---|---|
+| Lap bar | 1.4 / 17.0 | 2.1 / 7.2 | 1.4 / 18.1 | 0.7 to 0.8 / 17.0 |
+| Belt (trial) | 1.4 / 16.1 | 1.6 / 6.8 | 1.4 / 14.1 | 0.7 to 0.8 / 13.4 |
+| Phone | 1.1 / 16.0 | 1.1 / 5.7 | 1.1 / **25.1** | 0.7 / 21.7 |
+
+The slowest single crop in any run took 25.1 ms. The model alone was timed separately, so its slowest time can be above
+the slowest whole crop of the same run.
 
 * **Use the "10 rounds a second" row for planning.** With pauses each round was slower, probably because the
   processor saves power in between: the three starts had medians of 9.1, 11.0 and 15.0 ms. The slowest start is in the totals.
 * **Other light work was running.** Other programs used 5 to 49 % of the processor, depending on the run. The queue kept other
-  heavy jobs away. On a quiet computer the numbers may be better, on a busier one worse.
+  heavy jobs away. A quieter computer was not faster: at 10 rounds a second the quietest start (other programs 5 %) was the
+  slowest and the busiest (43 %) the fastest. A computer with really heavy work was not measured.
 * Every round counts, also the first (8 to 18 ms). Loading all three models once took 0.3 to 0.6 seconds.
 * The 10-minute run stayed between 7.5 and 8.5 ms typically, so no clear slowdown from heat.
 * Crops are the largest possible (each seat half of the 960 x 540 picture, wrist crops of 243 x 243) and filled with noise.
@@ -43,32 +49,42 @@ Time in milliseconds for **one crop**:
   the models may be slower beside them. This was not measured. Neither were battery power or any other computer.
 
 ## Bad pictures
-`training/eval/stress_models.py` spoils every **val** picture (never test) in 8 ways at 5 strengths and reads it through the
+`training/eval/stress_models.py` spoils every usable **val** picture (never test) in 8 ways at 5 strengths and reads it through the
 app's own classes. "Confident" is 0.9 or more, the lowest value at which a gated model may ever certify. The tables show the
 **model's own answers**. The app itself reported no CLOSED, LOCKED or BUCKLED at all, because no model has passed its gate:
 that is the gate working, not proof that the models are right.
 
 | Set | Pictures | Labels |
 |---|---|---|
-| Phone, real | 1,343 (124 phone, 1,219 no phone; 592 photo groups) | from Open Images boxes, not checked by our team |
-| Lap bar, real | 233 (**only 3 open**, 10 closed, 220 no bar visible; 181 groups) | AI-assisted, not checked by a person |
+| Phone, real | 1,343 (124 phone from 104 photo groups, 1,219 no phone; 592 groups in all) | from Open Images boxes, not checked by our team |
+| Lap bar, real | 233 (**only 3 open, all cut from one photo**, 10 closed, 220 no bar visible; 181 groups) | AI-assisted, not checked by a person |
 | Lap bar, drawn | 1,000 (325 open or partial, 384 closed or locked, 291 not visible) | drawn by our program |
 | Belt, drawn | 450 (46 unbuckled, 31 buckled, 373 not visible) | drawn by our program. **No real belt pictures exist yet** |
 
 Drawn pictures show how the code behaves, not how well a model works on a real ride.
 
+**Left out:** 71 of the 304 real lap-bar val pictures (28 labelled "unsure", 43 without a label) and 8 phone val pictures
+marked "excluded". The "unsure" ones are probably the hard ones, so the lap-bar results may look better than they should.
+**Not tested:** real belt pictures and drawn phone pictures, because there are none.
+
+**These val pictures are not new to the models.** The phone model was picked and its confidence adjusted on the same 1,343
+pictures, and the 0.9 limit was chosen there too. The trial belt model was picked and adjusted on the same 450 drawn ones.
+The lap-bar model used an earlier val set of 92 real pictures, plus drawn ones. So new pictures may give worse results.
+
 ### Where the models are confidently wrong
-**Phone: real phones it missed while 0.9 or more sure there was none** (of 124; 8 before spoiling)
+**Phone: missed real phones, of 124.** Each cell has three counts: **the app adds no phone** / the model says "no phone" / it is
+0.9 or more sure of that. The first is what matters on the screen: a phone the model is not sure about is missed too.
+**Before spoiling: 55 / 23 / 8.**
 
 | Way | Level 1 | 2 | 3 | 4 | 5 | What level 1 to 5 means |
 |---|---|---|---|---|---|---|
-| Dark and grainy | 10 | 17 | 21 | 54 | **120** | 50, 30, 20, 10, 5 % of the light |
-| Low contrast | 9 | 11 | 12 | 41 | **115** | 60, 40, 25, 12, 5 % of the contrast |
-| Glare | 9 | 12 | 17 | 45 | **88** | a small spot up to most of the picture |
-| Motion blur | 10 | 17 | 19 | 37 | **73** | 5, 9, 15, 23, 35 pixels at 128 pixels wide |
-| Tiny | 13 | 16 | 24 | 30 | **56** | long side 48, 32, 20, 12, 6 pixels |
-| Out of focus | 7 | 6 | 8 | 18 | **45** | radius 1, 2, 4, 6, 9 pixels at 128 pixels wide |
-| Strong JPEG | 9 | 11 | 12 | 10 | 15 | quality 50, 30, 15, 8, 3 |
+| Dark and grainy | **56** / 24 / 10 | **62** / 31 / 17 | **74** / 41 / 21 | **112** / 82 / 54 | **124** / 124 / 120 | 50, 30, 20, 10, 5 % of the light |
+| Low contrast | **56** / 21 / 9 | **60** / 26 / 11 | **70** / 34 / 12 | **95** / 66 / 41 | **124** / 122 / 115 | 60, 40, 25, 12, 5 % of the contrast |
+| Glare | **56** / 22 / 9 | **58** / 29 / 12 | **76** / 42 / 17 | **92** / 72 / 45 | **116** / 100 / 88 | a small spot up to most of the picture |
+| Motion blur | **55** / 26 / 10 | **62** / 26 / 17 | **89** / 45 / 19 | **103** / 71 / 37 | **120** / 106 / 73 | 5, 9, 15, 23, 35 pixels at 128 pixels wide |
+| Tiny | **80** / 33 / 13 | **81** / 42 / 16 | **111** / 71 / 24 | **120** / 86 / 30 | **124** / 114 / 56 | long side 48, 32, 20, 12, 6 pixels |
+| Out of focus | **53** / 22 / 7 | **55** / 25 / 6 | **56** / 27 / 8 | **80** / 38 / 18 | **101** / 72 / 45 | radius 1, 2, 4, 6, 9 pixels at 128 pixels wide |
+| Strong JPEG | **56** / 23 / 9 | **58** / 27 / 11 | **58** / 27 / 12 | **59** / 34 / 10 | **80** / 35 / 15 | quality 50, 30, 15, 8, 3 |
 
 At the strongest levels a person might not see the phone either. The mistake is that the model still sounds sure. It also saw a
 phone that was not there, confidently, in 22 of 1,219 pictures before spoiling and in at most 24 after.
@@ -79,7 +95,7 @@ In the app this model can only add a phone warning. It cannot remove one.
 
 **Lap bar, real:** an open bar was called closed, confidently, at five settings: dark levels 1 and 2 (1 of 3 each), low contrast
 levels 1 and 2 (1 of 3 each) and motion blur level 1 (**2 of 3**). With 20 % of the picture covered it was 1 of 3 again. Before
-spoiling it already called 2 of the 3 closed, but less surely. Three pictures are far too few for a rate. It also called a
+spoiling it already called 2 of the 3 closed, but less surely. All three are cut from one photo, so this is evidence from **one** open bar, and says nothing about a rate. It also called a
 hidden bar closed, confidently, in 1 of 220 pictures at each of six settings: motion blur 4, out of focus 3, 4 and 5,
 covered 1 and glare 3.
 
@@ -102,16 +118,18 @@ the old answer is not scored as right or wrong. At 50 % covered:
   confidently kept its old answer, which may or may not still be visible.
 * Lap bar, real: 225 of 233 "not visible"; 0 confidently wrong. One of the 3 open bars was called closed, less surely.
 * Belt, drawn: 372 of 450 "not visible"; 0 confidently wrong.
-* Phone: 10 confident false alarms in 1,219. The 124 phone pictures cannot be scored.
+* Phone: 10 confident false alarms in 1,219. The 124 phone pictures cannot be scored, because the cover may hide the phone. That does
+  **not** mean nothing was missed: the app adds no phone for 98 of them, and the model is confident there is none for 35. With only
+  20 % covered it is 67 and 13.
 
 ## How to read this
 * The spoiled pictures are made by a program. Real darkness, rain or a dirty lens can look different.
 * Many levels go beyond what training showed the models: `beyond_training` in the report marks them (roughly, from the training
-  code). Mild JPEG, blur, small sizes and low contrast were part of training.
-* All 40 ways and levels, also the harmless ones, are in `training/eval/reports/stress_t7.json`; times are in `bench_t7_*.json`.
+  code). Mild JPEG, blur, small sizes (down to about 32 pixels; 20 or less almost never) and low contrast were part of training.
+* All 40 ways and levels, also the harmless ones, are in `training/eval/reports/stress_t7_2.json`; times are in `bench_t7_*.json`.
 * Pictures of one group look alike, so the counts say less than the same number of separate pictures.
 
-Run it again (first line with the app's Python, second with the training one):
+Neither script replaces an earlier report, so choose a new name each time. Run it again (first line with the app's Python, second with the training one):
 ```bash
 python training/eval/bench_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_laptop --pace-ms 100
 python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_check --synth-restraint data/synth/restraint/r3 --synth-belt data/synth/belt/t3_b1
