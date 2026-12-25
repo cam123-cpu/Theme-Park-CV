@@ -85,6 +85,10 @@ class StationStateMachine:
     def reset(self, start_state: StationState = StationState.LOADING) -> None:
         self.__init__(self.config, start_state, self.mode)  # type: ignore[misc]
 
+    def restart_loading(self) -> None:
+        """The source lost its picture for a while: an earlier BEGIN_CHECKS no longer counts."""
+        self._begin_checks = False
+
     # ---------------------------------------------------------- evaluation
 
     def on_evaluation(self, result: EvaluationResult, loading_complete: bool, now: float) -> list[StateTransition]:

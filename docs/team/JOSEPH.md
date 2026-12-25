@@ -1,10 +1,27 @@
-# Joseph: live demo app and merging
+# Joseph: the live demo and merging
 
-**Your goal:** point a webcam at two chairs and see, per seat, what the AI thinks about the lap bar, belt and phone.
+**Your goal:** a webcam pointed at two chairs shows, for each seat, what the AI thinks about the lap bar, belt and phone.
 
-**Your files:** the app, screen, config and scripts. Not `training/`, and not Cam's five files in `backend/app/vision/`.
+**Your files:** the app, screen, config and scripts: everything that is not listed for Cam or Ryan in
+[CONTRACTS.md](CONTRACTS.md).
 
-## First steps
+## Where your list stands
+
+| Task | Status |
+|---|---|
+| 1. Two-chair camera | Built and tested with a pretend webcam. **You:** try it with a real one |
+| 2. Hand finder (pose) | Built. `run_bench` installs it |
+| 3. Bench screen | Built. Lap bar and belt say "No model yet" until Cam's models arrive |
+| 4. Seat map | Built. Draw seats in the app, download, load with one command |
+| 5. Phone on the right seat | Built. Many real phones are missed; `--better-phones` helps. Cam's trained phone model should help more |
+| 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
+| 7. Put Cam's models in | Waiting for Cam |
+
+## What only you can do
+
+### Step 1. Try the webcam
+Run it yourself in **Terminal** or VS Code's terminal, not through your AI, the first time: a Mac asks for camera
+permission there. One line at a time:
 ```bash
 git clone https://github.com/cam123-cpu/Theme-Park-CV.git
 ```
@@ -15,43 +32,96 @@ cd Theme-Park-CV
 python3 scripts/team.py setup joseph
 ```
 ```bash
-git switch -c joseph/work origin/main
+scripts/run_bench.sh
 ```
-(Windows: type `python` instead of `python3`.) If your agent makes its own branch, tell it to use a name starting with `joseph/`.
+(Windows: `python scripts\team.py setup joseph`, then `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`.)
 
-Then paste this to your agent:
+The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
+minute for you. Your browser opens on the bench screen.
+You need Git, Python 3.12 or 3.13, and Node 20 or newer. Stop it with Ctrl+C.
+On an Intel Mac (Apple menu > About This Mac says "Processor: Intel") hand tracking cannot be installed, so the phone
+check is weaker. Run the real demo on a Mac with an M chip, and update it to macOS 15 or newer first.
 
-> Read AGENTS.md, docs/team/JOSEPH.md and docs/team/CONTRACTS.md. I am Joseph. Run scripts/setup.sh (Windows:
-> scripts\setup.ps1), run the tests, then start task 1. Do one task at a time and explain each change to me in plain English.
+**It works when:**
+1. you sit in the left half of the picture and one seat says "Person in seat"
+2. you cover the camera and every line says "Can't see"
+3. you uncover it and the readings come back
 
-## Tasks, in order
+### Step 2. Fit the seats to your chairs
+1. Put two chairs in view. Click **Live CV**, then **Edit seat zones**.
+2. Drag the corners so each box fits one chair, then click **Download seats.json**.
+3. Stop the app with Ctrl+C and run:
+```bash
+scripts/run_bench.sh --seats
+```
+It picks the seat map you downloaded last and prints when it was drawn, so check that time.
+It remembers the seats. Do this again whenever the camera moves.
 
-**1. Two-chair camera works.** Run the app with `config/rides/webcam_bench.yaml` on your own computer (a cloud session has
-no webcam). Fix what blocks it. Webcam access is off by default; keep it opt-in.
-*Done when:* the live picture shows both seats and says a seat has a person when someone sits down.
+### Phones: try the larger detector
+```bash
+scripts/run_bench.sh --better-phones
+```
+It finds more phones without any training, but needs a faster computer. In the live app on one sample clip of a phone in a
+hand, the screen showed the phone in 52% of looks instead of 4%. That is one clip, not an accuracy score. If the screen
+says **FAULT, Camera fault**, first check that the camera is plugged in. If it is, your computer is too slow for it: run
+without `--better-phones`.
 
-**2. Pose installed.** The phone model only runs on wrist crops, and wrists need MediaPipe pose. Follow "Model setup" in the
-README, then make it an opt-in flag of the setup scripts. On Linux it also needs `apt-get install libegl1 libgles2`.
-*Done when:* `/api/health` shows `"pose_available": true`.
+### Filming with the demo's webcam
+Best training pictures come from the camera and seat map the demo itself uses. Stop the demo, then for each clip:
+```bash
+.venv/bin/python scripts/record.py day1_setup01_bar-up
+```
+It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the clips with
+the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
+or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
-**3. Bench screen.** Add a "Bench demo" view for video mode. For each seat show the lap bar, belt and phone readings with
-their scores, from contract 4. Show "no model yet" when a key is missing. A fixed banner says
-**BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION**.
-*Done when:* tests with made-up `restraint_probs` and `belt_probs` show the right text, and a test proves these scores
-cannot change the station decision. You do not need Cam's models for this.
+### Step 3. The people jobs
+- Make a private shared folder for videos, consent forms and model files.
+- Pick three filming days, and who brings the chairs, bars, belts and tripod.
 
-**4. Seat map import.** Load `seats.json` from Ryan's seat mapper into a two-seat ride config with one command.
-*Done when:* a new camera position is running without editing YAML by hand.
+### Step 4. When Cam sends models
+1. Put the model files in the `models/` folder. Never commit them.
+2. Run `scripts/run_bench.sh`. It lists each model as ready, missing, or there but not loading. On the screen,
+   "No model yet" turns into readings.
+3. Move each bar and belt, and hold up a phone. Tell Cam and Ryan what it gets wrong.
 
-**5. Phone alert.** A phone in a hand shows on the bench screen for the right seat, and clears when it is gone.
-*Done when:* it works on webcam, and a test covers it using fake detections.
+## If something goes wrong
 
-**6. Rehearsal script.** Rewrite `docs/DEMO_SCRIPT.md` for the bench: bar up, bar down, belt off, belt on, phone out, camera
-covered (must go to UNKNOWN or FAULT, never "fine").
+| You see | Do this |
+|---|---|
+| "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
+| "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
+| "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. Check that it is the right camera (a Mac can switch to the built-in one), then click Begin checks again |
+| "IS THERE BUT DID NOT LOAD" | Get the latest `main`. If it stays, ask Cam to export that model again |
+| "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |
+| "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |
+| "picture too dark or too bright" | Change the light |
+| "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
+| "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
 
-## Also yours: merging
-Review each pull request before merging: checks green, only that person's files, tests explained. Use **Create a merge
-commit**, not squash, so teammates' branches stay easy to update. After merging, tell the others to run
-`git fetch origin && git merge origin/main`.
+No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
 
-**Not now:** the Figma redesign (after the demo works), gates, train position.
+## Pictures the demo keeps
+While it runs, the demo saves small pictures of what the camera saw, with the heads of detected people blurred, in
+`data/ctd.sqlite3` on your computer. A person the detector misses is not blurred. Say this in the consent form. To delete
+them all, together with the event log, stop the demo and run:
+```bash
+rm data/ctd.sqlite3*
+```
+
+## Merging (every pull request)
+
+Paste this into your agent with the link:
+
+> I'm Joseph. Review this pull request before I merge it: <link>. Explain it in simple English. Check that it only touches
+> that person's files, that the tests really test the change, that no safety limit was lowered, and that no videos, photos,
+> names or model files are in it. Tell me "merge" or "do not merge", and why.
+
+Then, on GitHub: both checks green, **Create a merge commit** (not squash). Afterwards tell the others:
+`git fetch origin && git merge origin/main`. Cam approves your pull requests, because GitHub does not let you approve your own.
+
+## Later
+
+After real footage and models: tune the screen with what you learn, then the Figma redesign.
+Not now: gates, train position.

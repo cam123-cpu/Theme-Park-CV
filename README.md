@@ -93,6 +93,7 @@ the ride manufacturer's involvement and independent safety validation (see [Safe
 | Windows (PowerShell) | `scripts\run_demo.ps1` (if scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1`) |
 | Linux / macOS / Git Bash | `scripts/run_demo.sh` |
 | With make | `make demo` |
+| **Two chairs and a webcam** | `scripts/run_bench.sh` (Windows: `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`), see [JOSEPH.md](docs/team/JOSEPH.md) |
 
 Then open **http://localhost:8000**.
 
@@ -444,10 +445,10 @@ cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e
 # Frontend: typecheck, vitest unit tests, ESLint
 cd frontend && npm run typecheck && npm test && npm run lint
 
-# Frontend end to end: Playwright, 8 specs in frontend/e2e (all-clear, HOLD, fault flows, loose
+# Frontend end to end: Playwright, 10 specs in frontend/e2e (bench demo screen, all-clear, HOLD, fault flows, loose
 # articles, replay, audit export, clean console, stream lost). Needs `npx playwright install chromium`
 # once. Starts its own backend on :8010 unless CTD_BASE_URL points at a running server.
-cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT)
+cd frontend && npm run e2e          # or: make e2e (reuses a server already on $PORT, then without the bench screen test)
 
 # Verify an exported audit bundle offline (recomputes the keyed chain, signed manifest, config and
 # snapshot hashes and summary counters; ignores the bundle's own chain_verification block).
@@ -567,14 +568,14 @@ every check and on the audit export.
 `run_demo` scripts start uvicorn from `backend/`.
 
 ```bash
-CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts/run_demo.sh    # 1 car x 1 row x 2 seats, webcam:0
-# PowerShell: $env:CTD_RIDE_CONFIG = "$PWD\config\rides\webcam_bench.yaml"; scripts\run_demo.ps1
+CTD_ALLOW_WEBCAM=1 CTD_RIDE_CONFIG="$PWD/config/rides/webcam_bench.yaml" scripts/run_demo.sh    # 1 car x 1 row x 2 seats, webcam:0
+# PowerShell: $env:CTD_ALLOW_WEBCAM = "1"; $env:CTD_RIDE_CONFIG = "$PWD\config\rides\webcam_bench.yaml"; scripts\run_demo.ps1
 ```
 
 `config/rides/webcam_bench.yaml` is a two-chair bench for webcam experiments. Its simulator layout has
 only two seats, so most scenarios and fault presets, which name seats such as C2-R1-S2, do not apply to it.
 
-Other environment variables: `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
+Other environment variables: `CTD_DETECTOR=yolox_s.onnx` (use the larger detector first), `CTD_DB_PATH` (default `data/ctd.sqlite3`), `CTD_AUTOSTART`,
 `CTD_UPLOAD_DIR` (default `data/uploads`), `CTD_MODELS_DIR`, `CTD_SAMPLE_DATA_DIR`, and
 `CTD_BACKEND` (Vite dev proxy target).
 
@@ -612,7 +613,8 @@ python scripts/download_models.py --all     # + YOLOX-S ONNX (~36 MB) + MediaPip
 python scripts/download_models.py --check   # verify size + SHA-256 of what is present
 ```
 
-Optional pose support (not installed by `setup.sh` / `setup.ps1`; without it the bbox heuristic is used):
+Optional pose support (without it the bbox heuristic is used): `scripts/setup.sh --with-pose` or `scripts\setup.ps1 -WithPose`.
+`run_bench` does this for you. By hand:
 
 ```bash
 pip install --no-deps mediapipe && pip install absl-py flatbuffers matplotlib sounddevice

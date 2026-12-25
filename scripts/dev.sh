@@ -37,7 +37,7 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-(cd "$BACKEND_DIR" && exec "$VPY" -m uvicorn app.main:app --reload --host 127.0.0.1 --port "$PORT" --no-proxy-headers) &
+(cd "$BACKEND_DIR" && exec "$VPY" -m uvicorn app.main:app --reload --host 127.0.0.1 --port "$PORT" --no-proxy-headers --timeout-graceful-shutdown 2) &
 pids+=($!)
 if [[ -f "$FRONTEND_DIR/package.json" ]] && have_npm; then
   (cd "$FRONTEND_DIR" && exec npm run dev -- --port "$VITE_PORT" "$@") &

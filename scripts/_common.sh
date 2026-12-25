@@ -48,6 +48,14 @@ ensure_venv() {
 
 file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 
+# The pinned versions have ready-made files only for Macs with an Apple chip and macOS 15 or newer.
+mac_lacks_pinned() {
+  [[ "$(uname -s)" == "Darwin" ]] || return 1
+  [[ "$(uname -m)" == "x86_64" ]] && return 0
+  local major; major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  [[ "$major" =~ ^[0-9]+$ ]] && (( major < 15 ))
+}
+
 # Installs from backend/requirements.lock (exact pins + SHA-256, pip --require-hashes) when
 # the venv is Python >= 3.12 (what the lock is resolved for). Python 3.11, or CTD_NO_LOCK=1,
 # falls back to the loose backend/requirements.txt with a warning. MediaPipe is not in the
@@ -55,7 +63,11 @@ file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[
 ensure_backend_deps() {
   local req="$BACKEND_DIR/requirements.txt" lock="$BACKEND_DIR/requirements.lock"
   local stamp="$VENV_DIR/.ctd-requirements.sha256" want have="" use_lock=0
-  if [[ -f "$lock" && "${CTD_NO_LOCK:-0}" != "1" ]]; then
+  local -a pip_args=()
+  if mac_lacks_pinned; then
+    warn "Intel Mac or macOS before 15: some pinned versions do not exist for it; installing the UNPINNED requirements.txt"
+    pip_args=(--only-binary opencv-python-headless,onnxruntime,numpy)  # else pip tries to build the newest from source
+  elif [[ -f "$lock" && "${CTD_NO_LOCK:-0}" != "1" ]]; then
     if "$VPY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
       use_lock=1
     else
@@ -76,7 +88,7 @@ ensure_backend_deps() {
       || die "pip install from requirements.lock failed (offline? hash mismatch? see output above; CTD_NO_LOCK=1 uses the loose spec)"
   else
     info "installing backend dependencies (backend/requirements.txt)"
-    "$VPY" -m pip install -r "$req" || die "pip install failed (offline? see output above)"
+    "$VPY" -m pip install ${pip_args[@]+"${pip_args[@]}"} -r "$req" || die "pip install failed (offline? see output above)"
   fi
   printf '%s' "$want" >"$stamp"
 }
@@ -121,6 +133,30 @@ ensure_frontend_build() {
   fi
   info "building frontend (npm run build)"
   (cd "$FRONTEND_DIR" && npm run build)
+}
+
+# Optional MediaPipe pose. --no-deps because its opencv-contrib-python clashes with
+# opencv-python-headless (DECISIONS #4); the rest is what it needs at run time. Non-fatal.
+MEDIAPIPE_SPEC="mediapipe==1.5.0"
+pose_works() {
+  (cd "$BACKEND_DIR" && "$VPY" -c '
+import numpy as np
+from app.vision.paths import models_dir
+from app.vision.pose import POSE_MODEL_FILE, MediaPipePose
+p = MediaPipePose(models_dir() / POSE_MODEL_FILE)
+p.estimate(np.zeros((300, 300, 3), np.uint8), (0, 0, 300, 300))
+p.close()') >/dev/null 2>&1
+}
+ensure_pose() {
+  if pose_works; then info "pose model works"; return 0; fi
+  info "installing pose ($MEDIAPIPE_SPEC)"
+  "$VPY" -m pip install --no-deps "$MEDIAPIPE_SPEC" \
+    && "$VPY" -m pip install absl-py==2.5.1 flatbuffers==25.12.19 matplotlib==3.11.2 sounddevice==0.5.6 \
+    && info "that red ERROR about opencv-contrib-python is expected, ignore it" \
+    && "$VPY" "$REPO/scripts/download_models.py" --only pose_landmarker_lite.task \
+    || { warn "pose install failed; the phone check will be weaker"; return 0; }
+  if pose_works; then info "pose model works"
+  else warn "pose is installed but does not start; the phone check will be weaker (Linux: apt-get install libegl1 libgles2)"; fi
 }
 
 ensure_models() {

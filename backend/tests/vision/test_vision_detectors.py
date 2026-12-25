@@ -185,3 +185,21 @@ def test_real_yolox_nano_runs_on_synthetic_image():
         assert isinstance(d, Detection) and 0.0 <= d.confidence <= 1.0
         assert 0 <= d.bbox[0] <= d.bbox[2] <= 1280 and 0 <= d.bbox[1] <= d.bbox[3] <= 720
     assert elapsed < 2.0  # generous: CPU only, shared machine
+
+
+@pytest.mark.parametrize(
+    ("wanted", "first"), [(None, "yolox_nano.onnx"), ("yolox_s.onnx", "yolox_s.onnx"), ("../evil.onnx", "yolox_nano.onnx")]
+)
+def test_ctd_detector_only_changes_the_order_of_the_known_models(monkeypatch, tmp_path, wanted, first):
+    from app.vision import detectors
+
+    for name in (*detectors.DETECTOR_MODELS, "evil.onnx"):
+        (tmp_path / name).write_bytes(b"not the real model")
+    monkeypatch.delenv("CTD_ALLOW_UNVERIFIED_MODELS", raising=False)
+    if wanted:
+        monkeypatch.setenv("CTD_DETECTOR", wanted)
+    else:
+        monkeypatch.delenv("CTD_DETECTOR", raising=False)
+    found = detectors.detector_candidates(tmp_path)
+    assert [c.path.name for c in found][0] == first and len(found) == len(detectors.DETECTOR_MODELS)
+    assert not any(c.usable for c in found)  # a wrong file is still refused, also when asked for by name

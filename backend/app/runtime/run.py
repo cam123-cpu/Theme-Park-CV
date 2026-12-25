@@ -479,6 +479,8 @@ class Run:
             self.refresh_snapshot(now)
             return
         obs = self.last_frame.observation
+        if frame is not None and any(e.get("type") == "loading_restarted" for e in frame.events):
+            self.sm.restart_loading()  # before the evaluation, so no check passes on the old BEGIN_CHECKS
         result = self._evaluate(obs, now)
         prev_result = self.last_result
         transitions = list(self.sm.on_evaluation(result, obs.loading_complete, now))
@@ -514,9 +516,14 @@ class Run:
         1-second window (a sliding window, so two frames processed back-to-back after a slow
         tick are both sent); the hub keeps only the newest pending one per client. Never
         allowed to break the tick."""
-        if self.mode != RunMode.VIDEO or self._stream_clients() <= 0:
+        if self.mode != RunMode.VIDEO:
             return
         overlay = getattr(self.source, "latest_overlay", None)
+        if self._stream_clients() <= 0:
+            # Nobody is watching. Count it as sent, or a browser opened after the camera died would get
+            # this old overlay as if it were new.
+            self._vision_frame_id = getattr(overlay, "frame_id", None)
+            return
         if overlay is None or getattr(overlay, "frame_id", None) == self._vision_frame_id:
             return
         mono = time.monotonic()
@@ -768,6 +775,8 @@ class Run:
                     source=self.obs_source,
                     data={"origin": "scenario", **{k: v for k, v in ev.items() if k != "kind"}},
                 )
+            elif kind == "loading_restarted":
+                self.record(AuditEventType.SYSTEM_HEALTH, str(ev.get("message")), now)
             elif kind == "fault_cleared":
                 self.record(
                     AuditEventType.FAULT_CLEARED,
