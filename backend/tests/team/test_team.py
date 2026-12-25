@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -122,3 +123,99 @@ def test_git_never_picks_up_footage_photos_or_models(path, ignored):
     # core.ignorecase=false: a Mac ignores case by itself, GitHub's Linux machines do not
     cmd = ["git", "-c", "core.ignorecase=false", "check-ignore", "-q", "--no-index", path]
     assert subprocess.run(cmd, cwd=REPO).returncode == (0 if ignored else 1)
+
+
+RUN_BY_A_SHELL = ("*.sh", ".githooks", "Makefile")
+
+
+def _stored_line_ends() -> dict[str, tuple[str, str]]:
+    """path -> (line ends as stored in git, the eol attribute) for every file a shell or make runs."""
+    out = subprocess.run(
+        ["git", "ls-files", "--eol", "--", *RUN_BY_A_SHELL],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    rows = {}
+    for line in out.splitlines():
+        info, path = line.split("\t", 1)
+        stored, _worktree, *attr = info.split()
+        rows[path] = (stored, " ".join(attr))
+    return rows
+
+
+def test_scripts_are_stored_with_unix_line_ends():
+    """A Mac or Linux cannot run a script saved with Windows line ends. `make dev` and `make verify` died at once
+    ("bash\\r: No such file or directory") because dev.sh and verify_all.sh were stored that way."""
+    rows = _stored_line_ends()
+    for must in ("scripts/setup.sh", "scripts/run_bench.sh", "scripts/dev.sh", "scripts/verify_all.sh",
+                 "scripts/_common.sh", ".githooks/pre-push", "Makefile"):  # fmt: skip
+        assert must in rows, f"{must} is not in the list, so this test looks at too little"
+    wrong = {p: stored for p, (stored, _) in rows.items() if stored != "i/lf"}
+    assert not wrong, f"stored with Windows line ends, a Mac cannot run them: {wrong}"
+    # the attribute is what keeps them that way when someone commits from Windows
+    unprotected = [p for p, (_, attr) in rows.items() if "eol=lf" not in attr]
+    assert not unprotected, f".gitattributes does not force Unix line ends for: {unprotected}"
+
+
+def test_shell_scripts_parse():
+    if sys.platform == "win32" or not shutil.which("bash"):
+        pytest.skip("needs bash (Linux or macOS)")
+    for path in _stored_line_ends():
+        if path.endswith(".sh") or path.startswith(".githooks/"):
+            r = subprocess.run(["bash", "-n", path], cwd=REPO, capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr, f"{path}: {r.stderr}"
+
+
+# What the bash on every Mac (version 3.2) cannot do. Linux and the automatic checks run bash 5, so nothing else
+# notices: scripts/dev.sh used "wait -n", and on a Mac that line did nothing.
+NOT_IN_MAC_BASH = {
+    "wait -n": r"\bwait\s+-[a-z]*n",
+    "an associative array (declare -A)": r"\b(declare|local|typeset)\s+-[a-zA-Z]*A",
+    "mapfile, readarray or coproc": r"\b(mapfile|readarray|coproc)\b",
+    "${name,,} or ${name^^}": r"\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?(,|\^)",
+    "${name@Q}": r"\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?@[A-Za-z]\}",
+    "&>> or |&": r"&>>|\|&",
+    "case fall-through (;& or ;;&)": r";;?&",
+}
+MAC_BASH_CANNOT = ["wait -n \"$a\" \"$b\"", "declare -A seen", "local -A m=()", "mapfile -t lines < f", "x=${name,,}",
+                   "x=${arr[0]^^}", "echo ${v@Q}", "cmd &>> log", "cmd |& tee log", "a) x ;;&", "a) x ;&"]  # fmt: skip
+MAC_BASH_CAN = ['for p in ${pids[@]+"${pids[@]}"}; do', "local -a list=()", 'wait "$pid"', "wait", "cmd 2>&1 | tee log",
+                "a || b &", "a) x ;;", 'x="${1:-}"', "echo ${#pids[@]}", "cmd >/dev/null 2>&1 &", "declare -a seen"]  # fmt: skip
+
+
+def _not_in_mac_bash(line: str) -> list[str]:
+    if line.lstrip().startswith("#"):
+        return []
+    return [what for what, pattern in NOT_IN_MAC_BASH.items() if re.search(pattern, line)]
+
+
+def test_scripts_use_only_what_the_bash_on_a_mac_can_do():
+    for line in MAC_BASH_CANNOT:
+        assert _not_in_mac_bash(line), f"the check misses: {line}"
+    for line in MAC_BASH_CAN:
+        assert not _not_in_mac_bash(line), f"the check wrongly refuses: {line}"
+    bad = []
+    for path in _stored_line_ends():
+        text = (REPO / path).read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            bad += [f"{path}:{number}: {what}" for what in _not_in_mac_bash(line)]
+    assert not bad, f"macOS ships bash 3.2, which cannot run this: {bad}"
+
+
+# "make lint", "make verify" and scripts\verify_all.ps1 also lint scripts/ and eval/. The automatic checks only lint
+# backend/, so one import block in eval/run_eval.py failed that step on every computer and nothing noticed.
+LINT_SETTINGS = ["--config", "pyproject.toml", "--config", "src = ['.', '../eval']"]
+
+
+def test_the_lint_step_of_make_verify_passes_for_scripts_and_eval():
+    r = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", *LINT_SETTINGS, "../scripts", "../eval"],
+                       cwd=REPO / "backend", capture_output=True, text=True)  # fmt: skip
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-500:]
+
+
+@pytest.mark.parametrize("name", ["Makefile", "scripts/verify_all.sh", "scripts/verify_all.ps1"])
+def test_each_lint_step_uses_the_settings_that_are_tested(name):
+    text = (REPO / name).read_text(encoding="utf-8")
+    assert all(part in text for part in LINT_SETTINGS), f"{name} lints with other settings than the test above"
