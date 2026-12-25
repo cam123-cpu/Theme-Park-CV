@@ -1,19 +1,24 @@
-"""Turn YOUR OWN consented ride footage into restraint crops ready for labelling and training.
+"""Turn YOUR OWN consented ride footage into lap-bar and belt crops ready for labelling and training.
 
     .venv/bin/python training/data/import_footage.py clip.mp4 --seats seats.json \
         --ride mock-seat --day 2027-01-05 --camera cam1 --split train \
-        --consent-ref consent-2027-01-05 [--state OPEN] [--start 5 --end 40]
+        --consent-ref consent-2027-01-05 [--state OPEN] [--belt-state UNBUCKLED] [--start 5 --end 40]
 
 (Windows: .venv\\Scripts\\python.) Draw seats.json with training/label_tool/seats.html, or pass
 a ride config (config/rides/*.yaml) as --seats and its camera id as --config-camera.
+
+Each seat crop is saved once and listed in two manifests, restraint and belt, so each gets its own label.
 
 What it guarantees:
   * Crops are cut by the live pipeline's own code (960 px downscale, calibration, ``_crop``) and stored
     as unscaled PNG, so the model trains on what it will see in the app.
   * One filming day of one ride is one group, and a group lives in exactly ONE split. You choose it;
     a second import of that day into another split is refused (it would leak test data into training).
-  * Nothing is trainable until a person confirms it. ``--state`` only pre-fills a suggestion
-    (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
+    All manifests are checked, not only the ones written here.
+  * A confirmed label never moves to a different picture: once a person has labelled or excluded a seat of a
+    clip, importing that clip again with that seat drawn differently is refused.
+  * Nothing is trainable until a person confirms it. ``--state`` and ``--belt-state`` only
+    pre-fill a suggestion (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
 
 Only metadata goes into the committed manifest; crops stay under data/train/ (gitignored). Do not put
 people's names in --ride, --camera or --consent-ref.
@@ -33,6 +38,8 @@ import cv2
 
 SOURCE = "own_footage"
 STATES = ("LOCKED", "CLOSED_UNVERIFIED", "PARTIAL", "OPEN", "no_restraint_visible")
+BELT_STATES = ("UNBUCKLED", "BUCKLED", "no_belt_visible")
+ALL_TASKS = ("restraint", "belt", "phone")  # every manifest that can hold own footage
 MAX_FPS = 2.0  # docs/DATA_LABELING_GUIDE.md 2.1: denser sampling only adds near-copies
 SMALL_PX = 48
 SAFE = re.compile(r"[A-Za-z0-9-]{1,40}")
@@ -56,13 +63,30 @@ def load_camera(path: Path, camera_id: str | None):
 
 
 def check_split(group: str, split: str) -> None:
-    for r in C.read_manifest("restraint"):
-        if r.get("group_id") == group and r.get("split") != split:
-            raise SystemExit(f"{group} is already in split '{r.get('split')}'. A filming day cannot be in two splits.")
+    for task in ALL_TASKS:
+        for r in C.read_manifest(task):
+            if r.get("group_id") == group and r.get("split") != split:
+                raise SystemExit(f"{group} is already in split '{r.get('split')}' ({task} manifest). "
+                                 "A filming day cannot be in two splits.")  # fmt: skip
+
+
+def check_seats_unchanged(group: str, camera_name: str, clip: str, polygons: dict[str, list]) -> None:
+    """Record ids name the frame and the seat, not the pixels, so redrawn seats would put old answers on new crops."""
+    for task in ALL_TASKS:
+        for r in C.read_manifest(task):
+            if (r.get("group_id"), r.get("camera_id"), r.get("clip_id")) != (group, camera_name, clip):
+                continue
+            decided = r.get("label_source") in ("human", "ai_assisted") or r.get("excluded")
+            seat = r.get("seat_id")
+            if decided and seat in polygons and r.get("seat_polygon", polygons[seat]) != polygons[seat]:
+                raise SystemExit(f"seat {seat} is drawn differently than when this clip was labelled ({task} manifest). "
+                                 "Import it with the same seats file as before.")  # fmt: skip
 
 
 def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, split: str, consent_ref: str,
-                state: str | None = None, fps: float = 1.0, start: float = 0.0, end: float | None = None) -> list[dict]:  # fmt: skip
+                state: str | None = None, belt_state: str | None = None, fps: float = 1.0, start: float = 0.0,
+                end: float | None = None) -> dict[str, list[dict]]:  # fmt: skip
+    """Cut the crops and list each one in both manifests. Returns the new records per task."""
     from app.vision.calibration import CameraCalibration
     from app.vision.pipeline import PipelineSettings, VideoSource
 
@@ -87,7 +111,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
         src_fps = 30.0
     clip = C.sha256_bytes(video.read_bytes())[:10]
     max_w = PipelineSettings().max_width
-    recs: list[dict] = []
+    recs: dict[str, list[dict]] = {"restraint": [], "belt": []}
     small: set[str] = set()
     fi, next_t = 0, start
     try:
@@ -110,6 +134,9 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
             calib = CameraCalibration(camera, frame.shape[1], frame.shape[0])
             if calib.aspect_mismatch:
                 raise SystemExit(calib.mismatch_message((w, h)) + "; redraw the seats on a frame of this video")
+            polygons = {s: [[round(float(v), 1) for v in pt] for pt in poly] for s, poly in calib.seat_polygons.items()}
+            if not recs["restraint"]:  # before the first picture is written
+                check_seats_unchanged(group, camera_name, clip, polygons)
             for seat, poly in calib.seat_polygons.items():
                 crop = VideoSource._crop(frame, poly)
                 if crop.size == 0:
@@ -122,17 +149,19 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
                 out = C.REPO / rel
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(png)
-                recs.append(C.make_record(
-                    id=rid, path=rel, task="restraint", label=state, label_source="staged" if state else None,
-                    source=SOURCE, license="own footage, consented", split=split, sha256=C.sha256_bytes(png),
-                    parent_image_id=group, group_id=group, split_reason="chosen at import (whole filming day)",
-                    ride_id=ride, capture_day=day, camera_id=camera_name, clip_id=clip, clip_time_s=round(t, 2),
-                    seat_id=seat, consent_ref=consent_ref, crop_method="app.vision.pipeline.VideoSource._crop"))  # fmt: skip
+                for task, label in (("restraint", state), ("belt", belt_state)):
+                    recs[task].append(C.make_record(
+                        id=rid, path=rel, task=task, label=label, label_source="staged" if label else None,
+                        source=SOURCE, license="own footage, consented", split=split, sha256=C.sha256_bytes(png),
+                        parent_image_id=group, group_id=group, split_reason="chosen at import (whole filming day)",
+                        ride_id=ride, capture_day=day, camera_id=camera_name, clip_id=clip, clip_time_s=round(t, 2),
+                        seat_id=seat, seat_polygon=polygons[seat], consent_ref=consent_ref, crop_method="app.vision.pipeline.VideoSource._crop"))  # fmt: skip
     finally:
         cap.release()
-    if not recs:
+    if not recs["restraint"]:
         raise SystemExit("no frames in that time range")
-    C.merge_records("restraint", recs)
+    for task, rows in recs.items():
+        C.merge_records(task, rows)
     if small:
         C.log(f"WARNING: seats {sorted(small)} are under {SMALL_PX} px in the processed frame. Move the camera closer.")
     return recs
@@ -148,15 +177,17 @@ def main() -> None:
     ap.add_argument("--camera", required=True)
     ap.add_argument("--split", choices=("train", "val", "test"), required=True)
     ap.add_argument("--consent-ref", required=True, help="id of the signed consent forms, never a name")
-    ap.add_argument("--state", choices=STATES, help="suggest one label for EVERY seat in this time range")
+    ap.add_argument("--state", choices=STATES, help="suggest one lap-bar label for EVERY seat in this time range")
+    ap.add_argument("--belt-state", choices=BELT_STATES, help="the same for the belt")
     ap.add_argument("--fps", type=float, default=1.0)
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--end", type=float)
     a = ap.parse_args()
     C.add_backend_to_path()
     recs = import_clip(a.video, load_camera(a.seats, a.config_camera), ride=a.ride, day=a.day, camera_name=a.camera,
-                       split=a.split, consent_ref=a.consent_ref, state=a.state, fps=a.fps, start=a.start, end=a.end)  # fmt: skip
-    C.log(f"imported {len(recs)} crops into '{a.split}'. Next: {sys.executable} training/label_tool/server.py")
+                       split=a.split, consent_ref=a.consent_ref, state=a.state, belt_state=a.belt_state,
+                       fps=a.fps, start=a.start, end=a.end)  # fmt: skip
+    C.log(f"imported {len(recs['restraint'])} crops into '{a.split}' (lap bar and belt manifests). Next: {sys.executable} training/label_tool/server.py")
 
 
 if __name__ == "__main__":
