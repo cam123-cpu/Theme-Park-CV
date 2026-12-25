@@ -46,6 +46,7 @@ cameras:
 - camera_id: webcam_bench
   name: Bench webcam (calibrate to your chairs)
   kind: webcam
+  seated_point: body
   width: 640
   height: 480
   seat_regions:

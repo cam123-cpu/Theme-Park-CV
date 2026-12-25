@@ -99,7 +99,7 @@ class VideoSourcePolicy:
     * ``sample:<name>`` — a clip under ``sample_data/`` (name: ``[A-Za-z0-9_-]+``).
     * ``upload:<filename>`` — a file previously stored by ``POST /api/video/upload``.
     * ``webcam:<index>`` — a local camera, only when ``allow_webcam`` (setting / env
-      ``CTD_ALLOW_WEBCAM``; default **off** (L4) — ``scripts/run_demo.sh --webcam`` enables it).
+      ``CTD_ALLOW_WEBCAM``; default **off** (L4) — ``scripts/run_bench.sh`` enables it).
     """
 
     upload_dir: Path = field(default_factory=_default_upload_dir)

@@ -43,4 +43,4 @@ printf '   Decision-support prototype. Simulated interlock. Not a certified safe
 
 cd "$BACKEND_DIR"
 # --no-proxy-headers: never trust X-Forwarded-For (it would let a client pick its own rate-limit key).
-exec "$VPY" -m uvicorn app.main:app --host "$HOST" --port "$PORT" --no-proxy-headers
+exec "$VPY" -m uvicorn app.main:app --host "$HOST" --port "$PORT" --no-proxy-headers --timeout-graceful-shutdown 2

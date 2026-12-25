@@ -3,7 +3,7 @@
     .venv/Scripts/python training/label_tool/server.py [--port 8765]
     then open http://127.0.0.1:8765/
 
-Shows the crops of training/data/{restraint,phone}_manifest.jsonl one by one; a keypress
+Shows the crops of training/data/{restraint,belt,phone}_manifest.jsonl one by one; a keypress
 sets the label and writes it back with label_source "human" (plus labeled_at). Every change is
 also appended to training/data/human_label_log.jsonl (audit trail). Binds to 127.0.0.1 only and
 serves only image files that are listed in a manifest and live under data/train/.
@@ -27,6 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "data"))
 from common import (  # noqa: E402
+    BELT_LABELS,
     DATA_ROOT,
     MANIFEST_DIR,
     PHONE_LABELS,
@@ -36,7 +37,7 @@ from common import (  # noqa: E402
     write_manifest,
 )
 
-TASKS = {"restraint": RESTRAINT_LABELS, "phone": PHONE_LABELS}
+TASKS = {"restraint": RESTRAINT_LABELS, "belt": BELT_LABELS, "phone": PHONE_LABELS}
 LOG = MANIFEST_DIR / "human_label_log.jsonl"
 _lock = threading.Lock()
 
@@ -45,6 +46,42 @@ def _summary(rec: dict) -> dict:
     keys = ("id", "path", "label", "label_source", "source", "source_url", "author", "license", "split",
             "parent_image_id", "excluded", "label_note", "crop_method", "neg_kind", "held_object")  # fmt: skip
     return {k: rec.get(k) for k in keys}
+
+
+def _log(entry: dict) -> None:
+    with LOG.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def _same_picture(task: str, rec: dict, other: str, r: dict) -> bool:
+    """The same picture in another list, or a wrist crop cut from this seat picture (same seat, same frame)."""
+    if r["path"] == rec["path"]:
+        return True
+    return other == "phone" and task != "phone" and r.get("seat_crop_id") == rec["id"]
+
+
+def _exclude_same_picture(task: str, rec: dict, was: str | None, now: str) -> None:
+    """A seat crop is one picture listed for both the bar and the belt, and its rider's wrist crop comes
+    from the same frame. Excluding it (for example, the person may not be used) must hold for all of
+    them; un-excluding undoes only that same exclusion. Excluding a wrist crop leaves the seat crop."""
+    new = rec.get("excluded")
+    for other in TASKS:
+        if other == task:
+            continue
+        rows = read_manifest(other)
+        hits = [r for r in rows if _same_picture(task, rec, other, r) and r.get("excluded") == (None if new else was)]
+        if not hits or new == was:
+            continue
+        for r in hits:
+            if new:
+                r["excluded"] = new
+            else:
+                r.pop("excluded")
+        write_manifest(other, rows)
+        for r in hits:
+            before = {"label": r.get("label"), "label_source": r.get("label_source"), "excluded": None if new else was}
+            _log({"at": now, "task": other, "id": r["id"], "before": before, "label": None, "exclude": new or "",
+                  "via": task})  # fmt: skip
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -127,20 +164,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     rec.pop("excluded", None)
             write_manifest(task, recs)
-            with LOG.open("a", encoding="utf-8", newline="\n") as f:
-                f.write(
-                    json.dumps(
-                        {
-                            "at": now,
-                            "task": task,
-                            "id": rid,
-                            "before": before,
-                            "label": label,
-                            "exclude": exclude,
-                        }
-                    )
-                    + "\n"
-                )
+            _log({"at": now, "task": task, "id": rid, "before": before, "label": label, "exclude": exclude})
+            if exclude is not None:
+                _exclude_same_picture(task, rec, before["excluded"], now)
         return self._json({"ok": True, "item": _summary(rec)})
 
 
