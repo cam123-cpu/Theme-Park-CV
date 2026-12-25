@@ -34,7 +34,7 @@ import numpy as np
 from app.domain.models import Keypoint, Posture
 
 from .calibration import BoxT, box_area, box_polygon_intersection, point_in_polygon, polygon_bounds
-from .model_table import BY_FILENAME, allow_unverified, verify_cached
+from .model_table import BY_FILENAME, ModelSpec, allow_unverified, verify_bytes, verify_cached
 from .paths import models_dir
 
 log = logging.getLogger(__name__)
@@ -90,13 +90,17 @@ class MediaPipePose:
     available = True
     error: str | None = None
 
-    def __init__(self, model_path: str | Path, pad: float = 0.05) -> None:
+    def __init__(self, model_path: str | Path, pad: float = 0.05, spec: ModelSpec | None = None) -> None:
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions, vision  # optional dependency
 
         self._mp = mp
+        # Bytes, not the path: the bytes checked are the bytes loaded.
+        model_bytes = Path(model_path).read_bytes()
+        if spec is not None and (problem := verify_bytes(model_bytes, spec)) is not None:
+            raise ValueError(f"the file changed after it was checked ({problem})")
         opts = vision.PoseLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
+            base_options=BaseOptions(model_asset_buffer=model_bytes),
             running_mode=vision.RunningMode.IMAGE,
             num_poses=1,
             min_pose_detection_confidence=0.5,
@@ -141,7 +145,7 @@ def create_pose_estimator(directory: Path | None = None, enable: bool = True) ->
     if problem is not None and not allow_unverified():
         return BBoxHeuristicPose(f"{POSE_MODEL_FILE} failed verification ({problem}); re-run download_models.py --all")
     try:
-        return MediaPipePose(path)
+        return MediaPipePose(path, spec=BY_FILENAME[POSE_MODEL_FILE] if problem is None else None)
     except ImportError:
         return BBoxHeuristicPose("mediapipe is not installed")
     except Exception as e:

@@ -6,8 +6,11 @@ from __future__ import annotations
 import time
 
 import numpy as np
+import pytest
 from _overlay_fakes import RIDER_A, FakePose, textured_frame
 
+from app.domain.evaluator import StationEvaluator
+from app.domain.models import RunMode
 from app.vision.augment import merge_detections, tiled_detect, wrist_crop_regions
 from app.vision.detectors import Detection
 from app.vision.pipeline import PipelineSettings, VideoSource
@@ -92,6 +95,67 @@ def test_wrist_crop_finds_phone_in_hand_in_frame_coordinates(ride_config):
         assert any(n.startswith("wrist crops: 1") for n in ov.notes)
         art = sf.observation.articles
         assert len(art) == 1 and art[0].article_class.value == "PHONE"
+    finally:
+        vs.close()
+
+
+class BrokenPhoneModel:
+    """Fails the way the phone classifier can: by raising, or by saying why it could not judge."""
+
+    def __init__(self, raises):
+        self.raises, self.broken, self.read_error = raises, True, None
+
+    def evidence(self, crop):
+        if self.broken and self.raises:
+            raise RuntimeError("inference failed")
+        self.read_error = "inference failed" if self.broken else None
+        return None
+
+
+@pytest.mark.parametrize("raises", [True, False])
+def test_failed_phone_check_blocks_and_is_never_read_as_no_phone(ride_config, monkeypatch, raises):
+    model = BrokenPhoneModel(raises)
+    monkeypatch.setattr("app.vision.phone_classifier.get_phone_classifier", lambda *_: model)
+    vs = VideoSource(ride_config, "platform_cam_1", "sample:..", detector=CropAwareDetector(), pose=FakePose(),
+                     settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+
+    def step(i):
+        obs = vs._process(textured_frame(), i / 10, i / 10, time.monotonic()).observation
+        ev = StationEvaluator(ride_config, "platform_cam_1", RunMode.VIDEO).evaluate(obs, i / 10)
+        return obs, next(c for c in ev.checks if c.check_id == "model.health")
+
+    try:
+        for i in range(4):
+            obs, check = step(i)
+        assert obs.articles == []  # nothing was seen, but only because nobody could look
+        assert check.status.value == "FAULT" and "hands could not be read" in check.explanation
+        assert "phone check failed" in vs.latest_overlay.notes  # exact text: readings.ts looks for it
+
+        vs.settings.hand_crops_max = 0  # no new check: the old failure still counts
+        assert step(4)[1].status.value == "FAULT"
+
+        vs.settings.hand_crops_max, model.broken = 4, False
+        obs, check = step(5)
+        # WARN first, not PASS: a fresh evaluator wants a steady run of good frames
+        assert check.status.value != "FAULT" and obs.health.model_available and "hands" not in (obs.health.error or "")
+        assert "phone check failed" not in vs.latest_overlay.notes
+    finally:
+        vs.close()
+
+
+def test_failed_phone_check_is_dropped_when_the_person_leaves(ride_config, monkeypatch):
+    monkeypatch.setattr("app.vision.phone_classifier.get_phone_classifier", lambda *_: BrokenPhoneModel(True))
+    det = CropAwareDetector()
+    vs = VideoSource(ride_config, "platform_cam_1", "sample:..", detector=det, pose=FakePose(),
+                     settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+    try:
+        for i in range(4):
+            sf = vs._process(textured_frame(), i / 10, i / 10, time.monotonic())
+        assert not sf.observation.health.model_available
+        det.detect = lambda img: []
+        for i in range(4, 100):
+            sf = vs._process(textured_frame(), i / 10, i / 10, time.monotonic())
+        assert sf.observation.health.model_available
     finally:
         vs.close()
 

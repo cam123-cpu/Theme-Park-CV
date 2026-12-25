@@ -3,7 +3,7 @@ import type { OverlayTrack, VisionOverlay } from "../../lib/contracts";
 import { attributionText, normalizeOverlay, VisionStore } from "../../lib/vision";
 import { StreamClient } from "../../lib/stream";
 import { SyntheticVisionFeed, poseKeypoints } from "../../fixtures/syntheticVision";
-import { seatRegionsYaml, moveVertex, clampPoint } from "./calibration";
+import { seatRegionsYaml, seatsJson, moveVertex, clampPoint } from "./calibration";
 import { placeLabel } from "./draw";
 import { Heatmap } from "./heatmap";
 import { TrackAnimator, expAlpha, lerpBox, lerpKeypoints, predictBox, type Box } from "./interp";
@@ -320,6 +320,12 @@ describe("synthetic scene", () => {
 });
 
 describe("calibration + helpers", () => {
+  it("writes seats.json in the format the launcher and the importer read", () => {
+    const poly: [number, number][] = [[1.04, 2], [3, 4], [5, 6], [7, 8]];
+    const out = JSON.parse(seatsJson({ B: poly, A: poly }, { width: 960, height: 540 }));
+    expect(out).toEqual({ width: 960, height: 540, seats: { A: [[1, 2], [3, 4], [5, 6], [7, 8]], B: [[1, 2], [3, 4], [5, 6], [7, 8]] } });
+  });
+
   it("seat-region YAML matches the ride config layout", () => {
     const y = seatRegionsYaml("platform_cam_1", {
       "C1-R1-S2": [

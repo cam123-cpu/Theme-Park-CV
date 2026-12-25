@@ -4,6 +4,7 @@ import type { CameraConfig, Polygon, StationSnapshot } from "../lib/contracts";
 import { formatTime } from "../lib/format";
 import { computeHighlight } from "../lib/highlight";
 import { CHECK_STATUS_META, simPhaseLabel } from "../lib/status";
+import { useVideoStream } from "../lib/useVideoStream";
 import { BenchView } from "./bench/BenchView";
 import { Icon } from "./Icon";
 import { LiveCvView } from "./livecv/LiveCvView";
@@ -21,23 +22,24 @@ function VideoView({
   camera: CameraConfig | null;
   calibration: boolean;
 }) {
-  const [imgError, setImgError] = useState(false);
-  const url = snapshot.video_stream_url;
+  const video = useVideoStream(snapshot);
   const seatById = new Map(snapshot.seats.map((s) => [s.seat_id, s]));
   return (
     <div className="video-view">
-      {url && !imgError ? (
+      {video.url && !video.failed ? (
         <img
-          src={url}
+          key={video.url}
+          ref={video.ref}
+          src={video.url}
           alt="Annotated camera stream (model inference)"
           className="video-img"
-          onError={() => setImgError(true)}
+          onError={video.onError}
         />
       ) : (
         <div className="video-empty">
           <Icon name="video" size={32} />
           <p>
-            {url
+            {video.url
               ? "Video stream unavailable — check the backend video source."
               : "No video stream URL in snapshot."}
           </p>

@@ -22,7 +22,7 @@ that sounds too good.
 Paste this into Claude Code, opened in an empty folder:
 
 > I'm Cam and I'm a beginner. Download https://github.com/cam123-cpu/Theme-Park-CV into this folder. Check that my computer has
-> Git, Python 3.11 or newer, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
+> Git, Python 3.12 or 3.13, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
 > AGENTS.md, docs/team/CAM.md and docs/team/CONTRACTS.md, and do the First steps for me. Explain everything in
 > simple English and stop after each task.
 
@@ -45,6 +45,9 @@ git switch -c cam/task-1-belt-plug origin/main
 ```bash
 python3 -m venv training/.venv && training/.venv/bin/pip install -r training/requirements.txt
 ```
+**Check your Mac first:** Apple menu > About This Mac. You need macOS 15 or newer (update it if it is older) and an M chip. "Processor: Intel" cannot install the
+training versions, so tell Joseph before you go on: you will need another computer for training.
+
 The last one is the training environment (about 1.5 GB). If its pinned versions do not install on your computer, stop and tell
 Joseph. Then your agent runs the backend tests from AGENTS.md. They must pass before you start.
 

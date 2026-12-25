@@ -23,7 +23,7 @@ that sounds too good.
 Paste this into Claude Code, opened in an empty folder:
 
 > I'm Ryan and I'm a beginner. Download https://github.com/cam123-cpu/Theme-Park-CV into this folder. Check that my computer has
-> Git, Python 3.11 or newer, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
+> Git, Python 3.12 or 3.13, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
 > AGENTS.md, docs/team/RYAN.md, docs/team/CONTRACTS.md and docs/OWN_FOOTAGE.md, and do the First steps for me. Explain everything in
 > simple English and stop after each task.
 

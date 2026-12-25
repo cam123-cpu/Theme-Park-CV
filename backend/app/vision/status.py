@@ -23,6 +23,7 @@ def vision_status(directory: Path | None = None) -> dict:
     """Never loads a model. Detector files are verified against the pinned size + SHA-256
     table (``model_table``, memoised on path/size/mtime), so a truncated or corrupt file is
     reported ``model_available: false`` instead of "available" until the run fails."""
+    from .belt import BELT_MODEL_FILE, PLACEHOLDER_BELT_MODEL
     from .detectors import detector_candidates
     from .model_table import BY_FILENAME, allow_unverified, verify_cached
     from .pose import POSE_MODEL_FILE
@@ -52,6 +53,7 @@ def vision_status(directory: Path | None = None) -> dict:
     if pose_path.is_file() and pose_problem is not None:
         errors.append(f"{POSE_MODEL_FILE} failed verification ({pose_problem})")
     pose_available = mp_ok and pose_file_ok
+    belt_present = ort_ok and (d / BELT_MODEL_FILE).is_file()
     restraint_trained = ort_ok and (d / RESTRAINT_MODEL_FILE).is_file()
 
     return {
@@ -65,7 +67,7 @@ def vision_status(directory: Path | None = None) -> dict:
         "posture_method": "mediapipe-keypoints+rules (unevaluated)" if pose_available else "bbox-heuristic",
         "posture_conf_cap": 0.6,
         "restraint_model": f"onnx:{RESTRAINT_MODEL_FILE}" if restraint_trained else "placeholder-unknown",
-        "belt_model": "none",
+        "belt_model": f"onnx:{BELT_MODEL_FILE}" if belt_present else PLACEHOLDER_BELT_MODEL,
         "tracker": "bytetrack-lite/1",
         "error": "; ".join(errors) or None,
         "setup_instructions": SETUP_INSTRUCTIONS,

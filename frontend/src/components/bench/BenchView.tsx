@@ -2,11 +2,20 @@
  * Bench demo: what the lap bar, belt and phone models say about each seat, in plain words.
  * Display only. The station decision above it comes from the backend and ignores these scores.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
+import { useLivePicture } from "../../lib/useLivePicture";
 import { Icon } from "../Icon";
-import { beltReading, phoneReading, restraintReading, type Reading } from "./readings";
+import {
+  beltReading,
+  holdBlocked,
+  personText,
+  phoneReading,
+  restraintReading,
+  type BlockedMemory,
+  type Reading,
+} from "./readings";
 
 export const BENCH_BANNER = "BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION";
 const REFRESH_MS = 200;
@@ -30,14 +39,19 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
     o: vision.latest,
     stale: vision.isStale(),
   }));
-  const [imgError, setImgError] = useState(false);
+  const picture = useLivePicture(snapshot);
+  const blocked = useRef<BlockedMemory>(new Map());
 
-  const url = snapshot.video_stream_url;
-  useEffect(() => setImgError(false), [url]);
+  // Every overlay counts for "Can't see", also the ones that arrive between two looks of the timer below.
+  useEffect(() => vision.subscribe((o, at) => void holdBlocked(o.seats, blocked.current, at)), [vision]);
 
   // Overlays arrive at up to 15 Hz; 5 Hz is plenty to read, and the timer also notices a dead stream.
   useEffect(() => {
-    const id = setInterval(() => setView({ o: vision.latest, stale: vision.isStale() }), REFRESH_MS);
+    const id = setInterval(() => {
+      const o = vision.latest;
+      const steady = o && { ...o, seats: holdBlocked(o.seats, blocked.current, performance.now()) };
+      setView({ o: steady, stale: vision.isStale() });
+    }, REFRESH_MS);
     return () => clearInterval(id);
   }, [vision]);
 
@@ -48,13 +62,20 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
         {BENCH_BANNER}
       </div>
       <div className="bench-body">
-        <div className="bench-video">
-          {url && !imgError ? (
-            <img src={url} alt="Annotated camera stream" onError={() => setImgError(true)} />
+        <div className={`bench-video ${stale || !o || picture.frozen ? "is-stale" : ""}`}>
+          {picture.src ? (
+            <>
+              <img src={picture.src} alt="Annotated camera stream" />
+              {picture.frozen && !stale && (
+                <p className="bench-frozen" role="status">
+                  Picture frozen. Reconnecting…
+                </p>
+              )}
+            </>
           ) : (
             <div className="video-empty">
               <Icon name="video" size={28} />
-              <p>Video stream unavailable. Check the backend video source.</p>
+              <p>No picture yet. Waiting for the camera…</p>
             </div>
           )}
         </div>
@@ -70,7 +91,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
               <section key={s.seat_id} className="bench-seat" aria-label={`Seat ${s.seat_id}`}>
                 <h3>
                   {s.seat_id}
-                  <span>{s.occupant ? "Person in seat" : "No person detected"}</span>
+                  <span>{personText(s, o)}</span>
                 </h3>
                 <dl>
                   <Row label="Lap bar" r={restraintReading(s)} />
