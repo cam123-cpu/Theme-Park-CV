@@ -294,6 +294,32 @@ def start_video(base: str, source: str) -> str | None:
         return str(e)
 
 
+def node_fits(version: str) -> bool:
+    """True when this Node can build the screen. The build tool needs "^20.19.0 || >=22.12.0" (scripts/_common.sh)."""
+    m = re.match(r"v?(\d+)\.(\d+)", version)
+    if not m:
+        return False
+    major, minor = int(m[1]), int(m[2])
+    return major > 22 or (major == 22 and minor >= 12) or (major == 20 and minor >= 19)
+
+
+def node_version() -> str:
+    """What "node --version" prints here, or "" when there is no Node."""
+    try:
+        return subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def no_screen_text(node: str) -> str:
+    need = "Node 22.12 or newer (Mac: brew install node ; others: nodejs.org)"
+    if not node:
+        return f"The screen has not been built: there is no Node on this computer. Install {need}, then run this again."
+    if not node_fits(node):
+        return f"The screen has not been built: Node here is {node}, which is too old. Install {need}, then run this again."
+    return f"The screen has not been built, although Node here ({node}) is new enough. The reason is in the lines above."
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="run_bench", description="Bench demo: a webcam pointed at two chairs.")
     ap.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
@@ -308,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= a.port <= 65535:
         ap.error("--port must be between 1 and 65535")
     if not DASHBOARD.is_file() and not a.no_browser:
-        print("The screen has not been built. Install Node 20 or newer (nodejs.org), then run this again.", file=sys.stderr)
+        print(no_screen_text(node_version()), file=sys.stderr)
         return 1
 
     import yaml
