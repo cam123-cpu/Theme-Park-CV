@@ -24,6 +24,15 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
     await expect(seat.locator(".bench-text")).toHaveText(answers);
   }
 
+  // Both seats fit without scrolling, also in a small laptop window.
+  const size = page.viewportSize()!;
+  for (const height of [680, 800]) {
+    await page.setViewportSize({ width: 1280, height });
+    const hidden = () => page.locator(".bench-seats").evaluate((e) => e.scrollHeight - e.clientHeight);
+    await expect.poll(hidden, `hidden pixels at 1280x${height}`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize(size);
+
   // The picture is shown and keeps changing.
   const video = page.locator(".bench-video");
   const img = page.getByRole("img", { name: "Annotated camera stream" });
