@@ -98,7 +98,13 @@ Those labels are only suggestions. A person must still confirm every picture in 
 1. Put the model files in the `models/` folder. Never commit them.
 2. Run `scripts/run_bench.sh`. It lists each model as ready, missing, or there but not loading. On the screen,
    "No model yet" turns into readings.
-3. Move each bar and belt, and hold up a phone. Tell Cam and Ryan what it gets wrong.
+3. Keep the demo running and rehearse it from a second Terminal window (add `--port 8010` if the demo uses that port):
+```bash
+.venv/bin/python scripts/rehearse.py
+```
+   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it says what to show and what
+   not. Send Cam and Ryan the lines under **DANGEROUS MISTAKES**: there it looked fine while it was not. Sitting alone? Add
+   `--seat C1-R1-S1`. It saves numbers only, no pictures, and it is a rehearsal, not an accuracy score.
 
 ## If something goes wrong
 
