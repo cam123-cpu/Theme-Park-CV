@@ -3215,7 +3215,7 @@ img.lcv-video {
   padding: 12px;
 }
 .bench-seat {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r);
   background: var(--surface-2);
   border: 1px solid var(--hair-2);
@@ -3223,7 +3223,7 @@ img.lcv-video {
 .bench-seat h3 {
   display: flex;
   justify-content: space-between;
-  margin: 0 0 6px;
+  margin: 0 0 3px;
   font-size: 14px;
 }
 .bench-seat h3 span {
@@ -3238,7 +3238,7 @@ img.lcv-video {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 8px;
-  padding: 5px 0;
+  padding: 2px 0;
   border-top: 1px solid var(--hair);
 }
 .bench-row dt {
@@ -3269,7 +3269,25 @@ img.lcv-video {
   color: var(--fg-dim);
 }
 .bench-note {
-  flex-basis: 100%;
+  /* beside the reading when it fits, so both seats fit without scrolling */
   color: var(--fg-dim);
   font-size: 11px;
+}
+@media (max-height: 780px) {
+  /* a laptop window, less the browser's own bars */
+  .bench-seats {
+    gap: 4px;
+  }
+  .bench-seat {
+    padding: 4px 10px;
+  }
+  .bench-seat h3 {
+    margin: 0;
+  }
+  .bench-row {
+    padding: 0;
+  }
+  .bench-text {
+    font-size: 14px;
+  }
 }
