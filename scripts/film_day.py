@@ -79,7 +79,7 @@ def film(a: argparse.Namespace) -> int:
     except ValueError as e:
         print(f"Cannot film: {e}.", file=sys.stderr)
         return 1
-    print("Everyone in view has signed the consent form. Every seat does the same thing in each clip.")
+    print("Film only if everyone in view has signed the consent form. Every seat does the same thing in each clip.")
     for n, (shot, words) in enumerate(SHOTS.items(), 1):
         name = f"day{a.day}_setup{a.setup:02d}_{shot}"
         path = record.FOLDER / f"{name}.mp4"
@@ -101,7 +101,9 @@ def film(a: argparse.Namespace) -> int:
                 break
             path.unlink()  # the clip this loop just made
     done = sum((record.FOLDER / f"day{a.day}_setup{a.setup:02d}_{s}.mp4").exists() for s in SHOTS)
-    print(f"\nSetup {a.setup}: {done} of {len(SHOTS)} clips. Next: change clothes, light or people, then --setup {a.setup + 1}.")
+    todo = "run this again for the missing clips, or" if done < len(SHOTS) else ""
+    print(f"\nSetup {a.setup}: {done} of {len(SHOTS)} clips. Next: {todo} change clothes, light or people and use "
+          f"--setup {a.setup + 1}.".replace("  ", " "))  # fmt: skip
     return 0
 
 
