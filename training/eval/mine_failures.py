@@ -8,8 +8,9 @@
   not known about the training is said (training/train/run_record.py).
 
 Writes sheet_real.png, sheet_synthetic.png, summary.txt and mistakes.json to data/runs/t6_<task>_<name>_<split>/, and
-nowhere else. The mistakes of another model are never replaced: it needs its own --name. The sheets can show REAL PEOPLE. This repo is public, so before every write git is asked whether it
-would ever pick the file up; if so, nothing is written. Labels are never changed here.
+nowhere else. The mistakes of another model are never replaced: it needs its own --name. The sheets can show REAL
+PEOPLE. This repo is public, so before every write git is asked whether it would ever pick the file up; if so, nothing
+is written. Labels are never changed here.
 
 Order of the pictures: dangerous mistakes (an open or partly closed bar or an open belt called secured, a phone the app
 would miss; red frame), then "secured" where nothing can be seen (orange frame; phone: an alarm the app would raise),
