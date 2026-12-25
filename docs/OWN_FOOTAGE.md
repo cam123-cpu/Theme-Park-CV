@@ -23,7 +23,11 @@ Open `training/label_tool/seats.html` in a browser, choose the clip, click the 4
   --camera cam1 --split train --consent-ref consent-01 --state OPEN --start 5 --end 40
 ```
 
-`--state` suggests one label for every seat in that time range. Leave it out for mixed footage.
+`--state` suggests one lap-bar label for every seat in that time range. `--belt-state` (`UNBUCKLED`, `BUCKLED` or
+`no_belt_visible`) does the same for the belt. Leave them out for mixed footage.
+
+Each seat picture is saved once and listed in two files, `restraint_manifest.jsonl` and `belt_manifest.jsonl`, so the bar and
+the belt are labelled separately. The label tool cannot show belts yet, so belt suggestions stay unconfirmed, and unused.
 
 ## 4. Label
 
@@ -60,6 +64,6 @@ Copy the `.onnx` file into `models/`. The app may then report bars as open, but 
 the gate passes: at least 200 human-labelled OPEN/PARTIAL test crops, false-secure at most 0.5 %, and the file's hash
 pinned in `backend/app/vision/model_table.py`. Do not bypass the gate.
 
-Not covered by this importer: phones and loose articles (the general detector handles those today), belts and gates.
+Not covered by this importer: phones and loose articles (the general detector handles those today) and gates.
 
 Crops and videos stay out of git (`data/` is ignored). Share them through private storage, never this repository.

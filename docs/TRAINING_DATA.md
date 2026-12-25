@@ -22,6 +22,7 @@ the image store under `data/train/` (gitignored) with the commands below.
 | Path | What it is |
 |---|---|
 | `training/data/restraint_manifest.jsonl`, `training/data/phone_manifest.jsonl` | One record per crop (committed) |
+| `training/data/belt_manifest.jsonl` | Belt labels for our own footage; created by the first `import_footage.py` run |
 | `training/data/common.py` | Shared helpers, label vocabularies, the manifest schema and polite HTTP |
 | `training/data/fetch_commons.py` | Wikimedia Commons: search, then license filter, download, person / full / manual crops, manifest |
 | `training/data/commons_manual_crops.json` | Hand-drawn seat boxes for Commons photos of empty trains, where the detector finds no rider |
