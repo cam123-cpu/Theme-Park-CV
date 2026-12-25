@@ -1,13 +1,22 @@
-"""Turn YOUR OWN consented ride footage into lap-bar and belt crops ready for labelling and training.
+"""Turn YOUR OWN consented ride footage into lap-bar, belt and phone crops ready for labelling and training.
 
     .venv/bin/python training/data/import_footage.py clip.mp4 --seats seats.json \
         --ride mock-seat --day 2027-01-05 --camera cam1 --split train \
-        --consent-ref consent-2027-01-05 [--state OPEN] [--belt-state UNBUCKLED] [--start 5 --end 40]
+        --consent-ref consent-2027-01-05 [--state OPEN] [--belt-state UNBUCKLED] [--start 5 --end 40] [--no-phone]
 
 (Windows: .venv\\Scripts\\python.) Draw seats.json with training/label_tool/seats.html, or pass
 a ride config (config/rides/*.yaml) as --seats and its camera id as --config-camera.
 
 Each seat crop is saved once and listed in two manifests, restraint and belt, so each gets its own label.
+
+Phone (wrist) crops: the person detector finds people, ``CameraCalibration.assign_seats`` gives each seat
+its rider, pose runs on the rider's box, and ``app.vision.augment.wrist_crop_regions`` cuts one square
+around the visible wrists, exactly as the live app does (``pipeline._hand_crop_detections``). Each one is
+listed in phone_manifest.jsonl with ``seat_crop_id`` = the seat crop of the same seat and frame, so
+excluding that seat picture excludes its wrist picture too. No rider or no visible wrist: no wrist crop.
+Pose needs MediaPipe (README, "Model setup and licenses"). Without it (or without the person detector) the
+import still cuts bar and belt crops, skips the wrist crops and says so loudly; import again once pose is
+installed and the wrist crops are added (confirmed labels are kept). --no-phone skips them on purpose.
 
 What it guarantees:
   * Crops are cut by the live pipeline's own code (960 px downscale, calibration, ``_crop``) and stored
@@ -35,6 +44,7 @@ from pathlib import Path
 
 import common as C
 import cv2
+import numpy as np
 
 SOURCE = "own_footage"
 STATES = ("LOCKED", "CLOSED_UNVERIFIED", "PARTIAL", "OPEN", "no_restraint_visible")
@@ -83,10 +93,53 @@ def check_seats_unchanged(group: str, camera_name: str, clip: str, polygons: dic
                                  "Import it with the same seats file as before.")  # fmt: skip
 
 
+def phone_tools(no_phone: bool = False) -> tuple[object, object, str | None]:
+    """(person detector, pose estimator, None) for wrist crops, or (None, None, why they are skipped).
+    Never fakes wrists: a missing model means no wrist crops, and the reason is shown to the person."""
+    if no_phone:
+        return None, None, "skipped (--no-phone)"
+    from app.vision.detectors import create_detector
+    from app.vision.pose import create_pose_estimator
+
+    pose = create_pose_estimator()
+    if not pose.available:
+        return None, None, f"pose is not available ({pose.error})"
+    det = create_detector()
+    if not getattr(det, "available", True):
+        pose.close()
+        return None, None, f"no person detector ({det.error})"
+    return det, pose, None
+
+
+def wrist_crops(frame, calib, detector, pose) -> dict[str, tuple[float, float, float, float]]:
+    """{seat_id: wrist box} for this processed frame, by the live pipeline's own steps:
+    persons -> assign_seats -> pose on the seated rider's box -> COCO-17 -> wrist_crop_regions."""
+    from app.vision.augment import wrist_crop_regions
+    from app.vision.motion import to_coco17
+    from app.vision.pipeline import PipelineSettings
+
+    persons = [(str(k), d.bbox) for k, d in enumerate(detector.detect(frame)) if d.label == "person"]
+    assigned = calib.assign_seats(persons, PipelineSettings().seat_min_overlap)
+    boxes = dict(persons)
+    cands = []
+    for seat, (pid, _) in sorted(assigned.items()):
+        pts = to_coco17(pose.estimate(frame, boxes[pid]))  # seated riders: tight box, like _run_pose
+        if pts is not None:
+            cands.append((seat, boxes[pid], pts))
+    h, w = frame.shape[:2]
+    return dict(wrist_crop_regions(cands, (w, h)))
+
+
+def _human_excluded(task: str) -> dict[str, str]:
+    return {r["id"]: r["excluded"] for r in C.read_manifest(task)
+            if r.get("excluded") and not str(r["excluded"]).startswith(("near_duplicate_of:", "missing_file"))}  # fmt: skip
+
+
 def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, split: str, consent_ref: str,
                 state: str | None = None, belt_state: str | None = None, fps: float = 1.0, start: float = 0.0,
-                end: float | None = None) -> dict[str, list[dict]]:  # fmt: skip
-    """Cut the crops and list each one in both manifests. Returns the new records per task."""
+                end: float | None = None, detector=None, pose=None) -> dict[str, list[dict]]:  # fmt: skip
+    """Cut the crops and list each one in the manifests. Returns the new records per task.
+    Wrist (phone) crops are cut only when both ``detector`` and ``pose`` are given (see phone_tools)."""
     from app.vision.calibration import CameraCalibration
     from app.vision.pipeline import PipelineSettings, VideoSource
 
@@ -111,7 +164,8 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
         src_fps = 30.0
     clip = C.sha256_bytes(video.read_bytes())[:10]
     max_w = PipelineSettings().max_width
-    recs: dict[str, list[dict]] = {"restraint": [], "belt": []}
+    recs: dict[str, list[dict]] = {"restraint": [], "belt": [], "phone": []}
+    with_phone = detector is not None and pose is not None
     small: set[str] = set()
     fi, next_t = 0, start
     try:
@@ -137,6 +191,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
             polygons = {s: [[round(float(v), 1) for v in pt] for pt in poly] for s, poly in calib.seat_polygons.items()}
             if not recs["restraint"]:  # before the first picture is written
                 check_seats_unchanged(group, camera_name, clip, polygons)
+            wrists = wrist_crops(frame, calib, detector, pose) if with_phone else {}
             for seat, poly in calib.seat_polygons.items():
                 crop = VideoSource._crop(frame, poly)
                 if crop.size == 0:
@@ -149,19 +204,38 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
                 out = C.REPO / rel
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(png)
+                common = dict(source=SOURCE, license="own footage, consented", split=split, parent_image_id=group,
+                              group_id=group, split_reason="chosen at import (whole filming day)", ride_id=ride,
+                              capture_day=day, camera_id=camera_name, clip_id=clip, clip_time_s=round(t, 2),
+                              seat_id=seat, seat_polygon=polygons[seat], consent_ref=consent_ref)  # fmt: skip
                 for task, label in (("restraint", state), ("belt", belt_state)):
                     recs[task].append(C.make_record(
                         id=rid, path=rel, task=task, label=label, label_source="staged" if label else None,
-                        source=SOURCE, license="own footage, consented", split=split, sha256=C.sha256_bytes(png),
-                        parent_image_id=group, group_id=group, split_reason="chosen at import (whole filming day)",
-                        ride_id=ride, capture_day=day, camera_id=camera_name, clip_id=clip, clip_time_s=round(t, 2),
-                        seat_id=seat, seat_polygon=polygons[seat], consent_ref=consent_ref, crop_method="app.vision.pipeline.VideoSource._crop"))  # fmt: skip
+                        sha256=C.sha256_bytes(png), crop_method="app.vision.pipeline.VideoSource._crop", **common))  # fmt: skip
+                if seat in wrists:
+                    x1, y1, x2, y2 = wrists[seat]  # cut exactly like augment.detect_articles_in_crops
+                    wcrop = frame[int(y1) : int(np.ceil(y2)), int(x1) : int(np.ceil(x2))]
+                    wpng = cv2.imencode(".png", wcrop)[1].tobytes()
+                    wid = f"{rid}_wrist"
+                    wrel = f"data/train/phone/own/{ride}_{day}/{wid}.png"
+                    (C.REPO / wrel).parent.mkdir(parents=True, exist_ok=True)
+                    (C.REPO / wrel).write_bytes(wpng)
+                    recs["phone"].append(C.make_record(
+                        id=wid, path=wrel, task="phone", label=None, label_source=None, sha256=C.sha256_bytes(wpng),
+                        seat_crop_id=rid, wrist_box=[round(v, 1) for v in wrists[seat]], pose=pose.name,
+                        crop_method="app.vision.augment.wrist_crop_regions (seated rider, pose wrists)", **common))  # fmt: skip
     finally:
         cap.release()
     if not recs["restraint"]:
         raise SystemExit("no frames in that time range")
-    for task, rows in recs.items():
-        C.merge_records(task, rows)
+    for task in ("restraint", "belt"):
+        C.merge_records(task, recs[task])
+    if recs["phone"]:
+        # A seat picture a person excluded (e.g. no consent) also excludes the wrist picture of that seat and frame.
+        gone = {**_human_excluded("belt"), **_human_excluded("restraint")}
+        recs["phone"] = [{**r, "excluded": gone[r["seat_crop_id"]]} if r["seat_crop_id"] in gone else r
+                         for r in recs["phone"]]  # fmt: skip
+        C.merge_records("phone", recs["phone"])
     if small:
         C.log(f"WARNING: seats {sorted(small)} are under {SMALL_PX} px in the processed frame. Move the camera closer.")
     return recs
@@ -182,12 +256,25 @@ def main() -> None:
     ap.add_argument("--fps", type=float, default=1.0)
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--end", type=float)
+    ap.add_argument("--no-phone", action="store_true", help="skip the wrist (phone) crops; no pose needed")
     a = ap.parse_args()
     C.add_backend_to_path()
-    recs = import_clip(a.video, load_camera(a.seats, a.config_camera), ride=a.ride, day=a.day, camera_name=a.camera,
-                       split=a.split, consent_ref=a.consent_ref, state=a.state, belt_state=a.belt_state,
-                       fps=a.fps, start=a.start, end=a.end)  # fmt: skip
-    C.log(f"imported {len(recs['restraint'])} crops into '{a.split}' (lap bar and belt manifests). Next: {sys.executable} training/label_tool/server.py")
+    detector, pose, skipped = phone_tools(a.no_phone)
+    if skipped and not a.no_phone:
+        C.log(f"WARNING: NO PHONE (WRIST) CROPS: {skipped}. Install pose from the README, 'Model setup and "
+              "licenses', then import this clip again: the wrist crops are added and confirmed labels are kept. "
+              "Pass --no-phone to skip them on purpose.")  # fmt: skip
+    try:
+        recs = import_clip(a.video, load_camera(a.seats, a.config_camera), ride=a.ride, day=a.day,
+                           camera_name=a.camera, split=a.split, consent_ref=a.consent_ref, state=a.state,
+                           belt_state=a.belt_state, fps=a.fps, start=a.start, end=a.end, detector=detector,
+                           pose=pose)  # fmt: skip
+    finally:
+        if pose is not None:
+            pose.close()
+    phones = f"SKIPPED, {skipped}" if skipped else f"{len(recs['phone'])} wrist crops"
+    C.log(f"imported {len(recs['restraint'])} seat crops into '{a.split}' (lap bar and belt manifests); phone: {phones}. "
+          f"Next: {sys.executable} training/label_tool/server.py")  # fmt: skip
 
 
 if __name__ == "__main__":

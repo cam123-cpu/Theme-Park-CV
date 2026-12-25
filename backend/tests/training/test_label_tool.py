@@ -21,6 +21,31 @@ MODULES = ("common", "import_footage", "server")
 META = {"ride": "mock", "day": "2027-01-05", "camera_name": "cam1", "split": "train", "consent_ref": "c-1"}
 
 
+RIDERS = {"S1": (60.0, 30.0, 240.0, 248.0), "S2": (360.0, 30.0, 540.0, 248.0)}  # fake people, 640x360 frame
+
+
+class FakeDetector:
+    """Stands in for the person detector: one rider in each seat."""
+
+    def detect(self, frame):
+        from app.vision.detectors import Detection
+
+        return [Detection("person", 0, 0.9, b) for b in RIDERS.values()]
+
+
+class FakePose:
+    """Stands in for MediaPipe: both wrists in front of the rider, well inside the seat."""
+
+    name = "fake-pose"
+
+    def estimate(self, frame, bbox):
+        from app.domain.models import Keypoint
+
+        x = bbox[0]
+        return [Keypoint(name="left_wrist", x=x + 60, y=180, confidence=0.9),
+                Keypoint(name="right_wrist", x=x + 120, y=190, confidence=0.9)]  # fmt: skip
+
+
 @pytest.fixture
 def tool(tmp_path, monkeypatch):
     """The server on a free port, with 8 imported fake seat crops in a temporary folder."""
@@ -29,6 +54,7 @@ def tool(tmp_path, monkeypatch):
     for name in MODULES:
         monkeypatch.delitem(sys.modules, name, raising=False)
     srv, imp = importlib.import_module("server"), importlib.import_module("import_footage")
+    imp.C.add_backend_to_path()
     monkeypatch.setattr(imp.C, "REPO", tmp_path)
     monkeypatch.setattr(imp.C, "MANIFEST_DIR", tmp_path)
     monkeypatch.setattr(srv, "REPO", tmp_path)
@@ -52,8 +78,9 @@ def tool(tmp_path, monkeypatch):
         read = staticmethod(imp.C.read_manifest)
         write = staticmethod(imp.C.write_manifest)
 
-        def run_import(self):
-            imp.import_clip(clip, camera, state="LOCKED", belt_state="BUCKLED", **META)
+        def run_import(self, phone=False):
+            tools = {"detector": FakeDetector(), "pose": FakePose()} if phone else {}
+            imp.import_clip(clip, camera, state="LOCKED", belt_state="BUCKLED", **META, **tools)
 
         def get(self, path):
             with urllib.request.urlopen(self.url + path) as r:
@@ -126,3 +153,58 @@ def test_page_offers_exactly_the_labels_the_server_accepts(tool):
         shown = re.findall(r'\["\d","(\w+)"\]', re.search(rf"^  {task}: (.*)$", keys, re.M)[1])
         assert sorted(shown) == sorted(json.loads(tool.get(f"/api/items?task={task}"))["labels"])
         assert f"<option>{task}</option>" in page
+
+
+@pytest.mark.parametrize("task", ["restraint", "belt"])
+def test_excluding_a_seat_picture_excludes_the_wrist_pictures_of_that_seat_and_frame(tool, task):
+    """The person in that seat may not have given consent: their hands must go too, and nothing else."""
+    tool.run_import(phone=True)
+    phone = tool.read("phone")
+    assert len(phone) == 8 and {r["seat_id"] for r in phone} == {"S1", "S2"}
+    seat = next(r for r in tool.read(task) if r["seat_id"] == "S1" and r["clip_time_s"] == 1.0)
+    wrist = next(r["id"] for r in phone if r["seat_crop_id"] == seat["id"])
+    excluded = lambda t: {r["id"]: r["excluded"] for r in tool.read(t) if "excluded" in r}  # noqa: E731
+
+    tool.post(task=task, id=seat["id"], exclude="human_excluded")
+    assert excluded("phone") == {wrist: "human_excluded"}  # not S2 in that frame, not S1 in other frames
+    assert excluded("restraint") == excluded("belt") == {seat["id"]: "human_excluded"}
+    assert not any(i["id"] == wrist for i in json.loads(tool.get("/api/items?task=phone"))["items"]
+                   if not i["excluded"])  # fmt: skip
+    tool.run_import(phone=True)  # importing again keeps it excluded
+    assert excluded("phone") == {wrist: "human_excluded"}
+    assert ("phone", wrist, "human_excluded", task) in [(e["task"], e["id"], e["exclude"], e.get("via")) for e in tool.log()]
+
+    tool.post(task=task, id=seat["id"], exclude="")
+    assert excluded("phone") == excluded("restraint") == excluded("belt") == {}
+
+
+def test_excluding_a_wrist_picture_leaves_the_seat_picture(tool):
+    tool.run_import(phone=True)
+    wrist = tool.read("phone")[0]
+    tool.post(task="phone", id=wrist["id"], exclude="human_excluded")
+    assert not any("excluded" in r for t in ("restraint", "belt") for r in tool.read(t))
+    assert [r["id"] for r in tool.read("phone") if "excluded" in r] == [wrist["id"]]
+
+
+def test_unexcluding_a_seat_keeps_a_different_exclusion_on_the_wrist(tool):
+    tool.run_import(phone=True)
+    phone = tool.read("phone")
+    phone[0]["excluded"] = "broken_crop"
+    tool.write("phone", phone)
+    seat_id = phone[0]["seat_crop_id"]
+    tool.post(task="restraint", id=seat_id, exclude="human_excluded")
+    assert tool.read("phone")[0]["excluded"] == "broken_crop"
+    tool.post(task="restraint", id=seat_id, exclude="")
+    assert tool.read("phone")[0]["excluded"] == "broken_crop"
+
+
+def test_phone_labels_survive_a_second_import(tool):
+    tool.run_import(phone=True)
+    ids = [i["id"] for i in json.loads(tool.get("/api/items?task=phone"))["items"]]
+    assert tool.get(f"/img?task=phone&id={ids[0]}")[:4] == b"\x89PNG"
+    answers = dict(zip(ids, ["phone", "no_phone"] * 4, strict=True))
+    for rid, label in answers.items():
+        assert tool.post(task="phone", id=rid, label=label)["ok"]
+    tool.run_import(phone=True)
+    rows = tool.read("phone")
+    assert {r["id"]: r["label"] for r in rows} == answers and {r["label_source"] for r in rows} == {"human"}
