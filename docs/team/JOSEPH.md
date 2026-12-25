@@ -76,8 +76,7 @@ the same `seats.json`, as long as nobody moved the camera. If it prints **WARNIN
 or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Filming a whole day
-This walks you through all 7 clips of one setup (bar up, halfway and down, each with the belt off and on, plus a phone). It
-tells you what to do, and you can film a clip again or stop and carry on later:
+This walks you through the 9 clips of one setup from the filming guide (`docs/FILMING.md`). It tells you what to do, and you can film a clip again or stop and carry on later:
 ```bash
 .venv/bin/python scripts/film_day.py film --day 1 --setup 1
 ```
@@ -88,7 +87,9 @@ Ryan then imports the whole day with the right labels filled in, on the computer
 ```bash
 .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
 ```
-Those labels are only suggestions. A person must still confirm every picture in the label tool.
+Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
+the belt. It takes one picture every 4 seconds, about 900 per full day (10 setups, 2 seats). If Cam needs more, run it again with
+`--every 1`: it adds pictures (about 3,600 per day) and keeps the labels you already confirmed.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
