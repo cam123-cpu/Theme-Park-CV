@@ -17,6 +17,7 @@ What it guarantees:
     All manifests are checked, not only the ones written here.
   * A confirmed label never moves to a different picture: once a person has labelled or excluded a seat of a
     clip, importing that clip again with that seat drawn differently is refused.
+  * One video is imported under one ride, day and camera only. The same file under another name is refused.
   * Nothing is trainable until a person confirms it. ``--state`` and ``--belt-state`` only
     pre-fill a suggestion (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
 
@@ -83,6 +84,18 @@ def check_seats_unchanged(group: str, camera_name: str, clip: str, polygons: dic
                                  "Import it with the same seats file as before.")  # fmt: skip
 
 
+def check_clip_is_new(group: str, camera_name: str, clip: str) -> None:
+    """The same video under two names gives the same pictures twice, and training refuses that."""
+    for task in ALL_TASKS:
+        for r in C.read_manifest(task):
+            if r.get("source") != SOURCE or r.get("clip_id") != clip or r.get("excluded"):
+                continue
+            if (r.get("group_id"), r.get("camera_id")) != (group, camera_name):
+                raise SystemExit(f"this video is already imported as {r.get('group_id')}, camera {r.get('camera_id')} "
+                                 f"({task} manifest). Check --ride, --day and --camera. If the earlier import was the "
+                                 f"mistake, first take its lines (clip_id {clip}) out of the manifests.")  # fmt: skip
+
+
 def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, split: str, consent_ref: str,
                 state: str | None = None, belt_state: str | None = None, fps: float = 1.0, start: float = 0.0,
                 end: float | None = None) -> dict[str, list[dict]]:  # fmt: skip
@@ -110,6 +123,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     if not 1 <= src_fps <= 1000:
         src_fps = 30.0
     clip = C.sha256_bytes(video.read_bytes())[:10]
+    check_clip_is_new(group, camera_name, clip)
     max_w = PipelineSettings().max_width
     recs: dict[str, list[dict]] = {"restraint": [], "belt": []}
     small: set[str] = set()

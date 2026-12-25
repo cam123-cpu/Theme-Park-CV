@@ -61,7 +61,19 @@ def test_day_cannot_be_in_two_splits(imp, clip, camera):
     imp.import_clip(clip, camera, **META)
     with pytest.raises(SystemExit, match="two splits"):
         imp.import_clip(clip, camera, **{**META, "split": "test", "camera_name": "cam2"})
-    imp.import_clip(clip, camera, **{**META, "split": "test", "day": "2027-01-06"})
+    other = clip.with_name("other_day.mp4")
+    other.write_bytes(clip.read_bytes() + b"\0")  # another video file
+    imp.import_clip(other, camera, **{**META, "split": "test", "day": "2027-01-06"})
+
+
+@pytest.mark.parametrize("wrong", [{"day": "2027-01-06"}, {"day": "2027-01-06", "split": "test"}, {"ride": "other"}, {"camera_name": "cam2"}])
+def test_same_video_under_another_name_is_refused(imp, clip, camera, tmp_path, wrong):
+    imp.import_clip(clip, camera, **META)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(SystemExit, match="already imported as own:mock:2027-01-05, camera cam1"):
+        imp.import_clip(clip, camera, **{**META, **wrong})
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before  # nothing was written
+    imp.import_clip(clip, camera, **META)  # the same name again is still fine
 
 
 def test_staged_label_is_only_a_suggestion_and_human_label_survives_reimport(imp, clip, camera):
