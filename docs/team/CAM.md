@@ -162,7 +162,13 @@ a replacement for each risky one. Write it in the model cards.
 ## Stage C: real footage
 
 **Getting the images:** Ryan's labels arrive through GitHub. The images do **not**: Ryan puts a zip on the private drive.
-Unzip it in the project folder so the files land in `data/train/`. Then run `train_all.py` and check that 0 are missing.
+1. Wait until Ryan's pull request with the labels is merged, then pick it up: `git fetch origin && git merge origin/main`.
+   The check in step 4 only counts images that your labels list. With old labels it says "0 missing" without the new images.
+2. Keep the zip in `data/handoff/` or outside the project. It holds pictures of people, and this repo is public.
+3. Each zip holds every image of ours that may still be used. So delete the folders `data/train/restraint/own` and
+   `data/train/phone/own` and your older copy of the zip, then unzip in the project folder so the files land in
+   `data/train/`. An image that was excluded since the last zip (someone withdrew their consent) is then gone here too.
+4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
 
 ### Task 9. First real training
 **Needs:** Ryan's day 1 (`train`) and day 2 (`val`), labelled. Do not wait for day 3.
@@ -181,7 +187,8 @@ real images, more varied images, then training settings. Stop after about five r
 ### Task 11. The final test, once
 **Why:** day 3 is the only honest score. If you tune after seeing it, it is no longer honest.
 1. Ask Ryan for day 3 and for `check_data.py` to say READY.
-2. Run `train_all.py --final-test` one time, with your final models.
+2. Run `train_all.py --resume <run> --final-test` one time. `<run>` is the folder of your final models in `data/runs/`.
+   Without `--resume` it trains new models and tests those, not the ones you chose.
 3. Write the real numbers in the model cards, good or bad, with image counts.
 
 **Done when:** the numbers are in a pull request. If you change a model after this, we need a new test day.
