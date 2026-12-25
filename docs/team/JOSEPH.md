@@ -76,19 +76,28 @@ the same `seats.json`, as long as nobody moved the camera. If it prints **WARNIN
 or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Filming a whole day
-This walks you through all 7 clips of one setup (bar up, halfway and down, each with the belt off and on, plus a phone). It
-tells you what to do, and you can film a clip again or stop and carry on later:
+This walks you through the 9 clips of one setup from the filming guide (`docs/FILMING.md`), then 2 more in which a jacket or
+bag hides the belt. It tells you what to do, and you can film a clip again or stop and carry on later:
 ```bash
 .venv/bin/python scripts/film_day.py film --day 1 --setup 1
 ```
 Change people, clothes or light, then use `--setup 2`, and so on. Day 1 is for training, day 2 for checking and day 3 for the
 final test. They must be three different dates, and it refuses to mix them. It keeps the seat map with each setup.
 
+**Why the 2 covered clips:** the AI must also see laps where nobody can see the belt or the bar. Without such pictures
+nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
+has none. Bring a jacket or hoodie and a bag to every filming day.
+
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
 .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
 ```
-Those labels are only suggestions. A person must still confirm every picture in the label tool.
+Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
+the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
+with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
+
+**Day 3:** import it with `--every 2` or `--every 1`. Aim for 200 confirmed pictures with a hidden belt: below 200, one wrong
+answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
