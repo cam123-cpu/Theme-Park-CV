@@ -180,8 +180,10 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 2. Copy the videos to the private drive the same day. Do not delete them from the phone until you have checked the copy.
 3. Draw the seats again if the camera moved even a little.
 4. Import with `--split train`, label, zip the images for Cam, and open a pull request with the manifests.
+5. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
+   so an old zip can still hold an image you excluded later.
 
-**Done when:** Cam says 0 images are missing.
+**Done when:** Cam says 0 images are missing. Cam can only check this after your pull request is merged.
 
 ### Task 9. Filming day 2
 The same, with `--split val`. Then Cam trains for the first time and tells you what to film more of.

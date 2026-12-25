@@ -162,7 +162,13 @@ a replacement for each risky one. Write it in the model cards.
 ## Stage C: real footage
 
 **Getting the images:** Ryan's labels arrive through GitHub. The images do **not**: Ryan puts a zip on the private drive.
-Unzip it in the project folder so the files land in `data/train/`. Then run `train_all.py` and check that 0 are missing.
+1. Wait until Ryan's pull request with the labels is merged, then pick it up: `git fetch origin && git merge origin/main`.
+   The check in step 4 only counts images that your labels list. With old labels it says "0 missing" without the new images.
+2. Keep the zip in `data/handoff/` or outside the project. It holds pictures of people, and this repo is public.
+3. Each zip holds every image of ours that may still be used. So delete the folders `data/train/restraint/own` and
+   `data/train/phone/own` and your older copy of the zip, then unzip in the project folder so the files land in
+   `data/train/`. An image that was excluded since the last zip (someone withdrew their consent) is then gone here too.
+4. Run `train_all.py` and check that 0 are missing.
 
 ### Task 9. First real training
 **Needs:** Ryan's day 1 (`train`) and day 2 (`val`), labelled. Do not wait for day 3.

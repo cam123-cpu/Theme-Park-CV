@@ -109,6 +109,17 @@ def test_teammates_file_refused_even_when_moved(clone):
         ("belt_classifier.onnx", True),
         ("ctd.sqlite3-wal", True),
         (".env.local", True),
+        ("own_images.zip", True),  # the picture handoff, copied into the project folder to unzip it there
+        ("training/train/Own_Images.ZIP", True),
+        ("own_images.zip.part", True),
+        ("day1.7z", True),
+        ("crops.tar.gz", True),
+        ("crops.tgz", True),
+        ("day1.rar", True),
+        ("frames.gz", True),
+        ("frames.bz2", True),
+        ("frames.xz", True),
+        ("frames.zst", True),
         ("sample_data/synthetic_station.mp4", False),
         ("docs/img/new.png", True),
         ("training/eval/reports/failures_r3.png", True),  # contact sheets of photos of people
