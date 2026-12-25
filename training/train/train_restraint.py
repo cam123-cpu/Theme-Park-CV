@@ -31,6 +31,8 @@ import torch  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, false_secure, fit_temperature, nll, softmax  # noqa: E402
 from losses import make_loss  # noqa: E402
 
+SYNTH_VAL_FRAC = 0.05  # share of each synthetic folder kept out of training
+
 
 def sampler_weights(samples: list[C.Sample], real_frac: float, k: int) -> np.ndarray:
     w = np.zeros(len(samples))
@@ -115,7 +117,8 @@ def main() -> None:
     k = len(C.R_CLASSES)
     out = C.new_run_dir(a.name)
 
-    syn_tr, syn_va = C.load_synth([C.REPO / d if not d.is_absolute() else d for d in a.synth])
+    synth_dirs = [C.REPO / d for d in a.synth]
+    syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=SYNTH_VAL_FRAC)
     stats: dict = {}
     real = C.load_real("restraint", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
@@ -209,6 +212,8 @@ def main() -> None:
     summary = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
+                 "n_synth_val": len(syn_va), "synth_val_frac": SYNTH_VAL_FRAC,
+                 "synth_labels_sha256": [C.sha256_file(d / "labels.jsonl") for d in synth_dirs],
                  # epochs are judged on the first 1,500 synthetic val crops only: r1 and half of r2, none of r3
                  "synth_val_used": dict(Counter(s.group for s in syn_va[:1500])),
                  "n_real_train": len(real["train"]) if a.real else 0, "real_frac": real_frac,

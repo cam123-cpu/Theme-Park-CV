@@ -44,6 +44,7 @@ from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
 from train.safe_io import (  # noqa: E402, F401
     UnsafeData,
     check_sha256,
+    json_records,
     picture_size,
     public_path,
     read_verified,
@@ -141,7 +142,11 @@ def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: di
         skipped[split][why] = skipped[split].get(why, 0) + 1
 
     recs = []
-    for r in (json.loads(x) for x in raw.decode("utf-8").splitlines() if x.strip()):
+    try:
+        rows = json_records(raw, f"{task} manifest")
+    except UnsafeData as e:
+        raise SystemExit(f"{e}; refusing to use this data") from None
+    for r in rows:
         rid, label, source = r.get("id"), r.get("label"), r.get("label_source")
         if r.get("excluded"):
             leave_out(r, "excluded")
@@ -246,10 +251,13 @@ def load_synth(dirs: list[Path], val_frac: float = 0.05,
     seen: set[tuple[str, object]] = set()
     unhashed = 0
     for n, d in enumerate(dirs):
-        for line in (d / "labels.jsonl").read_text().splitlines():
-            r = json.loads(line)
+        try:
+            rows = json_records((d / "labels.jsonl").read_bytes(), f"{d.name}/labels.jsonl")
+        except UnsafeData as e:
+            raise SystemExit(f"{e}; refusing to use this data") from None
+        for r in rows:
             try:
-                path = safe_data_path(r["path"], [d], base=d)
+                path = safe_data_path(r.get("path"), [d], base=d)
                 y, label = r.get("class"), r.get("label")
                 if type(y) is not int or not 0 <= y < len(classes) or label != classes[y]:
                     raise UnsafeData(f"{r['path']}: class {y!r} does not match label {label!r}")

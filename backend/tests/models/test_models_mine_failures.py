@@ -5,8 +5,10 @@ All pictures here are made up."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
+import tracemalloc
 import types
 from pathlib import Path
 
@@ -325,3 +327,202 @@ def test_hand_over_the_bar_only_where_it_was_recorded(mine):
     facts = mine.m.recorded_facts
     assert facts({"arm_pose": "on_bar"}, True)["hand on the bar"] is True
     assert "hand on the bar" not in facts({"arm_pose": "side"}, True) and "hand on the bar" not in facts({"arm_pose": "on_bar"}, False)
+
+
+# ------------------------------------------------------------------ what the model was trained on
+
+
+def _record(mine, path="summary.json", model="belt.onnx", init="imagenet", **data):
+    sha = mine.C.sha256_file(mine.dir / model) if model else "0" * 64
+    (mine.dir / path).parent.mkdir(parents=True, exist_ok=True)
+    (mine.dir / path).write_text(json.dumps({"onnx_sha256": sha, "init": init, "data": data}), encoding="utf-8")
+
+
+def _trained_on_s1(mine, path="summary.json", train=85, val=15, **data):
+    f = _synth(mine)
+    _record(mine, path, synth_dirs=[f], synth_labels_sha256=[mine.C.sha256_file(mine.dir / f / "labels.jsonl")],
+            n_synth_train=train, n_synth_val=val, **data)
+    return f
+
+
+@pytest.mark.parametrize("hashes", [True, False])
+def test_a_copy_of_the_training_folder_is_still_training_data(mine, hashes):
+    f = _trained_on_s1(mine)
+    if not hashes:  # the lap bar trainer did not record them: the listed folder itself is compared
+        _record(mine, synth_dirs=[f.replace("/", "\\")], n_synth_train=85)
+    shutil.copytree(mine.dir / f, mine.dir / "data/synth/belt/s1copy")
+    for folder in (f, "data/synth/belt/s1copy"):
+        with pytest.raises(SystemExit, match="trained on"):
+            mine.run("belt", "--synth", folder, "--synth-all")
+
+
+def test_the_record_of_a_copied_model_is_found_by_its_hash(mine):
+    f = _trained_on_s1(mine, path="data/runs/b9/summary.json")  # models/ holds a copy without a summary.json
+    with pytest.raises(SystemExit, match="trained on"):
+        mine.run("belt", "--synth", f, "--synth-all")
+
+
+def test_what_is_not_known_about_the_training_is_said(mine, capsys):
+    f = _synth(mine)
+    other = _synth(mine, folder="data/synth/belt/other")
+    (mine.dir / other / "labels.jsonl").write_text("{}", encoding="utf-8")
+
+    def text(*args):
+        mine.run("belt", "--synth", f, *args)
+        return capsys.readouterr().out
+
+    known = {"synth_dirs": [other], "synth_labels_sha256": ["1" * 64], "n_synth_train": 1}
+    _record(mine, **known)
+    assert "no record" not in text("--synth-all") and "not trained on this folder" in text()
+    for change in ({"model": None}, {"init": "data/runs/old/best.pt"}):  # another model's record; a model trained further
+        _record(mine, **change, **known)
+        assert "no record of what this model was trained on" in text("--synth-all")
+        assert "keeps out by default; no record of what this model was trained on" in text()
+    (mine.dir / "summary.json").write_text("[" * 100_000, encoding="utf-8")
+    assert "no record of what this model was trained on" in text()
+
+
+def test_the_held_out_part_is_the_one_the_run_really_kept_out(mine, capsys):
+    f = _trained_on_s1(mine)
+    out = mine.run("belt", "--synth", f)
+    assert "the part kept out of training" in capsys.readouterr().out
+    _record(mine, synth_dirs=[f], n_synth_train=95, n_synth_val=5)
+    before = (out / "summary.txt").read_bytes()
+    with pytest.raises(SystemExit, match="kept another part"):
+        mine.run("belt", "--synth", f)
+    assert (out / "summary.txt").read_bytes() == before
+    _record(mine, synth_dirs=[f], n_synth_train=95, n_synth_val=5, synth_val_frac=0.05)
+    mine.run("belt", "--synth", f)
+    assert json.loads((out / "mistakes.json").read_text())["synthetic"]["n"] == 5
+    _record(mine, synth_dirs=[f], n_synth_train=85, synth_labels_sha256=["1" * 64])
+    with pytest.raises(SystemExit, match="changed since"):
+        mine.run("belt", "--synth", f)
+
+
+# ------------------------------------------------------------------ nothing is left out in silence
+
+
+def test_a_rare_condition_with_only_dangerous_mistakes_is_found_among_many(mine, capsys):
+    many = [(20, DARK, "UNBUCKLED", "val", {"source": f"cam{i}"}) for i in range(41)]
+    _crops(mine, "belt", *many, (12, BRIGHT, "UNBUCKLED", "val", {"source": "badcam"}))
+    mine.run("belt", "--split", "val")
+    assert "UNBUCKLED called secured more often: source: badcam: 12 of 12" in capsys.readouterr().out
+
+
+def test_conditions_that_are_not_checked_are_counted(mine, capsys):
+    _crops(mine, "belt", *[(1, DARK, "UNBUCKLED", "train", {"source": f"cam{i}"}) for i in range(60)],
+           (3, BRIGHT, "UNBUCKLED", "train", {"source": "badcam"}))
+    out = mine.run("belt")
+    d = json.loads((out / "mistakes.json").read_text())["real"]
+    text = capsys.readouterr().out
+    assert "source: badcam (n=3, 3 mistakes)" in text  # the worst are named first
+    assert d["conditions_not_checked"] > 0 and f"{d['conditions_not_checked']} more conditions" in text
+
+
+def test_one_clip_gives_no_rate_and_no_limit(mine, capsys):
+    _crops(mine, "belt", (60, DARK, "UNBUCKLED", "val", {"group_id": "one-clip"}), (60, BRIGHT, "BUCKLED", "val"))
+    out = mine.run("belt", "--split", "val")
+    line = next(x for x in capsys.readouterr().out.splitlines() if "DANGEROUS" in x)
+    assert "0 of 60" in line and "from 1 photo or clip" in line and "too few" in line and "%" not in line
+    d = json.loads((out / "mistakes.json").read_text())["real"]
+    assert d["dangerous_by_class"] == {"UNBUCKLED": {"wrong": 0, "n": 60, "n_groups": 1, "upper95": None}}
+
+
+def test_records_left_out_are_in_both_files(mine):
+    recs = _crops(mine, "belt", (1, BRIGHT, "UNBUCKLED", "train"), (2, BRIGHT, "unsure", "train"), (4, BRIGHT, "BUCKLED", "train"),
+                  (1, BRIGHT, "BUCKLED", "train", {"label_source": "staged"}), (5, BRIGHT, "unsure", "val"))
+    (mine.dir / recs[0]["path"]).unlink()
+    out = mine.run("belt")
+    d = json.loads((out / "mistakes.json").read_text())["real"]
+    assert (d["listed"], d["missing"], d["missing_by_label"]) == (5, 1, {"UNBUCKLED": 1})
+    assert d["left_out"] == {"unsure": 2, "staged": 1}
+    text = (out / "summary.txt").read_text()
+    assert "left out: unsure 2, staged 1" in text and "1 of 5 listed pictures are missing" in text and "UNBUCKLED 1" in text
+    for r in recs:
+        (mine.dir / r["path"]).unlink(missing_ok=True)
+    out = mine.run("belt", "--synth", _synth(mine))
+    d = json.loads((out / "mistakes.json").read_text())["real"]
+    assert (d["n"], d["listed"], d["missing"], d["left_out"]) == (0, 5, 5, {"unsure": 2, "staged": 1})
+
+
+def test_secured_where_nothing_can_be_seen_has_its_own_line_and_frame(mine, capsys):
+    _crops(mine, "belt", (12, BRIGHT, "no_belt_visible", "train"), (3, DARK, "no_belt_visible", "train"))
+    out = mine.run("belt")
+    d = json.loads((out / "mistakes.json").read_text())["real"]
+    assert (d["dangerous"], d["secured_unseen"]["wrong"], d["secured_unseen"]["n"]) == (0, 12, 15)
+    assert "NOT_VISIBLE called BUCKLED (secured although nothing can be seen): 12 of 15" in capsys.readouterr().out
+    img = cv2.imread(str(out / "sheet_real.png"))
+    first, last = tuple(img[45, 1]), tuple(img[45 + 216, 1 + 160 * 6])  # the 1st and the 15th picture
+    assert first not in (last, (60, 60, 255), (40, 40, 40)) and last == (40, 40, 40)
+    assert [m["secured_unseen"] for m in d["mistakes"]] == [True] * 12 + [False] * 3
+
+
+# ------------------------------------------------------------------ odd files
+
+
+def test_long_ids_and_large_pictures_do_not_eat_memory(mine, monkeypatch):
+    recs = _crops(mine, "belt", (60, BRIGHT, "UNBUCKLED", "train"))
+    recs[0]["group_id"] = "g" * 1_000_000
+    big = cv2.imencode(".png", np.full((1500, 1500, 3), BRIGHT, np.uint8))[1].tobytes()
+    (mine.dir / recs[1]["path"]).write_bytes(big)
+    recs[1]["sha256"] = _sha(big)
+    (mine.dir / "belt_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    sides, sheet = [], mine.m.sheet
+    monkeypatch.setattr(mine.m, "sheet", lambda crops, title: sides.extend(max(c[0].shape) for c in crops) or sheet(crops, title))
+    load = mine.C.load_onnx
+    # reading a model takes a 256 MB buffer for a moment, whatever the pictures are: measure what comes after it
+    monkeypatch.setattr(mine.C, "load_onnx", lambda p: (load(p), tracemalloc.reset_peak())[0])
+    tracemalloc.start()
+    try:
+        mine.run("belt")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert max(sides) <= 152 and peak < 100e6  # one padded row per crop would be 240 MB
+
+
+def test_another_model_does_not_replace_the_mistakes_of_the_first(mine):
+    _crops(mine, "belt", (1, BRIGHT, "UNBUCKLED", "train"))
+    out = mine.run("belt")
+    mine.run("belt")  # the same model again is fine
+    before = {f.name: f.read_bytes() for f in out.iterdir()}
+    _model(mine.dir / "belt.onnx", [9, -9, 0], [0, 0, 0])
+    with pytest.raises(SystemExit, match="another --name"):
+        mine.run("belt")
+    assert {f.name: f.read_bytes() for f in out.iterdir()} == before
+    for bad in (b"[" * 100_000, b"[]", b"\xff", None):  # not known whose it is
+        (out / "mistakes.json").unlink() if bad is None else (out / "mistakes.json").write_bytes(bad)
+        with pytest.raises(SystemExit, match="another --name"):
+            mine.run("belt")
+
+
+BAD_LINES = [b"{bad", b"[1]", b"[" * 100_000, b"\xff\xfe"]
+
+
+@pytest.mark.parametrize("bad", BAD_LINES, ids=["not-json", "not-a-record", "nested", "not-text"])
+def test_a_broken_data_file_is_one_plain_sentence(mine, bad):
+    recs = _crops(mine, "belt", (1, BRIGHT, "UNBUCKLED", "train"))
+    good = json.dumps(recs[0]).encode()
+    (mine.dir / "belt_manifest.jsonl").write_bytes(good + b"\n\n" + bad)
+    with pytest.raises(SystemExit, match="belt manifest: line 3 ") as e:
+        mine.run("belt")
+    assert str(mine.dir) not in str(e.value)
+    (mine.dir / "belt_manifest.jsonl").unlink()
+    f = _synth(mine, n=2)
+    (mine.dir / f / "labels.jsonl").write_bytes(bad)
+    with pytest.raises(SystemExit, match="line 1 ") as e:
+        mine.run("belt", "--synth", f)
+    assert str(mine.dir) not in str(e.value)
+
+
+def test_a_name_that_gets_too_long_is_a_plain_sentence(mine):
+    with pytest.raises(SystemExit, match="shorter --name"):
+        mine.run("belt", name="n" * 60)
+
+
+def test_no_contact_sheet_is_tracked_by_git():
+    repo = EVAL.parents[1]
+    if not (repo / ".git").exists():
+        pytest.skip("not a git checkout")
+    r = subprocess.run(["git", "-C", str(repo), "ls-files", "training/eval"], capture_output=True, text=True, check=True)
+    assert [f for f in r.stdout.split() if f.endswith((".png", ".jpg", ".jpeg")) and "learning_curve" not in f] == []

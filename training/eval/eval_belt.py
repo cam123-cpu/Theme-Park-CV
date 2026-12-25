@@ -33,6 +33,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
 from eval_restraint import REPORTS, SOURCES, evidence, require_gate_data, write_gate  # noqa: E402
+from train import run_record  # noqa: E402
 
 from app.vision import belt as B  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, per_class, upper95  # noqa: E402
@@ -154,15 +155,8 @@ def synth_modes(d: Path, ids: list[str]) -> np.ndarray:
 
 
 def trained_on(model: Path, model_sha256: str, folder: Path, labels_sha256: str) -> bool | None:
-    """Was this model trained on ``folder``? From the summary.json beside it; None when that cannot be known."""
-    try:
-        s = json.loads((model.parent / "summary.json").read_text(encoding="utf-8"))
-        if s["onnx_sha256"] != model_sha256:
-            return None
-        dirs, labels = s["data"]["synth_dirs"], s["data"].get("synth_labels_sha256", [])
-        return C.public_path(folder, C.REPO).casefold() in {str(d).casefold() for d in dirs} or labels_sha256 in labels
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+    """Was this model trained on ``folder``? From the summary.json of its run; None when that cannot be known."""
+    return run_record.trained_on(run_record.read_record(model, model_sha256, C.RUNS), folder, labels_sha256, C.REPO)
 
 
 def keep_earlier_report(path: Path, report: dict) -> None:
@@ -234,7 +228,7 @@ def main() -> None:
     if files and files["missing"]:
         lines = [f"{x}; INCOMPLETE: {files['missing']} of {files['listed']} listed pictures missing" for x in lines]
     if a.synth and leaked is None:
-        lines.append("no matching summary.json beside the model: unknown whether it was trained on these crops")
+        lines.append("no record of everything this model was trained on: unknown whether it was trained on these crops")
     if a.synth:
         mode, called = synth_modes(folder, [str(s.rid) for s in samples]), called_buckled(p, thr)
         report["false_buckled_by_belt_mode"] = {
