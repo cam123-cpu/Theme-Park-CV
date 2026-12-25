@@ -1,7 +1,7 @@
 # Model card: speed and bad pictures (all three crop models)
 
-**Speed: the three models are well inside the 50 ms target on this laptop.** Two seats took 8 to 11 ms typically and 33 ms at
-the slowest. That is the cost of our models only, not of the whole live screen.
+**Speed: the three models are well inside the 50 ms target on this laptop.** Two seats took 8 to 11 ms typically (up to 16 ms in
+the slowest single starts) and 33 ms at the slowest. That is the cost of our models only, not of the whole live screen.
 **Bad pictures: the phone model is the weak one, and it already misses many phones in normal ones.** Of 124 real phones the
 app adds, from this model, **no phone for 55 before anything is spoiled**, because it needs the model to be 0.9 sure. In very dark pictures it
 adds none for all 124, and for 120 of them the model is confident there is no phone. It has no way to say "I cannot tell".
@@ -39,6 +39,8 @@ the slowest whole crop of the same run.
 
 * **Use the "10 rounds a second" row for planning.** With pauses each round was slower, probably because the
   processor saves power in between: the three starts had medians of 9.1, 11.0 and 15.0 ms. The slowest start is in the totals.
+  A later check the same day (2 starts of 30 s, 598 rounds, report not kept) gave 14.6 typically, with medians of 9.9 and 15.8,
+  and 31.0 at the slowest. So expect 9 to 16 ms, not exactly 11.
 * **Other light work was running.** Other programs used 5 to 49 % of the processor, depending on the run. The queue kept other
   heavy jobs away. A quieter computer was not faster: at 10 rounds a second the quietest start (other programs 5 %) was the
   slowest and the busiest (43 %) the fastest. A computer with really heavy work was not measured.
