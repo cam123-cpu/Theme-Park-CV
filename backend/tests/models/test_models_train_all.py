@@ -1,0 +1,473 @@
+"""Task 4, training/train/train_all.py: a missing picture stops everything, a task without enough data is skipped and
+says so, the test split stays closed, and a failed or stale step is never shown as a result. Pictures and models are
+made up, torch is a stub, and the training and scoring scripts are replaced by small fakes (the real ones run in
+``--smoke``)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from test_models_belt_trainer import _torch_python
+from test_models_training_data_safety import (  # noqa: F401 (common is a fixture)
+    _load,
+    _png,
+    _rec,
+    _sha,
+    common,
+)
+
+TRAINING = Path(__file__).resolve().parents[3] / "training"
+LABELS = {"restraint": ("OPEN", "PARTIAL", "CLOSED_UNVERIFIED", "no_restraint_visible"),
+          "belt": ("UNBUCKLED", "BUCKLED", "no_belt_visible"), "phone": ("no_phone", "phone")}
+RECIPE = {
+    "restraint_stages": [{"name": "r1", "args": ["--name", "r1", "--synth", "data/synth/r"]},
+                         {"name": "r2", "args": ["--name", "r2", "--synth", "data/synth/r", "--real", "--init", "data/runs/r1/best.pt"]}],
+    "phone": {"args": ["--name", "p1"]},
+    "belt": {"args": ["--synth", "data/synth/b"], "synth_test": "data/synth/b2"},
+}
+
+
+@pytest.fixture
+def ta(common, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(sys.modules, "common", common)
+    sys.path.insert(0, str(TRAINING / "train"))
+    return _load("ctd_train_all_under_test", TRAINING / "train" / "train_all.py")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """Enough data for all three tasks; belts are drawn only. The test pictures are damaged: opening one stops."""
+    (tmp_path / "training" / "train").mkdir(parents=True)
+    (tmp_path / "training" / "eval" / "reports").mkdir(parents=True)
+    (tmp_path / "training" / "train" / "recipe.json").write_text(json.dumps(RECIPE), encoding="utf-8")
+    for folder, classes in (("r", ("OPEN", "PARTIAL", "CLOSED", "LOCKED", "NOT_VISIBLE")),
+                            ("b", ("UNBUCKLED", "BUCKLED", "NOT_VISIBLE")), ("b2", ("UNBUCKLED", "BUCKLED", "NOT_VISIBLE"))):
+        d = tmp_path / "data" / "synth" / folder
+        d.mkdir(parents=True)
+        write_drawn(d, classes, {"r": 22, "b": 25, "b2": 20}[folder])  # 20 per class are left to train on
+    for task in ("restraint", "phone"):
+        write_manifest(tmp_path, task)
+    return tmp_path
+
+
+def write_drawn(d, classes, n):
+    rows = []
+    for idx in range(n * len(classes)):
+        y = idx % len(classes)
+        data = _png(100 + len(d.name) + 20 * (d.name == "r"), idx) + d.name.encode()
+        rows.append({"path": f"{classes[y]}{idx}.png", "idx": idx, "class": y, "label": classes[y], "sha256": _sha(data)})
+        (d / rows[-1]["path"]).write_bytes(data)
+    (d / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def write_manifest(root, task, test="damaged", train=20, labels=None):
+    recs, i = [], 0
+    for label in labels or LABELS[task]:
+        for split, n in (("train", train), ("val", 5), ("test", 0 if test is None else 3)):
+            for _ in range(n):
+                i += 1
+                name, data = f"{task}{i}.png", _png(60 + i % 100, i) + task.encode()
+                recs.append(_rec(root, name, split, data=data, label=label))
+                if split == "test" and test == "damaged":
+                    (root / "data" / "train" / name).write_bytes(b"never open me")
+    (root / f"{task}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    return recs
+
+
+def tally(k, n):
+    """As if every crop had a filming day of its own."""
+    import numpy as np
+    from eval.metrics import tally as real
+
+    return real(np.arange(n) < n, np.arange(n) < k, np.arange(n))
+
+
+class Fakes:
+    """Stands in for the train_*.py and eval_*.py processes: same files, same fields, no learning."""
+
+    def __init__(self, ta, C, monkeypatch):
+        self.ta, self.C, self.calls, self.break_at, self.lie = ta, C, [], None, {}
+        monkeypatch.setattr(ta, "run_step", self)
+
+    def __call__(self, C, script, args, log):
+        self.calls.append((Path(script).stem, args))
+        if self.break_at and Path(script).stem == self.break_at:
+            raise SystemExit("FAILED: made up")
+        opt = dict(zip(args, args[1:], strict=False))
+        kind, task = Path(script).stem.split("_", 1)
+        m = C.MANIFESTS / f"{task}_manifest.jsonl"
+        manifest = {"sha256": _sha(m.read_bytes())} if m.is_file() else None
+        spec = self.ta.TASKS[task]
+        if kind == "train":  # reads its data with the real loaders, like the real trainers
+            folders = [C.REPO / f for f in self.ta.synth_of(args)]
+            drawn = C.load_synth(folders, {"belt": 0.15}.get(task, 0.05), spec.classes)[0] if folders else []
+            stats = {}
+            real = C.load_real(task, splits=("train", "val"), stats=stats)["train"]
+            y = [s.y for s in drawn + (real if task == "phone" or "--real" in args else [])]
+            data = {"manifest": manifest, "files": {s: stats[s] for s in ("train", "val")},
+                    "synth_labels_sha256": [_sha((f / "labels.jsonl").read_bytes()) for f in folders],
+                    "train_class_counts": [y.count(i) for i in range(len(spec.classes))]}
+            d = C.new_run_dir(opt["--name"])
+            (d / "best.pt").write_bytes(f"weights {opt['--name']}".encode())
+            onnx = d / self.ta.TASKS[task].onnx
+            onnx.write_bytes(f"model {opt['--name']}".encode())
+            (d / "summary.json").write_text(json.dumps({
+                "task": task, "name": opt["--name"], "onnx_sha256": _sha(onnx.read_bytes()), "data": data,
+                "selection_on": "real", "best_epoch": 0} | self.lie))
+            return
+        split = "synth" if "--synth" in args else opt["--split"]
+        k = len(self.ta.TASKS[task].classes)
+        if split == "synth":
+            n = [20] * k
+            labels = _sha((C.REPO / opt["--synth"] / "labels.jsonl").read_bytes())
+        else:
+            recs = [json.loads(x) for x in m.read_text().splitlines()]
+            y = [self.ta.TASKS[task].label_map[r["label"]] for r in recs if r["split"] == split]
+            n = [y.count(i) for i in range(k)]
+        cm = [[0] * k for _ in range(k)]
+        for i in range(k):
+            cm[i][i] = n[i]
+        bad, good = self.ta.TASKS[task].unsafe[0], self.ta.TASKS[task].secure[0]
+        if n[bad]:
+            cm[bad][bad], cm[bad][good] = n[bad] - 1, 1  # one dangerous mistake
+        ov = {"confusion": {"matrix": cm}, "top_answer": {"matrix": cm}, "accepted": {},
+              "danger": {c: {"best_guess": tally(sum(cm[i][s] for s in spec.secure), n[i]),
+                             "at_limit": tally(2 if task == "phone" else 0, n[i])}
+                         for i, c in enumerate(spec.classes) if i in spec.unsafe or c == "NOT_VISIBLE"}}
+        r = {"model_sha256": _sha((C.REPO / opt["--model"]).read_bytes()), "data": {"manifest": manifest}, "threshold": 0.9, "overall": ov,
+             "threshold_works": True, "synth_labels_sha256": labels if split == "synth" else None}
+        tag = {"synth": "_synth", "val": "_val", "test": "_test" if task == "belt" else ""}[split]
+        (C.REPO / "training/eval/reports" / f"{task}_{opt['--name']}{tag}.json").write_text(json.dumps(r | self.lie))
+        C.append_history({"kind": "eval", "task": task, "split": split, "model_sha256": r["model_sha256"],
+                          "manifest_sha256": manifest and manifest["sha256"]})
+
+
+@pytest.fixture
+def fakes(ta, common, monkeypatch):  # noqa: F811
+    return Fakes(ta, common, monkeypatch)
+
+
+def run_name(root):
+    return sorted(p.name for p in (root / "data" / "runs").iterdir() if (p / "run.json").is_file())[-1]
+
+
+# ------------------------------------------------------------------ missing pictures, not enough data
+
+
+def test_whole_run_trains_all_three_and_prints_one_table(ta, repo, fakes, capsys):
+    ta.main([])
+    out = capsys.readouterr().out
+    assert [c[0] for c in fakes.calls] == ["train_restraint", "train_restraint", "train_belt", "train_phone",
+                                           "eval_restraint", "eval_belt", "eval_phone"]
+    assert out.count("RESULTS ON") == 1 and "SMOKE" not in out
+    assert "restraint real pictures: listed=112 found=112 missing=0 (of these test=12, not opened)" in out
+    line = {(a[0], a[1]): a for a in ([c.strip() for c in x.split(" | ")] for x in out.splitlines()) if len(a) > 2}
+    assert line["restraint", "OPEN"][2:] == ["20 real (20 human) + 20 drawn", "5 (5 human, 5 groups)", "4 of 5",
+                                             "called closed: 1 of 5 (1 of 5 groups), up to 65.7%",
+                                             "called closed: 0 of 5 (0 of 5 groups), up to 45.1% (limit 0.9)"]
+    assert line["restraint", "PARTIAL"][5].startswith("called closed: 0 of 5")
+    assert line["restraint", "LOCKED"][4] == "no data"  # never "0 %"
+    assert line["belt", "UNBUCKLED"][3] == "20 DRAWN" and "BELT: trained and scored on DRAWN pictures only" in out
+    assert line["phone", "phone"][5].startswith("missed: 1 of 5") and line["phone", "phone"][6].startswith("missed: 2 of 5")
+    assert line["phone", "all"][4] == "9 of 10 = 90.0%"
+    d = repo / "data" / "runs" / run_name(repo)
+    state = json.loads((d / "run.json").read_text())
+    assert state["data"]["phone"]["files"]["val"] == {"listed": 10, "found": 10, "missing": 0} and len(state["steps"]) == 7
+    assert (d / "table_val.txt").is_file()
+    init = fakes.calls[1][1]
+    assert init[init.index("--init") + 1] == f"data/runs/{d.name}_r1/best.pt" and init.count("--name") == 1
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_one_missing_picture_stops_before_any_training(ta, repo, fakes, split, capsys):
+    recs = [json.loads(x) for x in (repo / "phone_manifest.jsonl").read_text().splitlines()]
+    (repo / next(r["path"] for r in recs if r["split"] == split)).unlink()
+    for argv in ([], ["--tasks", "restraint", "phone"], ["--check-only"]):
+        with pytest.raises(SystemExit, match="phone: 1 missing"):
+            ta.main(argv)
+    assert "phone real pictures: listed=56 found=55 missing=1" in capsys.readouterr().out
+    assert not fakes.calls and not (repo / "data" / "runs").exists()
+
+
+def test_missing_drawn_picture_or_folder_stops(ta, repo, fakes):
+    (repo / "data/synth/b2/BUCKLED4.png").unlink()
+    with pytest.raises(SystemExit, match="belt: 1 missing"):
+        ta.main([])
+    (repo / "data/synth/r/labels.jsonl").unlink()
+    with pytest.raises(SystemExit, match="data/synth/r are missing"):
+        ta.main([])
+    assert not fakes.calls
+
+
+def test_task_without_enough_data_is_skipped_and_says_so(ta, repo, fakes, capsys):
+    write_manifest(repo, "phone", train=19)
+    write_manifest(repo, "restraint", labels=("CLOSED_UNVERIFIED", "no_restraint_visible"))
+    ta.main([])
+    out = capsys.readouterr().out
+    assert {c[0] for c in fakes.calls} == {"train_belt", "eval_belt"}
+    assert out.count("fewer than 20 training pictures: no_phone has 19, phone has 19") == 2  # when checking and in the table
+    assert "restraint | SKIPPED: val has no OPEN or PARTIAL picture" in out
+    with pytest.raises(SystemExit, match="no task has enough data"):
+        ta.main(["--tasks", "phone"])
+    (repo / "restraint_manifest.jsonl").unlink()
+    with pytest.raises(SystemExit, match="no task has enough data"):  # only belts may be trained on drawings alone
+        ta.main(["--tasks", "restraint"])
+
+
+def test_belt_uses_real_pictures_when_there_is_a_manifest(ta, repo, fakes, capsys):
+    write_manifest(repo, "belt")
+    ta.main(["--tasks", "belt"])
+    assert "--real" in fakes.calls[0][1] and fakes.calls[1][1][-2:] == ["--split", "val"]
+    assert "DRAWN" not in capsys.readouterr().out.split("RESULTS ON VAL")[1]
+
+
+# ------------------------------------------------------------------ the test split
+
+
+def test_test_pictures_stay_closed_without_final_test(ta, repo, fakes, common, monkeypatch, capsys):  # noqa: F811
+    opened = []
+    real_read = common.read_verified
+    monkeypatch.setattr(common, "read_verified", lambda p, *a: (opened.append(Path(p).name), real_read(p, *a))[1])
+    ta.main([])
+    recs = [json.loads(x) for t in ("phone", "restraint") for x in (repo / f"{t}_manifest.jsonl").read_text().splitlines()]
+    assert opened and not {Path(r["path"]).name for r in recs if r["split"] == "test"} & set(opened)
+    assert not any("test" in c[1] for c in fakes.calls) and "WARNING: --final-test" not in capsys.readouterr().out
+    assert "test_use" not in (repo / "training/eval/history.jsonl").read_text()
+
+
+def test_final_test_warns_first_counts_uses_and_scores_once(ta, repo, fakes, capsys):
+    ta.main(["--tasks", "phone"])
+    name = run_name(repo)
+    write_manifest(repo, "phone", test="ok")  # day 3 arrives
+    fakes.calls.clear()
+    capsys.readouterr()
+    ta.main(["--resume", name, "--final-test"])
+    out = capsys.readouterr().out
+    assert out.lstrip().startswith("WARNING: --final-test") and "phone: the test split was scored at least 0 times before" in out
+    assert [c[0] for c in fakes.calls] == ["eval_phone"] and fakes.calls[0][1][-2:] == ["--split", "test"]
+    assert out.count("RESULTS ON TEST") == 1 and "scored at least 1 times in all" in out
+    use = [json.loads(x) for x in (repo / "training/eval/history.jsonl").read_text().splitlines()][-2]
+    assert use["kind"] == "test_use" and {"model_sha256", "manifest_sha256", "threshold", "git_commit", "time"} <= set(use)
+    ta.main(["--resume", name, "--final-test"])  # shows the same result, scores nothing again
+    assert len(fakes.calls) == 1 and "scored at least 1 times in all" in capsys.readouterr().out
+
+
+def test_crashed_final_test_still_counts(ta, repo, fakes, common):  # noqa: F811
+    write_manifest(repo, "phone", test="ok")
+    ta.main(["--tasks", "phone"])
+    fakes.break_at = "eval_phone"
+    with pytest.raises(SystemExit, match="FAILED"):
+        ta.main(["--resume", run_name(repo), "--final-test"])
+    assert ta.times_tested(common, "phone") == 1
+    common.append_history({"kind": "eval", "task": "phone", "model_sha256": "x", "test_n": 41})  # as written before task 4
+    assert ta.times_tested(common, "phone") == 2
+
+
+def test_final_test_refuses_pictures_the_model_was_made_with_and_unfinished_runs(ta, repo, fakes):
+    recs = write_manifest(repo, "phone", test=None, train=30)
+    ta.main(["--tasks", "phone"])
+    for r in recs[:4]:
+        r["split"] = "test"
+    (repo / "phone_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    name = run_name(repo)
+    with pytest.raises(SystemExit, match="4 test pictures.*not be honest"):
+        ta.main(["--resume", name, "--final-test"])
+    state = json.loads((repo / "data/runs" / name / "run.json").read_text())
+    state["steps"] = {}
+    for f in (repo / "data/runs" / name).glob("*.done.json"):
+        f.unlink()
+    (repo / "data/runs" / name / "run.json").write_text(json.dumps(state))
+    with pytest.raises(SystemExit, match="not finished training"):
+        ta.main(["--resume", name, "--final-test"])
+
+
+# ------------------------------------------------------------------ failures and old results
+
+
+def test_failed_step_fails_the_command_and_resume_goes_on(ta, repo, fakes, capsys):
+    fakes.break_at = "train_phone"
+    with pytest.raises(SystemExit, match="FAILED"):
+        ta.main([])
+    assert "RESULTS ON" not in capsys.readouterr().out
+    fakes.break_at = None
+    fakes.calls.clear()
+    name = run_name(repo)
+    (repo / "data" / "runs" / f"{name}_phone").mkdir()  # what the broken try left behind
+    ta.main(["--resume", name])
+    assert [c[0] for c in fakes.calls] == ["train_phone", "eval_restraint", "eval_belt", "eval_phone"]
+    assert fakes.calls[0][1][:2] == ["--name", f"{name}_phone_try2"]
+
+
+def test_resume_refuses_changed_data_models_and_reports(ta, repo, fakes):
+    ta.main(["--tasks", "phone"])
+    name = run_name(repo)
+    report = repo / "training/eval/reports" / f"phone_{name}_phone_val.json"
+    good = report.read_text()
+    report.write_text(good.replace("0.9", "0.5"))
+    with pytest.raises(SystemExit, match="was changed since"):
+        ta.main(["--resume", name])
+    report.write_text(good)
+    ta.main(["--resume", name])
+    onnx = repo / "data/runs" / f"{name}_phone" / "phone_classifier.onnx"
+    onnx.write_bytes(b"another model")
+    with pytest.raises(SystemExit, match="not the file this run made"):
+        ta.main(["--resume", name])
+    write_manifest(repo, "phone", train=21)
+    with pytest.raises(SystemExit, match="manifests of phone"):
+        ta.main(["--resume", name])
+    for bad in ("../x", "t4_1", "p1"):
+        with pytest.raises(SystemExit, match="does not exist"):
+            ta.main(["--resume", bad])
+
+
+@pytest.mark.parametrize("lie", [{"onnx_sha256": "0" * 64}, {"name": "other"}, {"data": {"manifest": {"sha256": "0" * 64}}}])
+def test_summary_that_does_not_match_is_a_failure(ta, repo, fakes, lie):
+    fakes.lie = lie
+    with pytest.raises(SystemExit, match="did not leave the model|changed after the data check"):
+        ta.main(["--tasks", "phone"])
+
+
+def test_report_that_counts_other_pictures_is_refused(ta, repo, fakes, monkeypatch):
+    real_rows = ta.T.rows
+
+    def rows(task, spec, report, *a):
+        report["overall"]["top_answer"]["matrix"][1][1] += 100
+        return real_rows(task, spec, report, *a)
+
+    monkeypatch.setattr(ta.T, "rows", rows)
+    with pytest.raises(SystemExit, match="the data check counted 5"):
+        ta.main(["--tasks", "phone"])
+
+
+def test_run_step_uses_no_shell_and_any_failure_stops(ta, common, tmp_path):  # noqa: F811
+    (tmp_path / "s.py").write_text("import sys; print('got', sys.argv[1:]); sys.exit(int(sys.argv[2]))")
+    log = tmp_path / "t4_x" / "a.log"
+    log.parent.mkdir()
+    ta.run_step(common, "s.py", ["a & echo hacked; $(x)", "0"], log)
+    assert log.read_text(encoding="utf-8") == "got ['a & echo hacked; $(x)', '0']\n"
+    with pytest.raises(SystemExit, match="exit code 3"):
+        ta.run_step(common, "s.py", ["a", "3"], log)
+
+
+def test_nothing_here_promotes_a_model_or_writes_the_gate():
+    text = "".join((TRAINING / "train" / f).read_text(encoding="utf-8") for f in ("train_all.py", "smoke.py"))
+    assert '"--write-gate"' not in text and "shell=True" not in text
+
+
+def test_shipped_recipe_has_what_train_all_needs(ta):
+    r = json.loads((TRAINING / "train" / "recipe.json").read_text(encoding="utf-8"))
+    made = {s["out"] for s in r["synth"] + r["belt"]["synth"]}
+    for task in ta.TASKS:
+        assert set(ta.synth_folders(r, task, task == "belt")) <= made
+        done = {}
+        for s in ta.train_steps(r, task, False):
+            assert ta.with_names(s["args"], "new", done)[:2] == ["--name", "new"]
+            done[s["key"].split(":")[-1]] = {"name": "x", "best_sha256": "0" * 64}
+    r["belt"]["synth_test"] = r["belt"]["synth"][0]["out"]
+    with pytest.raises(SystemExit, match="scored on the drawn pictures it is trained on"):
+        ta.synth_folders(r, "belt", True)
+    with pytest.raises(SystemExit, match="not an earlier stage"):
+        ta.with_names(["--init", "data/runs/p1/best.pt"], "new", {})
+
+
+# ------------------------------------------------------------------ the evaluation scripts
+
+
+@pytest.mark.parametrize("script", ["eval_phone", "eval_restraint"])
+def test_eval_scripts_can_score_val_without_opening_test(common, repo, monkeypatch, script):  # noqa: F811
+    import numpy as np
+
+    monkeypatch.setitem(sys.modules, "common", common)
+    r = _load("eval_restraint", TRAINING / "eval" / "eval_restraint.py")
+    m = r if script == "eval_restraint" else _load("eval_phone", TRAINING / "eval" / "eval_phone.py")
+    task, k = script[5:], 2 if script == "eval_phone" else 5
+    monkeypatch.setattr(common, "load_onnx", lambda p: common.OnnxModel(None, "x", "0" * 64))
+    monkeypatch.setattr(common, "onnx_scores", lambda net, s, pre, k_: np.eye(k)[[0] * len(s)] if s else np.zeros((0, k)))
+    argv = ["x", "--model", "m.onnx", "--name", "n"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--split", "val"])
+    m.main()
+    rep = json.loads((m.REPORTS / f"{task}_n_val.json").read_text())
+    assert "val" in rep["split"] and rep["data"].keys() == {"val", "manifest"}
+    cm = (rep["overall"]["top_answer"] if task == "phone" else rep["overall"]["confusion"])["matrix"]
+    assert [sum(x) for x in cm] == ([5, 5] if task == "phone" else [5, 5, 5, 0, 5])
+    assert not any(x.startswith("test") for x in json.loads((repo / "training/eval/history.jsonl").read_text()))
+    monkeypatch.setattr(sys, "argv", [*argv, "--split", "val", "--write-gate"])
+    with pytest.raises(SystemExit, match="needs --split test"):
+        m.main()
+    monkeypatch.setattr(sys, "argv", argv)  # the default is still test, so the damaged picture is noticed
+    with pytest.raises(SystemExit, match="sha256"):
+        m.main()
+
+
+def test_open_bar_called_closed_is_counted_per_class_like_the_app_does(common, monkeypatch, tmp_path):  # noqa: F811
+    import numpy as np
+
+    monkeypatch.setitem(sys.modules, "common", common)
+    r = _load("eval_restraint", TRAINING / "eval" / "eval_restraint.py")
+    p = np.array([[0.02, 0.02, 0.96, 0, 0], [0.9, 0.05, 0.05, 0, 0], [0.01, 0.01, 0.5, 0.48, 0], [0, 0, 1, 0, 0]])
+    b = r.block(np.array([0, 0, 1, 2]), p, 0.9)
+    assert b["called_secure_by_class"] == {"OPEN": {"called_secure": 1, "n": 2}, "PARTIAL": {"called_secure": 1, "n": 1}}
+    assert {c: d["at_limit"]["k"] for c, d in b["danger"].items()} == {"OPEN": 1, "PARTIAL": 1, "NOT_VISIBLE": 0}
+
+
+# ------------------------------------------------------------------ --smoke
+
+
+def test_smoke_copy_has_no_real_results_and_its_test_pictures_are_damaged(tmp_path, monkeypatch, capsys):
+    s = _load("ctd_smoke_under_test", TRAINING / "train" / "smoke.py")
+    s.copy_code(tmp_path)
+    assert (tmp_path / s.SMOKE_MARK).is_file() and not (TRAINING.parent / s.SMOKE_MARK).exists()
+    for name in ("history.jsonl", "gate.json", "reports"):
+        assert not (tmp_path / "training" / "eval" / name).exists()
+    s.stand_in(tmp_path, "phone", [("phone", b"\xff\xd8\xff" + bytes([i])) for i in range(16)])
+    recs = [json.loads(x) for x in (tmp_path / "training/data/phone_manifest.jsonl").read_text().splitlines()]
+    assert {r["label_source"] for r in recs} == {"ai_assisted"}
+    for r in recs:
+        assert (_sha((tmp_path / r["path"]).read_bytes()) == r["sha256"]) == (r["split"] != "test")
+    kept = []
+    monkeypatch.setattr(s, "copy_code", kept.append)
+    monkeypatch.setattr(s, "make_data", lambda root: None)
+
+    def broken(root, script):
+        raise subprocess.CalledProcessError(4, script)
+
+    monkeypatch.setattr(s, "_run", broken)
+    with pytest.raises(SystemExit, match="SMOKE RUN FAILED"):
+        s.run_smoke()
+    assert kept[0].is_dir()
+    kept[0].rmdir()
+
+    def full(root):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(s, "make_data", full)  # any other failure also says where the copy is
+    with pytest.raises(OSError):
+        s.run_smoke()
+    assert f"kept in {kept[1]}" in capsys.readouterr().err
+    kept[1].rmdir()
+
+
+def test_smoke_does_not_say_all_ran_when_a_task_was_skipped(ta, repo, fakes, tmp_path, capsys, monkeypatch):
+    s = _load("ctd_smoke_under_test", TRAINING / "train" / "smoke.py")
+    monkeypatch.setattr(s, "RECIPE", {"restraint_stages": RECIPE["restraint_stages"]})
+    write_manifest(repo, "phone", train=19)
+    write_manifest(repo, "belt")
+    ta.main([])
+    with pytest.raises(SystemExit, match="not run: train:phone, eval:phone:val:. Skipped: .*fewer than 20"):
+        s.require_all_ran(repo)
+    import shutil
+
+    shutil.rmtree(repo / "data" / "runs")
+    write_manifest(repo, "phone")
+    ta.main([])
+    s.require_all_ran(repo)
+
+
+def test_missing_torch_is_explained(tmp_path):
+    r = subprocess.run([sys.executable, str(TRAINING / "train" / "train_all.py"), "--check-only"], capture_output=True, text=True)
+    if _torch_python() != sys.executable:
+        assert r.returncode == 1 and "Run this with the training Python" in r.stderr

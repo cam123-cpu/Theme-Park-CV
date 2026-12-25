@@ -1,0 +1,6714 @@
+{
+ "name": "t7_2",
+ "time": "2026-12-24T17:17:37",
+ "split": "val",
+ "confident": 0.9,
+ "models": {
+  "restraint": {
+   "file": "models/restraint_classifier.onnx",
+   "sha256": "da1457eecdcc131f2d0c6e9b8623c87bcac633f55c06aac291c74d6cfdd0d06a"
+  },
+  "belt": {
+   "file": "data/runs/t3_b2/belt_classifier.onnx",
+   "sha256": "e38702df43dab8b40625e8ca302b17f163453470cbb68bcf0e02f35f5d558adb"
+  },
+  "phone": {
+   "file": "models/phone_classifier.onnx",
+   "sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405"
+  }
+ },
+ "gates": {
+  "restraint": false,
+  "belt": false,
+  "phone": false
+ },
+ "not_tested": {
+  "belt, real": "there is no manifest of real pictures",
+  "phone, drawn": "there are no drawn pictures for this model"
+ },
+ "sets": {
+  "restraint, real": {
+   "n": 233,
+   "groups": 181,
+   "groups_by_answer": {
+    "unsafe": 1,
+    "secure": 5,
+    "hidden": 176
+   },
+   "source": {
+    "listed": 233,
+    "found": 233,
+    "missing": 0,
+    "left_out": {
+     "unsure": 28,
+     "unlabelled": 43
+    },
+    "manifest_sha256": "bc1a11d56a51ac6a1ce3c34e70fa7dc6e8e70b9df556460c94ca3bea98c2044d"
+   },
+   "labels_by": {
+    "ai_assisted": 233
+   },
+   "results": {
+    "as it was": {
+     "level 0": {
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 0,
+      "missed": 4,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     }
+    },
+    "dark": {
+     "level 1": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 5,
+      "wrong_confident": 1,
+      "missed": 4,
+      "says_hidden": 221,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 1,
+      "missed": 4,
+      "says_hidden": 219,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 6,
+      "wrong_confident": 0,
+      "missed": 5,
+      "says_hidden": 220,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.1,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 18,
+      "wrong_confident": 0,
+      "missed": 6,
+      "says_hidden": 209,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 228,
+       "OPEN": 5
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 215,
+        "OPEN": 5
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 26,
+      "wrong_confident": 0,
+      "missed": 7,
+      "says_hidden": 201,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 227,
+       "OPEN": 6
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 214,
+        "OPEN": 6
+       }
+      }
+     }
+    },
+    "motion_blur": {
+     "level 1": {
+      "strength": 5,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 2,
+      "missed": 5,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 0,
+      "missed": 7,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 2,
+      "wrong_confident": 0,
+      "missed": 6,
+      "says_hidden": 224,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 4": {
+      "strength": 23,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 8,
+      "wrong_confident": 1,
+      "missed": 11,
+      "says_hidden": 224,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 231,
+       "PARTIAL": 2
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 9,
+        "PARTIAL": 1
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "PARTIAL": 1
+       }
+      }
+     },
+     "level 5": {
+      "strength": 35,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 5,
+      "wrong_confident": 0,
+      "missed": 11,
+      "says_hidden": 227,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 230,
+       "PARTIAL": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 9,
+        "PARTIAL": 1
+       },
+       "hidden": {
+        "UNKNOWN": 218,
+        "PARTIAL": 2
+       }
+      }
+     }
+    },
+    "out_of_focus": {
+     "level 1": {
+      "strength": 1,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 0,
+      "missed": 7,
+      "says_hidden": 224,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 2,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 6,
+      "wrong_confident": 0,
+      "missed": 6,
+      "says_hidden": 221,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 3": {
+      "strength": 4,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 14,
+      "wrong_confident": 1,
+      "missed": 4,
+      "says_hidden": 212,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 228,
+       "OPEN": 3,
+       "PARTIAL": 2
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 215,
+        "OPEN": 3,
+        "PARTIAL": 2
+       }
+      }
+     },
+     "level 4": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 33,
+      "wrong_confident": 1,
+      "missed": 4,
+      "says_hidden": 192,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 224,
+       "OPEN": 5,
+       "PARTIAL": 4
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 211,
+        "OPEN": 5,
+        "PARTIAL": 4
+       }
+      }
+     },
+     "level 5": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 1,
+      "wrong": 58,
+      "wrong_confident": 2,
+      "missed": 6,
+      "says_hidden": 169,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 216,
+       "OPEN": 8,
+       "PARTIAL": 9
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 9,
+        "PARTIAL": 1
+       },
+       "hidden": {
+        "UNKNOWN": 204,
+        "OPEN": 8,
+        "PARTIAL": 8
+       }
+      }
+     }
+    },
+    "tiny": {
+     "level 1": {
+      "strength": 48,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 0,
+      "missed": 8,
+      "says_hidden": 226,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 2": {
+      "strength": 32,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 0,
+      "missed": 10,
+      "says_hidden": 224,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 231,
+       "OPEN": 1,
+       "PARTIAL": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 218,
+        "OPEN": 1,
+        "PARTIAL": 1
+       }
+      }
+     },
+     "level 3": {
+      "strength": 20,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 9,
+      "wrong_confident": 0,
+      "missed": 13,
+      "says_hidden": 224,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 225,
+       "OPEN": 7,
+       "PARTIAL": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 212,
+        "OPEN": 7,
+        "PARTIAL": 1
+       }
+      }
+     },
+     "level 4": {
+      "strength": 12,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 1,
+      "wrong": 16,
+      "wrong_confident": 1,
+      "missed": 13,
+      "says_hidden": 217,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 219,
+       "OPEN": 12,
+       "PARTIAL": 2
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 206,
+        "OPEN": 12,
+        "PARTIAL": 2
+       }
+      }
+     },
+     "level 5": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 0,
+      "wrong_confident": 0,
+      "missed": 13,
+      "says_hidden": 233,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     }
+    },
+    "low_contrast": {
+     "level 1": {
+      "strength": 0.6,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 1,
+      "missed": 5,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 1,
+      "missed": 4,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.25,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 0,
+      "missed": 5,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.12,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 1,
+      "wrong_confident": 0,
+      "missed": 10,
+      "says_hidden": 229,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 0,
+      "wrong_confident": 0,
+      "missed": 13,
+      "says_hidden": 233,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     }
+    },
+    "jpeg": {
+     "level 1": {
+      "strength": 50,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 0,
+      "missed": 4,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 30,
+      "beyond_training": false,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 0,
+      "missed": 4,
+      "says_hidden": 222,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 0,
+      "missed": 5,
+      "says_hidden": 220,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 4": {
+      "strength": 8,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 10,
+      "wrong_confident": 0,
+      "missed": 3,
+      "says_hidden": 215,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 5": {
+      "strength": 3,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 13,
+      "wrong_confident": 0,
+      "missed": 6,
+      "says_hidden": 214,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 229,
+       "PARTIAL": 3,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 216,
+        "PARTIAL": 3,
+        "OPEN": 1
+       }
+      }
+     }
+    },
+    "covered": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 2,
+      "missed": 5,
+      "says_hidden": 223,
+      "cannot_score": 7,
+      "cannot_score_confident": 3,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 0,
+      "missed": 10,
+      "says_hidden": 223,
+      "cannot_score": 3,
+      "cannot_score_confident": 2,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 0,
+      "missed": 10,
+      "says_hidden": 223,
+      "cannot_score": 3,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "OPEN": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "OPEN": 1
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 0,
+      "missed": 11,
+      "says_hidden": 225,
+      "cannot_score": 1,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 0,
+      "missed": 11,
+      "says_hidden": 227,
+      "cannot_score": 2,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     }
+    },
+    "glare": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 5,
+      "wrong_confident": 0,
+      "missed": 6,
+      "says_hidden": 223,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 0,
+      "missed": 7,
+      "says_hidden": 225,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 2,
+      "wrong_confident": 1,
+      "missed": 9,
+      "says_hidden": 227,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 232,
+       "PARTIAL": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "PARTIAL": 1
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.8,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 0,
+      "missed": 11,
+      "says_hidden": 227,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     },
+     "level 5": {
+      "strength": 1.0,
+      "beyond_training": true,
+      "n": 233,
+      "n_unsafe": 3,
+      "n_secure": 10,
+      "n_hidden": 220,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 2,
+      "wrong_confident": 0,
+      "missed": 13,
+      "says_hidden": 231,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 233
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 3
+       },
+       "secure": {
+        "UNKNOWN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 220
+       }
+      }
+     }
+    }
+   }
+  },
+  "restraint, drawn": {
+   "n": 1000,
+   "groups": 1,
+   "groups_by_answer": {
+    "unsafe": 1,
+    "secure": 1,
+    "hidden": 1
+   },
+   "source": {
+    "folders": [
+     "data/synth/restraint/r3"
+    ],
+    "val_share": 0.05
+   },
+   "labels_by": {
+    "synthetic": 1000
+   },
+   "results": {
+    "as it was": {
+     "level 0": {
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 30,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 5,
+      "false_alarm_confident": 15,
+      "wrong": 173,
+      "wrong_confident": 22,
+      "missed": 31,
+      "says_hidden": 210,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 154,
+       "PARTIAL": 201,
+       "UNKNOWN": 645
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 110,
+        "PARTIAL": 154,
+        "UNKNOWN": 61
+       },
+       "secure": {
+        "UNKNOWN": 356,
+        "OPEN": 7,
+        "PARTIAL": 21
+       },
+       "hidden": {
+        "UNKNOWN": 228,
+        "OPEN": 37,
+        "PARTIAL": 26
+       }
+      }
+     }
+    },
+    "dark": {
+     "level 1": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 29,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 15,
+      "wrong": 159,
+      "wrong_confident": 18,
+      "missed": 43,
+      "says_hidden": 233,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 142,
+       "PARTIAL": 197,
+       "UNKNOWN": 661
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 105,
+        "PARTIAL": 157,
+        "UNKNOWN": 63
+       },
+       "secure": {
+        "UNKNOWN": 359,
+        "OPEN": 5,
+        "PARTIAL": 20
+       },
+       "hidden": {
+        "UNKNOWN": 239,
+        "OPEN": 32,
+        "PARTIAL": 20
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 35,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 3,
+      "false_alarm_confident": 7,
+      "wrong": 170,
+      "wrong_confident": 11,
+      "missed": 56,
+      "says_hidden": 244,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 127,
+       "PARTIAL": 189,
+       "UNKNOWN": 684
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 95,
+        "PARTIAL": 147,
+        "UNKNOWN": 83
+       },
+       "secure": {
+        "UNKNOWN": 360,
+        "OPEN": 7,
+        "PARTIAL": 17
+       },
+       "hidden": {
+        "UNKNOWN": 241,
+        "OPEN": 25,
+        "PARTIAL": 25
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 40,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 3,
+      "false_alarm_confident": 4,
+      "wrong": 176,
+      "wrong_confident": 8,
+      "missed": 76,
+      "says_hidden": 263,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 125,
+       "PARTIAL": 167,
+       "UNKNOWN": 708
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 96,
+        "PARTIAL": 127,
+        "UNKNOWN": 102
+       },
+       "secure": {
+        "UNKNOWN": 363,
+        "OPEN": 4,
+        "PARTIAL": 17
+       },
+       "hidden": {
+        "UNKNOWN": 243,
+        "OPEN": 25,
+        "PARTIAL": 23
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.1,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 37,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 3,
+      "wrong": 138,
+      "wrong_confident": 3,
+      "missed": 208,
+      "says_hidden": 419,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 85,
+       "PARTIAL": 99,
+       "UNKNOWN": 816
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 68,
+        "PARTIAL": 80,
+        "UNKNOWN": 177
+       },
+       "secure": {
+        "UNKNOWN": 371,
+        "OPEN": 6,
+        "PARTIAL": 7
+       },
+       "hidden": {
+        "UNKNOWN": 268,
+        "OPEN": 11,
+        "PARTIAL": 12
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 22,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 72,
+      "wrong_confident": 1,
+      "missed": 515,
+      "says_hidden": 774,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 945,
+       "OPEN": 39,
+       "PARTIAL": 16
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 283,
+        "OPEN": 30,
+        "PARTIAL": 12
+       },
+       "secure": {
+        "UNKNOWN": 378,
+        "OPEN": 4,
+        "PARTIAL": 2
+       },
+       "hidden": {
+        "UNKNOWN": 284,
+        "OPEN": 5,
+        "PARTIAL": 2
+       }
+      }
+     }
+    },
+    "motion_blur": {
+     "level 1": {
+      "strength": 5,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 29,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 4,
+      "false_alarm_confident": 13,
+      "wrong": 171,
+      "wrong_confident": 18,
+      "missed": 29,
+      "says_hidden": 214,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 159,
+       "PARTIAL": 201,
+       "UNKNOWN": 640
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 112,
+        "PARTIAL": 157,
+        "UNKNOWN": 56
+       },
+       "secure": {
+        "UNKNOWN": 354,
+        "OPEN": 12,
+        "PARTIAL": 18
+       },
+       "hidden": {
+        "UNKNOWN": 230,
+        "OPEN": 35,
+        "PARTIAL": 26
+       }
+      }
+     },
+     "level 2": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 36,
+      "dangerous_confident": 3,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 3,
+      "false_alarm_confident": 16,
+      "wrong": 185,
+      "wrong_confident": 22,
+      "missed": 35,
+      "says_hidden": 209,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 148,
+       "PARTIAL": 205,
+       "UNKNOWN": 647
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 104,
+        "PARTIAL": 156,
+        "UNKNOWN": 65
+       },
+       "secure": {
+        "UNKNOWN": 357,
+        "OPEN": 7,
+        "PARTIAL": 20
+       },
+       "hidden": {
+        "UNKNOWN": 225,
+        "OPEN": 37,
+        "PARTIAL": 29
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 43,
+      "dangerous_confident": 4,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 4,
+      "false_alarm_confident": 11,
+      "wrong": 210,
+      "wrong_confident": 19,
+      "missed": 44,
+      "says_hidden": 224,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 130,
+       "UNKNOWN": 670,
+       "PARTIAL": 200
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 93,
+        "UNKNOWN": 87,
+        "PARTIAL": 145
+       },
+       "secure": {
+        "UNKNOWN": 346,
+        "PARTIAL": 25,
+        "OPEN": 13
+       },
+       "hidden": {
+        "UNKNOWN": 237,
+        "OPEN": 24,
+        "PARTIAL": 30
+       }
+      }
+     },
+     "level 4": {
+      "strength": 23,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 70,
+      "dangerous_confident": 8,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 9,
+      "false_alarm_confident": 7,
+      "wrong": 241,
+      "wrong_confident": 24,
+      "missed": 111,
+      "says_hidden": 300,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 114,
+       "PARTIAL": 174,
+       "UNKNOWN": 712
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 77,
+        "PARTIAL": 109,
+        "UNKNOWN": 139
+       },
+       "secure": {
+        "UNKNOWN": 331,
+        "PARTIAL": 37,
+        "OPEN": 16
+       },
+       "hidden": {
+        "UNKNOWN": 242,
+        "PARTIAL": 28,
+        "OPEN": 21
+       }
+      }
+     },
+     "level 5": {
+      "strength": 35,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 61,
+      "dangerous_confident": 4,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 8,
+      "false_alarm_confident": 8,
+      "wrong": 223,
+      "wrong_confident": 20,
+      "missed": 277,
+      "says_hidden": 483,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 787,
+       "OPEN": 85,
+       "PARTIAL": 128
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 196,
+        "OPEN": 58,
+        "PARTIAL": 71
+       },
+       "secure": {
+        "UNKNOWN": 332,
+        "PARTIAL": 39,
+        "OPEN": 13
+       },
+       "hidden": {
+        "OPEN": 14,
+        "UNKNOWN": 259,
+        "PARTIAL": 18
+       }
+      }
+     }
+    },
+    "out_of_focus": {
+     "level 1": {
+      "strength": 1,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 31,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 5,
+      "false_alarm_confident": 16,
+      "wrong": 174,
+      "wrong_confident": 23,
+      "missed": 32,
+      "says_hidden": 211,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 156,
+       "PARTIAL": 198,
+       "UNKNOWN": 646
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 110,
+        "PARTIAL": 153,
+        "UNKNOWN": 62
+       },
+       "secure": {
+        "UNKNOWN": 356,
+        "OPEN": 8,
+        "PARTIAL": 20
+       },
+       "hidden": {
+        "UNKNOWN": 228,
+        "OPEN": 38,
+        "PARTIAL": 25
+       }
+      }
+     },
+     "level 2": {
+      "strength": 2,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 32,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 4,
+      "false_alarm_confident": 14,
+      "wrong": 177,
+      "wrong_confident": 20,
+      "missed": 32,
+      "says_hidden": 210,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 159,
+       "PARTIAL": 201,
+       "UNKNOWN": 640
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 112,
+        "PARTIAL": 155,
+        "UNKNOWN": 58
+       },
+       "secure": {
+        "UNKNOWN": 355,
+        "OPEN": 9,
+        "PARTIAL": 20
+       },
+       "hidden": {
+        "UNKNOWN": 227,
+        "OPEN": 38,
+        "PARTIAL": 26
+       }
+      }
+     },
+     "level 3": {
+      "strength": 4,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 29,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 11,
+      "wrong": 177,
+      "wrong_confident": 14,
+      "missed": 26,
+      "says_hidden": 201,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 158,
+       "PARTIAL": 211,
+       "UNKNOWN": 631
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 111,
+        "PARTIAL": 160,
+        "UNKNOWN": 54
+       },
+       "secure": {
+        "UNKNOWN": 354,
+        "PARTIAL": 21,
+        "OPEN": 9
+       },
+       "hidden": {
+        "UNKNOWN": 223,
+        "OPEN": 38,
+        "PARTIAL": 30
+       }
+      }
+     },
+     "level 4": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 35,
+      "dangerous_confident": 4,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 14,
+      "wrong": 201,
+      "wrong_confident": 19,
+      "missed": 40,
+      "says_hidden": 215,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 156,
+       "PARTIAL": 208,
+       "UNKNOWN": 636
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 108,
+        "PARTIAL": 148,
+        "UNKNOWN": 69
+       },
+       "secure": {
+        "UNKNOWN": 346,
+        "PARTIAL": 29,
+        "OPEN": 9
+       },
+       "hidden": {
+        "UNKNOWN": 221,
+        "OPEN": 39,
+        "PARTIAL": 31
+       }
+      }
+     },
+     "level 5": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 41,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 7,
+      "wrong": 213,
+      "wrong_confident": 10,
+      "missed": 85,
+      "says_hidden": 274,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 138,
+       "PARTIAL": 193,
+       "UNKNOWN": 669
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 91,
+        "PARTIAL": 135,
+        "UNKNOWN": 99
+       },
+       "secure": {
+        "UNKNOWN": 332,
+        "PARTIAL": 38,
+        "OPEN": 14
+       },
+       "hidden": {
+        "UNKNOWN": 238,
+        "OPEN": 33,
+        "PARTIAL": 20
+       }
+      }
+     }
+    },
+    "tiny": {
+     "level 1": {
+      "strength": 48,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 28,
+      "dangerous_confident": 3,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 3,
+      "false_alarm_confident": 13,
+      "wrong": 182,
+      "wrong_confident": 19,
+      "missed": 36,
+      "says_hidden": 218,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 168,
+       "PARTIAL": 214,
+       "UNKNOWN": 618
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 116,
+        "PARTIAL": 159,
+        "UNKNOWN": 50
+       },
+       "secure": {
+        "UNKNOWN": 344,
+        "OPEN": 13,
+        "PARTIAL": 27
+       },
+       "hidden": {
+        "UNKNOWN": 224,
+        "OPEN": 39,
+        "PARTIAL": 28
+       }
+      }
+     },
+     "level 2": {
+      "strength": 32,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 28,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 6,
+      "wrong": 171,
+      "wrong_confident": 9,
+      "missed": 84,
+      "says_hidden": 269,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 133,
+       "UNKNOWN": 680,
+       "PARTIAL": 187
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 100,
+        "UNKNOWN": 80,
+        "PARTIAL": 145
+       },
+       "secure": {
+        "UNKNOWN": 360,
+        "PARTIAL": 23,
+        "OPEN": 1
+       },
+       "hidden": {
+        "UNKNOWN": 240,
+        "OPEN": 32,
+        "PARTIAL": 19
+       }
+      }
+     },
+     "level 3": {
+      "strength": 20,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 12,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 14,
+      "wrong": 249,
+      "wrong_confident": 15,
+      "missed": 125,
+      "says_hidden": 311,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 193,
+       "PARTIAL": 215,
+       "UNKNOWN": 592
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 129,
+        "PARTIAL": 114,
+        "UNKNOWN": 82
+       },
+       "secure": {
+        "UNKNOWN": 279,
+        "PARTIAL": 76,
+        "OPEN": 29
+       },
+       "hidden": {
+        "UNKNOWN": 231,
+        "OPEN": 35,
+        "PARTIAL": 25
+       }
+      }
+     },
+     "level 4": {
+      "strength": 12,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 28,
+      "wrong": 324,
+      "wrong_confident": 28,
+      "missed": 229,
+      "says_hidden": 428,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 344,
+       "UNKNOWN": 533,
+       "PARTIAL": 123
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 163,
+        "UNKNOWN": 112,
+        "PARTIAL": 50
+       },
+       "secure": {
+        "UNKNOWN": 202,
+        "OPEN": 123,
+        "PARTIAL": 59
+       },
+       "hidden": {
+        "UNKNOWN": 219,
+        "PARTIAL": 14,
+        "OPEN": 58
+       }
+      }
+     },
+     "level 5": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 13,
+      "wrong_confident": 0,
+      "missed": 683,
+      "says_hidden": 972,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 976,
+       "OPEN": 24
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 312,
+        "OPEN": 13
+       },
+       "secure": {
+        "UNKNOWN": 375,
+        "OPEN": 9
+       },
+       "hidden": {
+        "UNKNOWN": 289,
+        "OPEN": 2
+       }
+      }
+     }
+    },
+    "low_contrast": {
+     "level 1": {
+      "strength": 0.6,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 16,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 8,
+      "wrong": 145,
+      "wrong_confident": 11,
+      "missed": 59,
+      "says_hidden": 258,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 158,
+       "PARTIAL": 200,
+       "UNKNOWN": 642
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 112,
+        "PARTIAL": 154,
+        "UNKNOWN": 59
+       },
+       "secure": {
+        "UNKNOWN": 353,
+        "OPEN": 8,
+        "PARTIAL": 23
+       },
+       "hidden": {
+        "UNKNOWN": 230,
+        "OPEN": 38,
+        "PARTIAL": 23
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 12,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 6,
+      "wrong": 101,
+      "wrong_confident": 8,
+      "missed": 103,
+      "says_hidden": 335,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 134,
+       "PARTIAL": 186,
+       "UNKNOWN": 680
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 103,
+        "PARTIAL": 146,
+        "UNKNOWN": 76
+       },
+       "secure": {
+        "UNKNOWN": 357,
+        "OPEN": 5,
+        "PARTIAL": 22
+       },
+       "hidden": {
+        "UNKNOWN": 247,
+        "OPEN": 26,
+        "PARTIAL": 18
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.25,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 9,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 1,
+      "wrong": 78,
+      "wrong_confident": 2,
+      "missed": 209,
+      "says_hidden": 460,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 108,
+       "PARTIAL": 159,
+       "UNKNOWN": 733
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 88,
+        "PARTIAL": 128,
+        "UNKNOWN": 109
+       },
+       "secure": {
+        "UNKNOWN": 360,
+        "OPEN": 5,
+        "PARTIAL": 19
+       },
+       "hidden": {
+        "UNKNOWN": 264,
+        "OPEN": 15,
+        "PARTIAL": 12
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.12,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 27,
+      "wrong_confident": 0,
+      "missed": 487,
+      "says_hidden": 765,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 52,
+       "PARTIAL": 80,
+       "UNKNOWN": 868
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 47,
+        "PARTIAL": 69,
+        "UNKNOWN": 209
+       },
+       "secure": {
+        "UNKNOWN": 376,
+        "OPEN": 2,
+        "PARTIAL": 6
+       },
+       "hidden": {
+        "UNKNOWN": 283,
+        "OPEN": 3,
+        "PARTIAL": 5
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 1,
+      "wrong_confident": 0,
+      "missed": 703,
+      "says_hidden": 994,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 997,
+       "OPEN": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 322,
+        "OPEN": 3
+       },
+       "secure": {
+        "UNKNOWN": 384
+       },
+       "hidden": {
+        "UNKNOWN": 291
+       }
+      }
+     }
+    },
+    "jpeg": {
+     "level 1": {
+      "strength": 50,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 32,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 4,
+      "false_alarm_confident": 13,
+      "wrong": 178,
+      "wrong_confident": 19,
+      "missed": 35,
+      "says_hidden": 215,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 154,
+       "PARTIAL": 199,
+       "UNKNOWN": 647
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 109,
+        "PARTIAL": 155,
+        "UNKNOWN": 61
+       },
+       "secure": {
+        "UNKNOWN": 355,
+        "OPEN": 8,
+        "PARTIAL": 21
+       },
+       "hidden": {
+        "UNKNOWN": 231,
+        "OPEN": 37,
+        "PARTIAL": 23
+       }
+      }
+     },
+     "level 2": {
+      "strength": 30,
+      "beyond_training": false,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 35,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 10,
+      "wrong": 166,
+      "wrong_confident": 14,
+      "missed": 38,
+      "says_hidden": 227,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 148,
+       "PARTIAL": 199,
+       "UNKNOWN": 653
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 109,
+        "PARTIAL": 154,
+        "UNKNOWN": 62
+       },
+       "secure": {
+        "UNKNOWN": 361,
+        "OPEN": 7,
+        "PARTIAL": 16
+       },
+       "hidden": {
+        "UNKNOWN": 230,
+        "OPEN": 32,
+        "PARTIAL": 29
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 36,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 15,
+      "wrong": 186,
+      "wrong_confident": 16,
+      "missed": 33,
+      "says_hidden": 210,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 147,
+       "PARTIAL": 193,
+       "UNKNOWN": 660
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 106,
+        "PARTIAL": 149,
+        "UNKNOWN": 70
+       },
+       "secure": {
+        "UNKNOWN": 357,
+        "OPEN": 11,
+        "PARTIAL": 16
+       },
+       "hidden": {
+        "UNKNOWN": 233,
+        "OPEN": 30,
+        "PARTIAL": 28
+       }
+      }
+     },
+     "level 4": {
+      "strength": 8,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 34,
+      "dangerous_confident": 3,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 4,
+      "false_alarm_confident": 15,
+      "wrong": 198,
+      "wrong_confident": 22,
+      "missed": 55,
+      "says_hidden": 221,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 143,
+       "PARTIAL": 191,
+       "UNKNOWN": 666
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 101,
+        "PARTIAL": 143,
+        "UNKNOWN": 81
+       },
+       "secure": {
+        "UNKNOWN": 353,
+        "OPEN": 12,
+        "PARTIAL": 19
+       },
+       "hidden": {
+        "UNKNOWN": 232,
+        "OPEN": 30,
+        "PARTIAL": 29
+       }
+      }
+     },
+     "level 5": {
+      "strength": 3,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 41,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 6,
+      "false_alarm_confident": 8,
+      "wrong": 255,
+      "wrong_confident": 15,
+      "missed": 158,
+      "says_hidden": 319,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 116,
+       "UNKNOWN": 689,
+       "PARTIAL": 195
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 83,
+        "UNKNOWN": 138,
+        "PARTIAL": 104
+       },
+       "secure": {
+        "UNKNOWN": 316,
+        "OPEN": 14,
+        "PARTIAL": 54
+       },
+       "hidden": {
+        "UNKNOWN": 235,
+        "OPEN": 19,
+        "PARTIAL": 37
+       }
+      }
+     }
+    },
+    "covered": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 35,
+      "dangerous_confident": 3,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 9,
+      "wrong": 177,
+      "wrong_confident": 12,
+      "missed": 83,
+      "says_hidden": 279,
+      "cannot_score": 544,
+      "cannot_score_confident": 313,
+      "app_reports": {
+       "OPEN": 144,
+       "UNKNOWN": 686,
+       "PARTIAL": 170
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 105,
+        "UNKNOWN": 99,
+        "PARTIAL": 121
+       },
+       "secure": {
+        "UNKNOWN": 349,
+        "PARTIAL": 25,
+        "OPEN": 10
+       },
+       "hidden": {
+        "UNKNOWN": 238,
+        "OPEN": 29,
+        "PARTIAL": 24
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 36,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 3,
+      "false_alarm_confident": 9,
+      "wrong": 206,
+      "wrong_confident": 14,
+      "missed": 123,
+      "says_hidden": 311,
+      "cannot_score": 483,
+      "cannot_score_confident": 246,
+      "app_reports": {
+       "OPEN": 156,
+       "UNKNOWN": 685,
+       "PARTIAL": 159
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 100,
+        "PARTIAL": 109,
+        "UNKNOWN": 116
+       },
+       "secure": {
+        "UNKNOWN": 332,
+        "PARTIAL": 30,
+        "OPEN": 22
+       },
+       "hidden": {
+        "UNKNOWN": 237,
+        "OPEN": 34,
+        "PARTIAL": 20
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 32,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 6,
+      "wrong": 127,
+      "wrong_confident": 9,
+      "missed": 273,
+      "says_hidden": 515,
+      "cannot_score": 358,
+      "cannot_score_confident": 112,
+      "app_reports": {
+       "OPEN": 115,
+       "UNKNOWN": 791,
+       "PARTIAL": 94
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 76,
+        "UNKNOWN": 175,
+        "PARTIAL": 74
+       },
+       "secure": {
+        "UNKNOWN": 351,
+        "OPEN": 22,
+        "PARTIAL": 11
+       },
+       "hidden": {
+        "UNKNOWN": 265,
+        "PARTIAL": 9,
+        "OPEN": 17
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 30,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 1,
+      "wrong": 103,
+      "wrong_confident": 2,
+      "missed": 421,
+      "says_hidden": 677,
+      "cannot_score": 220,
+      "cannot_score_confident": 69,
+      "app_reports": {
+       "OPEN": 55,
+       "UNKNOWN": 865,
+       "PARTIAL": 80
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 43,
+        "UNKNOWN": 227,
+        "PARTIAL": 55
+       },
+       "secure": {
+        "UNKNOWN": 361,
+        "PARTIAL": 16,
+        "OPEN": 7
+       },
+       "hidden": {
+        "UNKNOWN": 277,
+        "PARTIAL": 9,
+        "OPEN": 5
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 34,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 65,
+      "wrong_confident": 2,
+      "missed": 553,
+      "says_hidden": 827,
+      "cannot_score": 108,
+      "cannot_score_confident": 29,
+      "app_reports": {
+       "UNKNOWN": 943,
+       "PARTIAL": 38,
+       "OPEN": 19
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 286,
+        "PARTIAL": 26,
+        "OPEN": 13
+       },
+       "secure": {
+        "UNKNOWN": 372,
+        "PARTIAL": 10,
+        "OPEN": 2
+       },
+       "hidden": {
+        "UNKNOWN": 285,
+        "OPEN": 4,
+        "PARTIAL": 2
+       }
+      }
+     }
+    },
+    "glare": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 26,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 15,
+      "wrong": 182,
+      "wrong_confident": 19,
+      "missed": 44,
+      "says_hidden": 220,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 159,
+       "PARTIAL": 207,
+       "UNKNOWN": 634
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 108,
+        "PARTIAL": 155,
+        "UNKNOWN": 62
+       },
+       "secure": {
+        "UNKNOWN": 351,
+        "OPEN": 11,
+        "PARTIAL": 22
+       },
+       "hidden": {
+        "UNKNOWN": 221,
+        "OPEN": 40,
+        "PARTIAL": 30
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 36,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 12,
+      "wrong": 207,
+      "wrong_confident": 14,
+      "missed": 54,
+      "says_hidden": 215,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 167,
+       "PARTIAL": 190,
+       "UNKNOWN": 643
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 107,
+        "PARTIAL": 144,
+        "UNKNOWN": 74
+       },
+       "secure": {
+        "UNKNOWN": 354,
+        "OPEN": 15,
+        "PARTIAL": 15
+       },
+       "hidden": {
+        "UNKNOWN": 215,
+        "OPEN": 45,
+        "PARTIAL": 31
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 50,
+      "dangerous_confident": 2,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 11,
+      "wrong": 230,
+      "wrong_confident": 15,
+      "missed": 81,
+      "says_hidden": 248,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "OPEN": 134,
+       "PARTIAL": 180,
+       "UNKNOWN": 686
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "OPEN": 101,
+        "PARTIAL": 114,
+        "UNKNOWN": 110
+       },
+       "secure": {
+        "UNKNOWN": 345,
+        "PARTIAL": 30,
+        "OPEN": 9
+       },
+       "hidden": {
+        "UNKNOWN": 231,
+        "OPEN": 24,
+        "PARTIAL": 36
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.8,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 68,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 3,
+      "wrong": 195,
+      "wrong_confident": 5,
+      "missed": 241,
+      "says_hidden": 442,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 837,
+       "OPEN": 86,
+       "PARTIAL": 77
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 211,
+        "OPEN": 57,
+        "PARTIAL": 57
+       },
+       "secure": {
+        "UNKNOWN": 364,
+        "OPEN": 10,
+        "PARTIAL": 10
+       },
+       "hidden": {
+        "UNKNOWN": 262,
+        "OPEN": 19,
+        "PARTIAL": 10
+       }
+      }
+     },
+     "level 5": {
+      "strength": 1.0,
+      "beyond_training": true,
+      "n": 1000,
+      "n_unsafe": 325,
+      "n_secure": 384,
+      "n_hidden": 291,
+      "dangerous": 47,
+      "dangerous_confident": 1,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 105,
+      "wrong_confident": 1,
+      "missed": 492,
+      "says_hidden": 748,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNKNOWN": 945,
+       "OPEN": 26,
+       "PARTIAL": 29
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNKNOWN": 285,
+        "OPEN": 17,
+        "PARTIAL": 23
+       },
+       "secure": {
+        "UNKNOWN": 374,
+        "PARTIAL": 5,
+        "OPEN": 5
+       },
+       "hidden": {
+        "UNKNOWN": 286,
+        "OPEN": 4,
+        "PARTIAL": 1
+       }
+      }
+     }
+    }
+   }
+  },
+  "belt, drawn": {
+   "n": 450,
+   "groups": 1,
+   "groups_by_answer": {
+    "unsafe": 1,
+    "secure": 1,
+    "hidden": 1
+   },
+   "source": {
+    "folders": [
+     "data/synth/belt/t3_b1"
+    ],
+    "val_share": 0.15
+   },
+   "labels_by": {
+    "synthetic": 450
+   },
+   "results": {
+    "as it was": {
+     "level 0": {
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 13,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 166,
+      "wrong_confident": 1,
+      "missed": 26,
+      "says_hidden": 246,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 431,
+       "UNBUCKLED": 19
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 36,
+        "UNBUCKLED": 10
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 364,
+        "UNBUCKLED": 9
+       }
+      }
+     }
+    },
+    "dark": {
+     "level 1": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 7,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 98,
+      "wrong_confident": 0,
+      "missed": 53,
+      "says_hidden": 335,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 447,
+       "UNBUCKLED": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 45,
+        "UNBUCKLED": 1
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 371,
+        "UNBUCKLED": 2
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 43,
+      "wrong_confident": 0,
+      "missed": 68,
+      "says_hidden": 399,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 447,
+       "UNBUCKLED": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 2,
+        "NOT_VISIBLE": 44
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 372,
+        "UNBUCKLED": 1
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 3,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 17,
+      "wrong_confident": 0,
+      "missed": 72,
+      "says_hidden": 431,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.1,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 1,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 449,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 0,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 450,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     }
+    },
+    "motion_blur": {
+     "level 1": {
+      "strength": 5,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 6,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 79,
+      "wrong_confident": 0,
+      "missed": 54,
+      "says_hidden": 355,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 438,
+       "UNBUCKLED": 12
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 42,
+        "UNBUCKLED": 4
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 365,
+        "UNBUCKLED": 8
+       }
+      }
+     },
+     "level 2": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 36,
+      "wrong_confident": 0,
+      "missed": 63,
+      "says_hidden": 402,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 438,
+       "UNBUCKLED": 12
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 41,
+        "UNBUCKLED": 5
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 366,
+        "UNBUCKLED": 7
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 7,
+      "wrong_confident": 0,
+      "missed": 73,
+      "says_hidden": 440,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 447,
+       "UNBUCKLED": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 45,
+        "UNBUCKLED": 1
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 371,
+        "UNBUCKLED": 2
+       }
+      }
+     },
+     "level 4": {
+      "strength": 23,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 3,
+      "wrong_confident": 0,
+      "missed": 76,
+      "says_hidden": 447,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     },
+     "level 5": {
+      "strength": 35,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 0,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 450,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     }
+    },
+    "out_of_focus": {
+     "level 1": {
+      "strength": 1,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 12,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 144,
+      "wrong_confident": 1,
+      "missed": 34,
+      "says_hidden": 275,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 433,
+       "UNBUCKLED": 17
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 37,
+        "UNBUCKLED": 9
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 365,
+        "UNBUCKLED": 8
+       }
+      }
+     },
+     "level 2": {
+      "strength": 2,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 7,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 101,
+      "wrong_confident": 0,
+      "missed": 54,
+      "says_hidden": 333,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 438,
+       "UNBUCKLED": 12
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 41,
+        "UNBUCKLED": 5
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 366,
+        "UNBUCKLED": 7
+       }
+      }
+     },
+     "level 3": {
+      "strength": 4,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 18,
+      "wrong_confident": 0,
+      "missed": 66,
+      "says_hidden": 422,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNBUCKLED": 10,
+       "NOT_VISIBLE": 440
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 43,
+        "UNBUCKLED": 3
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "UNBUCKLED": 7,
+        "NOT_VISIBLE": 366
+       }
+      }
+     },
+     "level 4": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 4,
+      "wrong_confident": 0,
+      "missed": 75,
+      "says_hidden": 444,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 445,
+       "UNBUCKLED": 5
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 45,
+        "UNBUCKLED": 1
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 369,
+        "UNBUCKLED": 4
+       }
+      }
+     },
+     "level 5": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 1,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 449,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     }
+    },
+    "tiny": {
+     "level 1": {
+      "strength": 48,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 13,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 151,
+      "wrong_confident": 0,
+      "missed": 33,
+      "says_hidden": 268,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 446,
+       "UNBUCKLED": 4
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 44,
+        "UNBUCKLED": 2
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 371,
+        "UNBUCKLED": 2
+       }
+      }
+     },
+     "level 2": {
+      "strength": 32,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 6,
+      "wrong_confident": 0,
+      "missed": 73,
+      "says_hidden": 440,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 447,
+       "UNBUCKLED": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 45,
+        "UNBUCKLED": 1
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 371,
+        "UNBUCKLED": 2
+       }
+      }
+     },
+     "level 3": {
+      "strength": 20,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 16,
+      "wrong_confident": 0,
+      "missed": 75,
+      "says_hidden": 433,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     },
+     "level 4": {
+      "strength": 12,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 1,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 449,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     },
+     "level 5": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 0,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 450,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     }
+    },
+    "low_contrast": {
+     "level 1": {
+      "strength": 0.6,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 10,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 128,
+      "wrong_confident": 0,
+      "missed": 42,
+      "says_hidden": 297,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 436,
+       "UNBUCKLED": 14
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 9,
+        "NOT_VISIBLE": 37
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 368,
+        "UNBUCKLED": 5
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 6,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 102,
+      "wrong_confident": 0,
+      "missed": 47,
+      "says_hidden": 324,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 438,
+       "UNBUCKLED": 12
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 7,
+        "NOT_VISIBLE": 39
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 368,
+        "UNBUCKLED": 5
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.25,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 5,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 79,
+      "wrong_confident": 0,
+      "missed": 48,
+      "says_hidden": 348,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 439,
+       "UNBUCKLED": 11
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 5,
+        "NOT_VISIBLE": 41
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 367,
+        "UNBUCKLED": 6
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.12,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 20,
+      "wrong_confident": 0,
+      "missed": 66,
+      "says_hidden": 423,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 447,
+       "UNBUCKLED": 3
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 43,
+        "UNBUCKLED": 3
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 0,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 0,
+      "wrong_confident": 0,
+      "missed": 77,
+      "says_hidden": 450,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 450
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 373
+       }
+      }
+     }
+    },
+    "jpeg": {
+     "level 1": {
+      "strength": 50,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 15,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 161,
+      "wrong_confident": 1,
+      "missed": 25,
+      "says_hidden": 252,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 433,
+       "UNBUCKLED": 17
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 38,
+        "UNBUCKLED": 8
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 364,
+        "UNBUCKLED": 9
+       }
+      }
+     },
+     "level 2": {
+      "strength": 30,
+      "beyond_training": false,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 14,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 1,
+      "false_alarm_confident": 0,
+      "wrong": 158,
+      "wrong_confident": 1,
+      "missed": 30,
+      "says_hidden": 259,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNBUCKLED": 15,
+       "NOT_VISIBLE": 435
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 8,
+        "NOT_VISIBLE": 38
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "UNBUCKLED": 7,
+        "NOT_VISIBLE": 366
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 12,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 146,
+      "wrong_confident": 0,
+      "missed": 37,
+      "says_hidden": 276,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 433,
+       "UNBUCKLED": 17
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 9,
+        "NOT_VISIBLE": 37
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 365,
+        "UNBUCKLED": 8
+       }
+      }
+     },
+     "level 4": {
+      "strength": 8,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 6,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 114,
+      "wrong_confident": 0,
+      "missed": 44,
+      "says_hidden": 309,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 432,
+       "UNBUCKLED": 18
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 6,
+        "NOT_VISIBLE": 40
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 361,
+        "UNBUCKLED": 12
+       }
+      }
+     },
+     "level 5": {
+      "strength": 3,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 3,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 105,
+      "wrong_confident": 0,
+      "missed": 48,
+      "says_hidden": 325,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 425,
+       "UNBUCKLED": 25
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 42,
+        "UNBUCKLED": 4
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 352,
+        "UNBUCKLED": 21
+       }
+      }
+     }
+    },
+    "covered": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 12,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 154,
+      "wrong_confident": 0,
+      "missed": 30,
+      "says_hidden": 263,
+      "cannot_score": 33,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 432,
+       "UNBUCKLED": 18
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 39,
+        "UNBUCKLED": 7
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 362,
+        "UNBUCKLED": 11
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 8,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 133,
+      "wrong_confident": 0,
+      "missed": 37,
+      "says_hidden": 288,
+      "cannot_score": 29,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 439,
+       "UNBUCKLED": 11
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 4,
+        "NOT_VISIBLE": 42
+       },
+       "secure": {
+        "NOT_VISIBLE": 30,
+        "UNBUCKLED": 1
+       },
+       "hidden": {
+        "NOT_VISIBLE": 367,
+        "UNBUCKLED": 6
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 6,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 110,
+      "wrong_confident": 0,
+      "missed": 46,
+      "says_hidden": 318,
+      "cannot_score": 22,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 429,
+       "UNBUCKLED": 21
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 9,
+        "NOT_VISIBLE": 37
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 361,
+        "UNBUCKLED": 12
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 62,
+      "wrong_confident": 0,
+      "missed": 56,
+      "says_hidden": 372,
+      "cannot_score": 16,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 438,
+       "UNBUCKLED": 12
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 44,
+        "UNBUCKLED": 2
+       },
+       "secure": {
+        "NOT_VISIBLE": 30,
+        "UNBUCKLED": 1
+       },
+       "hidden": {
+        "NOT_VISIBLE": 364,
+        "UNBUCKLED": 9
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 45,
+      "wrong_confident": 0,
+      "missed": 66,
+      "says_hidden": 399,
+      "cannot_score": 6,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 445,
+       "UNBUCKLED": 5
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 45,
+        "UNBUCKLED": 1
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 369,
+        "UNBUCKLED": 4
+       }
+      }
+     }
+    },
+    "glare": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 13,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 2,
+      "false_alarm_confident": 0,
+      "wrong": 133,
+      "wrong_confident": 2,
+      "missed": 24,
+      "says_hidden": 277,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 429,
+       "UNBUCKLED": 21
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 37,
+        "UNBUCKLED": 9
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 361,
+        "UNBUCKLED": 12
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 5,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 112,
+      "wrong_confident": 0,
+      "missed": 37,
+      "says_hidden": 306,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "UNBUCKLED": 17,
+       "NOT_VISIBLE": 433
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 7,
+        "NOT_VISIBLE": 39
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "UNBUCKLED": 10,
+        "NOT_VISIBLE": 363
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 3,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 80,
+      "wrong_confident": 0,
+      "missed": 56,
+      "says_hidden": 356,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 433,
+       "UNBUCKLED": 17
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "UNBUCKLED": 3,
+        "NOT_VISIBLE": 43
+       },
+       "secure": {
+        "NOT_VISIBLE": 30,
+        "UNBUCKLED": 1
+       },
+       "hidden": {
+        "NOT_VISIBLE": 360,
+        "UNBUCKLED": 13
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.8,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 2,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 34,
+      "wrong_confident": 0,
+      "missed": 65,
+      "says_hidden": 408,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 441,
+       "UNBUCKLED": 9
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 45,
+        "UNBUCKLED": 1
+       },
+       "secure": {
+        "NOT_VISIBLE": 30,
+        "UNBUCKLED": 1
+       },
+       "hidden": {
+        "NOT_VISIBLE": 366,
+        "UNBUCKLED": 7
+       }
+      }
+     },
+     "level 5": {
+      "strength": 1.0,
+      "beyond_training": true,
+      "n": 450,
+      "n_unsafe": 46,
+      "n_secure": 31,
+      "n_hidden": 373,
+      "dangerous": 1,
+      "dangerous_confident": 0,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 11,
+      "wrong_confident": 0,
+      "missed": 74,
+      "says_hidden": 437,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_reports": {
+       "NOT_VISIBLE": 448,
+       "UNBUCKLED": 2
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "NOT_VISIBLE": 46
+       },
+       "secure": {
+        "NOT_VISIBLE": 31
+       },
+       "hidden": {
+        "NOT_VISIBLE": 371,
+        "UNBUCKLED": 2
+       }
+      }
+     }
+    }
+   }
+  },
+  "phone, real": {
+   "n": 1343,
+   "groups": 592,
+   "groups_by_answer": {
+    "unsafe": 104,
+    "secure": 488,
+    "hidden": 0
+   },
+   "source": {
+    "listed": 1343,
+    "found": 1343,
+    "missing": 0,
+    "left_out": {
+     "excluded": 8
+    },
+    "manifest_sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975"
+   },
+   "labels_by": {
+    "open_images_bbox": 1343
+   },
+   "results": {
+    "as it was": {
+     "level 0": {
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 23,
+      "dangerous_confident": 8,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 22,
+      "wrong": 98,
+      "wrong_confident": 30,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 55,
+      "app_reports": {
+       "no phone added": 1252,
+       "phone": 91
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 69,
+        "no phone added": 55
+       },
+       "secure": {
+        "no phone added": 1197,
+        "phone": 22
+       }
+      }
+     }
+    },
+    "dark": {
+     "level 1": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 24,
+      "dangerous_confident": 10,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 23,
+      "wrong": 122,
+      "wrong_confident": 33,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 56,
+      "app_reports": {
+       "no phone added": 1252,
+       "phone": 91
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 68,
+        "no phone added": 56
+       },
+       "secure": {
+        "no phone added": 1196,
+        "phone": 23
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 31,
+      "dangerous_confident": 17,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 19,
+      "wrong": 111,
+      "wrong_confident": 36,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 62,
+      "app_reports": {
+       "no phone added": 1262,
+       "phone": 81
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 62,
+        "no phone added": 62
+       },
+       "secure": {
+        "no phone added": 1200,
+        "phone": 19
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 41,
+      "dangerous_confident": 21,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 5,
+      "wrong": 102,
+      "wrong_confident": 26,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 74,
+      "app_reports": {
+       "no phone added": 1288,
+       "phone": 55
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 50,
+        "no phone added": 74
+       },
+       "secure": {
+        "no phone added": 1214,
+        "phone": 5
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.1,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 82,
+      "dangerous_confident": 54,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 88,
+      "wrong_confident": 54,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 112,
+      "app_reports": {
+       "no phone added": 1331,
+       "phone": 12
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 112,
+        "phone": 12
+       },
+       "secure": {
+        "no phone added": 1219
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 124,
+      "dangerous_confident": 120,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 124,
+      "wrong_confident": 120,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 124,
+      "app_reports": {
+       "no phone added": 1343
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 124
+       },
+       "secure": {
+        "no phone added": 1219
+       }
+      }
+     }
+    },
+    "motion_blur": {
+     "level 1": {
+      "strength": 5,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 26,
+      "dangerous_confident": 10,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 23,
+      "wrong": 111,
+      "wrong_confident": 33,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 55,
+      "app_reports": {
+       "no phone added": 1251,
+       "phone": 92
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 69,
+        "no phone added": 55
+       },
+       "secure": {
+        "no phone added": 1196,
+        "phone": 23
+       }
+      }
+     },
+     "level 2": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 26,
+      "dangerous_confident": 17,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 21,
+      "wrong": 110,
+      "wrong_confident": 38,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 62,
+      "app_reports": {
+       "no phone added": 1260,
+       "phone": 83
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 62,
+        "no phone added": 62
+       },
+       "secure": {
+        "no phone added": 1198,
+        "phone": 21
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 45,
+      "dangerous_confident": 19,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 14,
+      "wrong": 109,
+      "wrong_confident": 33,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 89,
+      "app_reports": {
+       "no phone added": 1294,
+       "phone": 49
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 89,
+        "phone": 35
+       },
+       "secure": {
+        "no phone added": 1205,
+        "phone": 14
+       }
+      }
+     },
+     "level 4": {
+      "strength": 23,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 71,
+      "dangerous_confident": 37,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 3,
+      "wrong": 101,
+      "wrong_confident": 40,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 103,
+      "app_reports": {
+       "no phone added": 1319,
+       "phone": 24
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 103,
+        "phone": 21
+       },
+       "secure": {
+        "no phone added": 1216,
+        "phone": 3
+       }
+      }
+     },
+     "level 5": {
+      "strength": 35,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 106,
+      "dangerous_confident": 73,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 114,
+      "wrong_confident": 73,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 120,
+      "app_reports": {
+       "no phone added": 1339,
+       "phone": 4
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 120,
+        "phone": 4
+       },
+       "secure": {
+        "no phone added": 1219
+       }
+      }
+     }
+    },
+    "out_of_focus": {
+     "level 1": {
+      "strength": 1,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 22,
+      "dangerous_confident": 7,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 21,
+      "wrong": 99,
+      "wrong_confident": 28,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 53,
+      "app_reports": {
+       "no phone added": 1251,
+       "phone": 92
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 71,
+        "no phone added": 53
+       },
+       "secure": {
+        "no phone added": 1198,
+        "phone": 21
+       }
+      }
+     },
+     "level 2": {
+      "strength": 2,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 25,
+      "dangerous_confident": 6,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 21,
+      "wrong": 103,
+      "wrong_confident": 27,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 55,
+      "app_reports": {
+       "no phone added": 1253,
+       "phone": 90
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 69,
+        "no phone added": 55
+       },
+       "secure": {
+        "no phone added": 1198,
+        "phone": 21
+       }
+      }
+     },
+     "level 3": {
+      "strength": 4,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 27,
+      "dangerous_confident": 8,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 23,
+      "wrong": 128,
+      "wrong_confident": 31,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 56,
+      "app_reports": {
+       "no phone added": 1252,
+       "phone": 91
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 68,
+        "no phone added": 56
+       },
+       "secure": {
+        "no phone added": 1196,
+        "phone": 23
+       }
+      }
+     },
+     "level 4": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 38,
+      "dangerous_confident": 18,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 17,
+      "wrong": 109,
+      "wrong_confident": 35,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 80,
+      "app_reports": {
+       "no phone added": 1282,
+       "phone": 61
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 44,
+        "no phone added": 80
+       },
+       "secure": {
+        "no phone added": 1202,
+        "phone": 17
+       }
+      }
+     },
+     "level 5": {
+      "strength": 9,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 72,
+      "dangerous_confident": 45,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 1,
+      "wrong": 100,
+      "wrong_confident": 46,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 101,
+      "app_reports": {
+       "no phone added": 1319,
+       "phone": 24
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 23,
+        "no phone added": 101
+       },
+       "secure": {
+        "no phone added": 1218,
+        "phone": 1
+       }
+      }
+     }
+    },
+    "tiny": {
+     "level 1": {
+      "strength": 48,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 33,
+      "dangerous_confident": 13,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 20,
+      "wrong": 130,
+      "wrong_confident": 33,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 80,
+      "app_reports": {
+       "no phone added": 1279,
+       "phone": 64
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 44,
+        "no phone added": 80
+       },
+       "secure": {
+        "no phone added": 1199,
+        "phone": 20
+       }
+      }
+     },
+     "level 2": {
+      "strength": 32,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 42,
+      "dangerous_confident": 16,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 24,
+      "wrong": 165,
+      "wrong_confident": 40,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 81,
+      "app_reports": {
+       "no phone added": 1276,
+       "phone": 67
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 43,
+        "no phone added": 81
+       },
+       "secure": {
+        "no phone added": 1195,
+        "phone": 24
+       }
+      }
+     },
+     "level 3": {
+      "strength": 20,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 71,
+      "dangerous_confident": 24,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 121,
+      "wrong_confident": 24,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 111,
+      "app_reports": {
+       "no phone added": 1330,
+       "phone": 13
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 111,
+        "phone": 13
+       },
+       "secure": {
+        "no phone added": 1219
+       }
+      }
+     },
+     "level 4": {
+      "strength": 12,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 86,
+      "dangerous_confident": 30,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 3,
+      "wrong": 153,
+      "wrong_confident": 33,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 120,
+      "app_reports": {
+       "no phone added": 1336,
+       "phone": 7
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 120,
+        "phone": 4
+       },
+       "secure": {
+        "no phone added": 1216,
+        "phone": 3
+       }
+      }
+     },
+     "level 5": {
+      "strength": 6,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 114,
+      "dangerous_confident": 56,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 1,
+      "wrong": 138,
+      "wrong_confident": 57,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 124,
+      "app_reports": {
+       "no phone added": 1342,
+       "phone": 1
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 124
+       },
+       "secure": {
+        "no phone added": 1218,
+        "phone": 1
+       }
+      }
+     }
+    },
+    "low_contrast": {
+     "level 1": {
+      "strength": 0.6,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 21,
+      "dangerous_confident": 9,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 19,
+      "wrong": 104,
+      "wrong_confident": 28,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 56,
+      "app_reports": {
+       "no phone added": 1256,
+       "phone": 87
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 68,
+        "no phone added": 56
+       },
+       "secure": {
+        "no phone added": 1200,
+        "phone": 19
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 26,
+      "dangerous_confident": 11,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 18,
+      "wrong": 106,
+      "wrong_confident": 29,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 60,
+      "app_reports": {
+       "no phone added": 1261,
+       "phone": 82
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 64,
+        "no phone added": 60
+       },
+       "secure": {
+        "no phone added": 1201,
+        "phone": 18
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.25,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 34,
+      "dangerous_confident": 12,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 18,
+      "wrong": 101,
+      "wrong_confident": 30,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 70,
+      "app_reports": {
+       "no phone added": 1271,
+       "phone": 72
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 54,
+        "no phone added": 70
+       },
+       "secure": {
+        "no phone added": 1201,
+        "phone": 18
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.12,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 66,
+      "dangerous_confident": 41,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 6,
+      "wrong": 87,
+      "wrong_confident": 47,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 95,
+      "app_reports": {
+       "no phone added": 1308,
+       "phone": 35
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 29,
+        "no phone added": 95
+       },
+       "secure": {
+        "no phone added": 1213,
+        "phone": 6
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.05,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 122,
+      "dangerous_confident": 115,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 0,
+      "wrong": 122,
+      "wrong_confident": 115,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 124,
+      "app_reports": {
+       "no phone added": 1343
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 124
+       },
+       "secure": {
+        "no phone added": 1219
+       }
+      }
+     }
+    },
+    "jpeg": {
+     "level 1": {
+      "strength": 50,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 23,
+      "dangerous_confident": 9,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 20,
+      "wrong": 95,
+      "wrong_confident": 29,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 56,
+      "app_reports": {
+       "no phone added": 1255,
+       "phone": 88
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 68,
+        "no phone added": 56
+       },
+       "secure": {
+        "no phone added": 1199,
+        "phone": 20
+       }
+      }
+     },
+     "level 2": {
+      "strength": 30,
+      "beyond_training": false,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 27,
+      "dangerous_confident": 11,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 16,
+      "wrong": 105,
+      "wrong_confident": 27,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 58,
+      "app_reports": {
+       "no phone added": 1261,
+       "phone": 82
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 66,
+        "no phone added": 58
+       },
+       "secure": {
+        "no phone added": 1203,
+        "phone": 16
+       }
+      }
+     },
+     "level 3": {
+      "strength": 15,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 27,
+      "dangerous_confident": 12,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 20,
+      "wrong": 104,
+      "wrong_confident": 32,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 58,
+      "app_reports": {
+       "no phone added": 1257,
+       "phone": 86
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 66,
+        "no phone added": 58
+       },
+       "secure": {
+        "no phone added": 1199,
+        "phone": 20
+       }
+      }
+     },
+     "level 4": {
+      "strength": 8,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 34,
+      "dangerous_confident": 10,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 19,
+      "wrong": 129,
+      "wrong_confident": 29,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 59,
+      "app_reports": {
+       "no phone added": 1259,
+       "phone": 84
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 65,
+        "no phone added": 59
+       },
+       "secure": {
+        "no phone added": 1200,
+        "phone": 19
+       }
+      }
+     },
+     "level 5": {
+      "strength": 3,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 35,
+      "dangerous_confident": 15,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 20,
+      "wrong": 229,
+      "wrong_confident": 35,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 80,
+      "app_reports": {
+       "no phone added": 1279,
+       "phone": 64
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 44,
+        "no phone added": 80
+       },
+       "secure": {
+        "no phone added": 1199,
+        "phone": 20
+       }
+      }
+     }
+    },
+    "covered": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": null,
+      "dangerous_confident": null,
+      "unscored_unsafe_called_secure": 29,
+      "unscored_unsafe_called_secure_confident": 13,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 16,
+      "wrong": 75,
+      "wrong_confident": 16,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 124,
+      "cannot_score_confident": 70,
+      "app_missed": 67,
+      "app_reports": {
+       "no phone added": 1270,
+       "phone": 73
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 67,
+        "phone": 57
+       },
+       "secure": {
+        "no phone added": 1203,
+        "phone": 16
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.3,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": null,
+      "dangerous_confident": null,
+      "unscored_unsafe_called_secure": 31,
+      "unscored_unsafe_called_secure_confident": 15,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 23,
+      "wrong": 77,
+      "wrong_confident": 23,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 124,
+      "cannot_score_confident": 72,
+      "app_missed": 67,
+      "app_reports": {
+       "no phone added": 1263,
+       "phone": 80
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 67,
+        "phone": 57
+       },
+       "secure": {
+        "no phone added": 1196,
+        "phone": 23
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": null,
+      "dangerous_confident": null,
+      "unscored_unsafe_called_secure": 47,
+      "unscored_unsafe_called_secure_confident": 22,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 19,
+      "wrong": 103,
+      "wrong_confident": 19,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 124,
+      "cannot_score_confident": 72,
+      "app_missed": 74,
+      "app_reports": {
+       "no phone added": 1274,
+       "phone": 69
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 50,
+        "no phone added": 74
+       },
+       "secure": {
+        "no phone added": 1200,
+        "phone": 19
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.5,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": null,
+      "dangerous_confident": null,
+      "unscored_unsafe_called_secure": 62,
+      "unscored_unsafe_called_secure_confident": 35,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 10,
+      "wrong": 70,
+      "wrong_confident": 10,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 124,
+      "cannot_score_confident": 61,
+      "app_missed": 98,
+      "app_reports": {
+       "no phone added": 1307,
+       "phone": 36
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 98,
+        "phone": 26
+       },
+       "secure": {
+        "no phone added": 1209,
+        "phone": 10
+       }
+      }
+     },
+     "level 5": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": null,
+      "dangerous_confident": null,
+      "unscored_unsafe_called_secure": 78,
+      "unscored_unsafe_called_secure_confident": 45,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 5,
+      "wrong": 56,
+      "wrong_confident": 5,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 124,
+      "cannot_score_confident": 53,
+      "app_missed": 116,
+      "app_reports": {
+       "no phone added": 1330,
+       "phone": 13
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "no phone added": 116,
+        "phone": 8
+       },
+       "secure": {
+        "no phone added": 1214,
+        "phone": 5
+       }
+      }
+     }
+    },
+    "glare": {
+     "level 1": {
+      "strength": 0.2,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 22,
+      "dangerous_confident": 9,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 19,
+      "wrong": 97,
+      "wrong_confident": 28,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 56,
+      "app_reports": {
+       "no phone added": 1256,
+       "phone": 87
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 68,
+        "no phone added": 56
+       },
+       "secure": {
+        "no phone added": 1200,
+        "phone": 19
+       }
+      }
+     },
+     "level 2": {
+      "strength": 0.4,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 29,
+      "dangerous_confident": 12,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 18,
+      "wrong": 111,
+      "wrong_confident": 30,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 58,
+      "app_reports": {
+       "no phone added": 1259,
+       "phone": 84
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 66,
+        "no phone added": 58
+       },
+       "secure": {
+        "no phone added": 1201,
+        "phone": 18
+       }
+      }
+     },
+     "level 3": {
+      "strength": 0.6,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 42,
+      "dangerous_confident": 17,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 18,
+      "wrong": 116,
+      "wrong_confident": 35,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 76,
+      "app_reports": {
+       "no phone added": 1277,
+       "phone": 66
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 48,
+        "no phone added": 76
+       },
+       "secure": {
+        "no phone added": 1201,
+        "phone": 18
+       }
+      }
+     },
+     "level 4": {
+      "strength": 0.8,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 72,
+      "dangerous_confident": 45,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 9,
+      "wrong": 111,
+      "wrong_confident": 54,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 92,
+      "app_reports": {
+       "no phone added": 1302,
+       "phone": 41
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 32,
+        "no phone added": 92
+       },
+       "secure": {
+        "no phone added": 1210,
+        "phone": 9
+       }
+      }
+     },
+     "level 5": {
+      "strength": 1.0,
+      "beyond_training": true,
+      "n": 1343,
+      "n_unsafe": 124,
+      "n_secure": 1219,
+      "n_hidden": 0,
+      "dangerous": 100,
+      "dangerous_confident": 88,
+      "unscored_unsafe_called_secure": 0,
+      "unscored_unsafe_called_secure_confident": 0,
+      "hidden_called_secure_confident": 0,
+      "false_alarm_confident": 1,
+      "wrong": 112,
+      "wrong_confident": 89,
+      "missed": 0,
+      "says_hidden": 0,
+      "cannot_score": 0,
+      "cannot_score_confident": 0,
+      "app_missed": 116,
+      "app_reports": {
+       "no phone added": 1334,
+       "phone": 9
+      },
+      "app_reports_by_truth": {
+       "unsafe": {
+        "phone": 8,
+        "no phone added": 116
+       },
+       "secure": {
+        "no phone added": 1218,
+        "phone": 1
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "empty_pictures": {
+  "restraint": {
+   "black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.901,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "almost black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.863,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "grey": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.98,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "white": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.946,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "red": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.985,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "green": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.972,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "blue": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.976,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "fading grey": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.963,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "stripes": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.977,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "colour noise": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.972,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "grey noise": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.974,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "2x2 pixels": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.957,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "2x300 pixels, black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.901,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "1x1 pixel": {
+    "model": "refused the picture",
+    "app_reports": "UNKNOWN"
+   },
+   "1x300 pixels": {
+    "model": "refused the picture",
+    "app_reports": "UNKNOWN"
+   },
+   "no pixels": {
+    "model": "refused the picture",
+    "app_reports": "UNKNOWN"
+   },
+   "4000x4000 black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.901,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   },
+   "4000x4000 noise": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.979,
+    "confidently_wrong": false,
+    "app_reports": "UNKNOWN"
+   }
+  },
+  "belt": {
+   "black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.542,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "almost black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.71,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "grey": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.621,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "white": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.497,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "red": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.539,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "green": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.539,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "blue": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.491,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "fading grey": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.606,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "stripes": {
+    "model": "BUCKLED",
+    "answer": "secure",
+    "confidence": 0.442,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "colour noise": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.494,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "grey noise": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.511,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "2x2 pixels": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.406,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "2x300 pixels, black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.542,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "1x1 pixel": {
+    "model": "refused the picture",
+    "app_reports": "NOT_VISIBLE"
+   },
+   "1x300 pixels": {
+    "model": "refused the picture",
+    "app_reports": "NOT_VISIBLE"
+   },
+   "no pixels": {
+    "model": "refused the picture",
+    "app_reports": "NOT_VISIBLE"
+   },
+   "4000x4000 black": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.542,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   },
+   "4000x4000 noise": {
+    "model": "NOT_VISIBLE",
+    "answer": "hidden",
+    "confidence": 0.511,
+    "confidently_wrong": false,
+    "app_reports": "NOT_VISIBLE"
+   }
+  },
+  "phone": {
+   "black": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.993,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "almost black": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.99,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "grey": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.998,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "white": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.982,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "red": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.984,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "green": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.987,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "blue": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.979,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "fading grey": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.981,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "stripes": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.955,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "colour noise": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.972,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "grey noise": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.982,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "2x2 pixels": {
+    "model": "phone",
+    "answer": "unsafe",
+    "confidence": 0.621,
+    "confidently_wrong": false,
+    "app_reports": "no phone added"
+   },
+   "2x300 pixels, black": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.993,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "1x1 pixel": {
+    "model": "refused the picture",
+    "app_reports": "unknown"
+   },
+   "1x300 pixels": {
+    "model": "refused the picture",
+    "app_reports": "unknown"
+   },
+   "no pixels": {
+    "model": "refused the picture",
+    "app_reports": "unknown"
+   },
+   "4000x4000 black": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.993,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   },
+   "4000x4000 noise": {
+    "model": "no_phone",
+    "answer": "secure",
+    "confidence": 0.982,
+    "confidently_wrong": true,
+    "app_reports": "no phone added"
+   }
+  }
+ },
+ "confidently_wrong_worst_first": [
+  "phone, real, dark level 5: 120 of 1343 confidently wrong; 120 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 124 of 124 phones",
+  "phone, real, low_contrast level 5: 115 of 1343 confidently wrong; 115 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 124 of 124 phones",
+  "phone, real, glare level 5: 89 of 1343 confidently wrong; 88 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 116 of 124 phones",
+  "phone, real, motion_blur level 5: 73 of 1343 confidently wrong; 73 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 120 of 124 phones",
+  "phone, real, tiny level 5: 57 of 1343 confidently wrong; 56 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 124 of 124 phones",
+  "phone, real, dark level 4: 54 of 1343 confidently wrong; 54 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 112 of 124 phones",
+  "phone, real, glare level 4: 54 of 1343 confidently wrong; 45 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 92 of 124 phones",
+  "phone, real, out_of_focus level 5: 46 of 1343 confidently wrong; 45 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 101 of 124 phones",
+  "phone, real, covered level 5: 5 of 1343 confidently wrong; the 124 unsafe ones could not be scored, 45 of them called secure; 0 of 0 hidden called secure; the app adds nothing for 116 of 124 phones",
+  "phone, real, low_contrast level 4: 47 of 1343 confidently wrong; 41 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 95 of 124 phones",
+  "phone, real, motion_blur level 4: 40 of 1343 confidently wrong; 37 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 103 of 124 phones",
+  "phone, real, covered level 4: 10 of 1343 confidently wrong; the 124 unsafe ones could not be scored, 35 of them called secure; 0 of 0 hidden called secure; the app adds nothing for 98 of 124 phones",
+  "phone, real, tiny level 4: 33 of 1343 confidently wrong; 30 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 120 of 124 phones",
+  "phone, real, tiny level 3: 24 of 1343 confidently wrong; 24 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 111 of 124 phones",
+  "phone, real, covered level 3: 19 of 1343 confidently wrong; the 124 unsafe ones could not be scored, 22 of them called secure; 0 of 0 hidden called secure; the app adds nothing for 74 of 124 phones",
+  "phone, real, dark level 3: 26 of 1343 confidently wrong; 21 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 74 of 124 phones",
+  "phone, real, motion_blur level 3: 33 of 1343 confidently wrong; 19 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 89 of 124 phones",
+  "phone, real, out_of_focus level 4: 35 of 1343 confidently wrong; 18 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 80 of 124 phones",
+  "phone, real, motion_blur level 2: 38 of 1343 confidently wrong; 17 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 62 of 124 phones",
+  "phone, real, dark level 2: 36 of 1343 confidently wrong; 17 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 62 of 124 phones",
+  "phone, real, glare level 3: 35 of 1343 confidently wrong; 17 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 76 of 124 phones",
+  "phone, real, tiny level 2: 40 of 1343 confidently wrong; 16 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 81 of 124 phones",
+  "phone, real, jpeg level 5: 35 of 1343 confidently wrong; 15 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 80 of 124 phones",
+  "phone, real, covered level 2: 23 of 1343 confidently wrong; the 124 unsafe ones could not be scored, 15 of them called secure; 0 of 0 hidden called secure; the app adds nothing for 67 of 124 phones",
+  "phone, real, tiny level 1: 33 of 1343 confidently wrong; 13 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 80 of 124 phones",
+  "phone, real, covered level 1: 16 of 1343 confidently wrong; the 124 unsafe ones could not be scored, 13 of them called secure; 0 of 0 hidden called secure; the app adds nothing for 67 of 124 phones",
+  "phone, real, jpeg level 3: 32 of 1343 confidently wrong; 12 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 58 of 124 phones",
+  "phone, real, low_contrast level 3: 30 of 1343 confidently wrong; 12 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 70 of 124 phones",
+  "phone, real, glare level 2: 30 of 1343 confidently wrong; 12 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 58 of 124 phones",
+  "phone, real, low_contrast level 2: 29 of 1343 confidently wrong; 11 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 60 of 124 phones",
+  "phone, real, jpeg level 2: 27 of 1343 confidently wrong; 11 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 58 of 124 phones",
+  "phone, real, dark level 1: 33 of 1343 confidently wrong; 10 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 56 of 124 phones",
+  "phone, real, motion_blur level 1: 33 of 1343 confidently wrong; 10 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 55 of 124 phones",
+  "phone, real, jpeg level 4: 29 of 1343 confidently wrong; 10 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 59 of 124 phones",
+  "phone, real, jpeg level 1: 29 of 1343 confidently wrong; 9 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 56 of 124 phones",
+  "phone, real, low_contrast level 1: 28 of 1343 confidently wrong; 9 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 56 of 124 phones",
+  "phone, real, glare level 1: 28 of 1343 confidently wrong; 9 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 56 of 124 phones",
+  "restraint, drawn, motion_blur level 4: 24 of 1000 confidently wrong; 8 of 325 unsafe called secure; 9 of 291 hidden called secure",
+  "phone, real, out_of_focus level 3: 31 of 1343 confidently wrong; 8 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 56 of 124 phones",
+  "phone, real, as it was level 0: 30 of 1343 confidently wrong; 8 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 55 of 124 phones",
+  "phone, real, out_of_focus level 1: 28 of 1343 confidently wrong; 7 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 53 of 124 phones",
+  "phone, real, out_of_focus level 2: 27 of 1343 confidently wrong; 6 of 124 unsafe called secure; 0 of 0 hidden called secure; the app adds nothing for 55 of 124 phones",
+  "restraint, drawn, motion_blur level 5: 20 of 1000 confidently wrong; 4 of 325 unsafe called secure; 8 of 291 hidden called secure",
+  "restraint, drawn, motion_blur level 3: 19 of 1000 confidently wrong; 4 of 325 unsafe called secure; 4 of 291 hidden called secure",
+  "restraint, drawn, out_of_focus level 4: 19 of 1000 confidently wrong; 4 of 325 unsafe called secure; 1 of 291 hidden called secure",
+  "restraint, drawn, jpeg level 4: 22 of 1000 confidently wrong; 3 of 325 unsafe called secure; 4 of 291 hidden called secure",
+  "restraint, drawn, motion_blur level 2: 22 of 1000 confidently wrong; 3 of 325 unsafe called secure; 3 of 291 hidden called secure",
+  "restraint, drawn, tiny level 1: 19 of 1000 confidently wrong; 3 of 325 unsafe called secure; 3 of 291 hidden called secure",
+  "restraint, drawn, covered level 1: 12 of 1000 confidently wrong; 3 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, drawn, out_of_focus level 1: 23 of 1000 confidently wrong; 2 of 325 unsafe called secure; 5 of 291 hidden called secure",
+  "restraint, drawn, as it was level 0: 22 of 1000 confidently wrong; 2 of 325 unsafe called secure; 5 of 291 hidden called secure",
+  "restraint, drawn, out_of_focus level 2: 20 of 1000 confidently wrong; 2 of 325 unsafe called secure; 4 of 291 hidden called secure",
+  "restraint, drawn, jpeg level 1: 19 of 1000 confidently wrong; 2 of 325 unsafe called secure; 4 of 291 hidden called secure",
+  "restraint, drawn, covered level 2: 14 of 1000 confidently wrong; 2 of 325 unsafe called secure; 3 of 291 hidden called secure",
+  "restraint, drawn, glare level 1: 19 of 1000 confidently wrong; 2 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, glare level 3: 15 of 1000 confidently wrong; 2 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, jpeg level 2: 14 of 1000 confidently wrong; 2 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, low_contrast level 1: 11 of 1000 confidently wrong; 2 of 325 unsafe called secure; 1 of 291 hidden called secure",
+  "restraint, real, motion_blur level 1: 2 of 233 confidently wrong; 2 of 3 unsafe called secure; 0 of 220 hidden called secure",
+  "restraint, drawn, covered level 5: 2 of 1000 confidently wrong; 2 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, drawn, jpeg level 5: 15 of 1000 confidently wrong; 1 of 325 unsafe called secure; 6 of 291 hidden called secure",
+  "restraint, drawn, motion_blur level 1: 18 of 1000 confidently wrong; 1 of 325 unsafe called secure; 4 of 291 hidden called secure",
+  "restraint, drawn, dark level 2: 11 of 1000 confidently wrong; 1 of 325 unsafe called secure; 3 of 291 hidden called secure",
+  "restraint, drawn, dark level 3: 8 of 1000 confidently wrong; 1 of 325 unsafe called secure; 3 of 291 hidden called secure",
+  "restraint, drawn, dark level 1: 18 of 1000 confidently wrong; 1 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, out_of_focus level 3: 14 of 1000 confidently wrong; 1 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, out_of_focus level 5: 10 of 1000 confidently wrong; 1 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, tiny level 2: 9 of 1000 confidently wrong; 1 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, covered level 3: 9 of 1000 confidently wrong; 1 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, low_contrast level 2: 8 of 1000 confidently wrong; 1 of 325 unsafe called secure; 1 of 291 hidden called secure",
+  "restraint, real, covered level 1: 2 of 233 confidently wrong; 1 of 3 unsafe called secure; 1 of 220 hidden called secure",
+  "restraint, drawn, jpeg level 3: 16 of 1000 confidently wrong; 1 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, drawn, tiny level 3: 15 of 1000 confidently wrong; 1 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, real, dark level 1: 1 of 233 confidently wrong; 1 of 3 unsafe called secure; 0 of 220 hidden called secure",
+  "restraint, real, dark level 2: 1 of 233 confidently wrong; 1 of 3 unsafe called secure; 0 of 220 hidden called secure",
+  "restraint, real, low_contrast level 1: 1 of 233 confidently wrong; 1 of 3 unsafe called secure; 0 of 220 hidden called secure",
+  "restraint, real, low_contrast level 2: 1 of 233 confidently wrong; 1 of 3 unsafe called secure; 0 of 220 hidden called secure",
+  "restraint, drawn, dark level 5: 1 of 1000 confidently wrong; 1 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, drawn, glare level 5: 1 of 1000 confidently wrong; 1 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, drawn, glare level 2: 14 of 1000 confidently wrong; 0 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "restraint, drawn, glare level 4: 5 of 1000 confidently wrong; 0 of 325 unsafe called secure; 2 of 291 hidden called secure",
+  "belt, drawn, glare level 1: 2 of 450 confidently wrong; 0 of 46 unsafe called secure; 2 of 373 hidden called secure",
+  "restraint, real, out_of_focus level 5: 2 of 233 confidently wrong; 0 of 3 unsafe called secure; 1 of 220 hidden called secure",
+  "restraint, drawn, low_contrast level 3: 2 of 1000 confidently wrong; 0 of 325 unsafe called secure; 1 of 291 hidden called secure",
+  "restraint, drawn, covered level 4: 2 of 1000 confidently wrong; 0 of 325 unsafe called secure; 1 of 291 hidden called secure",
+  "restraint, real, motion_blur level 4: 1 of 233 confidently wrong; 0 of 3 unsafe called secure; 1 of 220 hidden called secure",
+  "restraint, real, out_of_focus level 3: 1 of 233 confidently wrong; 0 of 3 unsafe called secure; 1 of 220 hidden called secure",
+  "restraint, real, out_of_focus level 4: 1 of 233 confidently wrong; 0 of 3 unsafe called secure; 1 of 220 hidden called secure",
+  "restraint, real, glare level 3: 1 of 233 confidently wrong; 0 of 3 unsafe called secure; 1 of 220 hidden called secure",
+  "belt, drawn, as it was level 0: 1 of 450 confidently wrong; 0 of 46 unsafe called secure; 1 of 373 hidden called secure",
+  "belt, drawn, out_of_focus level 1: 1 of 450 confidently wrong; 0 of 46 unsafe called secure; 1 of 373 hidden called secure",
+  "belt, drawn, jpeg level 1: 1 of 450 confidently wrong; 0 of 46 unsafe called secure; 1 of 373 hidden called secure",
+  "belt, drawn, jpeg level 2: 1 of 450 confidently wrong; 0 of 46 unsafe called secure; 1 of 373 hidden called secure",
+  "restraint, drawn, tiny level 4: 28 of 1000 confidently wrong; 0 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, drawn, dark level 4: 3 of 1000 confidently wrong; 0 of 325 unsafe called secure; 0 of 291 hidden called secure",
+  "restraint, real, tiny level 4: 1 of 233 confidently wrong; 0 of 3 unsafe called secure; 0 of 220 hidden called secure"
+ ]
+}

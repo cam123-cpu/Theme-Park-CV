@@ -4,8 +4,10 @@ because the backend environment has none; all files here are made up."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -145,6 +147,7 @@ def test_load_real_counts_and_only_opens_requested_splits(common, tmp_path, caps
     assert stats == {"train": {"listed": 1, "found": 1, "missing": 0}, "val": {"listed": 2, "found": 1, "missing": 1}}
     assert manifest == {"sha256": _sha((tmp_path / "restraint_manifest.jsonl").read_bytes()),
                         "skipped": {"excluded": 0, "unlabelled": 0, "unsure": 0, "staged": 1},
+                        "skipped_by_split": {"train": {}, "val": {"staged": 1}, "test": {}, "no split": {}},
                         "usable": {"train": 1, "val": 2, "test": 1}}
     assert "restraint val: listed=2 found=1 missing=1" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="sha256"):
@@ -161,12 +164,10 @@ def test_swapped_picture_stops_training(common, tmp_path, split):
         common.load_real("restraint")
 
 
-def test_missing_hash_is_only_allowed_in_train(common, tmp_path):
-    _manifest(tmp_path, _rec(tmp_path, "a.jpg", "train", sha256=None))
-    assert len(common.load_real("restraint")["train"]) == 1
-    for split in ("val", "test"):
+def test_missing_hash_is_refused_in_every_split(common, tmp_path):
+    for split in ("train", "val", "test"):
         _manifest(tmp_path, _rec(tmp_path, "a.jpg", split, sha256=None))
-        with pytest.raises(SystemExit, match="no sha256"):
+        with pytest.raises(SystemExit, match="bad sha256"):
             common.load_real("restraint")
 
 
@@ -222,10 +223,9 @@ def test_one_file_reached_by_two_paths_is_refused(common, tmp_path):
     real = tmp_path / "data" / "train" / "real"
     real.mkdir()
     _link_dir(tmp_path / "data" / "train" / "link", real)
-    # no hash, so only the resolved path can show that it is one file
-    _manifest(tmp_path, _rec(tmp_path, "real/a.jpg", "train", sha256=None),
-              _rec(tmp_path, "link/a.jpg", "train", write=False, sha256=None))
-    with pytest.raises(SystemExit, match="same file"):
+    # one file has one hash, so it is refused before anything is opened
+    _manifest(tmp_path, _rec(tmp_path, "real/a.jpg", "train"), _rec(tmp_path, "link/a.jpg", "train", write=False, data=JPG + b"real/a.jpg"))
+    with pytest.raises(SystemExit, match="same sha256"):
         common.load_real("restraint")
 
 
@@ -354,7 +354,19 @@ def _crops(ev, *groups, task="restraint"):
     return recs
 
 
-def _run(ev, monkeypatch, model, *extra, script="restraint"):
+def write_history(ev, model, task):
+    """What a trainer leaves beside its model: the pictures it saw are today's train and val pictures."""
+    from train import run_record
+
+    with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):  # a refused manifest: the script says so
+        real = ev.C.load_real(task, splits=("train", "val"))
+        (model.parent / "best.pt").write_bytes(b"checkpoint")
+        run_record.write_seen(model.parent, real, model, model.parent)
+
+
+def _run(ev, monkeypatch, model, *extra, script="restraint", history=True):
+    if history:
+        write_history(ev, model, script)
     monkeypatch.setattr(sys, "argv", ["x", "--model", str(model), "--name", "t", "--write-gate", *extra])
     getattr(ev, script).main()
     return json.loads(ev.gate.read_text())["models"][f"{script}_classifier.onnx"]
@@ -370,6 +382,9 @@ def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
     assert e["manifest_sha256"] == _sha((ev.dir / "restraint_manifest.jsonl").read_bytes())
     assert "PARTIAL 0/0, restraint not visible 2/2" in capsys.readouterr().out
     _crops(ev, (200, 10, "OPEN"), (5, 245, "PARTIAL"))
+    with pytest.raises(SystemExit, match="choose another --name"):  # other data under the same name
+        _run(ev, monkeypatch, m)
+    (ev.restraint.REPORTS / "restraint_t.json").unlink()
     e = _run(ev, monkeypatch, m)
     assert not e["passed"] and e["false_secure_human"] == e["false_secure_human_partial"] == 5
 
@@ -387,6 +402,76 @@ def test_gate_scores_logits_like_the_app_does(ev, monkeypatch):
     assert not e["passed"] and e["false_secure_human"] == 200
     p = _model(ev.dir / "p.onnx", [0, 0], [-1, 2], softmax=False)
     assert np.allclose(ev.phone.onnx_p(p, ev.C.load_real("restraint")["val"]), 1 / (1 + np.exp(-3)))
+
+
+SCORES = {"restraint": DARK_OPEN_BRIGHT_LOCKED, "phone": ([-1, 1], [0, 0])}
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone"])
+def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkeypatch, script):
+    label = {"restraint": "OPEN", "phone": "no_phone"}[script]
+    m = _model(ev.dir / "m.onnx", *SCORES[script])
+    recs = _crops(ev, (4, 10, label), (3, 10, label, "train"), task=script)
+    with pytest.raises(SystemExit, match="nobody can tell which pictures"):
+        _run(ev, monkeypatch, m, script=script, history=False)
+    write_history(ev, m, script)
+    for r in recs:  # after training, one trained picture is moved to test
+        if r["split"] == "train":
+            r["split"] = "test"
+            break
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    with pytest.raises(SystemExit, match="1 test pictures, or others .* were train or val"):
+        _run(ev, monkeypatch, m, script=script, history=False)
+    assert not ev.gate.exists()
+
+
+def test_list_of_seen_pictures_covers_the_earlier_model_and_only_the_exact_file(ev, tmp_path):
+    from train import run_record as R
+
+    def pic(i, group):
+        return ev.C.Sample("x", 0, "real", "human", group, f"r{i}", sha256=f"{i:064x}")
+
+    def run(name, train, val, init=None):
+        out = tmp_path / "runs" / name
+        out.mkdir(parents=True)
+        (out / "best.pt").write_bytes(name.encode())
+        (out / "m.onnx").write_bytes(name.encode() + b"onnx")
+        R.write_seen(out, {"train": train, "val": val}, out / "m.onnx", tmp_path / "runs", init)
+        return out
+
+    def check(out, test, val, model=None):
+        model = model or out / "m.onnx"
+        R.require_honest_test("belt", model, _sha(model.read_bytes()), {"test": test, "val": val}, tmp_path / "runs")
+
+    val = [pic(9, "day2")]
+    first = run("first", [pic(1, "day1")], val)
+    second = run("second", [pic(2, "day3")], val, first / "best.pt")
+    check(second, [pic(3, "day4")], val)
+    copy = tmp_path / "copy.onnx"  # models/ holds a plain copy: found by its hash
+    copy.write_bytes((second / "m.onnx").read_bytes())
+    check(second, [pic(3, "day4")], val, copy)
+    with pytest.raises(SystemExit, match="were train or val"):
+        check(second, [pic(4, "day1")], val)  # another picture of a day only the first model saw
+    with pytest.raises(SystemExit, match="val pictures are not the ones"):
+        check(second, [pic(3, "day4")], [*val, pic(5, "day5")])
+    third = run("third", [pic(2, "day3")], [pic(1, "day1")], first / "best.pt")  # val is what the first model learned
+    with pytest.raises(SystemExit, match="1 val pictures"):
+        check(third, [pic(3, "day4")], [pic(1, "day1")])
+    (first / R.SEEN).unlink()
+    lost = run("lost", [pic(2, "day3")], val, first / "best.pt")
+    after = run("after", [pic(2, "day3")], val, lost / "best.pt")  # "not known" is passed on
+    for out in (lost, after):
+        with pytest.raises(SystemExit, match="went on from a model without such a list"):
+            check(out, [pic(3, "day4")], val)
+    (second / "m.onnx").write_bytes(b"another model")
+    with pytest.raises(SystemExit, match="no list belongs to this exact file"):
+        check(second, [pic(3, "day4")], val)
+
+
+def test_every_trainer_writes_the_list():
+    for task in ("belt", "restraint", "phone"):
+        text = (Path(__file__).resolve().parents[3] / "training" / "train" / f"train_{task}.py").read_text(encoding="utf-8")
+        assert text.count("run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)") == 1
 
 
 def test_model_with_the_wrong_number_of_scores_is_not_evaluated(ev, monkeypatch):
