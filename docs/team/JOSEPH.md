@@ -75,6 +75,21 @@ It counts down, films 20 seconds without sound and saves to `data/footage/` (git
 the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
 or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
+### Filming a whole day
+This walks you through all 7 clips of one setup (bar up, halfway and down, each with the belt off and on, plus a phone). It
+tells you what to do, and you can film a clip again or stop and carry on later:
+```bash
+.venv/bin/python scripts/film_day.py film --day 1 --setup 1
+```
+Change people, clothes or light, then use `--setup 2`, and so on. Day 1 is for training, day 2 for checking and day 3 for the
+final test. They must be three different dates, and it refuses to mix them. It keeps the seat map with each setup.
+
+Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
+```bash
+.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
+```
+Those labels are only suggestions. A person must still confirm every picture in the label tool.
+
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
 - Pick three filming days, and who brings the chairs, bars, belts and tripod.

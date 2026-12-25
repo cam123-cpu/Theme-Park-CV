@@ -1,0 +1,167 @@
+"""Films every training clip of one setup in order, then imports a whole day with the right labels.
+
+    .venv/bin/python scripts/film_day.py film --day 1 --setup 1
+    .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
+
+(Windows: .venv\\Scripts\\python.) One "setup" is the same people, clothes and light. Stop the demo first and draw the
+seats in it before you film. Stop any time with q and run the same command again: it carries on where you were.
+Day 1 is for training, day 2 for checking, day 3 for the final test. They must be three different dates.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import bench
+import record
+
+SPLIT = {1: "train", 2: "val", 3: "test"}
+BAR = {"up": "OPEN", "half": "PARTIAL", "down": "CLOSED_UNVERIFIED"}  # file name -> label of import_footage.py
+BELT = {"off": "UNBUCKLED", "on": "BUCKLED"}
+# Every bar position with both belt states: if the belt were only ever off while the bar is up, the AI would learn that.
+SHOTS = {
+    "bar-up_belt-off": "Bar UP, belt OFF",
+    "bar-up_belt-on": "Bar UP, belt ON",
+    "bar-half_belt-off": "Bar HALFWAY, belt OFF",
+    "bar-half_belt-on": "Bar HALFWAY, belt ON",
+    "bar-down_belt-off": "Bar DOWN, belt OFF",
+    "bar-down_belt-on": "Bar DOWN, belt ON",
+    "bar-down_belt-on_phone": "Bar DOWN, belt ON, and hold a PHONE in your hand",
+}
+CLIP = re.compile(r"day([1-3])_setup(\d+)_bar-(up|half|down)_belt-(off|on)(_phone)?")
+
+
+def seats_path(day: int, setup: int) -> Path:
+    return record.FOLDER / f"day{day}_setup{setup:02d}_seats.json"
+
+
+def read_note(path: Path) -> dict:
+    """The seat map of one setup plus its filming date."""
+    try:
+        note = json.loads(path.read_text(encoding="utf-8"))
+        datetime.date.fromisoformat(note["filmed_on"])
+        if not note["seats"]:
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError(f"{path} is damaged. Film that setup again under a new setup number") from None
+    return note
+
+
+def start_setup(day: int, setup: int, today: str) -> None:
+    """Keeps the seat map with the clips it belongs to, and refuses mixes that would spoil the test."""
+    for path in sorted(record.FOLDER.glob("day*_setup*_seats.json")):
+        other = int(path.name[3])
+        if other != day and read_note(path)["filmed_on"] == today:
+            raise ValueError(f"today is already filming day {other}. Days 1, 2 and 3 must be different dates")
+    drawn = bench.BENCH_DIR / "seats.json"
+    if not drawn.is_file():
+        raise ValueError("there is no seat map yet. Draw the seats in the demo first (JOSEPH.md, step 2)")
+    seats = bench.read_seats(drawn)
+    mine = seats_path(day, setup)
+    if mine.is_file():
+        old = read_note(mine)
+        if old["filmed_on"] != today or any(old.get(k) != seats.get(k) for k in ("width", "height", "seats")):
+            raise ValueError(f"setup {setup} was filmed on another date or with other seats. Use a new --setup number")
+        return
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text(json.dumps({**seats, "filmed_on": today}), encoding="utf-8")
+
+
+def film(a: argparse.Namespace) -> int:
+    try:
+        start_setup(a.day, a.setup, datetime.date.today().isoformat())
+    except ValueError as e:
+        print(f"Cannot film: {e}.", file=sys.stderr)
+        return 1
+    print("Film only if everyone in view has signed the consent form. Every seat does the same thing in each clip.")
+    for n, (shot, words) in enumerate(SHOTS.items(), 1):
+        name = f"day{a.day}_setup{a.setup:02d}_{shot}"
+        path = record.FOLDER / f"{name}.mp4"
+        if path.exists():
+            print(f"{n}/{len(SHOTS)} {words}: already filmed.")
+            continue
+        while True:
+            answer = input(f"\n{n}/{len(SHOTS)} {words}\nEnter = film, s = skip, q = stop: ").strip().lower()
+            if answer == "q":
+                print("Stopped. Run the same command again to carry on.")
+                return 0
+            if answer == "s":
+                break
+            if answer:
+                continue
+            if record.main([name, "--seconds", str(a.seconds), "--camera", str(a.camera)]) != 0:
+                continue
+            if input("Enter = keep it, r = film it again: ").strip().lower() != "r":
+                break
+            path.unlink()  # the clip this loop just made
+    done = sum((record.FOLDER / f"day{a.day}_setup{a.setup:02d}_{s}.mp4").exists() for s in SHOTS)
+    todo = "run this again for the missing clips, or" if done < len(SHOTS) else ""
+    print(f"\nSetup {a.setup}: {done} of {len(SHOTS)} clips. Next: {todo} change clothes, light or people and use "
+          f"--setup {a.setup + 1}.".replace("  ", " "))  # fmt: skip
+    return 0
+
+
+def import_commands(day: int, consent_ref: str, ride: str) -> list[list[str]]:
+    """One import_footage.py command per clip. Raises ValueError before anything is imported."""
+    found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
+    if not found:
+        raise ValueError(f"there are no clips of day {day} in {record.FOLDER}")
+    out = []
+    for path in found:
+        m = CLIP.fullmatch(path.stem)
+        if not m:
+            print(f"Skipped {path.name}: it was not filmed with film_day.py, so import it by hand.")
+            continue
+        seats = seats_path(day, int(m[2]))
+        out.append([
+            sys.executable, str(bench.REPO / "training" / "data" / "import_footage.py"), str(path),
+            "--seats", str(seats), "--ride", ride, "--day", read_note(seats)["filmed_on"], "--camera", "cam1",
+            "--split", SPLIT[day], "--consent-ref", consent_ref, "--state", BAR[m[3]], "--belt-state", BELT[m[4]],
+        ])  # fmt: skip
+    return out
+
+
+def import_day(a: argparse.Namespace) -> int:
+    try:
+        commands = import_commands(a.day, a.consent_ref, a.ride)
+    except ValueError as e:
+        print(f"Cannot import: {e}.", file=sys.stderr)
+        return 1
+    for n, command in enumerate(commands, 1):
+        print(f"{n}/{len(commands)} {Path(command[2]).name}", flush=True)
+        if subprocess.run(command, cwd=bench.REPO).returncode != 0:
+            print("Stopped at this clip. Fix it and run the same command again: nothing is imported twice.", file=sys.stderr)
+            return 1
+    print(f"Imported {len(commands)} clips into '{SPLIT[a.day]}'. The labels are only suggestions: a person must confirm "
+          "every picture with training/label_tool/server.py.")  # fmt: skip
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Film and import one day of training clips.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    f = sub.add_parser("film", help="film every clip of one setup, one after the other")
+    f.add_argument("--setup", type=int, required=True, choices=range(1, 100), metavar="1-99")
+    f.add_argument("--seconds", type=int, default=20, choices=range(5, 121), metavar="5-120")
+    f.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
+    i = sub.add_parser("import", help="import every clip of one day with the labels from the file names")
+    i.add_argument("--consent-ref", required=True, help="number of the signed consent forms, never a name")
+    i.add_argument("--ride", default="mock-seat")
+    for p in (f, i):
+        p.add_argument("--day", type=int, required=True, choices=sorted(SPLIT))
+    a = ap.parse_args(argv)
+    try:
+        return film(a) if a.command == "film" else import_day(a)
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped. Run the same command again to carry on.")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
