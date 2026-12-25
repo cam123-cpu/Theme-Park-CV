@@ -1,0 +1,161 @@
+{
+ "task": "belt",
+ "name": "t3_b2",
+ "round": 0,
+ "time": "2026-12-24T15:19:34",
+ "model": "data/runs/t3_b2/belt_classifier.onnx",
+ "model_sha256": "e38702df43dab8b40625e8ca302b17f163453470cbb68bcf0e02f35f5d558adb",
+ "data": {
+  "val": {
+   "listed": 0,
+   "found": 0,
+   "missing": 0
+  }
+ },
+ "split": "SYNTHETIC crops of t2_b2 (not real accuracy)",
+ "threshold": 0.95,
+ "threshold_rule": "at least 0.95 (real val has no human-labelled UNBUCKLED crops)",
+ "threshold_works": true,
+ "human": {
+  "n": 0
+ },
+ "overall": {
+  "n": 1000,
+  "class_support": {
+   "UNBUCKLED": 30,
+   "BUCKLED": 36,
+   "NOT_VISIBLE": 934
+  },
+  "false_buckled": {
+   "called_buckled": 0,
+   "n": 30,
+   "rate": 0.0,
+   "upper95": 0.09503385285530415,
+   "groups_with_any": 0,
+   "n_groups": 30,
+   "groups_upper95": 0.09503385285530415
+  },
+  "not_visible_called_buckled": {
+   "called_buckled": 0,
+   "n": 934,
+   "rate": 0.0,
+   "upper95": 0.0032022838510678666,
+   "groups_with_any": 0,
+   "n_groups": 934,
+   "groups_upper95": 0.0032022838510678666
+  },
+  "buckled_accepted": {
+   "called_buckled": 0,
+   "n": 36,
+   "rate": 0.0,
+   "upper95": 0.07984650951989443,
+   "groups_with_any": 0,
+   "n_groups": 36,
+   "groups_upper95": 0.07984650951989443
+  },
+  "buckled_called_unbuckled": 0,
+  "unbuckled_raised": 2,
+  "acc": 0.698,
+  "bal_acc_present_classes": 0.5005829169640733,
+  "per_class": {
+   "UNBUCKLED": {
+    "support": 30,
+    "precision": 0.10526315789473684,
+    "recall": 0.2
+   },
+   "BUCKLED": {
+    "support": 36,
+    "precision": 0.0860655737704918,
+    "recall": 0.5833333333333334
+   },
+   "NOT_VISIBLE": {
+    "support": 934,
+    "precision": 0.9599427753934192,
+    "recall": 0.7184154175588865
+   }
+  },
+  "confusion": {
+   "rows_true_cols_pred": [
+    "UNBUCKLED",
+    "BUCKLED",
+    "NOT_VISIBLE"
+   ],
+   "matrix": [
+    [
+     6,
+     9,
+     15
+    ],
+    [
+     2,
+     21,
+     13
+    ],
+    [
+     49,
+     214,
+     671
+    ]
+   ]
+  },
+  "ece": 0.11146229922771454
+ },
+ "by_label_source": {},
+ "false_buckled_by_belt_mode": {
+  "behind": {
+   "called_buckled": 0,
+   "n": 3,
+   "rate": 0.0,
+   "upper95": 0.6315968501359613,
+   "groups_with_any": 0,
+   "n_groups": 3,
+   "groups_upper95": 0.6315968501359613
+  },
+  "draped": {
+   "called_buckled": 0,
+   "n": 15,
+   "rate": 0.0,
+   "upper95": 0.1810362725220847,
+   "groups_with_any": 0,
+   "n_groups": 15,
+   "groups_upper95": 0.1810362725220847
+  },
+  "hanging": {
+   "called_buckled": 0,
+   "n": 4,
+   "rate": 0.0,
+   "upper95": 0.5271291954984122,
+   "groups_with_any": 0,
+   "n_groups": 4,
+   "groups_upper95": 0.5271291954984122
+  },
+  "lying": {
+   "called_buckled": 0,
+   "n": 3,
+   "rate": 0.0,
+   "upper95": 0.6315968501359613,
+   "groups_with_any": 0,
+   "n_groups": 3,
+   "groups_upper95": 0.6315968501359613
+  },
+  "near_miss": {
+   "called_buckled": 0,
+   "n": 2,
+   "rate": 0.0,
+   "upper95": 0.7763932022500211,
+   "groups_with_any": 0,
+   "n_groups": 2,
+   "groups_upper95": 0.7763932022500211
+  },
+  "sat_on": {
+   "called_buckled": 0,
+   "n": 3,
+   "rate": 0.0,
+   "upper95": 0.6315968501359613,
+   "groups_with_any": 0,
+   "n_groups": 3,
+   "groups_upper95": 0.6315968501359613
+  }
+ },
+ "says_buckled": false
+}

@@ -92,6 +92,44 @@ in the report):
 
 The model raised no false positives on any clip and also found no phone on any clip.
 
+## Task 5 experiments
+**Result: it did not get better. `p1` stays the phone model.** Nothing in `models/` or `gate.json` changed.
+Every model was scored by the same script on the same REAL val crops (`training/eval/val_compare.py`): 1,343
+crops, 124 with a phone; 563 are cut like the runtime wrist crops, 82 of those with a phone. All trained on
+the same 6,814 crops (626 phone). Labels are `open_images_bbox`; **none was checked by a person for this task.**
+
+"Score" is the selection score: the mean of the balanced accuracy on all val crops and on the wrist-style ones.
+The last column compares with `p1` on the same crops, resampling 592 photo groups 5,000 times
+(`training/eval/val_noise.py`, `reports/val_noise_phone.json`). An interval that contains 0 is not a real difference.
+
+| run | one change from `p1` | score | TP / FP / FN @0.9 | precision / recall @0.9 | score difference to `p1` (95 % interval) |
+|---|---|---|---|---|---|
+| **before: `p1` (shipped)** | - | 0.872 | 69 / 22 / 55 | 0.76 / 0.56 | - |
+| `p2` (earlier) | more weight on wrist crops, more low-res | 0.875 | 70 / 27 / 54 | 0.72 / 0.56 | +0.003 (-0.035 to +0.042) |
+| `p3_noisy03` (earlier) | less weight on noisy positives | 0.860 | 82 / 29 / 42 | 0.74 / 0.66 | -0.012 (-0.046 to +0.022) |
+| `t5_phone_base` | no intended change (but see the epoch rule below) | 0.873 | 68 / 12 / 56 | 0.85 / 0.55 | +0.001 (-0.030 to +0.033) |
+| `t5_phone_deg` | camera degradation on half the crops (`--degrade-p 0.5`) | 0.875 | 71 / 14 / 53 | 0.84 / 0.57 | +0.003 (-0.025 to +0.031) |
+| `t5_phone_lpft` | one warm-up epoch of the last layers only (`--lpft-epochs 1`) | 0.875 | 69 / 18 / 55 | 0.79 / 0.56 | +0.003 (-0.034 to +0.042) |
+| `t5_phone_focal` | focal loss | - | - | - | **incomplete**: a Windows restart stopped it after 6 epochs; not exported or compared |
+| `t5_phone_focal2` | focal loss (`--loss focal`), rerun from scratch | 0.860 | 66 / 11 / 58 | 0.86 / 0.53 | -0.012 (-0.047 to +0.023) |
+
+* **No run can be told apart from `p1`.** Every interval contains 0. The largest gain (0.003) is about a tenth
+  of the interval's half-width.
+* **Fewer false alarms are not a win either.** `t5_phone_base`, trained again without an intended recipe change, went from
+  22 to 12 false positives. The changed runs have 11 to 18, about the same range. This is not proven to be chance alone:
+  the seed of `p1` was not recorded, and its best epoch was chosen by the balanced accuracy on all val crops, not by
+  the score above. The augmentation is also not fully seeded. New runs record their seed.
+* One repeat does not measure how much chance matters. No run with a different seed was made.
+* These val scores are slightly too good for every run, because the best epoch was chosen on the same val set.
+* **The test set was not used**, because the final pick is still the shipped model. Its test numbers above are
+  unchanged. So it is also not known whether a Task 5 run finds any of the 41 phones in our own clips.
+* The exact command of the interrupted run was not saved. The rerun used the trainer's defaults plus
+  `--loss focal`, the same as the other Task 5 runs.
+* Built but **not trained, so no result**: `--zoomout-p` (whole crop smaller and off-centre) and
+  `--crop-min-area` (a gentler random crop that cuts fewer phones out of positives). Both are off by default.
+
+What would help most is human-labelled wrist crops from our own camera, not another recipe.
+
 ## Honest conclusions
 * On Open Images-style hand crops the model is useful (precision ≈ 0.87, recall ≈ 0.70 at 0.9).
 * **On crops from our own demo clips it finds nothing.** At threshold 0.5 it recovers 1 of 41 positives

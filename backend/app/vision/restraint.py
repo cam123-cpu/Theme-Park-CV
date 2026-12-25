@@ -275,10 +275,11 @@ class OnnxRestraintClassifier:
         self.name = f"onnx:{self.model_path.name}"
         self.classes = self._validate_output()
         # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
+        self.sha256 = hashlib.sha256(model_bytes).hexdigest()
         g = restraint_gate(
             self.model_path,
             Path(gate_path) if gate_path is not None else None,
-            file_sha256=hashlib.sha256(model_bytes).hexdigest(),
+            file_sha256=self.sha256,
         )
         if g.passed and g.threshold is not None and g.threshold < min_confidence:
             g = GateDecision(True, float(min_confidence), g.reason + f" (threshold raised to {min_confidence:.2f})")

@@ -1,0 +1,175 @@
+{
+ "name": "t7_back_to_back",
+ "time": "2026-12-24T16:40:28",
+ "computer": {
+  "computer_model": "LENOVO 83UL",
+  "cpu": "Intel(R) Core(TM) Ultra 7 355",
+  "logical_cpus": 8,
+  "power": "plugged in",
+  "os": "Windows 11",
+  "python": "3.13.17",
+  "onnxruntime": "1.32.0",
+  "opencv": "5.1.0",
+  "threads_per_model": 1
+ },
+ "models": {
+  "restraint": {
+   "file": "models/restraint_classifier.onnx",
+   "sha256": "da1457eecdcc131f2d0c6e9b8623c87bcac633f55c06aac291c74d6cfdd0d06a"
+  },
+  "belt": {
+   "file": "data/runs/t3_b2/belt_classifier.onnx",
+   "sha256": "e38702df43dab8b40625e8ca302b17f163453470cbb68bcf0e02f35f5d558adb"
+  },
+  "phone": {
+   "file": "models/phone_classifier.onnx",
+   "sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405"
+  }
+ },
+ "seconds_per_run": 60.0,
+ "pace_ms": 0.0,
+ "not_included": "person detector, pose, tracking, reading the video",
+ "ms": {
+  "restraint": {
+   "n": 31882,
+   "median": 1.43,
+   "p90": 2.37,
+   "p95": 2.56,
+   "p99": 2.82,
+   "slowest": 17.02
+  },
+  "belt": {
+   "n": 31882,
+   "median": 1.41,
+   "p90": 2.34,
+   "p95": 2.53,
+   "p99": 2.8,
+   "slowest": 16.13
+  },
+  "phone": {
+   "n": 31882,
+   "median": 1.08,
+   "p90": 1.88,
+   "p95": 2.06,
+   "p99": 2.29,
+   "slowest": 15.98
+  },
+  "two_seats": {
+   "n": 15941,
+   "median": 7.91,
+   "p90": 13.14,
+   "p95": 14.24,
+   "p99": 15.38,
+   "slowest": 25.99
+  },
+  "restraint_model_only": {
+   "n": 15941,
+   "median": 0.77,
+   "p90": 1.31,
+   "p95": 1.42,
+   "p99": 1.6,
+   "slowest": 17.03
+  },
+  "belt_model_only": {
+   "n": 15941,
+   "median": 0.76,
+   "p90": 1.31,
+   "p95": 1.42,
+   "p99": 1.58,
+   "slowest": 11.35
+  },
+  "phone_model_only": {
+   "n": 15941,
+   "median": 0.7,
+   "p90": 1.29,
+   "p95": 1.41,
+   "p99": 1.58,
+   "slowest": 13.41
+  }
+ },
+ "target_ms": 50.0,
+ "two_seats_under_target": {
+  "median": true,
+  "p95": true,
+  "p99": true,
+  "slowest": true
+ },
+ "two_seats_rounds_at_or_over_target": 0,
+ "runs": [
+  {
+   "two_seats": {
+    "n": 5882,
+    "median": 7.51,
+    "p90": 8.34,
+    "p95": 10.51,
+    "p99": 14.6,
+    "slowest": 17.21
+   },
+   "first_round_ms": 8.3,
+   "load_all_models_ms": 307.9,
+   "other_programs_cpu_percent": 9.5,
+   "median_by_tenth_of_the_run": [
+    7.5,
+    7.49,
+    7.48,
+    7.47,
+    7.48,
+    7.53,
+    7.5,
+    8.0,
+    7.47,
+    7.79
+   ]
+  },
+  {
+   "two_seats": {
+    "n": 5351,
+    "median": 7.98,
+    "p90": 11.44,
+    "p95": 14.11,
+    "p99": 15.54,
+    "slowest": 25.99
+   },
+   "first_round_ms": 8.42,
+   "load_all_models_ms": 644.3,
+   "other_programs_cpu_percent": 23.4,
+   "median_by_tenth_of_the_run": [
+    7.91,
+    8.01,
+    7.94,
+    8.16,
+    7.99,
+    8.05,
+    7.95,
+    7.9,
+    7.97,
+    8.03
+   ]
+  },
+  {
+   "two_seats": {
+    "n": 4708,
+    "median": 8.3,
+    "p90": 14.2,
+    "p95": 14.69,
+    "p99": 16.17,
+    "slowest": 24.69
+   },
+   "first_round_ms": 8.31,
+   "load_all_models_ms": 648.2,
+   "other_programs_cpu_percent": 48.6,
+   "median_by_tenth_of_the_run": [
+    7.95,
+    8.11,
+    8.2,
+    9.46,
+    8.38,
+    9.94,
+    8.11,
+    8.08,
+    8.72,
+    13.81
+   ]
+  }
+ ]
+}
