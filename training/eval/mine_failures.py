@@ -187,7 +187,7 @@ def recorded_facts(r: dict, synth: bool) -> dict[str, bool]:
         "low resolution (under 70 px)": (r.get("src_px") or 999) < 70, "empty seat": r.get("rider") is False,
         "part of the bar covered": vis is not None and 0 < vis < 0.8, "bag on lap": bool(r.get("bag_on_lap")),
         "shirt edge over the belt": bool(r.get("hem")), "lap bar over the belt": bool(r.get("lapbar")),
-        "belt was drawn but is hidden": r.get("label") == "NOT_VISIBLE" and bool(r.get("label_changed_from")),
+        "drawn, but then hidden from view": r.get("label") == "NOT_VISIBLE" and bool(r.get("label_changed_from")),
     }
 
 
@@ -236,11 +236,12 @@ def pattern_lines(what: str, rows: list[dict]) -> list[str]:
     out = [f"  {what} more often: {r['condition']}: {rate(r['wrong'], r['n'])}, others {rate(r['others_wrong'], r['others_n'])}"
            for r in rows if r["verdict"] == "more often"]
     none = [r for r in rows if r["verdict"] == "no clear difference"]
-    few = [f"{r['condition']} (n={min(r['n'], r['others_n'])})" for r in rows if r["verdict"] == "too few"]
+    few = sorted((min(r["n"], r["others_n"]), r["condition"]) for r in rows if r["verdict"] == "too few")[::-1]
     if not out and none:
         out = [f"  {what}: no pattern found in {len(none)} conditions with enough pictures. That does not prove there is none."]
     if few:
-        out.append(f"  {what}: too few pictures or photos to tell: {', '.join(few)}")
+        out.append(f"  {what}: too few pictures or photos to tell: "
+                   + ", ".join(f"{name} (n={n})" for n, name in few[:8]) + (f", and {len(few) - 8} more" if len(few) > 8 else ""))
     return out
 
 
@@ -292,9 +293,9 @@ def analyse(task: str, where: str, synth: bool, samples: list, net, thr: float, 
                      "The confident ones are the first to check by hand. Nothing here changes a label.")
     tiles, listed = [], []
     for rank, i in enumerate(order, 1):
-        s, says = ok[i], f"says {t.classes[j['pred'][i]]} {j['conf'][i]:.2f}"
+        s, says = ok[i], f"says {t.classes[j['pred'][i]]} {math.floor(j['conf'][i] * 100) / 100:.2f}"
         if rank <= max_tiles:
-            note = "  below limit" if task == "phone" and y[i] == 1 and j["pred"][i] == 1 else ""
+            note = f" < {thr:g}" if task == "phone" and y[i] == 1 and j["pred"][i] == 1 else ""
             tiles.append((C.read_image(s), [f"true {t.classes[y[i]]}", says + note, f"#{rank} {SOURCE_TEXT.get(s.label_source, '?')}"], bool(danger[i])))
         listed.append({"n": rank, "id": s.rid, "true": t.classes[y[i]], "says": t.classes[j["pred"][i]], "confidence": round(float(j["conf"][i]), 3),
                        "dangerous": bool(danger[i]), "label_source": s.label_source, "scores": [round(float(v), 3) for v in p[i]]})
