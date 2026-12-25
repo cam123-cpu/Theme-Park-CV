@@ -12,6 +12,8 @@ The consent form at the end is printed separately, one per person.
 - [ ] **Safety:** nobody is ever locked in. The rider can push the bar up with one hand and unbuckle alone. Anyone can stop
       at any time, no reason needed.
 - [ ] Chairs and tripod sit on their **tape marks**. The seat is the same one as on every other filming day.
+- [ ] **No plain wall behind the chairs.** The app can mistake a plain wall for a covered camera. Hang a patterned
+      blanket or posters behind the chairs **before** drawing the seats, and leave them there all day.
 - [ ] Phone camera: 1080p, landscape, Settings > Camera > Formats > **Most Compatible**, no zoom, Do Not Disturb on.
       Tap and hold the screen to **lock focus and exposure** (AE/AF LOCK).
 - [ ] Film a 5-second **test clip**: both bars and both buckles are fully in the picture with the bar up and down.
@@ -32,7 +34,8 @@ The consent form at the end is printed separately, one per person.
                                                 -------------- floor (tape marks) -----
 ```
 
-High and in front, angled down, the same distance from both seats. Never move the tripod during a day.
+High and in front, angled down, the same distance from both seats. Behind the chairs: a patterned blanket or posters,
+never a plain wall. Never move the tripod during a day.
 If it moves even a little, redraw the seats with `training/label_tool/seats.html` before importing.
 
 ## The 9 clips of every setup

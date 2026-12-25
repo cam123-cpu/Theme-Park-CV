@@ -69,6 +69,12 @@ def test_camera_drawing_is_there(text):
     assert "SEEN FROM ABOVE" in text and "SEEN FROM THE SIDE" in text
 
 
+def test_warns_against_a_plain_wall(text):
+    checklist = text.split("## Before anyone sits down", 1)[1].split("\n## ", 1)[0]
+    assert "No plain wall behind the chairs" in checklist and "covered camera" in checklist
+    assert "patterned" in checklist and "before** drawing the seats" in checklist
+
+
 def test_consent_form_is_a_blank_template(text):
     form = text.split("## Consent form", 1)[1]
     assert "18 or older" in form and "Signature: ____" in form and "Printed name: ____" in form
