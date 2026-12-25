@@ -1,0 +1,58 @@
+import { expect, test } from "./fixtures";
+
+// The bench demo screen on the sample clip that is in the repo: no webcam and no trained models needed.
+const bench = process.env.CTD_BENCH_URL;
+test.skip(!bench, "needs an app started with config/rides/webcam_bench.yaml (CTD_BENCH_URL)");
+
+test("bench screen: live picture and seats, a frozen or lost picture is never shown as live", async ({
+  page,
+  request,
+}) => {
+  const run = await request.post(`${bench}/api/runs`, {
+    data: { mode: "VIDEO", video_source: "sample:synthetic_station" },
+  });
+  expect(run.status(), await run.text()).toBe(201);
+  await page.goto(`${bench}/?view=bench`);
+
+  // Always labelled as a demo, with both chairs and all three readings.
+  await expect(page.locator(".bench-banner")).toHaveText("BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION");
+  for (const id of ["C1-R1-S1", "C1-R1-S2"]) {
+    const seat = page.getByRole("region", { name: `Seat ${id}` });
+    await expect(seat.locator("dt")).toHaveText(["Lap bar", "Belt", "Phone"], { timeout: 20_000 });
+    // Real answers, not "Can't see" on every line. "No model yet" is normal without trained models.
+    const answers = [/^(No model yet|Bar |Not sure)/, /^(No model yet|Belt |Not sure)/, /phone/i];
+    await expect(seat.locator(".bench-text")).toHaveText(answers);
+  }
+
+  // The picture is shown and keeps changing.
+  const video = page.locator(".bench-video");
+  const img = page.getByRole("img", { name: "Annotated camera stream" });
+  await expect(img).toBeVisible();
+  await expect(video).not.toHaveClass(/is-stale/);
+  const first = await img.getAttribute("src");
+  await expect(img).not.toHaveAttribute("src", first!);
+
+  // The same picture again and again: marked frozen although every request succeeds. Then it recovers.
+  const frames = "**/api/video/frame.jpg*";
+  const frozen = page.getByText("Picture frozen. Reconnecting…");
+  const same = await request.get(`${bench}/api/video/frame.jpg`);
+  const reply = { status: 200, headers: same.headers(), body: await same.body() };
+  await page.route(frames, (r) => r.fulfill(reply));
+  await expect(frozen).toBeVisible();
+  await expect(video).toHaveClass(/is-stale/);
+  await page.unroute(frames);
+  await expect(frozen).toBeHidden();
+  await expect(video).not.toHaveClass(/is-stale/);
+
+  // No picture at all: also marked.
+  await page.route(frames, (r) => r.abort());
+  await expect(frozen).toBeVisible();
+  await page.unroute(frames);
+  await expect(frozen).toBeHidden();
+
+  // A bench run never gets to all clear.
+  await expect(page.getByRole("button", { name: /Confirm all clear/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Dispatch/ })).toBeDisabled();
+  const now = await (await request.get(`${bench}/api/runs/current`)).json();
+  expect(now.decision).not.toBe("CLEAR");
+});

@@ -86,9 +86,18 @@ def face_blur_backend() -> str:
     return "haar+head-region" if _haar_cascade() is not None else "head-region"
 
 
+def box_top(bbox: BoxT, close_up: bool = False) -> BoxT:
+    """Where the head is in a person box. In a close-up the box holds little more than head and shoulders."""
+    x1, y1, x2, y2 = bbox
+    w, h = x2 - x1, y2 - y1
+    # Seated or standing, the head sits in the top ~30% of the person box.
+    depth = max(0.32 * h, min(h, 0.7 * w)) if close_up else 0.32 * h
+    return (x1 - 0.05 * w, y1 - 0.05 * h, x2 + 0.05 * w, y1 + depth)
+
+
 def head_region(box: AnnotationBox) -> BoxT:
     """Region to obscure for one person: from head keypoints if present, else top of bbox."""
-    x1, y1, x2, y2 = box.bbox
+    x1, _, x2, _ = box.bbox
     pts = [(k.x, k.y) for k in box.keypoints if k.name in HEAD_KPS and k.confidence >= 0.3]
     if len(pts) >= 2:
         arr = np.array(pts)
@@ -96,9 +105,7 @@ def head_region(box: AnnotationBox) -> BoxT:
         span = max(float(np.ptp(arr[:, 0])), float(np.ptp(arr[:, 1])), 0.12 * (x2 - x1), 12.0)
         half = 1.2 * span
         return (cx - half, cy - 1.3 * half, cx + half, cy + half)
-    w, h = x2 - x1, y2 - y1
-    # Seated or standing, the head sits in the top ~30% of the person box.
-    return (x1 - 0.05 * w, y1 - 0.05 * h, x2 + 0.05 * w, y1 + 0.32 * h)
+    return box_top(box.bbox, close_up=True)  # nothing says where the face is: cover more
 
 
 def _obscure(img: np.ndarray, region: BoxT) -> None:
@@ -131,11 +138,13 @@ def blur_faces_counted(frame_bgr: np.ndarray, persons: list[AnnotationBox]) -> t
             _obscure(out, (x - 0.1 * w, y - 0.15 * h, x + 1.1 * w, y + 1.1 * h))
             n += 1
     for p in persons:
-        _obscure(out, head_region(p))
+        head = head_region(p)
+        _obscure(out, head)
         if p.keypoints:
-            # Keypoints can be wrong (neighbour, odd crop): always obscure the box-top head
-            # region as well, so a bad pose can only add blur, never move it off the face.
-            _obscure(out, head_region(AnnotationBox(p.bbox, p.label, p.confidence, p.track_id, p.kind)))
+            # Keypoints can be wrong (neighbour, odd crop): always obscure the box-top head region as
+            # well, and more of it when the points are not where a head normally is.
+            middle = (head[1] + head[3]) / 2
+            _obscure(out, box_top(p.bbox, close_up=middle > box_top(p.bbox)[3]))
         n += 1
     return out, n
 

@@ -5,9 +5,9 @@ Implements ``app.domain.interfaces.FrameSource`` for video mode.
 
 Honesty rules baked in here (see docs/CV_PIPELINE.md):
 * Restraint comes from the restraint classifier; the default placeholder always
-  says UNKNOWN / 0.0. Belt likewise (belt.py: NOT_VISIBLE until a model exists). No gates are observed. The
-  train is NOT observed by this camera: present=False, aligned=False,
-  confidence 0.0 (the domain reports train alignment UNKNOWN -> HOLD).
+  says UNKNOWN / 0.0. Belt likewise (belt.py: NOT_VISIBLE without a model; BUCKLED only once it
+  passed its gate). No gates are observed. The train is NOT observed by this camera:
+  present=False, aligned=False, confidence 0.0 (the domain reports train alignment UNKNOWN -> HOLD).
 * A seat with no calibration polygon is omitted, so the domain marks it UNKNOWN.
 * EMPTY is reported with confidence 0.6, below occupancy_min_conf, so the domain
   reports UNKNOWN; the annotation says "UNKNOWN (no person detected 0.60)". A seat
@@ -91,7 +91,7 @@ from .motion import (
     pts_to_keypoints,
     to_coco17,
 )
-from .overlay import finite, provisional_seat_status, with_readings
+from .overlay import finite, provisional_seat_status, view_problem, with_readings
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
@@ -161,6 +161,10 @@ class PipelineSettings:
     # Webcam: consecutive failed reads tolerated before the capture is declared FAILED.
     webcam_read_retries: int = 30
     webcam_retry_wait_s: float = 0.05
+    webcam_give_up_s: float = 2.0  # a Mac waits 1 s in every failed read, so counting tries is not enough
+    # After that, the webcam is opened again this often until it delivers a frame (camera health stays FAILED
+    # meanwhile, and checks must be started again afterwards). None = never.
+    webcam_reconnect_s: float | None = 2.0
     capture_join_timeout_s: float = 3.0
     # Decompression-bomb guard (pen test: an 8000x8000 solid-colour MP4 of 1.4 MB drove
     # RSS to 2.4 GB because max_width downscaling happens only after a full decode).
@@ -207,6 +211,16 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
     return g.std(axis=(1, 3)) < std_threshold
 
 
+def picture_quality(frame: np.ndarray, s: PipelineSettings) -> tuple[np.ndarray, float, np.ndarray, int]:
+    """(small gray picture, light score, grid of near-uniform blocks, block size). scripts/record.py uses it too,
+    so a clip is judged by the same rule as the live picture."""
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (160, max(1, int(round(160 * h / w)))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    block = max(4, int(round(s.occlusion_block_px)))
+    return gray, lighting_score(gray), uniform_block_map(gray, block, s.occlusion_std_threshold), block
+
+
 class _Capture(threading.Thread):
     """Background reader that keeps only the most recent frame."""
 
@@ -224,6 +238,8 @@ class _Capture(threading.Thread):
         max_height: int = 4096,
         max_pixels: int = 4096 * 2160,
         decode_threads: int = 0,
+        reconnect_s: float | None = None,
+        give_up_s: float = 2.0,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
@@ -231,8 +247,14 @@ class _Capture(threading.Thread):
         self.kind, self.target, self.loop, self.clock = kind, target, loop, clock
         self.read_retries = max(0, int(read_retries))
         self.retry_wait_s = retry_wait_s
+        self.give_up_s = give_up_s
+        self._delivered = False
+        self._failed_reads = 0
         self.join_timeout_s = join_timeout_s
-        self.failed = False  # capture thread gave up (exception or webcam retries exhausted)
+        self.reconnect_s = reconnect_s
+        self.failed = False  # no working capture (exception or webcam retries exhausted), until a frame arrives again
+        self.lost = False  # failed in a way that opening the webcam again may fix
+        self.reconnects = 0  # times a lost webcam came back
         self.transient_failures = 0  # webcam reads that failed but recovered
         self._release_lock = threading.Lock()
         self._released = False
@@ -263,7 +285,7 @@ class _Capture(threading.Thread):
             if self._released or self._cap is None:
                 return
             self._released = True
-            cap = self._cap
+            cap, self._cap = self._cap, None
         try:
             cap.release()
         except Exception as e:  # pragma: no cover - best effort
@@ -319,32 +341,52 @@ class _Capture(threading.Thread):
         if cap is None:
             self.opened = False
             return
-        self._cap = cap
+        self._read_until_lost(cap)
+        while self.lost and self.reconnect_s is not None and not self.stop_event.wait(self.reconnect_s):
+            first_error = self.error
+            try:
+                cap = self._open()
+            except Exception as e:
+                log.warning("webcam %s: reopening failed: %s", self.target, e)
+                cap = None
+            self.error = first_error  # why it was lost says more than "could not open"
+            if cap is not None:
+                self._read_until_lost(cap)
+
+    def _read_until_lost(self, cap: cv2.VideoCapture) -> None:
+        with self._release_lock:
+            self._cap, self._released = cap, False
         try:
             self._loop(cap)
         except Exception as e:
             log.exception("capture thread crashed")
             self.error = f"capture thread crashed: {type(e).__name__}: {e}"
             self.failed = True
+            self.lost = self.kind == "webcam"
         finally:
             self._release()
 
     def _read_webcam_with_retry(self, cap: cv2.VideoCapture) -> tuple[bool, np.ndarray | None]:
         """Webcams drop the odd read (USB hiccup, driver re-sync): retry before giving up."""
+        started = self.clock()
         ok, frame = cap.read()
         tries = 0
         while (not ok or frame is None) and tries < self.read_retries and not self.stop_event.is_set():
+            if self._delivered and self.clock() - started > self.give_up_s:
+                break  # not while it is still waking up: that can take longer
             tries += 1
             self.stop_event.wait(self.retry_wait_s)
             ok, frame = cap.read()
         if ok and frame is not None and tries:
             self.transient_failures += tries
+        self._failed_reads = tries + 1
         return ok, frame
 
     def _loop(self, cap: cv2.VideoCapture) -> None:
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
         self.nominal_fps = float(fps) if 1.0 <= fps <= 240.0 else (30.0 if self.kind == "webcam" else 25.0)
         self.opened = True
+        self._delivered = False  # has this opened camera sent a picture yet?
         period = 1.0 / self.nominal_fps
         next_due = self.clock()
         while not self.stop_event.is_set():
@@ -362,8 +404,8 @@ class _Capture(threading.Thread):
                     if self.kind == "file":
                         self.ended = True
                     else:
-                        self.error = f"webcam stopped delivering frames ({self.read_retries + 1} consecutive failed reads)"
-                        self.failed = True
+                        self.error = f"webcam stopped delivering frames ({self._failed_reads} consecutive failed reads)"
+                        self.failed = self.lost = True
                     break
             # Headers can lie: check every decoded frame too. Drop it (never published to the
             # pipeline) and fail the capture.
@@ -372,13 +414,21 @@ class _Capture(threading.Thread):
                 self.error = f"video source refused: {why or f'unexpected frame shape {shape}'} (decoded frame)"
                 log.warning("capture %s: %s", self.target, self.error)
                 self.failed = True
+                self.lost = False  # a picture this size is refused for good
                 break
+            self._delivered = True
             now = self.clock()
             # Single-slot hand-off: only the newest frame is kept, so frames never accumulate.
             with self.lock:
                 self.frame = frame
                 self.seq += 1
                 self.frame_wall = now
+                if self.lost:
+                    self.reconnects += 1
+                    self.failed = self.lost = False
+                    self.error = None
+                    self._read_times.clear()
+                    log.info("webcam %s is back", self.target)
                 self._read_times.append(now)
             if self.kind == "file":  # pace files at their native rate
                 next_due += period
@@ -464,6 +514,7 @@ class VideoSource:
         self.last_hand_crops = 0
         self._last_person_count = 0
         self._hand_rr: dict[str, int] = {}
+        self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
@@ -474,6 +525,8 @@ class VideoSource:
         self._frame_id = 0
         self._last_seq = 0
         self._last_seen_seq = 0
+        self._seen_reconnects = 0
+        self._loading_restarted = False  # tell the station with the next frame
         self.dropped_frames = 0  # LOST: captured frames overwritten before the pipeline ever saw them
         self.skipped_frames = 0  # BUDGET-SKIPPED: frames seen but not processed (max_process_fps)
         self._source_size: tuple[int, int] | None = None
@@ -500,7 +553,7 @@ class VideoSource:
             self._capture = _Capture(
                 kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s,
                 max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
-                decode_threads=s.decode_threads,
+                decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s, give_up_s=s.webcam_give_up_s,
             )  # fmt: skip
             self._capture.start()
         self.kind = kind
@@ -526,6 +579,12 @@ class VideoSource:
                 reason = "source ended (loop disabled)" if cap.ended else (cap.error or "no new frames")
                 return self._health_only(now, wall, CameraStatus.STALE, reason)
             return None
+        if cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
+            self._seen_reconnects = cap.reconnects
+            # The article engine still remembers the old ids: reusing one would hand a dismissed
+            # "false detection" to a different, real object.
+            self._restart_loading(restart_ids=False)
+            self._loading_restarted = True
         self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
             return None  # CPU budget: skip, newer frames keep arriving
@@ -546,16 +605,20 @@ class VideoSource:
         if ctype.lower() == "begin_checks" or (ctype.lower() == "operator_action" and action == "BEGIN_CHECKS"):
             self._loading_complete = True
             return {"ok": True, "message": "Loading complete: checks begin on the next frame"}
-        if ctype.lower() in ("begin_loading", "reset"):
-            self._loading_complete = False
-            self.person_tracker.reset()
-            self.object_tracker.reset()
-            self._pose_cache.reset()
-            self._trails.reset()
+        if ctype.lower() in ("begin_loading", "reset", "restart"):
+            self._restart_loading()
             return {"ok": True, "message": "Loading phase restarted; trackers reset"}
         if ctype.lower() in SIM_ONLY_COMMANDS:
             return {"ok": False, "message": f"'{ctype}' is a simulator-only command; not supported in video mode"}
         return {"ok": False, "message": f"unsupported video-mode command: {ctype or command!r}"}
+
+    def _restart_loading(self, restart_ids: bool = True) -> None:
+        """Forget who is on screen; the operator must begin checks again."""
+        self._loading_complete = False
+        self.person_tracker.reset(restart_ids=restart_ids)
+        self.object_tracker.reset(restart_ids=restart_ids)
+        self._pose_cache.reset()
+        self._trails.reset()
 
     def close(self) -> None:
         if self._closed:
@@ -658,6 +721,10 @@ class VideoSource:
         self._frame_id += 1
         fid = self._frame_id
         events: list[dict[str, Any]] = []
+        if self._loading_restarted:
+            self._loading_restarted = False
+            events.append({"type": "loading_restarted", "message": "Webcam is back. Check that it is the right camera and still points at the seats, "
+                           "then begin checks again"})
 
         # --- detection
         t0 = time.perf_counter()
@@ -711,16 +778,15 @@ class VideoSource:
         confirmed = [t for t in persons_vis if t.confirmed]
 
         # --- frame quality
-        small = cv2.resize(frame, (160, max(1, int(round(160 * h / w)))), interpolation=cv2.INTER_AREA)
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        light = lighting_score(gray)
-        block = max(4, int(round(s.occlusion_block_px)))
-        umap = uniform_block_map(gray, block, s.occlusion_std_threshold)
+        gray, light, umap, block = picture_quality(frame, s)
         global_occ = float(umap.mean())
         small_scale = gray.shape[1] / w
 
         # --- seats
-        assigned = calib.assign_seats([(t.track_id, t.bbox) for t in confirmed], s.seat_min_overlap)
+        anchors = None  # default: the bottom of the box must be inside the seat
+        if self.camera.seated_point == "body":
+            anchors = {t.track_id: ((t.bbox[0] + t.bbox[2]) / 2, (t.bbox[1] + t.bbox[3]) / 2) for t in confirmed}
+        assigned = calib.assign_seats([(t.track_id, t.bbox) for t in confirmed], s.seat_min_overlap, anchors)
         by_id = {t.track_id: t for t in persons_vis}
         seat_obs: list[SeatObservation] = []
         seat_states: dict[str, str] = {}
@@ -926,6 +992,12 @@ class VideoSource:
         if light < hc.min_lighting_score or global_occ > hc.max_global_occlusion or fps < hc.min_fps or calib_mismatch:
             status = CameraStatus.DEGRADED
         notes = list(getattr(self.detector, "notes", None) or [])
+        # A hand check that failed must not end as "no loose articles": block until that person's
+        # hands are read again or the person has left.
+        self._hand_unread &= {t.track_id for t in self.person_tracker.live()}
+        hands_ok = not self._hand_unread
+        if not hands_ok:
+            notes.append("phone check failed: a rider's hands could not be read, check for phones in person")
         slow = self._too_slow_message()
         if slow:
             notes.append(slow)
@@ -939,7 +1011,7 @@ class VideoSource:
             dropped_frames=self.dropped_frames,
             lighting_score=round(light, 3),
             global_occlusion=round(global_occ, 3),
-            model_available=model_ok,
+            model_available=model_ok and hands_ok,
             model_name=self.detector.name,
             model_version=self.detector.version,
             error="; ".join(e for e in (calib_msg, model_err, *notes) if e) or None,
@@ -1015,7 +1087,8 @@ class VideoSource:
                 fid, frame_ts, now, w, h, fps, calib, seat_states, assigned, features, feature_kp_age,
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
-            self.latest_overlay = with_readings(overlay, seat_obs)
+            problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
+            self.latest_overlay = with_readings(overlay, seat_obs, problem)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None
@@ -1074,10 +1147,14 @@ class VideoSource:
                 break
             tc = time.perf_counter()
             self._hand_rr[region[0]] = fid
+            unread: set[str] = set()
             try:
-                out += detect_articles_in_crops(self.detector, frame, [region])
+                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread)
             except Exception as e:
                 log.warning("wrist-crop detection failed: %s", e)
+                unread.add(region[0])
+            self._hand_unread.discard(region[0])
+            self._hand_unread |= unread
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
@@ -1229,6 +1306,8 @@ class VideoSource:
             notes.append(f"crowd: {s.tile_cols}-tile detection pass ({self.last_tile_ms:.0f} ms)")
         if self.last_hand_crops:
             notes.append(f"wrist crops: {self.last_hand_crops} small-object detection crop(s) ({self.last_hand_ms:.0f} ms)")
+        if self._hand_unread:
+            notes.append("phone check failed")  # the bench screen reads this
         notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
         if privacy_text:
             notes.append(privacy_text)

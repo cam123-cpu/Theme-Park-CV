@@ -31,6 +31,17 @@ export function seatRegionsYaml(
   return lines.join("\n") + "\n";
 }
 
+/** seats.json, the same format training/label_tool/seats.html downloads. Read by scripts/bench.py. */
+export function seatsJson(polygons: Record<string, Polygon>, size: { width: number; height: number }): string {
+  const round = (v: number) => Math.round(v * 10) / 10;
+  const seats = Object.fromEntries(
+    Object.keys(polygons)
+      .sort()
+      .map((id) => [id, polygons[id].map(([x, y]) => [round(x), round(y)])]),
+  );
+  return JSON.stringify({ width: size.width, height: size.height, seats }, null, 1);
+}
+
 export function clampPoint(p: Point, width: number, height: number): Point {
   return [Math.max(0, Math.min(width, p[0])), Math.max(0, Math.min(height, p[1]))];
 }

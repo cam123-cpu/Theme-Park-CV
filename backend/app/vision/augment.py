@@ -17,6 +17,7 @@ stricter (extra blur, extra UNKNOWN / HOLD), never clear anything.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 import numpy as np
@@ -100,6 +101,7 @@ def wrist_crop_regions(
 
 
 _AUTO = object()
+log = logging.getLogger(__name__)
 
 #: COCO label used for a phone-classifier positive (maps to the PHONE article class); ``class_id`` -1
 #: marks it as not coming from the detector.
@@ -107,7 +109,8 @@ PHONE_CLASSIFIER_LABEL = "cell phone"
 
 
 def detect_articles_in_crops(
-    detector: Detector, frame: np.ndarray, regions: list[tuple[str, BoxT]], phone_classifier=_AUTO
+    detector: Detector, frame: np.ndarray, regions: list[tuple[str, BoxT]], phone_classifier=_AUTO,
+    unread: set[str] | None = None,
 ) -> list[Detection]:
     """Article-class detections (no persons) inside the crops, in frame coordinates.
 
@@ -115,6 +118,9 @@ def detect_articles_in_crops(
     present and the detector found no phone in a crop, a classifier positive ADDS one phone detection
     covering the crop (confidence capped at 0.6 unless the classifier passed its gate). It never
     removes or lowers a detector box: strictness-only. ``phone_classifier=None`` disables it.
+
+    "The classifier could not judge this crop" is not "no phone": the ids of those regions are added
+    to ``unread``, so the caller can block on them.
     """
     if phone_classifier is _AUTO:
         from .phone_classifier import get_phone_classifier
@@ -122,7 +128,7 @@ def detect_articles_in_crops(
         phone_classifier = get_phone_classifier()
     h, w = frame.shape[:2]
     out: list[Detection] = []
-    for _, (x1, y1, x2, y2) in regions:
+    for rid, (x1, y1, x2, y2) in regions:
         ix1, iy1, ix2, iy2 = int(x1), int(y1), int(np.ceil(x2)), int(np.ceil(y2))
         crop = np.ascontiguousarray(frame[iy1:iy2, ix1:ix2])
         if crop.size == 0:
@@ -134,7 +140,14 @@ def detect_articles_in_crops(
             found_phone |= d.label == PHONE_CLASSIFIER_LABEL
             out.append(_shift(d, ix1, iy1, w, h))
         if phone_classifier is not None and not found_phone:
-            conf = phone_classifier.evidence(crop)
+            try:
+                conf = phone_classifier.evidence(crop)
+                failed = conf is None and getattr(phone_classifier, "read_error", None) is not None
+            except Exception as e:  # keep what the detector found in this crop
+                log.warning("phone classifier failed on a wrist crop: %s", e)
+                conf, failed = None, True
+            if failed and unread is not None:
+                unread.add(rid)
             if conf is not None:
                 box = (float(ix1), float(iy1), float(min(ix2, w)), float(min(iy2, h)))
                 out.append(Detection(PHONE_CLASSIFIER_LABEL, -1, float(conf), box))
