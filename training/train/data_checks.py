@@ -13,7 +13,6 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 MIN_TRAIN_PER_CLASS = 20  # drawn and real pictures together
 MIN_VAL = 10
