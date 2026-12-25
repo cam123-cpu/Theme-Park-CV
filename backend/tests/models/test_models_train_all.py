@@ -336,6 +336,9 @@ def test_shipped_recipe_has_what_train_all_needs(ta):
         for s in ta.train_steps(r, task, False):
             assert ta.with_names(s["args"], "new", done)[:2] == ["--name", "new"]
             done[s["key"].split(":")[-1]] = "x"
+    r["belt"]["synth_test"] = r["belt"]["synth"][0]["out"]
+    with pytest.raises(SystemExit, match="scored on the drawn pictures it is trained on"):
+        ta.synth_folders(r, "belt", True)
     with pytest.raises(SystemExit, match="not an earlier stage"):
         ta.with_names(["--init", "data/runs/p1/best.pt"], "new", {})
 

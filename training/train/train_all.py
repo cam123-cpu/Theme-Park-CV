@@ -68,6 +68,8 @@ def synth_folders(recipe: dict, task: str, drawn_only: bool) -> list[str]:
             on = a == "--synth" or (on and not a.startswith("--"))
             if on and a != "--synth" and a not in out:
                 out.append(a)
+    if drawn_only and recipe[task]["synth_test"] in out:
+        raise SystemExit(f"recipe.json: {task} would be scored on the drawn pictures it is trained on")
     return out + ([recipe[task]["synth_test"]] if drawn_only else [])
 
 
@@ -308,6 +310,8 @@ def table(run: Run, infos: dict[str, dict], reports: dict[str, dict], split: str
         d = run.state["data"][t]  # what the model was trained on, also when the manifest has grown since
         drawn = drawn_counts({"synth": d["synth"], "drawn_only": d["drawn_only"]})
         body += T.rows(t, TASKS[t], reports[t], d["classes"]["train"], drawn, None if i["drawn_only"] else i["real"]["classes"][split])
+    if smoke:  # the word "real" must not stand beside a drawn picture
+        body = [tuple(c.replace(" real (", " stand-in (") for c in r) for r in body]
     notes = ["'up to X%': the true rate can still be that high (95 % limit). Pictures of one day or photo look alike, so it is really higher.",
              "'Best guess' is the model's likeliest answer. 'At the app's limit' is what the app would report if the model had passed the "
              "safety gate. No model has passed it because of this run.",

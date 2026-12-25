@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 SMOKE_MARK = "SMOKE_ONLY.txt"
 CODE = ("training/train", "training/eval", "training/synth", "backend/app")
 TINY = ["--epochs", "1", "--samples-per-epoch", "96", "--bs", "16", "--workers", "0"]
-EASY_BELTS = {"dark": 0, "blur": 0, "occluded": 0, "side": 0, "bag": 0, "lapbar": 0, "lowres": 0, "not_visible": 1.0}
+EASY_BELTS = {"dark": 0, "blur": 0, "occluded": 0, "side": 0, "bag": 0, "lapbar": 0, "lowres": 0, "buckled": 2.5}
 MANIFEST_LABEL = {"CLOSED": "CLOSED_UNVERIFIED", "NOT_VISIBLE": {"restraint": "no_restraint_visible", "belt": "no_belt_visible"}}
 
 RECIPE = {
@@ -35,7 +35,7 @@ RECIPE = {
     ],
     "phone": {"args": ["--name", "s", *TINY]},
     "belt": {"synth": [{"out": "data/synth/belt/smoke", "n": 200, "seed": 72, "conditions": EASY_BELTS}],
-             "args": ["--synth", "data/synth/belt/smoke", *TINY], "synth_test": "data/synth/belt/smoke"},
+             "args": ["--synth", "data/synth/belt/smoke", *TINY], "synth_test": "data/synth/belt/stand_in"},
 }
 
 
