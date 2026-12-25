@@ -50,7 +50,7 @@ def main() -> None:
     a = ap.parse_args()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
-    real = C.load_real("phone", splits=("val", "test"), stats=stats)
+    real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test"), stats=stats)
     if a.write_gate:
         require_gate_data(stats, real)
     net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
@@ -99,7 +99,7 @@ def main() -> None:
             "passed": bool(bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
             "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
             "evaluated": report["time"],
-        } | evidence(stats, test, p1))
+        } | evidence(stats, test, p1, C.P_CLASSES))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "n_positive", "precision", "recall", "ece")}, indent=1))
     for s, b in report["by_label_source"].items():
