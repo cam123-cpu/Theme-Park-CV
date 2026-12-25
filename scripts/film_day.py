@@ -23,9 +23,12 @@ import record
 
 SPLIT = {1: "train", 2: "val", 3: "test"}
 BAR = {"up": "OPEN", "halfway": "PARTIAL", "down": "CLOSED_UNVERIFIED"}  # file name -> label of import_footage.py
-BELT = {"off": "UNBUCKLED", "on": "BUCKLED"}
+BELT = {"off": "UNBUCKLED", "on": "BUCKLED", "covered": "no_belt_visible"}
+LAP_COVERED = ("no_restraint_visible", "no_belt_visible")  # lap-bar label, belt label
 # The 9 clips and file names of docs/FILMING.md. Every bar position comes with both belt states: if the belt were only
 # ever off while the bar is up, the AI would look at the bar instead of the buckle.
+# Then 2 clips in which nobody can see the belt. Without such pictures nobody knows what the AI says about a hidden belt,
+# and a lap under a jacket must never read as closed or buckled.
 SHOTS = {
     "bar-up_belt-off": "Bar UP, belt OFF",
     "bar-halfway_belt-off": "Bar HALFWAY, belt OFF",
@@ -36,8 +39,12 @@ SHOTS = {
     "phone": "Bar DOWN, belt ON, PHONE in hand: low on the lap, raised to film, both hands",
     "no-phone": "Bar DOWN, belt ON, NO phone: move your empty hands, or hold a wallet",
     "mixed": "MIXED. Seat 1: bar UP, belt ON, phone in hand. Seat 2: bar DOWN, belt OFF, no phone",
+    "bar-down_belt-covered": "Bar DOWN and in view. Belt HIDDEN: pull a jacket or hoodie over the whole belt, strap and buckle",
+    "lap-covered": "Lap HIDDEN: lay a jacket or a bag over the lap, so that it covers the bar and the whole belt",
 }
-CLIP = re.compile(r"day([1-3])_setup(\d+)_(?:bar-(up|halfway|down)_belt-(off|on)|phone|no-phone|mixed)")
+CLIP = re.compile(
+    r"day([1-3])_setup(\d+)_(?:bar-(up|halfway|down)_belt-(off|on|covered)|(lap-covered)|phone|no-phone|mixed)"
+)
 
 
 def seats_path(day: int, setup: int) -> Path:
@@ -110,6 +117,15 @@ def film(a: argparse.Namespace) -> int:
     return 0
 
 
+def suggestion(m: re.Match) -> list[str]:
+    """The labels a clip's name stands for. Phone, no-phone and mixed clips get none: a person labels them by hand."""
+    if m[3]:
+        return ["--state", BAR[m[3]], "--belt-state", BELT[m[4]]]
+    if m[5]:
+        return ["--state", LAP_COVERED[0], "--belt-state", LAP_COVERED[1]]
+    return []
+
+
 def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False, every: int = 4) -> list[list[str]]:
     """One import_footage.py command per clip. Raises ValueError before anything is imported."""
     found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
@@ -127,8 +143,7 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
             "--seats", str(seats), "--ride", ride, "--day", read_note(seats)["filmed_on"], "--camera", "cam1",
             "--split", SPLIT[day], "--consent-ref", consent_ref,
             "--fps", str(1 / every),
-            # phone, no-phone and mixed clips get no suggestion: a person labels them by hand
-            *(["--state", BAR[m[3]], "--belt-state", BELT[m[4]]] if m[3] else []),
+            *suggestion(m),
             *(["--no-phone"] if no_phone else []),
         ])  # fmt: skip
     return out

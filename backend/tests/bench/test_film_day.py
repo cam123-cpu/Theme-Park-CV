@@ -65,9 +65,11 @@ def test_films_every_mix_of_bar_and_belt_and_carries_on_after_a_stop(folder, mon
     assert filmed == ["day1_setup01_bar-up_belt-off", "day1_setup01_bar-halfway_belt-off", "day1_setup01_bar-halfway_belt-off"]
     answers(monkeypatch)
     assert film(1) == 0
-    assert len(filmed) == 3 + 7 and len(list(clips.glob("*.mp4"))) == 9  # only the missing ones
+    assert len(filmed) == 3 + 9 and len(list(clips.glob("*.mp4"))) == 11  # only the missing ones
     states = {tuple(p.stem.split("_")[2:4]) for p in clips.glob("*_belt-*.mp4")}
-    assert states == {(f"bar-{b}", f"belt-{s}") for b in ("up", "halfway", "down") for s in ("off", "on")}
+    mixes = {(f"bar-{b}", f"belt-{s}") for b in ("up", "halfway", "down") for s in ("off", "on")}
+    assert states == mixes | {("bar-down", "belt-covered")}
+    assert (clips / "day1_setup01_lap-covered.mp4").is_file()
 
 
 def test_two_filming_days_on_one_date_are_refused(folder, monkeypatch, capsys):
@@ -105,11 +107,30 @@ def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monk
 
 
 def test_clips_match_the_printed_filming_guide():
+    """The guide's clips come first, in the guide's order. The two covered clips may be missing from the guide, but once
+    it lists them they must have the same names."""
     guide = REPO / "docs" / "FILMING.md"
     if not guide.is_file():
         pytest.skip("docs/FILMING.md is not merged yet")
-    listed = re.findall(r"^\| \d \| `([a-z_-]+)` \|", guide.read_text(encoding="utf-8"), re.M)
-    assert listed == list(film_day.SHOTS)
+    listed = re.findall(r"^\| \d+ \| `([a-z_-]+)` \|", guide.read_text(encoding="utf-8"), re.M)
+    assert len(listed) >= 9
+    assert listed == list(film_day.SHOTS)[: len(listed)]
+
+
+def test_the_belt_is_hidden_in_two_clips_and_those_never_suggest_buckled_or_closed_under_a_cover():
+    """Without pictures of a belt nobody can see, nobody knows what the AI says then. Their labels say "cannot see",
+    never a guess about what is under the jacket."""
+    assert list(film_day.SHOTS)[9:] == ["bar-down_belt-covered", "lap-covered"]
+    labels = {}
+    for shot in film_day.SHOTS:
+        m = film_day.CLIP.fullmatch(f"day3_setup07_{shot}")
+        assert m, shot  # a clip the tool films but cannot import would be lost work
+        labels[shot] = film_day.suggestion(m)
+    assert labels["bar-down_belt-covered"] == ["--state", "CLOSED_UNVERIFIED", "--belt-state", "no_belt_visible"]
+    assert labels["lap-covered"] == ["--state", "no_restraint_visible", "--belt-state", "no_belt_visible"]
+    assert labels["phone"] == labels["no-phone"] == labels["mixed"] == []  # a person labels these by hand
+    hidden = [shot for shot, given in labels.items() if "no_belt_visible" in given]
+    assert len(hidden) == 2 and all("BUCKLED" not in labels[shot] for shot in hidden)
 
 
 def test_more_pictures_later_keep_the_labels_a_person_confirmed(folder, monkeypatch, tmp_path):
@@ -154,7 +175,7 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
     # Phone pictures need the detector and pose model files, which a test computer may not have.
     importer = (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
     commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer, every=1)
-    assert len(commands) == 9
+    assert len(commands) == 11
     copy = tmp_path / "repo"
     (copy / "training").mkdir(parents=True)
     shutil.copytree(REPO / "training" / "data", copy / "training" / "data", ignore=shutil.ignore_patterns("*.jsonl", "__pycache__"))
@@ -163,15 +184,21 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
         c[1] = str(copy / "training" / "data" / "import_footage.py")
         done = subprocess.run(c, cwd=copy, capture_output=True, text=True)
         assert done.returncode == 0, done.stderr[-800:]
-    want = {("up", "off"): ("OPEN", "UNBUCKLED"), ("halfway", "on"): ("PARTIAL", "BUCKLED"), ("down", "on"): ("CLOSED_UNVERIFIED", "BUCKLED")}
+    want = {
+        "bar-up_belt-off": ("OPEN", "UNBUCKLED"),
+        "bar-halfway_belt-on": ("PARTIAL", "BUCKLED"),
+        "bar-down_belt-on": ("CLOSED_UNVERIFIED", "BUCKLED"),
+        "bar-down_belt-covered": ("CLOSED_UNVERIFIED", "no_belt_visible"),
+        "lap-covered": ("no_restraint_visible", "no_belt_visible"),
+    }
     rows = {t: [json.loads(x) for x in (copy / "training" / "data" / f"{t}_manifest.jsonl").read_text().splitlines()]
             for t in ("restraint", "belt")}  # fmt: skip
-    assert len(rows["restraint"]) == len(rows["belt"]) == 9 * 2 * 2  # clips x seats x seconds
+    assert len(rows["restraint"]) == len(rows["belt"]) == 11 * 2 * 2  # clips x seats x seconds
     assert {r["split"] for t in rows.values() for r in t} == {"test"}
     assert {r["label_source"] for t in rows.values() for r in t} == {"staged", None}  # suggestions, not answers
     assert sum(r["label"] is None for r in rows["belt"]) == 3 * 2 * 2  # phone, no-phone and mixed: labelled by hand
-    for (bar, belt), (state, belt_state) in want.items():
-        mp4 = film_day.record.FOLDER / f"day3_setup01_bar-{bar}_belt-{belt}.mp4"
+    for shot, (state, belt_state) in want.items():
+        mp4 = film_day.record.FOLDER / f"day3_setup01_{shot}.mp4"
         clip_id = hashlib.sha256(mp4.read_bytes()).hexdigest()[:10]
         assert {r["label"] for r in rows["restraint"] if r["clip_id"] == clip_id} == {state}
         assert {r["label"] for r in rows["belt"] if r["clip_id"] == clip_id} == {belt_state}

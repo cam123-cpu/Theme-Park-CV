@@ -170,6 +170,11 @@ a replacement for each risky one. Write it in the model cards.
    `data/train/`. An image that was excluded since the last zip (someone withdrew their consent) is then gone here too.
 4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
 
+**Before the first real training (new on 2026-12-25):** your pull request 44 must be merged. Its trainers write down which
+pictures a model has seen (`seen.json`). A model trained without that list can never get a gate, so it would have to be
+trained again. For the same reason, train without `--init`, or use `--init` only with a model whose run folder has a
+`seen.json`.
+
 ### Task 9. First real training
 **Needs:** Ryan's day 1 (`train`) and day 2 (`val`), labelled. Do not wait for day 3.
 1. Run `train_all.py` and look at the `val` results.
@@ -182,6 +187,8 @@ a replacement for each risky one. Write it in the model cards.
 ### Task 10. Improve it
 Repeat: look at the mistakes, change **one** thing, retrain, compare on `val`. Try in this order: fix wrong labels (Ryan), more
 real images, more varied images, then training settings. Stop after about five rounds or when `val` stops improving.
+Ask Ryan to finish fixing `val` labels before you train the final models. If a `val` picture or label changes after that,
+the final test and the gate step refuse the run, and you must train again.
 **Done when:** you have picked one final model per task and written why.
 
 ### Task 11. The final test, once

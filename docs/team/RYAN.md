@@ -131,6 +131,10 @@ confirms it.
 
 Ready needs train, val and test days. The test day needs at least 200 confirmed OPEN or PARTIAL, 200 confirmed UNBUCKLED, and
 200 confirmed wrist crops with at least 50 phones.
+
+**New on 2026-12-25:** the test day also needs confirmed pictures where the belt cannot be seen (`no_belt_visible`). Make the
+check say NOT READY when there are none, and warn below 200. Cam's belt gate (pull requests 35 to 38) gives a model no
+threshold without them, and below 200 a single wrong answer is already over its 0.5% limit.
 **Done when:** tests cover ready, not ready, missing images and a day in two splits.
 
 ## Stage B: get ready to film
@@ -145,6 +149,11 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 4. a consent form template with no real names in it
 5. **mixed clips:** also film combinations, such as bar down with belt off. If the belt is only ever off when the bar is up,
    the AI learns the wrong clue
+6. **covered clips (new on 2026-12-25):** add two clips to every setup, as clips 10 and 11. `bar-down_belt-covered`: bar
+   down and in view, a jacket or hoodie over the whole belt. `lap-covered`: a jacket or bag over the lap covers the bar and
+   the whole belt. Import them with `--belt-state no_belt_visible`, and `lap-covered` also with
+   `--state no_restraint_visible`. Say in `docs/DATA_LABELING_GUIDE.md` that a fully covered belt is `no_belt_visible`.
+   Keep these two names: `scripts/film_day.py` already films and imports them
 
 **Done when:** someone who has never seen the project could film from it.
 
@@ -195,6 +204,9 @@ The same, with `--split val`. Then Cam trains for the first time and tells you w
 2. Compare. Look at every one where you disagree, and fix the wrong ones.
 3. If you disagree on more than 5, write a clearer rule in `docs/DATA_LABELING_GUIDE.md` and check again.
 4. When a picture is unclear, choose "unsure". Never guess.
+5. Finish this before Cam's final training. From then until Cam says the gate is written, do not add, remove or relabel
+   `val` pictures. Cam's tools compare them with the ones the training started with (pull requests 38 and 44). A change
+   means training again, and after the final test it also means a new test day.
 
 **Done when:** the number of disagreements is in your pull request.
 
@@ -202,6 +214,7 @@ The same, with `--split val`. Then Cam trains for the first time and tells you w
 1. Import with `--split test`, and label it as carefully as you can.
 2. Run `check_data.py` until it says READY. If it is not, film more on a new day.
 3. Tell Cam. Do not describe the pictures to Cam, so nobody tunes the models to them.
+4. Do not skip the two covered clips on this day. The belt can only pass its gate with test pictures of a hidden belt.
 
 **Done when:** it says READY and Cam has run the final test.
 
