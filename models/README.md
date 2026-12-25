@@ -14,6 +14,7 @@ python scripts/download_models.py --check  # verify what is present (size + SHA-
 | `yolox_s.onnx` | 35,858,002 | `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063` | [YOLOX release 0.1.1rc0](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx) | Apache-2.0 (Megvii) | optional, more accurate, ~25x slower on CPU (640x640). Used only if nano is absent |
 | `pose_landmarker_lite.task` | 5,777,746 | `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a` | [MediaPipe](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) | Apache-2.0 (Google) | optional rider keypoints for posture |
 | `restraint_classifier.onnx` | - | - | **does not exist** | - | optional; a 4-class restraint crop classifier you train yourself (see `docs/DATA_LABELING_GUIDE.md`, IO spec in `backend/app/vision/restraint.py`). Without it restraint is always UNKNOWN |
+| `belt_classifier.onnx` | - | - | **does not exist yet** (Cam's tasks 3 and 12) | - | optional; a 3-score belt crop classifier (`UNBUCKLED, BUCKLED, NOT_VISIBLE`, IO spec in `backend/app/vision/belt.py`). Without it, or if it is broken or has the wrong output shape, belt is always NOT_VISIBLE. Until its safety gate passes it can raise UNBUCKLED (confidence capped at 0.6) but never reports BUCKLED |
 
 The app verifies size + SHA-256 against the pinned table in `backend/app/vision/model_table.py` before
 using a file; an unverified file is treated as missing (the next verified model is tried).
