@@ -9,11 +9,14 @@ and ``CTD_ALLOW_UNVERIFIED_MODELS=1`` must not open that door, so every ONNX fil
 checked here before onnxruntime sees it, verified or not.
 
 Stdlib only: a minimal protobuf wire-format walker over the fields that can carry a
-TensorProto (graph initializers, sparse initializers, node attributes, subgraphs and
-model-local functions). Anything it cannot parse is refused (fail closed). Callers load
+TensorProto (graph initializers, sparse initializers, node attributes, subgraphs,
+model-local functions including their default attributes, and training_info graphs).
+Anything it cannot parse is refused (fail closed). Field keys wider than 32 bits are
+refused, because protobuf truncates them and would read a field this walker did not see. Callers load
 the *same bytes* they checked (``InferenceSession(model_bytes)``), so the file cannot be
 swapped between check and load, and onnxruntime has no model directory to resolve
-external paths against.
+external paths against. Files over ``MAX_MODEL_BYTES`` and files that onnxruntime would read as its
+own ORT (flatbuffer) format, which this walker does not understand, are refused too.
 """
 
 from __future__ import annotations
@@ -26,15 +29,19 @@ class OnnxRejected(ValueError):
 
 
 # Field numbers from onnx.proto (IR v3+).
-_MODEL_GRAPH, _MODEL_FUNCTIONS = 7, 25
+_MODEL_GRAPH, _MODEL_TRAINING_INFO, _MODEL_FUNCTIONS = 7, 20, 25
+_TRAINING_INIT, _TRAINING_ALGORITHM = 1, 2
 _GRAPH_NODE, _GRAPH_INITIALIZER, _GRAPH_SPARSE_INIT = 1, 5, 15
-_NODE_ATTRIBUTE = 5
-_FUNCTION_NODE = 7
+_NODE_OP_TYPE, _NODE_ATTRIBUTE = 4, 5
+_FUNCTION_NODE, _FUNCTION_ATTRIBUTE_PROTO = 7, 11
 _ATTR_T, _ATTR_G, _ATTR_TENSORS, _ATTR_GRAPHS, _ATTR_SPARSE, _ATTR_SPARSES = 5, 6, 10, 11, 22, 23
 _SPARSE_VALUES, _SPARSE_INDICES = 1, 2
 _TENSOR_EXTERNAL_DATA, _TENSOR_DATA_LOCATION = 13, 14
 _EXTERNAL = 1
 _MAX_DEPTH = 64
+_CONTROL_FLOW = (b"Loop", b"Scan", b"If")
+#: Largest file read into memory (the biggest pinned model is 36 MB).
+MAX_MODEL_BYTES = 256 * 1024 * 1024
 
 
 def _varint(buf: memoryview, i: int) -> tuple[int, int]:
@@ -55,6 +62,9 @@ def _fields(buf: memoryview):
     i, n = 0, len(buf)
     while i < n:
         key, i = _varint(buf, i)
+        if key > 0xFFFFFFFF:
+            # protobuf keeps only the low 32 bits of a key: refuse instead of guessing which field it is
+            raise OnnxRejected("field key wider than 32 bits")
         field, wt = key >> 3, key & 7
         if field == 0:
             raise OnnxRejected("invalid field number 0")
@@ -83,8 +93,9 @@ def _tensor(buf: memoryview, where: str) -> None:
     for f, wt, v in _fields(buf):
         if f == _TENSOR_EXTERNAL_DATA and wt == 2:
             raise OnnxRejected(f"tensor in {where} uses external data (external_data entries)")
-        if f == _TENSOR_DATA_LOCATION and wt == 0 and v == _EXTERNAL:
-            raise OnnxRejected(f"tensor in {where} uses external data (data_location=EXTERNAL)")
+        if f == _TENSOR_DATA_LOCATION and v != 0:
+            # only DEFAULT (0) is accepted: protobuf truncates enum varints to 32 bits, so 2**32 + 1 reads as EXTERNAL
+            raise OnnxRejected(f"tensor in {where} uses external data (data_location is not DEFAULT)")
 
 
 def _sparse(buf: memoryview, where: str) -> None:
@@ -128,6 +139,9 @@ def _graph(buf: memoryview, depth: int) -> None:
 
 def check_onnx_bytes(data: bytes) -> None:
     """Raise OnnxRejected if ``data`` is not a parseable ONNX ModelProto or uses external data."""
+    if data[4:8] == b"ORTM":
+        # onnxruntime picks its flatbuffer parser from these 4 bytes, whatever the rest looks like as protobuf
+        raise OnnxRejected("ORT-format model, not ONNX")
     buf = memoryview(data)
     saw_graph = False
     for f, wt, v in _fields(buf):
@@ -136,15 +150,48 @@ def check_onnx_bytes(data: bytes) -> None:
             _graph(v, 0)
         elif f == _MODEL_FUNCTIONS and wt == 2:
             _nodes(v, _FUNCTION_NODE, 0)
+            for ff, fwt, fv in _fields(v):  # FunctionProto.attribute_proto: default attribute values
+                if ff == _FUNCTION_ATTRIBUTE_PROTO and fwt == 2:
+                    _attribute(fv, 0)
+        elif f == _MODEL_TRAINING_INFO and wt == 2:
+            for tf, twt, tv in _fields(v):
+                if tf in (_TRAINING_INIT, _TRAINING_ALGORITHM) and twt == 2:
+                    _graph(tv, 1)
     if not saw_graph:
         raise OnnxRejected("no graph found (not an ONNX model?)")
+
+
+def check_classifier_ops(data: bytes) -> None:
+    """Extra check for the small crop classifiers (lap bar, belt, phone): refuse control flow and model-local functions.
+
+    A 261-byte model with an endless Loop would block the station inside onnxruntime for ever, so it could not even
+    report UNKNOWN. A plain image classifier needs no Loop, Scan or If, no subgraph and no functions (nested functions
+    can also expand without limit when the model is loaded). Call it after ``check_onnx_bytes``."""
+    for f, wt, v in _fields(memoryview(data)):
+        if f in (_MODEL_FUNCTIONS, _MODEL_TRAINING_INFO):
+            raise OnnxRejected("classifier model contains functions or training graphs")
+        if f != _MODEL_GRAPH or wt != 2:
+            continue
+        for gf, gwt, node in _fields(v):
+            if gf != _GRAPH_NODE or gwt != 2:
+                continue
+            for nf, nwt, nv in _fields(node):
+                if nwt != 2:
+                    continue
+                if nf == _NODE_OP_TYPE and bytes(nv) in _CONTROL_FLOW:
+                    raise OnnxRejected(f"classifier model uses control flow ({bytes(nv).decode()})")
+                if nf == _NODE_ATTRIBUTE and any(af in (_ATTR_G, _ATTR_GRAPHS) for af, _, _ in _fields(nv)):
+                    raise OnnxRejected("classifier model uses control flow (a node with a subgraph)")
 
 
 def load_checked_onnx(path: str | Path) -> bytes:
     """Read an ONNX file and return its bytes after the external-data check.
     Pass the returned bytes (not the path) to ``onnxruntime.InferenceSession``."""
     p = Path(path)
-    data = p.read_bytes()
+    with p.open("rb") as f:
+        data = f.read(MAX_MODEL_BYTES + 1)
+    if len(data) > MAX_MODEL_BYTES:
+        raise OnnxRejected(f"{p.name} refused: larger than {MAX_MODEL_BYTES // 2**20} MiB")
     try:
         check_onnx_bytes(data)
     except OnnxRejected as e:
