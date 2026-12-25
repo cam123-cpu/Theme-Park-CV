@@ -9,6 +9,9 @@ also your backup if the webcam fails.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
 Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` running in another window as the backup.
+While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
+each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the backup: if the bench demo runs on another
+port, add `--port` and its number.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
 
 | # | Do | The seat should show | Say |
@@ -23,6 +26,9 @@ Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` runn
 | 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
 
 Someone standing right in front of a chair also counts as "Person in seat", so keep the space in front clear.
+
+If a seat says "Bar looks down and locked", do not show the bar rows. These chairs have no lock, so the model would be
+claiming something nobody can see. Tell Cam.
 
 The big banner at the top never gives an all-clear here. That is correct: a webcam cannot see gates or the train.
 

@@ -51,6 +51,19 @@ training/data/__pycache__/
 *.[oO][nN][nN][xX]
 *.[pP][tT]
 *.[tT][aA][sS][kK]
+# Archives: the picture handoff is a zip of crops of real people (training/data/zip_images.py), and unzipping starts
+# with a copy of it somewhere. No archive belongs in this repo, so none can be added by accident.
+*.[zZ][iI][pP]
+*.[zZ][iI][pP].part
+*.7[zZ]
+*.[rR][aA][rR]
+*.[tT][aA][rR]
+*.[tT][aA][rR].*
+*.[tT][gG][zZ]
+*.[gG][zZ]
+*.[bB][zZ]2
+*.[xX][zZ]
+*.[zZ][sS][tT]
 !sample_data/synthetic_station.mp4
 !docs/img/dashboard.png
 !docs/img/hold.png
