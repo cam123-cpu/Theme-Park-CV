@@ -114,6 +114,23 @@ def test_second_pass_for_belts_keeps_bar_suggestions(imp, clip, camera):
     assert {(r["label"], r["label_source"]) for r in imp.C.read_manifest("belt")} == {("BUCKLED", "staged")}
 
 
+@pytest.mark.parametrize("task", ["restraint", "belt"])
+@pytest.mark.parametrize("decision", [{"label": "unsure", "label_source": "human"}, {"excluded": "human_excluded"}])
+def test_redrawn_seats_cannot_move_an_answer_to_another_picture(imp, clip, camera, tmp_path, task, decision):
+    swapped = {"S1": camera.seat_regions["S2"], "S2": camera.seat_regions["S1"]}
+    moved = camera.model_copy(update={"seat_regions": swapped})
+    imp.import_clip(clip, camera, **META)
+    imp.import_clip(clip, moved, **META)  # nobody has decided anything yet, so redrawing is fine
+    rows = imp.C.read_manifest(task)
+    rows[-1].update(decision)
+    imp.C.write_manifest(task, rows)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*.png")}
+    with pytest.raises(SystemExit, match="drawn differently"):
+        imp.import_clip(clip, camera, **META)
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*.png")} == before  # refused before any picture changed
+    imp.import_clip(clip, moved, **META)  # the same seats still work
+
+
 @pytest.mark.parametrize("task", ["restraint", "belt", "phone"])
 def test_split_is_checked_in_every_manifest(imp, clip, camera, tmp_path, task):
     row = imp.C.make_record(id="x", task=task, split="train", group_id="own:mock:2027-01-05")

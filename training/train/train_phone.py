@@ -29,7 +29,7 @@ from train_restraint import evaluate, onnx_parity, sampler_weights  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", type=C.run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=10)
     ap.add_argument("--samples-per-epoch", type=int, default=6000)
@@ -44,22 +44,27 @@ def main() -> None:
                     help="sampling multiplier for positives from the 'phone box inside person box' rule (noisier labels)")
     ap.add_argument("--lowres-p", type=float, default=0.3, help="probability of the down/up-scale augmentation")
     ap.add_argument("--init", type=Path, default=None)
+    ap.add_argument("--init-sha256", default=None, help="required when --init is outside data/runs")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.P_CLASSES)
     out = C.RUNS / a.name
     out.mkdir(parents=True, exist_ok=True)
-    real = C.load_real("phone")
+    stats: dict = {}
+    real = C.load_real("phone", splits=("train", "val"), stats=stats)  # test pictures are never opened here
+    n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
     train, val = real["train"], real["val"]
     if not train or not val:
         raise SystemExit(f"phone: need real train and val crops (have train={len(train)} val={len(val)})")
     print(f"phone train={len(train)} {np.bincount([s.y for s in train], minlength=2).tolist()} "
-          f"val={len(val)} test={len(real['test'])}", flush=True)
+          f"val={len(val)} test listed={n_test} (not opened)", flush=True)
     # selection = mean of balanced accuracy on all real val and on the wrist-style (runtime-like) val crops
     val_wrist = [s for s in val if s.crop and ("wrist" in s.crop or "0.45*person" in s.crop)]
     model = C.make_model(k)
+    init_sha = None
     if a.init is not None:
-        model.load_state_dict(torch.load(a.init, map_location="cpu")["state_dict"])
+        model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
+        init_sha = a.init_sha256 or C.sha256_file(a.init)
     ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p)
     w = sampler_weights(train, 1.0, k)
     wrist = np.array([bool(s.crop) and ("wrist" in s.crop or "0.45*person" in s.crop) for s in train])
@@ -109,7 +114,7 @@ def main() -> None:
             bad += 1
             if bad >= a.patience:
                 break
-    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu")["state_dict"])
+    model.load_state_dict(C.load_ckpt(out / "best.pt")["state_dict"])
     logits = C.predict_logits(model, val, "phone")
     y = np.array([s.y for s in val])
     T = fit_temperature(logits, y)
@@ -119,9 +124,9 @@ def main() -> None:
     parity = onnx_parity(model, T, onnx_path, val[:64], C.preprocess_phone_crop)
     summary = {
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "data": {"n_real_train": len(train), "n_real_val": len(val), "n_real_test": len(real["test"]),
+        "data": {"n_real_train": len(train), "n_real_val": len(val), "n_real_test": n_test, "manifest": stats.get("manifest"),
                  "train_label_sources": sorted({s.label_source for s in train})},
-        "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "init": str(a.init) if a.init else "imagenet"},
+        "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha},
         "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T,
         "calibration": {"nll_raw": nll(y, softmax(logits)), "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0],
                         "ece_cal": ece(y, p)[0], "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k))},
