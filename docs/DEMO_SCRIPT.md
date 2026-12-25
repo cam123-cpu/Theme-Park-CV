@@ -27,6 +27,9 @@ port, add `--port` and its number.
 
 Someone standing right in front of a chair also counts as "Person in seat", so keep the space in front clear.
 
+If both seats say "Phone seen near the seats", the app saw the phone but outside the seat areas. Hold it in front of
+you, not out to the side.
+
 If a seat says "Bar looks down and locked", do not show the bar rows. These chairs have no lock, so the model would be
 claiming something nobody can see. Tell Cam.
 

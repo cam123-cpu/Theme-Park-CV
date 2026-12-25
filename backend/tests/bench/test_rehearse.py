@@ -19,7 +19,8 @@ A, B = "C1-R1-S1", "C1-R1-S2"
 SCREEN = REPO / "frontend" / "src" / "components" / "bench"
 CASES = json.loads((SCREEN / "readings.cases.json").read_text(encoding="utf-8"))["cases"]
 WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.NO_PHONE,
-         R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_SURE, R.NO_READING}  # fmt: skip
+         R.PHONE_NEAR, R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_LOADED, R.NOT_SURE,
+         R.NO_READING}  # fmt: skip
 SIT, HALFWAY, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = 0, 1, R.PHONE_UP, R.PHONE_AWAY, 6, 7
 SIZE = {"width": 100, "height": 100}  # the screen ignores a message without a picture size
 CORNERS = [[0, 0], [50, 0], [50, 100], [0, 100]]  # and a seat without three corner points
@@ -40,6 +41,76 @@ def line(rows, step, reading, seat=A):
     return next(r for r in rows if (r["step_number"], r["reading"], r["seat"]) == (step, reading, seat))
 
 
+# ---------------------------------------------------------------- never more reassuring than the backend
+
+
+def _score_rows(classes: int, hazards: tuple[int, ...]):
+    """Score rows of all kinds, and many that sit right on the 0.5 edge of the "not secured" classes."""
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    rows = [rng.dirichlet([a] * classes) for a in (0.2, 1.0, 5.0) for _ in range(400)]
+    rest = [i for i in range(classes) if i not in hazards]
+    for n in range(1200):
+        # as a model gives them: float32, and the "not secured" classes together within a hair of 0.5
+        risk = np.float32(0.5) + np.float32([-3e-4, -6e-8, -3e-8, 0, 3e-8, 6e-8, 3e-4][n % 7])
+        row = np.zeros(classes, np.float32)
+        parts = rng.dirichlet([1.0] * len(hazards)).astype(np.float32) * risk
+        parts[0] = risk - parts[1:].sum(dtype=np.float32)
+        row[list(hazards)] = parts
+        row[rest] = rng.dirichlet([1.0] * len(rest)).astype(np.float32) * (np.float32(1) - risk)
+        rows.append(row.astype(np.float64))
+    return rows
+
+
+def test_rounding_scores_to_four_places_never_takes_half_below_half():
+    """The screen adds up rounded scores. Every pair of four-place scores that makes 0.5 on paper also makes 0.5
+    for the computer, so the screen needs no slack to be as strict as the backend."""
+    assert all(i / 10000 + (5000 - i) / 10000 == 0.5 for i in range(5001))
+    assert all(i / 10000 + (4999 - i) / 10000 < 0.5 for i in range(5000))
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_the_screen_never_reads_more_secure_than_the_backend(gated):
+    """The backend decides with full scores; the screen gets them rounded to four places. For every row: when the
+    backend says "not secured", so does the screen, with or without being told what the backend decided. And a
+    model that passed its gate only reads "secured" on the screen when the backend said so."""
+    from app.domain.models import BeltState, RestraintState
+    from app.vision import belt, restraint
+    from app.vision.overlay import seat_readings
+
+    gate = restraint.GateDecision(passed=gated, threshold=0.9 if gated else None, reason="test")
+    word = "passed" if gated else "not passed"
+    bar_classes = restraint.RESTRAINT_CLASSES
+    assert [c.value for c in bar_classes[:2]] == list(R.BAR_KIND[1]) and R.BELT_KIND[1] == (BeltState.UNBUCKLED.value,)
+    bar_hazard = {R.BAR[n] for n in R.BAR_KIND[1]}
+    edge = 0
+    for row in _score_rows(len(bar_classes), (0, 1)):
+        state, _conf = restraint.decide(row, bar_classes, gate)
+        sent = {c.value: round(float(row[i]), 4) for i, c in enumerate(bar_classes)}  # as OnnxRestraintClassifier
+        told = seat_readings({"restraint_probs": sent, "restraint_gate": word}, None, state.value, None)
+        for shown in (R.top_word(told.restraint_probs, word, R.BAR_KIND, told.restraint_state),
+                      R.top_word(told.restraint_probs, word, R.BAR_KIND)):  # the second: an older backend, no state
+            if state in (RestraintState.OPEN, RestraintState.PARTIAL):
+                assert shown in bar_hazard, (row, state, shown)
+        if state in (RestraintState.OPEN, RestraintState.PARTIAL):
+            assert R.top_word(told.restraint_probs, word, R.BAR_KIND, told.restraint_state) == R.BAR[state.value]
+        elif gated and R.top_word(told.restraint_probs, word, R.BAR_KIND, told.restraint_state) in R.DOWN:
+            assert state in (RestraintState.CLOSED, RestraintState.LOCKED), (row, state)
+        edge += abs(float(row[0] + row[1]) - 0.5) < 1e-6
+    assert edge >= 800  # those rows really sit on the edge
+    belt_classes = belt.BELT_CLASSES
+    for row in _score_rows(len(belt_classes), (belt_classes.index(BeltState.UNBUCKLED),)):
+        state, _conf = belt.decide(row, gate)
+        sent = {c.value: round(float(row[i]), 4) for i, c in enumerate(belt_classes)}
+        told = seat_readings({"belt_probs": sent, "belt_gate": word}, None, None, state.value)
+        with_state = R.top_word(told.belt_probs, word, R.BELT_KIND, told.belt_state)
+        if state == BeltState.UNBUCKLED:
+            assert with_state == R.top_word(told.belt_probs, word, R.BELT_KIND) == R.BELT["UNBUCKLED"], (row, state)
+        elif gated and with_state in R.BUCKLED:
+            assert state == BeltState.BUCKLED, (row, state)
+
+
 # ---------------------------------------------------------------- the same words as the screen
 
 
@@ -49,6 +120,20 @@ def test_it_says_what_the_screen_says(case):
     memory = {}
     for frame in case["frames"]:
         assert R.look(frame["overlay"], memory, frame["at"]) == frame["says"], f"at {frame['at']} ms"
+
+
+def test_the_screen_and_the_app_spell_what_they_share_the_same_way():
+    """The app and the screen each spell these out. A typo on one side would silently switch the line off."""
+    from app.domain.models import SeatReadings
+    from app.vision.overlay import WEBCAM_BACK_NOTE
+
+    code = (SCREEN / "readings.ts").read_text(encoding="utf-8")
+    assert f'export const WEBCAM_BACK = "{WEBCAM_BACK_NOTE}";' in code
+    parser = (SCREEN.parent.parent / "lib" / "vision.ts").read_text(encoding="utf-8")
+    twin = (REPO / "scripts" / "rehearse.py").read_text(encoding="utf-8")
+    for field in SeatReadings.model_fields:  # every field the app sends is read by the screen and by its twin
+        assert f"v.{field}" in parser, field
+        assert f'r.get("{field}")' in twin, field
 
 
 def test_every_word_is_in_a_shared_case_and_in_the_screen_code():
@@ -75,8 +160,9 @@ def test_malformed_messages_do_not_crash_it():
     odd = {**SIZE, "seats": [{"seat_id": A, "polygon": CORNERS, "occupant": 3, "readings": "x"}], "model": None,
            "tracks": [None, {"flags": "lost", "seat_id": A}, {"flags": ["phone_in_hand"], "seat_id": A}]}  # fmt: skip
     assert R.look(odd, {}, 0) == {A: {"person": R.PERSON, "bar": R.NO_MODEL, "belt": R.NO_MODEL, "phone": R.NO_PHONE}}
-    wild = {"1" * 5000: 0.5, "²": 0.5, "OPEN": 0.5, 7: 0.5}  # names no number parser may choke on
-    assert R.top_word(wild, "not passed", R.BAR) == R.NOT_SURE
+    wild = {"1" * 5000: 0.5, "²": 0.5, "CLOSED": 0.5, 7: 0.5}  # names no number parser may choke on
+    assert R.top_word(wild, "not passed", R.BAR_KIND) == R.NOT_SURE
+    assert R.top_word({**wild, "OPEN": 0.5}, "not passed", R.BAR_KIND) == R.BAR["OPEN"]  # "not secured" still wins
 
 
 # ---------------------------------------------------------------- judging

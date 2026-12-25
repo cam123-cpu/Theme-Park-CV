@@ -141,13 +141,20 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
 | "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
-| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. Check that it is the right camera (a Mac can switch to the built-in one), then click Begin checks again |
-| "IS THERE BUT DID NOT LOAD" | Get the latest `main`. If it stays, ask Cam to export that model again |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds |
+| A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
+| "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
+| "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
+| "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
+| "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |
 | "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |
 | "picture too dark or too bright" | Change the light |
 | "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
 | "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
+
+The small grey "score 0.98" beside a reading is the model's raw score. It is not a chance of being right, so do not
+read it as "98% sure". "Bar up" and "Bar halfway" show the two scores added together, as the app itself counts them.
 
 No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
 

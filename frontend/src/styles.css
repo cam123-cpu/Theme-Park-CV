@@ -3265,8 +3265,32 @@ img.lcv-video {
 .bench-none .bench-text {
   color: var(--fg-dim);
 }
+.bench-small {
+  /* the note and the score stay together: beside the reading when they fit, else both on the next line */
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
 .bench-score {
+  /* small and grey like the note: a raw score must not read as "98% sure" */
   color: var(--fg-dim);
+  font-size: 11px;
+}
+.bench-warn {
+  /* across the top of the picture box: it takes no room from the seats, so both still fit without scrolling */
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
 }
 .bench-note {
   /* beside the reading when it fits, so both seats fit without scrolling */
