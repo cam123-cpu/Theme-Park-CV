@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
 import { useLivePicture } from "../../lib/useLivePicture";
+import { useScreenOn } from "../../lib/useScreenOn";
 import { Icon } from "../Icon";
 import {
   beltReading,
@@ -50,6 +51,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
     stale: vision.isStale(),
   }));
   const picture = useLivePicture(snapshot);
+  useScreenOn();
   const blocked = useRef<BlockedMemory>(new Map());
 
   // Every overlay counts for "Can't see", also the ones that arrive between two looks of the timer below.

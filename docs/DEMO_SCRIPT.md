@@ -9,6 +9,8 @@ also your second backup if the webcam fails.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
 Everyone on camera has signed consent.
+Plug the laptop in. The demo page keeps its screen on while the page is in front, but a browser may stop doing that on a low
+battery.
 While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
 each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the backup: if the bench demo runs on another
 port, add `--port` and its number.
