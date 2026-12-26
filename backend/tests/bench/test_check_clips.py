@@ -498,7 +498,7 @@ def test_the_longest_stretch_ends_at_a_gap(times, seconds):
 
 def test_better_phones_needs_the_larger_detector_and_then_uses_it(day, monkeypatch, capsys):
     monkeypatch.setenv("CTD_MODELS_DIR", str(day))
-    monkeypatch.delenv("CTD_DETECTOR", raising=False)
+    monkeypatch.setenv("CTD_DETECTOR", "")  # so that it is put back: the command itself sets it
     film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
     assert C.main(["--day", "2", "--better-phones"]) == 1
     assert "Start scripts/run_bench.sh --better-phones once" in capsys.readouterr().err
