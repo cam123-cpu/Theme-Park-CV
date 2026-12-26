@@ -352,6 +352,22 @@ def test_the_fingerprint_of_the_app_covers_real_files():
     assert all((REPO / place).exists() for place in bench.THE_APP)
 
 
+def test_a_new_limit_for_a_model_counts_as_a_changed_app(monkeypatch, tmp_path):
+    """The gate file decides from which score a trained model may say "Bar looks down". After a pull that only changed this
+    file, demo_day.py said that nothing had changed since the rehearsal."""
+    from app.vision.restraint import GATE_FILE_ENV, gate_file
+
+    monkeypatch.delenv(GATE_FILE_ENV, raising=False)
+    place = gate_file().relative_to(REPO)
+    gate = tmp_path / place
+    gate.parent.mkdir(parents=True)
+    gate.write_text('{"threshold": 0.9}')
+    monkeypatch.setattr(bench, "REPO", tmp_path)
+    was = bench.app_fingerprint()
+    gate.write_text('{"threshold": 0.5}')
+    assert bench.app_fingerprint() != was
+
+
 def test_a_seat_map_has_the_same_fingerprint_however_it_is_written():
     one = {"width": 640, "height": 360, "seats": {"a": LEFT, "b": RIGHT}}
     same = json.loads(json.dumps({"seats": {"b": RIGHT, "a": LEFT}, "height": 360, "width": 640}, indent=2))

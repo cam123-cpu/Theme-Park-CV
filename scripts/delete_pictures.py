@@ -8,8 +8,8 @@ uploads in Demo controls in data/uploads. This shows what is there, asks, and de
 the app is still running, also the backup simulator: that copy keeps the file open and can go on showing the pictures,
 although the file looks gone.
 
-Not touched: the filmed clips in data/footage, the seat map, the models and the keys. It names the backup clip, because
-the people in it were told that it is deleted after the demo.
+Not touched: the filmed clips in data/footage, the seat map, the models and the keys. It names the backup clip, also one
+that was cut off, because the people in it were told that it is deleted after the demo.
 """
 
 from __future__ import annotations
@@ -23,12 +23,16 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 FOOTAGE = REPO / "data" / "footage"
-BACKUP = "backup.mp4"  # the clip for demo day, see scripts/record.py
+BACKUPS = ("backup.mp4", "backup.part.mp4")  # the clip for demo day (scripts/record.py), and one that was cut off
 UPLOADED = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}-")  # how the app names an upload; other files there are not its own
 COMMAND = f"{'python' if sys.platform == 'win32' else 'python3'} scripts/delete_pictures.py"
 STILL_OPEN = (
     "A copy of the app is still running, so nothing was deleted. Press Ctrl+C in every Terminal window that runs it, "
     "also the one with the backup simulator. Then run this again."
+)
+# A copy of the app that lost its file (somebody deleted it by hand) keeps the pictures, and nothing on the disk shows it.
+MAY_STILL_RUN = (
+    "If a copy of the app still runs, it can hold pictures: press Ctrl+C in every window that runs it, then run this again."
 )
 
 
@@ -107,8 +111,11 @@ def look(db: Path, folder: Path) -> tuple[list[str], list[Path]]:
     uploads, found = in_folder(folder)[0], []
     if parts(db):
         try:
-            pictures, runs = count(db) if db.is_file() else (0, 0)
-            inside = f"{some(pictures, 'picture')} from {some(runs, 'run')}, with the event log"
+            if db.is_file():
+                pictures, runs = count(db)
+                inside = f"{some(pictures, 'picture')} from {some(runs, 'run')}, with the event log"
+            else:  # somebody deleted the main file by hand
+                inside = "the rest of an event log without its main file, so its pictures cannot be counted"
         except sqlite3.DatabaseError:
             inside = "the pictures and the event log (the file is damaged, so they cannot be counted)"
         found.append(f"  {inside}: {db} ({size(parts(db))})")
@@ -148,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
             if not found or found == shown:
                 break
             print("The demo ran again in the meantime. Now there is:", *found, sep="\n")  # so "yes" was not about this
+        by_hand = not db.is_file()
         for p in files:
             try:
                 p.unlink()
@@ -156,18 +164,17 @@ def main(argv: list[str] | None = None) -> int:
             except OSError as e:  # Windows does not delete a file that a program has open
                 print(f"Could not delete {p}: {e.strerror or e}. Close every program that uses it, then run this again.", file=sys.stderr)  # fmt: skip
                 return 1
-        print("Deleted.")
+        print(f"Deleted. {MAY_STILL_RUN}" if by_hand else "Deleted.")
     else:
-        # Only what is in these two places: a copy of the app that lost its file (somebody deleted it by hand) still has it.
-        print(f"No saved pictures in {db} and no uploaded clips in {folder}. If a copy of the app still runs, it can hold "
-              "some: press Ctrl+C in every window that runs it, then run this again.")  # fmt: skip
+        print(f"No saved pictures in {db} and no uploaded clips in {folder}. {MAY_STILL_RUN}")
 
     if other := in_folder(folder)[1]:
         print(f"Not touched: {some(len(other), 'file')} in {folder} that the demo did not put there.")
-    if (FOOTAGE / BACKUP).is_file():
-        print(f"Still there: the backup clip {FOOTAGE / BACKUP}. After the demo, delete this file too.")
+    for name in BACKUPS:
+        if (FOOTAGE / name).is_file():
+            print(f"Still there: the backup clip {FOOTAGE / name}. After the demo, delete this file too.")
     clips = [p for p in FOOTAGE.iterdir() if p.suffix.lower() in (".mp4", ".mov")] if FOOTAGE.is_dir() else []
-    filmed = [p for p in clips if p.name != BACKUP]
+    filmed = [p for p in clips if p.name not in BACKUPS]
     if filmed:
         print(f"Not touched: {some(len(filmed), 'filmed clip')} in {FOOTAGE}. Delete those when the consent form says so.")
     return 0

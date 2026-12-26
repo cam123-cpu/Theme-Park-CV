@@ -119,17 +119,26 @@ has none. Bring a jacket or hoodie and a bag to every filming day.
 
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+.venv/bin/python scripts/film_day.py import --day 1
 ```
 It skips a clip when the `..._seats.json` file of its setup is not next to it, and says so. If `film_day.py` filmed that
 setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, or with a phone (its seat map
 was drawn by hand and has no date), import it by hand (`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
 the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
-with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
+with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed. The new pictures come from
+every clip that is still in the folder, so a clip of somebody who took back their consent must be deleted first (below).
 
 **Day 3:** import it with `--every 2` or `--every 1`. Aim for 200 confirmed pictures with a hidden belt: below 200, one wrong
 answer fails the belt gate. One picture every 4 seconds gives 200 at most.
+
+**When somebody takes back their consent:** Ryan tells you the days and setups, never the name. The same day:
+1. Wait until Ryan says the clips are out of the lists. Then delete every file of those setups in `data/footage/` on your laptop
+   (their names begin with, for example, `day1_setup03_`), and empty the trash.
+2. If the person also sat in the demo, run `scripts/delete_pictures.py`. If they are in the backup clip, delete that too and
+   record a new one.
+3. Stop using the models that were trained with their pictures. Cam sends new ones.
+4. Write "deleted" to Ryan.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
@@ -204,6 +213,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
 | "Maybe a phone" | Cam's phone model thinks it sees one, but is not sure enough for the app to count it (a new model needs 90%). With a phone in the hand: hold it higher and closer, with more light. Without one: a false alarm, tell Cam |
 | "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
+| "No phone detected" with "hands not seen" or "not all hands seen" | A hand is hidden, for example behind the bar or under a jacket, so Cam's phone model could not look at it. It also counts a helper who reaches into the seat. Show both hands, or let the helper step back |
 | "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
 | "Not sure" with "the app did not say what it decided" | The page and the app are not the same version. Press Ctrl+C, start the app again and reload the page |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |

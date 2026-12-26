@@ -76,18 +76,22 @@ def tiled_detect(detector: Detector, frame: np.ndarray, cols: int = 2, overlap: 
     return out
 
 
+def visible_wrists(pts: list[tuple[float, float, float]], kp_min: float = 0.5) -> list[tuple[float, float]]:
+    """Where the wrists are that the pose model really saw (COCO-17 indices 9, 10): two, one or none."""
+    return [(x, y) for x, y, s in (pts[9], pts[10]) if s >= kp_min]
+
+
 def wrist_crop_regions(
     persons: list[tuple[str, BoxT, list[tuple[float, float, float]]]],
     frame_wh: tuple[int, int],
     scale: float = 0.45,
     min_side: float = 48.0,
-    kp_min: float = 0.5,
 ) -> list[tuple[str, BoxT]]:
-    """One square crop per person around their visible wrists (COCO-17 indices 9, 10)."""
+    """One square crop per person around their visible wrists."""
     fw, fh = frame_wh
     out = []
     for tid, bbox, pts in persons:
-        wrists = [(x, y) for x, y, s in (pts[9], pts[10]) if s >= kp_min]
+        wrists = visible_wrists(pts)
         if not wrists:
             continue
         xs, ys = [p[0] for p in wrists], [p[1] for p in wrists]

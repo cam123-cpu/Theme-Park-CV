@@ -168,7 +168,7 @@ export function phoneReading(
   const best = (boxes: OverlayTrack[]) => (boxes.length ? Math.max(...boxes.map((p) => p.conf)) : null);
   const phones = live.filter((t) => isPhone(t) && t.seat_id === s.seat_id);
   const held = live.some((t) => holdsOne(t) && t.seat_id === s.seat_id);
-  const own = s.readings?.phone_score ?? null; // the phone model's own score for this rider's hands
+  const own = s.readings?.phone_score ?? null; // the phone model's own score for the hands at this seat
   if (phones.length || held) {
     // A box that comes from the phone model carries a capped score: show the model's own one when it is higher.
     const score = own === null ? best(phones) : Math.max(best(phones) ?? 0, own);
@@ -210,5 +210,6 @@ function whoLooks(s: OverlaySeat, o: Pick<VisionOverlay, "model" | "notes">): st
   // The model is there, but it has not seen this person's hands lately. An empty chair has no hands to look at.
   if (s.readings && s.readings.phone_score === null && (s.occupant || s.readings.unsure))
     return "hands not seen: only the general detector is looking";
+  if (s.readings?.phone_hands_unseen) return "not all hands seen: only the general detector looks for the rest";
   return undefined;
 }

@@ -3,7 +3,9 @@ right. The stand-in models read coloured blocks that the test paints into the se
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -110,9 +112,31 @@ def seat_map(day, setup, width=640, height=360, **more):
     path.write_text(json.dumps(note), encoding="utf-8")
 
 
+class EveryClipIn(Path(".").__class__):
+    """A picture list that puts every clip of the footage folder into one split, as film_day.py's import does."""
+
+    split = "test"
+
+    def is_file(self):
+        return True
+
+    def read_text(self, **_):
+        return listed(*((clip, self.split) for clip in C.record.FOLDER.glob("*.mp4")))
+
+
+def listed(*clips, **more):
+    """Lines of a picture list as import_footage.py writes them: (clip, split), ..."""
+    return "".join(
+        json.dumps({"clip_id": hashlib.sha256(path.read_bytes()).hexdigest()[:10], "split": split, **more}) + "\n"
+        for path, split in clips
+    )
+
+
 @pytest.fixture
 def day(tmp_path, monkeypatch):
-    """Empty folders for clips and results, a seat map for setup 1 of every day, and the stand-in models."""
+    """Empty folders for clips and results, a seat map for setup 1 of every day, picture lists that know every clip as a
+    clip of the final test, and the stand-in models."""
+    monkeypatch.setattr(C, "LISTS", (EveryClipIn("list"),))
     monkeypatch.setattr(C.record, "FOLDER", tmp_path / "footage")
     monkeypatch.setattr(C.bench, "BENCH_DIR", tmp_path / "bench")
     monkeypatch.setattr(C, "load_models", stand_ins)
@@ -407,7 +431,7 @@ def test_the_number_of_day_3_is_only_called_honest_when_nothing_is_missing(day, 
     monkeypatch.setattr(C, "load_models", lambda: stand_ins(**broken))
     assert C.main(["--day", "3"]) == 0
     gaps = capsys.readouterr().out
-    assert "this is the honest number" not in gaps and "this number leaves out what is NOT CHECKED above" in gaps
+    assert "this is the honest number" not in gaps and "This number leaves out what is NOT CHECKED above" in gaps
     after = gaps[gaps.rindex("Right in ") :].splitlines()
     assert after[1:6] == [
         "NOT CHECKED, so not in this number:",
@@ -420,6 +444,81 @@ def test_the_number_of_day_3_is_only_called_honest_when_nothing_is_missing(day, 
     assert C.main(["--day", "3", "--setup", "2"]) == 0
     only = capsys.readouterr().out
     assert "  setup 2: 2 of 11 clips" in only and "setup 3" not in only and "setup 12" not in only
+
+
+def test_day_3_is_not_called_honest_when_a_clip_was_imported_for_training(day, monkeypatch, capsys):
+    """Its name says day 3, but somebody typed --split train while importing it by hand. The check still said "Day 3 was
+    never used for training, so this is the honest number"."""
+    film_setup("day3_setup01")
+    clips = sorted(C.record.FOLDER.glob("*.mp4"))
+    lists = [day / name for name in ("bar.jsonl", "belt.jsonl", "none.jsonl")]
+    monkeypatch.setattr(C, "LISTS", tuple(lists))
+
+    def check():
+        assert C.main(["--day", "3"]) == 0
+        out = capsys.readouterr().out
+        (kept,) = saved(day)
+        (day / "bench").joinpath(next((day / "bench").glob("clip_check_*.json")).name).unlink()
+        assert kept["worth"] in out
+        return kept["worth"]
+
+    lists[0].write_text(listed(*((c, "test") for c in clips)))
+    assert check() == C.ABOUT_THE_DAY[3] and "never used for training" in C.ABOUT_THE_DAY[3]
+
+    lists[1].write_text(listed((clips[0], "train"), (clips[4], "val"), (clips[4], "test")))
+    said = check()
+    assert said.startswith("NOT THE HONEST NUMBER: the picture lists name 2 of these 11 clips under train or val "
+                           f"({clips[0].stem}, {clips[4].stem}).")  # fmt: skip
+    assert "Tell Ryan and Cam" in said and "honest number" not in said and C.DAY_3_WITH_GAPS not in said
+    clips[1].rename(day / "taken away.mp4")
+    said = check()  # the one warning must not hide the other
+    assert said.startswith("NOT THE HONEST NUMBER: the picture lists name 2 of these 10 clips") and said.endswith(C.DAY_3_WITH_GAPS)
+    (day / "taken away.mp4").rename(clips[1])
+
+    lists[1].write_text(listed((clips[0], "train"), excluded="wrong split"))  # taken out again: nobody learned from it
+    assert check() == C.ABOUT_THE_DAY[3]
+
+    lists[0].write_text('not a line\n[]\n{"split": "train", "path": "public.jpg"}\n' + listed(*((c, "test") for c in clips[1:])))
+    lists[1].unlink()
+    said = check()
+    assert said.startswith("The picture lists on this computer do not name 1 of these 11 clips") and "git fetch origin" in said
+    assert "honest number" not in said and "never used for training" not in said
+
+
+def test_a_clip_of_day_3_is_found_in_the_list_that_the_real_import_writes():
+    """The id of a clip and the names of the three lists are Ryan's. If they change, this check would find nothing."""
+    importer = (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
+    assert "clip = C.sha256_bytes(video.read_bytes())[:10]" in importer and "clip_id=clip" in importer
+    assert C.LISTS[0].is_file() and [p.name.split("_")[0] for p in C.LISTS] == ["restraint", "belt", "phone"]
+
+
+class StopsEarly:
+    """A clip with a hole in the file: OpenCV reads up to the hole, but the clip still says how long it was."""
+
+    pictures = 40
+    real = cv2.VideoCapture  # asked, not extended: a class of our own on top of OpenCV's crashes Python
+
+    def __init__(self, path):
+        self.video, self.left = self.real(path), self.pictures
+
+    def __getattr__(self, name):
+        return getattr(self.video, name)
+
+    def read(self):
+        self.left -= 1
+        return self.video.read() if self.left >= 0 else (False, None)
+
+
+@pytest.mark.parametrize(("pictures", "counts"), [(40, False), (89, False), (91, True)])
+def test_a_clip_that_stops_early_is_not_counted_as_checked(day, monkeypatch, capsys, pictures, counts):
+    """The mistakes in the rest of the clip would be missing in the number that is told to other people."""
+    film("day2_setup01_bar-up_belt-off", ("up", "off", False), ("up", "off", False), seconds=10)
+    monkeypatch.setattr(StopsEarly, "pictures", pictures)
+    monkeypatch.setattr("cv2.VideoCapture", StopsEarly)
+    assert C.main(["--day", "2"]) == (0 if counts else 1)
+    out = capsys.readouterr().out
+    said = f"  Skipped: it stops after {round(pictures / FPS)} of 10 seconds, so the file is damaged. Copy it again from where it came from."
+    assert (said in out) is not counts
 
 
 def test_a_seat_map_drawn_by_hand_works_and_a_damaged_one_says_what_to_do(day, capsys):
@@ -535,6 +634,23 @@ def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     assert saved(day)[0]["clips_checked"] == 1 and saved(day)[0]["clips_found"] == 2
 
 
+@pytest.mark.parametrize("script", ["check_clips.py", "rehearse.py", "demo_day.py"])
+def test_ctrl_c_right_at_the_start_is_calm(script):
+    """The first seconds load the AI. Ctrl+C then printed a page of Python."""
+    run = (
+        "import runpy, sys; sys.path.insert(0, 'scripts'); import bench, film_day, record\n"
+        "class Interrupted:\n"
+        "    def __getattr__(self, name): raise KeyboardInterrupt\n"
+        "    __truediv__ = __getattr__\n"
+        "record.FOLDER = bench.BENCH_DIR = sys.modules['websockets.exceptions'] = Interrupted()\n"
+        f"sys.argv = ['{script}'] + ['--day', '2'] * ('{script}' == 'check_clips.py')\n"
+        f"runpy.run_path('scripts/{script}', run_name='__main__')"
+    )
+    done = subprocess.run([sys.executable, "-c", run], cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert "Stopped." in done.stdout + done.stderr and "Traceback" not in done.stderr, done.stderr
+    assert done.returncode in (0, 130)
+
+
 # ---------------------------------------------------------------- honest about what the day may be used for
 
 
@@ -543,7 +659,7 @@ def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     [
         (1, "these numbers look better than the demo will be"),
         (2, "comes from day 3"),
-        (3, "this number leaves out what is NOT CHECKED above"),  # one clip of eleven
+        (3, "This number leaves out what is NOT CHECKED above"),  # one clip of eleven
     ],
 )
 def test_each_day_says_what_its_number_is_worth(day, capsys, number, says):
@@ -572,8 +688,8 @@ def test_the_result_holds_numbers_and_names_of_clips_only(day):
     assert C.main(["--day", "2"]) == 0
     assert [p.suffix for p in (day / "bench").iterdir()] == [".json"]
     assert set(saved(day)[0]) == {
-        "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "not_checked", "swapped", "summary",
-        "checks",
+        "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "not_checked", "worth", "swapped",
+        "summary", "checks",
     }  # fmt: skip
 
 
@@ -593,7 +709,7 @@ def test_a_long_list_of_mistakes_is_cut_with_the_longest_first(capsys):
          "dangerous": {"Bar looks down": n}, "dangerous_looks": n, "first_dangerous_s": 1.0, "longest_dangerous_s": n / 10}
         for n in range(1, 15)
     ]  # fmt: skip
-    lines = C.report(2, rows, C.summary(rows), [], []).splitlines()
+    lines = C.report(2, rows, C.summary(rows), [], [], C.ABOUT_THE_DAY[2]).splitlines()
     listed = [x for x in lines if x.startswith("  day2_setup")]
     assert len(listed) == C.MOST_LINES == 12
     assert (

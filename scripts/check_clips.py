@@ -12,6 +12,7 @@ committed) as numbers only, no pictures. It says how the demo does on these clip
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,6 +46,8 @@ RIGHT_SHARE = rehearse.SHOW_SHARE  # a check is right when at least this share o
 MIN_LOOKS = rehearse.MIN_LOOKS  # fewer pictures than this prove nothing
 SKIP_S = 1.0  # the first second does not count: the live demo has been running for a while when somebody looks at it
 MOST_LINES = 12  # dangerous mistakes printed; all of them are in the saved file
+GONE_S = 1.0  # a clip that ends more than this before its own length is damaged. (The length can be a little off.)
+LISTS = tuple(bench.REPO / "training" / "data" / f"{task}_manifest.jsonl" for task in ("restraint", "belt", "phone"))
 
 
 class Truth(NamedTuple):
@@ -78,8 +81,8 @@ ABOUT_THE_DAY = {
        "choosing models by it, it stops being honest. Compare models on day 2.",
 }  # fmt: skip
 DAY_3_WITH_GAPS = (
-    "Day 3 was never used for training, but this number leaves out what is NOT CHECKED above. Say so when you tell it to "
-    "other people, or check again when nothing is missing."
+    "This number leaves out what is NOT CHECKED above. Say so when you tell it to other people, or check again when "
+    "nothing is missing."
 )
 
 
@@ -128,6 +131,40 @@ def setups_of(day: int, setup: int | None) -> list[int]:
     """Every setup of this day that has any file here: also one whose clips were all left out."""
     names = (re.match(rf"day{day}_setup(\d+)_", path.name) for path in record.FOLDER.glob(f"day{day}_setup*"))
     return sorted({int(m[1]) for m in names if m and setup in (None, int(m[1]))})
+
+
+def in_the_lists(clips: list[Path]) -> dict[str, set[str]]:
+    """{clip: the splits ("train", "val", "test") it has in Ryan's picture lists}. The models learn from "train" and are
+    chosen by "val". A clip imported with the wrong split has the right name all the same, so only the lists can tell."""
+    splits: dict[str, set[str]] = {}
+    for path in LISTS:
+        for text in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+            try:
+                picture = json.loads(text)
+                if picture["split"] == "test" or not picture.get("excluded"):
+                    splits.setdefault(picture["clip_id"], set()).add(picture["split"])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue  # a public picture has no clip
+    # import_footage.py names a clip by the start of its fingerprint
+    return {path.stem: splits.get(hashlib.sha256(path.read_bytes()).hexdigest()[:10], set()) for path in clips}
+
+
+def about_day_3(checked: list[str], lists: dict[str, set[str]], gaps: list[str]) -> str:
+    """What the number of the final test is worth. It is only called honest when the lists show that nobody trained on it."""
+    learned = [clip for clip in checked if lists[clip] - {"test"}]
+    unknown = [clip for clip in checked if not lists[clip]]
+    out = []
+    if learned:
+        out.append(f"NOT THE HONEST NUMBER: the picture lists name {len(learned)} of these {len(checked)} clips under train or val "
+                   f"({', '.join(learned[:3])}{', ...' if len(learned) > 3 else ''}).\nSo a model may have learned from that. "
+                   "Tell Ryan and Cam, and tell nobody else this number.")  # fmt: skip
+    elif unknown:
+        out.append(f"The picture lists on this computer do not name {len(unknown)} of these {len(checked)} clips, so nobody has checked "
+                   "that no model learned from them.\nGet Ryan's newest lists (git fetch origin, then git merge origin/main), then "
+                   "run this again.")  # fmt: skip
+    elif not gaps:
+        out.append(ABOUT_THE_DAY[3])
+    return "\n".join(out + [DAY_3_WITH_GAPS] * bool(gaps))
 
 
 def seats_of(day: int, setup: int):
@@ -181,6 +218,7 @@ def looks(path: Path, seats: dict, models: dict) -> Iterator[tuple[float, dict[s
         raise ValueError("it cannot be played, so the file is damaged")
     # As many pictures a second as the live demo looks at (film_day.py films just that many).
     fps = video.get(cv2.CAP_PROP_FPS) or record.FPS
+    promised = video.get(cv2.CAP_PROP_FRAME_COUNT)
     every = max(1, round(fps / record.FPS))
     # No time limits: the same clips and models give the same result on every computer. "sample:.." is the name of no
     # clip, so the source reads nothing by itself. It gets the pictures from here, one by one, and misses none.
@@ -202,6 +240,9 @@ def looks(path: Path, seats: dict, models: dict) -> Iterator[tuple[float, dict[s
             number += 1
     finally:
         video.release()  # the source stays open: closing it would close the hand finder that all clips share
+    if promised - number > GONE_S * fps:  # nobody looked at the rest, so its mistakes would be missing in the number
+        raise ValueError(f"it stops after {number / fps:.0f} of {promised / fps:.0f} seconds, so the file is damaged. Copy it "
+                         "again from where it came from")  # fmt: skip
 
 
 def longest(times: list[float]) -> float:
@@ -296,7 +337,7 @@ def not_checked(rows: list[dict], table: list[dict], setups: list[int]) -> list[
     return out
 
 
-def report(day: int, rows: list[dict], table: list[dict], swapped: list[str], gaps: list[str]) -> str:
+def report(day: int, rows: list[dict], table: list[dict], swapped: list[str], gaps: list[str], worth: str) -> str:
     setups = len({r["setup"] for r in rows})
     out = [f"\n{'What is true':<21}{'Right in':<16}{'Pictures':<10}{'Dangerous in':<14}Most common mistake"]
     for t in table:
@@ -328,7 +369,7 @@ def report(day: int, rows: list[dict], table: list[dict], swapped: list[str], ga
                f"clip{'s' if clips > 1 else ''} from {setups} setup{'s' if setups > 1 else ''} of day {day}.")  # fmt: skip
     if gaps:
         out.append("NOT CHECKED, so not in this number:\n" + "\n".join(f"  {gap}" for gap in gaps))
-    out.append(DAY_3_WITH_GAPS if day == 3 and gaps else ABOUT_THE_DAY[day])
+    out.append(worth)
     out.append("Pictures of one clip are nearly the same picture. New people, clothes and light count, so film more setups "
                "to be more sure.")  # fmt: skip
     return "\n".join(out)
@@ -370,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
               "from the shared folder into it.", file=sys.stderr)  # fmt: skip
         return 1
     print("Trained models:", *bench.model_report(), sep="\n", flush=True)
+    lists = in_the_lists([path for path, _ in clips]) if a.day == 3 else {}
     models, loaded = bench.model_fingerprints(), load_models()
 
     rows: list[dict] = []
@@ -399,11 +441,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     table = summary(rows)
     gaps = not_checked(rows, table, setups_of(a.day, a.setup))
-    print(report(a.day, rows, table, swapped, gaps), flush=True)  # first: nothing below may lose it
+    worth = about_day_3(sorted({r["clip"] for r in rows}), lists, gaps) if a.day == 3 else ABOUT_THE_DAY[a.day]
+    print(report(a.day, rows, table, swapped, gaps, worth), flush=True)  # first: nothing below may lose it
     if a.day == 3 and (others := other_models(3, models)):
         print(f"You have now checked {others + 1} different sets of models on day 3.")
     result = {"day": a.day, "setup": a.setup, "better_phones": a.better_phones, "clips_checked": done,
-              "clips_found": len(clips), "models": models, "not_checked": gaps, "swapped": swapped, "summary": table,
+              "clips_found": len(clips), "models": models, "not_checked": gaps, "worth": worth, "swapped": swapped, "summary": table,
               "checks": rows}  # fmt: skip
     path = bench.BENCH_DIR / f"clip_check_day{a.day}_{time.strftime('%Y%m%d_%H%M%S')}.json"
     try:
@@ -417,4 +460,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:  # Ctrl+C before the first clip
+        print("\nStopped.", file=sys.stderr)
+        raise SystemExit(130) from None

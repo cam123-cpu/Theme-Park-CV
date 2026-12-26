@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -12,7 +13,8 @@ import cv2
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "scripts"))
 import record  # noqa: E402
 
 
@@ -57,6 +59,55 @@ def test_a_broken_recording_is_thrown_away(tmp_path, monkeypatch, cam, why):
     with pytest.raises(RuntimeError, match=why):
         record.record(cam, tmp_path / "clip.mp4", 4, cam.clock)
     assert list(tmp_path.iterdir()) == []
+
+
+# Runs a script as Terminal does, but with a pretend camera. After 40 pictures of the recording the window is closed.
+CLOSED = """
+import os, runpy, signal, sys, time
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, "scripts")
+import bench
+bench.FOOTAGE, bench.BENCH_DIR = Path(sys.argv[1], "footage"), Path(sys.argv[1], "bench")
+closed = getattr(signal, sys.argv[2])
+
+class Camera:
+    left = 40
+    def isOpened(self):
+        return True
+    def read(self):
+        if list(bench.FOOTAGE.glob("*.part.mp4")):
+            self.left -= 1
+            if self.left == 0:
+                print("half a clip is on the disk", flush=True)
+                os.kill(os.getpid(), closed)
+        time.sleep(0.02)
+        return True, np.random.default_rng(1).integers(60, 190, (360, 640, 3), np.uint8)
+    def release(self):
+        print("camera released", flush=True)
+
+bench.open_camera, bench.probe = lambda number: Camera(), lambda number: (640, 360)
+sys.argv = sys.argv[3:]
+runpy.run_path("scripts/" + sys.argv[0], run_name="__main__")
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+@pytest.mark.parametrize(("closed", "command"), [
+    ("SIGHUP", ["record.py", "backup", "--seconds", "20", "--wait", "0"]),
+    ("SIGTERM", ["record.py", "backup", "--seconds", "20", "--wait", "0"]),
+    ("SIGHUP", ["film_day.py", "film", "--day", "1", "--setup", "1", "--empty", "0"]),
+])  # fmt: skip
+def test_closing_the_window_while_filming_leaves_no_half_clip_of_people(tmp_path, closed, command):
+    """It stayed on the disk as "....part.mp4", and nothing told the people who were in it."""
+    (tmp_path / "bench").mkdir()
+    corners = {"C1-R1-S1": [[40, 40], [300, 40], [300, 340], [40, 340]], "C1-R1-S2": [[340, 40], [600, 40], [600, 340], [340, 340]]}
+    (tmp_path / "bench" / "seats.json").write_text(json.dumps({"width": 640, "height": 360, "seats": corners}))
+    done = subprocess.run([sys.executable, "-c", CLOSED, str(tmp_path), closed, *command],
+                          cwd=REPO, input="\n", capture_output=True, text=True, timeout=60)  # fmt: skip
+    assert "half a clip is on the disk" in done.stdout and "camera released" in done.stdout, done.stdout + done.stderr
+    assert "Stopped. Nothing was saved." in done.stderr and "Traceback" not in done.stderr
+    assert done.returncode == 1 and not list((tmp_path / "footage").glob("*.mp4"))
 
 
 @pytest.mark.parametrize("name", ["Joseph", "day1", "day1_setup01_Bar-Up", "../day1_setup01_x", "day1_setup01_bar up"])

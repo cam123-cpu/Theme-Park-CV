@@ -11,6 +11,7 @@ leave out, and what is still to do. It is about the demo. It does not say that a
 from __future__ import annotations
 
 import json
+import sys
 import time
 
 import bench
@@ -161,4 +162,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        raise SystemExit(130) from None

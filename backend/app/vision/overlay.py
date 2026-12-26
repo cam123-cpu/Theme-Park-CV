@@ -11,6 +11,7 @@ UNKNOWN for an occupied seat (restraint is not observable).
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from typing import Any
 
 from app.domain.models import (
@@ -123,17 +124,18 @@ def seat_readings(
 
 def with_readings(
     overlay: VisionOverlay, observations: list[SeatObservation], problem: str | None = None,
-    phone_model: dict[str, Any] | None = None, phone_scores: dict[str, float] | None = None,
+    phone_model: dict[str, Any] | None = None, phone_scores: dict[str, float] | None = None, hands_unseen: Collection[str] = (),
 ) -> VisionOverlay:
     """Copy of ``overlay`` carrying each observed seat's raw scores; ``problem`` blanks every seat.
     ``phone_model``: ``phone_gate`` and ``phone_not_loaded``, the same for every seat. ``phone_scores``: seat -> what
-    the phone model said about its rider's hands."""
+    the phone model said about the hands there. ``hands_unseen``: the seats where it did not look at all of them."""
     by_id = {}
     for o in observations:
         blocked = problem or ("seat blocked from view" if o.occluded else None)
         r = seat_readings(o.detail, blocked, o.restraint.value, o.belt.value)
         score = (phone_scores or {}).get(o.seat_id) if r.blocked is None else None
-        by_id[o.seat_id] = r.model_copy(update={**(phone_model or {}), "phone_score": score})
+        hands = {"phone_score": score, "phone_hands_unseen": r.blocked is None and o.seat_id in hands_unseen}
+        by_id[o.seat_id] = r.model_copy(update={**(phone_model or {}), **hands})
     return overlay.model_copy(
         update={"seats": [s.model_copy(update={"readings": by_id.get(s.seat_id)}) for s in overlay.seats]}
     )

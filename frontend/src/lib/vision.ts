@@ -105,6 +105,7 @@ function readings(v: unknown): SeatReadings | null {
     belt_state: strOrNull(v.belt_state),
     belt_not_loaded: v.belt_not_loaded === true,
     phone_score: isScore(v.phone_score) ? v.phone_score : null,
+    phone_hands_unseen: v.phone_hands_unseen === true,
     phone_gate: strOrNull(v.phone_gate),
     phone_not_loaded: v.phone_not_loaded === true,
     blocked: strOrNull(v.blocked),

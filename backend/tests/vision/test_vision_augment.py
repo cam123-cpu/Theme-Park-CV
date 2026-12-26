@@ -286,6 +286,122 @@ def test_a_seat_that_is_not_sure_about_the_person_still_shows_what_their_hands_h
         vs.close()
 
 
+HELPER = Detection("person", 0, 0.8, (60.0, 120.0, 140.0, 355.0))  # stands in front of rider A: the feet are below the seats
+LEANING = Detection("person", 0, 0.8, (100.0, 110.0, 300.0, 300.0))  # rides in C1-R1-S2 and leans over to rider A
+
+
+class HiddenHands(FakePose):
+    """The pose model cannot see these wrists. The helper is the one who stands (a tall and narrow box)."""
+
+    rider = helper = ()
+
+    def estimate(self, frame_bgr, bbox):
+        gone = self.helper if (bbox[3] - bbox[1]) > 2 * (bbox[2] - bbox[0]) else self.rider
+        return [k.model_copy(update={"confidence": 0.1}) if k.name in gone else k for k in super().estimate(frame_bgr, bbox)]
+
+
+class LargeHandPicture(UnsurePhoneModel):
+    """Its score for the larger picture of hands (the helper's, the leaning rider's), and 0.1 for rider A's."""
+
+    def phone_probability(self, crop):
+        return self.p if crop.shape[0] > 95 else 0.1
+
+
+@pytest.fixture
+def watch(ride_config, monkeypatch):
+    """watch(people, pose, model) -> step(): one more picture of these people, and what the bench screen is told."""
+    sources = []
+
+    def start(people, pose=None, model=None):
+        class People:
+            name, version, available, error = "people", "test", True, None
+
+            def detect(self, img):
+                return list(people) if img.shape[1] >= FULL_W else []
+
+        monkeypatch.setattr("app.vision.phone_classifier.get_phone_classifier", lambda *_: model)
+        vs = VideoSource(ride_config, "platform_cam_1", "sample:..", detector=People(), pose=pose or FakePose(),
+                         settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+        sources.append(vs)
+
+        def step(times=1, frame=None):
+            for _ in range(times):
+                step.number += 1
+                t = step.number / 10
+                step.seen = vs._process(textured_frame() if frame is None else frame, t, t, time.monotonic()).observation
+            return {s.seat_id: s for s in vs.latest_overlay.seats}
+
+        step.number, step.source = 0, vs
+        return step
+
+    yield start
+    for vs in sources:
+        vs.close()
+
+
+def test_a_phone_in_the_hands_of_a_helper_counts_at_the_seat_they_reach_into(watch):
+    """The rider's hands are empty (0.1). A helper leans over the same seat, and the phone model is 85% sure about the
+    helper's hands. The seat said a plain "No phone detected"."""
+    step = watch([RIDER_A, HELPER], model=LargeHandPicture(0.85))
+    seats = step(8)
+    assert seats["C1-R1-S1"].occupant and not seats["C1-R1-S1"].readings.unsure
+    assert {k: s.readings.phone_score for k, s in seats.items()} == {"C1-R1-S1": 0.85, "C1-R1-S2": None, "C1-R2-S1": None, "C1-R2-S2": None}
+    assert not any(s.readings.phone_hands_unseen for s in seats.values())
+    assert step.seen.articles == [] and "phone" not in str([o.detail for o in step.seen.seats])  # display only
+
+
+def test_the_rider_of_the_next_seat_has_a_line_there(watch):
+    """People in two chairs overlap all the time: one phone must not light up both seats."""
+    seats = watch([RIDER_A, LEANING], model=LargeHandPicture(0.85))(8)
+    assert seats["C1-R1-S1"].occupant and seats["C1-R1-S2"].occupant
+    assert (seats["C1-R1-S1"].readings.phone_score, seats["C1-R1-S2"].readings.phone_score) == (0.1, 0.85)
+
+
+def test_the_screen_is_told_when_a_hand_at_the_seat_is_hidden(watch):
+    """"No phone detected" while one hand is behind the back: just what somebody tries out in front of the screen."""
+    pose = HiddenHands()
+    step = watch([RIDER_A], pose, UnsurePhoneModel(0.1))
+    kept = step.source.settings.overlay_kp_max_age
+
+    def told(times=1):
+        r = step(times)["C1-R1-S1"].readings
+        return r.phone_score, r.phone_hands_unseen
+
+    assert told(8) == (0.1, False)
+    pose.rider = ("right_wrist",)
+    assert [told() for _ in range(kept + 2)] == [(0.1, False)] * kept + [(0.1, True)] * 2  # no flicker when it is gone for a moment
+    pose.rider = ("left_wrist", "right_wrist")
+    assert told(kept + 1) == (None, True)
+    pose.rider = ()
+    assert told() == (0.1, False)
+    pose.rider = ("left_wrist",)
+    assert told(kept + 1) == (0.1, True)
+    dark = step(1, np.zeros_like(textured_frame()))["C1-R1-S1"].readings
+    assert dark.blocked and (dark.phone_score, dark.phone_hands_unseen) == (None, False)  # "Can't see" says it all
+
+
+@pytest.mark.parametrize(("rider", "helper"), [((), ("left_wrist", "right_wrist")), (("left_wrist", "right_wrist"), ())])
+def test_one_person_with_empty_hands_does_not_speak_for_the_other(watch, rider, helper):
+    pose = HiddenHands()
+    pose.rider, pose.helper = rider, helper
+    seats = watch([RIDER_A, HELPER], pose, UnsurePhoneModel(0.1))(8)
+    said = seats["C1-R1-S1"].readings
+    assert (said.phone_score, said.phone_hands_unseen) == (0.1, True)
+    assert not any(s.readings.phone_hands_unseen for k, s in seats.items() if k != "C1-R1-S1")  # nobody is there
+
+
+def test_a_look_that_failed_is_no_look(watch):
+    """The phone model could not read the picture of the hands, although both were in it."""
+    step = watch([RIDER_A], model=UnsurePhoneModel(float("nan")))
+    said = step(8)["C1-R1-S1"].readings
+    assert (said.phone_score, said.phone_hands_unseen) == (None, True)
+
+
+def test_without_a_phone_model_nothing_is_said_about_hands(watch):
+    said = watch([RIDER_A, HELPER], HiddenHands(), model=None)(8)["C1-R1-S1"].readings
+    assert (said.phone_gate, said.phone_score, said.phone_hands_unseen) == (None, None, False)
+
+
 def test_a_phone_model_without_a_score_of_its_own_changes_nothing(monkeypatch):
     region, frame = [("P-1", (0.0, 0.0, 64.0, 64.0))], np.zeros((64, 64, 3), np.uint8)
 

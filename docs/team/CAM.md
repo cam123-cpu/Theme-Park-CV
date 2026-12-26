@@ -180,7 +180,8 @@ merged.
    trainer (`require_files`), and the safety gate of task 12 (`require_gate_data`). All three read the count of `load_real()` in
    `training/train/common.py`, so change it there: leave a public picture that cannot be fetched out, and print how many. What
    must still stop everywhere: a missing picture of our own, and a missing `val` or `test` picture whose label a person
-   confirmed. `dedupe_split.py` may mark pictures on your computer, but never commit a change to Ryan's lists in
+   confirmed. `test_files()` in `training/train/data_checks.py` counts missing test pictures by itself, so change it there too.
+   One test expects "phone: 1 missing" for a public picture: adapt it, do not delete it. `dedupe_split.py` may mark pictures on your computer, but never commit a change to Ryan's lists in
    `training/data/`.
 4. **Let the final test finish.** Ryan's day 3 changes the lists. `--resume <run> --final-test` then scores `val` a second time
    under the same report name and stops with "choose another --name". Do not score `val` again for finished models.
@@ -199,9 +200,10 @@ merged.
    may also have 5 classes; and a lap-bar, belt or phone model that is not in `model_table.py` is used, but can only make a
    seat stricter. It is not "treated as missing".
 
-**Done when:** in a fresh clone with the public pictures rebuilt and one of them deleted, `train_all.py --draw` and then
-`train_all.py --check-only` end with "Ready to train: restraint, belt, phone", and neither a trainer nor a gate command of task 12
-stops because of that picture; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. Joseph
+**Done when:** in a fresh clone with the public pictures rebuilt, and one public `train` and one public `test` picture (not
+confirmed by a person) deleted, `train_all.py --draw` and then `train_all.py --check-only` end with "Ready to train: restraint,
+belt, phone", and neither a trainer nor a gate command of task 12 stops because of those two; with one of our own pictures
+missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. Joseph
 also has a list of smaller points from earlier reviews. Ask for it.
 
 ## Stage C: real footage
@@ -214,7 +216,7 @@ also has a list of smaller points from earlier reviews. Ask for it.
 2. Keep the zip in `data/handoff/` or outside the project. It holds pictures of people, and this repo is public.
 3. Each zip holds every image of ours that may still be used. So delete the folders `data/train/restraint/own` and
    `data/train/phone/own` and your older copy of the zip, then unzip in the project folder so the files land in
-   `data/train/`. An image that was excluded since the last zip (someone withdrew their consent) is then gone here too.
+   `data/train/`. If you only unzip over the old folders, pictures that were taken out since then stay on your computer.
 4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
    Until task 14 is done, that count includes the public pictures of task 5, which are not in Ryan's zip.
    `training/data/check_data.py` counts ours alone ("Missing on disk: 0 of our images"). After point 2 of task 14 (or if you
@@ -258,6 +260,11 @@ the final test and the gate step refuse the run, and you must train again.
 3. Write the real numbers in the model cards, good or bad, with image counts.
 
 **Done when:** the numbers are in a pull request. If you change a model after this, we need a new test day.
+
+**When Ryan writes that somebody took back their consent:** the same day, delete `data/train/restraint/own`,
+`data/train/phone/own`, every older zip (also the unzipped copy, and the trash), your training runs that used those pictures, and the
+`.parity.npz` files beside the models: they hold small copies of `val` pictures. Pull Ryan's lists, unzip the new zip, train
+again, and send Joseph the new models. Then write "deleted" to Ryan.
 
 ### Task 12. The safety gate
 **Why:** the app will not say "closed" or "buckled" until a model earns it.

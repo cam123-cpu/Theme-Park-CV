@@ -1,8 +1,12 @@
-"""Every command that our guides print is one that its script really takes.
+"""The commands that our guides print are ones that their scripts really take.
 
 Cam and Ryan follow the guides word for word, and a wrong option shows only on the day it is needed. No script runs here:
-each one only reads its options, and is stopped right after that. A sentence that names an option without its script
-("import with `--split test`") cannot be checked.
+each one only reads its options, and is stopped right after that.
+
+Checked: the options of our Python programs in SCRIPTS, and that every script a guide names with its folder exists.
+Not checked: the options of the training and scoring programs (training/train, training/eval, and anything started with
+training/.venv: they need PyTorch, which is not installed here) and of the PowerShell scripts, and a sentence that names an
+option without its script ("import with `--split test`").
 """
 
 from __future__ import annotations
@@ -25,6 +29,9 @@ SCRIPTS["run_bench"] = SCRIPTS["bench"]  # run_bench.sh hands everything on to b
 GUIDES = ["*.md", "docs/*.md", "docs/team/*.md", "models/*.md", "sample_data/*.md", "training/*.md"]
 BLOCK = re.compile(r"^[ ]*```[^\n]*\n(.*?)^[ ]*```[ ]*$", re.S | re.M)
 CALL = re.compile(r"(?:^|[\s/])(\w+)\.(?:py|sh)(?=\s|$)(.*)")
+WINDOWS_PATH = re.compile(r"(?:scripts|training)(?:\\\w+)+\.py")
+NAMED = re.compile(r"(?<![\w./\\*-])(?:\.[/\\])?((?:scripts|training)[/\\][\w/\\.-]+\.(?:py|sh|ps1))\b")
+CAM_BUILDS = {"training/train/train_all.py", "training/train/data_checks.py", "training/eval/eval_belt.py"}  # in Cam's pull requests, not on main yet
 
 # Reads [[script, words, whole], ...] and answers with what each script says about them: "" = it takes them.
 CHILD = """
@@ -70,12 +77,16 @@ def printed(text: str) -> list[tuple[str, list[str], bool]]:
     lines = [(line, True) for block in BLOCK.findall(text) for line in re.sub(r"\\\n\s*", " ", block).splitlines()]
     lines += [(" ".join(span.split()), False) for span in re.findall(r"`([^`]+)`", BLOCK.sub("", text))]
     out = []
-    for line, whole in lines:
-        call = CALL.search(line.split(" #")[0])
+    for line, whole in [(part, w) for joined, w in lines for part in joined.split(" #")[0].split("&&")]:
+        call = CALL.search(WINDOWS_PATH.sub(lambda m: m[0].replace("\\", "/"), line))
         if call and call[1] in SCRIPTS and "training/.venv" not in line and not line.lstrip().startswith("#"):
             words = shlex.split(call[2])
             out.append((SCRIPTS[call[1]], words, whole and not re.search(r"<\w+>|\.\.\.", call[2])))
     return out
+
+
+def missing_scripts(text: str) -> list[str]:
+    return sorted({path for m in NAMED.finditer(text) if not (REPO / (path := m[1].replace("\\", "/"))).is_file()} - CAM_BUILDS)
 
 
 def ask(calls: list[tuple[str, list[str], bool]]) -> list[str]:
@@ -91,7 +102,32 @@ def test_the_scripts_take_every_command_the_guides_print():
              for (guide, script, words, _), said in zip(found, ask([f[1:] for f in found]), strict=True) if said]  # fmt: skip
     assert not wrong, "these commands do not work as printed:\n" + "\n".join(wrong)
     whole = [f"{script} {shlex.join(words)}" for _, script, words, whole in found if whole]
-    assert "scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05" in whole and len(whole) >= 20
+    assert "scripts/film_day.py import --day 1" in whole and len(whole) >= 20
+
+
+def test_every_script_a_guide_names_exists():
+    wrong = {guide.relative_to(REPO).as_posix(): gone for pattern in GUIDES for guide in sorted(REPO.glob(pattern))
+             if (gone := missing_scripts(guide.read_text(encoding="utf-8")))}  # fmt: skip
+    assert not wrong
+
+
+def test_a_misspelt_or_misplaced_script_is_found():
+    text = """Run `scripts/film_days.py film`, `python scripts\\film_day.py` or `scripts/import_footage.py x.mp4`.
+See `training/eval/eval_*.py`, `./scripts/setup.sh` and https://example.com/scripts/other.py. Cam builds
+`training/train/train_all.py --draw`."""
+    assert missing_scripts(text) == ["scripts/film_days.py", "scripts/import_footage.py"]
+
+
+def test_both_commands_of_a_joined_line_and_the_windows_form_are_read():
+    text = """
+```bash
+python scripts\\film_day.py film --day 1 --setup 1 && python3 scripts/check_clips.py --day 1
+```
+"""
+    assert printed(text) == [
+        ("scripts/film_day.py", ["film", "--day", "1", "--setup", "1"], True),
+        ("scripts/check_clips.py", ["--day", "1"], True),
+    ]
 
 
 def test_a_wrong_command_is_found():

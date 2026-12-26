@@ -190,7 +190,9 @@ done when all eleven points are merged.
    Cam's training refuses such a list. Let the import leave out exact copies of a picture that is already listed, and print
    how many.
 5. **A way to undo an import.** Whoever types a wrong date or split has no way back today. Add a command that takes one day or
-   one clip out of all three lists. Name it in the error about a day in two splits, and in `docs/OWN_FOOTAGE.md`.
+   one clip out of all three lists, and deletes the pictures that were cut from it. Name it in the error about a day in two
+   splits, and in `docs/OWN_FOOTAGE.md`. It must be ready before day 1: "When somebody takes back their consent" below needs
+   it. Let it take the clip file itself, because the lists know a clip by its content and not by its name.
 6. **`dedupe_split.py` must not empty the lists.** On a computer without the public pictures it marks all of them as missing.
    Let it stop without writing anything then, unless it gets `--drop-missing`. Take the sentence that tells you to run it
    after labelling out of `docs/TRAINING_DATA.md`.
@@ -206,6 +208,11 @@ done when all eleven points are merged.
 9. **Excluded must mean gone.** When someone takes back their consent, their pictures are marked as excluded. If that happens
    in the lap-bar list only, `zip_images.py` still ships the phone picture that was cut out of the same seat. Leave out every
    phone record whose `seat_crop_id` is an excluded seat picture, and stop when a picture is excluded in one list only.
+   Excluding is not enough for a consent that was taken back: a second import of the same clip with more pictures
+   (`--every 1`) brings new pictures of that person that nobody excluded. So the clip itself must go (steps below). Let
+   `import_footage.py` print a loud warning when a person excluded pictures of the clip it is about to import.
+   Also in `import_footage.py`: a file named `day1_...` belongs to `train`, `day2_...` to `val` and `day3_...` to `test`.
+   Refuse any other split for such a name.
 10. A Mac has no plain `python`: write `.venv/bin/python` in `sample_data/README.md` and at the top of `scripts/fetch_clips.py`.
 11. **`docs/FILMING.md` must say to film with the demo's webcam.** It says to use a phone and to import clip by clip. Joseph's
    check of the models (`scripts/check_clips.py`) and the import of a whole day need the clips and the seat map that
@@ -236,19 +243,19 @@ to an honest NOT READY.
    Desktop and Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
 4. Put the files into `data/footage/` in your project folder and import the whole day with one command:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+.venv/bin/python scripts/film_day.py import --day 1
 ```
-   After `--consent-ref` comes how the numbers on that day's consent forms begin: `consent-` and the date, never a name. The
-   command puts day 1 into `train` and suggests labels from the clip names. A suggestion is not a label: confirm every picture
-   in the label tool.
+   It puts day 1 into `train` and suggests labels from the clip names. A suggestion is not a label: confirm every picture in
+   the label tool. It also writes `consent-` and the filming date beside every picture. So the numbers on the consent forms
+   must begin with the date of that day, like `consent-2027-01-05-01`.
 5. Zip the images for Cam, and open a pull request with the manifests.
 6. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
    so an old zip can still hold an image you excluded later.
 
 **Only if the webcam or the laptop fails on the day:** film with a phone, with the clip names of `docs/FILMING.md`. Draw exactly
 our two seats in `training/label_tool/seats.html`, seat 1 first, and save the file beside the clips as `day1_setup01_seats.json`
-(with the right numbers). Then import clip by clip with `training/data/import_footage.py` and `--split train`
-(`docs/OWN_FOOTAGE.md`). Joseph can still check the models with these clips.
+(with the right numbers). Then import clip by clip with `training/data/import_footage.py` (`docs/OWN_FOOTAGE.md`): on day 1 with
+`--split train`, on day 2 with `--split val`, on day 3 with `--split test`. A wrong one spoils the final test. Joseph can still check the models with these clips.
 
 **Done when:** Cam says 0 images are missing. Cam can only check this after your pull request is merged.
 
@@ -269,13 +276,32 @@ The same with `--day 2`, which goes into `val`. Then Cam trains for the first ti
 **Done when:** the number of disagreements is in your pull request.
 
 ### Task 11. Filming day 3, the test day
-1. Film and import like day 1, with `--day 3 --every 2` (it goes into `test`). `--every 2` takes twice as many pictures: for the
-   belt's gate we want 200 confirmed pictures of a hidden belt. Label as carefully as you can.
+1. Film like day 1, with `--day 3`. Import with `--day 3 --every 2` (it goes into `test`). `--every 2` takes twice as many
+   pictures: for the belt's gate we want 200 confirmed pictures of a hidden belt. Label as carefully as you can.
 2. Run `check_data.py` until it says READY. If it is not, film more on a new day.
 3. Tell Cam. Do not describe the pictures to Cam, so nobody tunes the models to them.
 4. Do not skip the two covered clips on this day. The belt can only pass its gate with test pictures of a hidden belt.
 
 **Done when:** it says READY and Cam has run the final test.
+
+### When somebody takes back their consent
+Our consent form promises that their video is deleted. Do this the same day, in this order. Marking pictures as excluded is
+not enough: the clip would still be there, and the next import would cut new pictures out of it.
+1. Look up the consent number in the paper log: which days and setups was this person in? Every clip of those setups goes,
+   also when a second person is in it.
+2. Take each of those clips out of the lists with the command from task 13, point 5. **Do this before you delete the clip:** the
+   command needs the file. It also deletes the pictures that were cut from it.
+3. Delete the clips themselves (all files that begin with, for example, `day1_setup03_`): from the private drive, from
+   `data/footage/` on Joseph's laptop and on every other computer that has them, and from phones. Empty the trash there too.
+4. Make a new zip, replace the old one on the private drive, and delete older copies. Open a pull request with the lists.
+5. Tell Cam and Joseph the days and setups, never the name. Cam deletes the old pictures and trains again. Joseph stops using
+   models that were trained with those pictures, and deletes the demo's pictures and the backup clip if the person is in them.
+6. When both have answered, write the date on the signed form and tell the person that it is done.
+
+Taking clips out of day 2 changes `val`, so Cam trains again anyway. If day 3 loses clips, run `check_data.py` again: it may
+need another test day.
+
+**Done when:** Cam and Joseph have both written "deleted", and the import of the whole day no longer finds the clips.
 
 ## Stage D: after the demo
 

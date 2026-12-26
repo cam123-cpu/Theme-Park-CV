@@ -73,7 +73,13 @@ from app.domain.models import (
 from app.loose_articles.taxonomy import map_detector_label
 
 from .annotation import AnnotationBox, annotate_jpeg, apply_privacy, encode_jpeg
-from .augment import detect_articles_in_crops, merge_detections, tiled_detect, wrist_crop_regions
+from .augment import (
+    detect_articles_in_crops,
+    merge_detections,
+    tiled_detect,
+    visible_wrists,
+    wrist_crop_regions,
+)
 from .belt import BeltClassifier, create_belt_classifier
 from .bytetrack import TRACKER_NAME, ByteTracker, KTrack
 from .calibration import CameraCalibration, overlap_fraction, point_in_polygon
@@ -651,6 +657,7 @@ class VideoSource:
         self._hand_rr: dict[str, int] = {}
         self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
         self._hand_scores: dict[str, tuple[float, int]] = {}  # person -> the phone model's own score, and when
+        self._both_hands: dict[str, int] = {}  # person -> when it last had both of their hands in that picture
         self._phone_model = _phone_model()
         self.shed_level = 0
         self._proc_ema: float | None = None
@@ -933,8 +940,6 @@ class VideoSource:
         annot_kps: dict[str, list[Keypoint]] = {}
         assigned_ids = {pid for pid, _ in assigned.values()}
         seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
-        # Whose hands count for a seat on the bench screen: its rider, or whoever makes it "Not sure if someone is here".
-        hands_of = {sid: [pid] for sid, (pid, _) in assigned.items()}
         occ_min = self.config.confidence.occupancy_min_conf
 
         # --- pose: seated riders first, then other confirmed persons round-robin, time-budgeted
@@ -1058,7 +1063,6 @@ class VideoSource:
                     and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
                 if doubtful:
-                    hands_of[sid] = [t.track_id for t in doubtful]
                     detail["reason"] = "unconfirmed or non-seated person overlaps seat"
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
                     seat_states[sid] = "UNKNOWN (person overlaps seat)"
@@ -1231,9 +1235,8 @@ class VideoSource:
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
             problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
-            fresh = {pid: score for pid, (score, at) in self._hand_scores.items() if fid - at <= s.overlay_kp_max_age}
-            scores = {sid: max(fresh[p] for p in pids if p in fresh) for sid, pids in hands_of.items() if fresh.keys() & pids}
-            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, scores)
+            scores, unseen = self._hands_at_the_seats(calib, confirmed, {sid: pid for sid, (pid, _) in assigned.items()}, fid)
+            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, scores, unseen)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None
@@ -1303,14 +1306,42 @@ class VideoSource:
             self._hand_unread |= unread
             self._hand_scores.pop(region[0], None)
             self._hand_scores.update({pid: (score, fid) for pid, score in scores.items()})
+            if region[0] in scores and len(visible_wrists(fresh_pose[region[0]])) == 2:
+                self._both_hands[region[0]] = fid
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
         live = {t.track_id for t in self.person_tracker.live()}
         self._hand_rr = {k: v for k, v in self._hand_rr.items() if k in live}
         self._hand_scores = {k: v for k, v in self._hand_scores.items() if k in live}
+        self._both_hands = {k: v for k, v in self._both_hands.items() if k in live}
         self.last_hand_ms = (time.perf_counter() - t0) * 1000.0
         return out
+
+    def _hands_at_the_seats(
+        self, calib: CameraCalibration, people: list, riders: dict[str, str], fid: int
+    ) -> tuple[dict[str, float], set[str]]:
+        """What the bench screen may say about phones: {seat: the phone model's highest score for the hands there}, and the
+        seats where it has not looked at every hand lately. DISPLAY ONLY. The hands at a seat are those of its rider and of
+        everybody else who reaches into it, like a helper at the lap bar. The rider of another seat has a line there."""
+        if self._phone_model["phone_gate"] is None:
+            return {}, set()
+        s = self.settings
+        oldest = fid - s.overlay_kp_max_age
+        scores = {pid: score for pid, (score, at) in self._hand_scores.items() if at >= oldest}
+        both_seen = {pid for pid, at in self._both_hands.items() if at >= oldest}
+        others = [t for t in people if t.track_id not in riders.values()]
+        best: dict[str, float] = {}
+        unseen: set[str] = set()
+        for sid, poly in calib.seat_polygons.items():
+            here = {t.track_id for t in others if overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5}
+            if sid in riders:
+                here.add(riders[sid])
+            if looked_at := here & scores.keys():
+                best[sid] = max(scores[pid] for pid in looked_at)
+            if here - both_seen:
+                unseen.add(sid)
+        return best, unseen
 
     def _run_pose(
         self, frame: np.ndarray, confirmed: list, priority: list[str], seated: set[str], fid: int, t: float

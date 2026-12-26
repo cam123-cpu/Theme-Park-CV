@@ -1,7 +1,7 @@
 """Films every training clip of one setup in order, then imports a whole day with the right labels.
 
     .venv/bin/python scripts/film_day.py film --day 1 --setup 1
-    .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+    .venv/bin/python scripts/film_day.py import --day 1
 
 (Windows: .venv\\Scripts\\python.) One "setup" is the same people, clothes and light. Stop the demo first and draw the
 seats in it before you film. It films the camera the demo last used, and refuses when the seats do not fit that
@@ -175,15 +175,16 @@ def suggestion(m: re.Match) -> list[str]:
     return []
 
 
-def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False, every: int = 4) -> list[list[str]]:
-    """One import_footage.py command per clip. Raises ValueError before anything is imported."""
+def import_commands(day: int, consent_ref: str | None, ride: str, no_phone: bool = False, every: int = 4) -> list[list[str]]:
+    """One import_footage.py command per clip. Raises ValueError before anything is imported. Without ``consent_ref`` every
+    clip gets "consent-" and its own filming date: that is how the numbers on the forms of that date begin."""
     found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
     if not found:
         raise ValueError(f"there are no clips of day {day} in {record.FOLDER}")
     if all(path.name.endswith(".part.mp4") for path in found):
         cut = ", ".join(path.name for path in found)
         raise ValueError(f"every recording of day {day} was cut off ({cut}). Delete them and film again")
-    out = []
+    out, dates = [], set()
     for path in found:
         if path.name.endswith(".part.mp4"):  # Ctrl+C pressed twice, or the computer went off
             print(f"Skipped {path.name}: this recording was cut off. Delete it.")
@@ -203,10 +204,11 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
             print(f"Skipped {path.name}: {seats.name} has no filming date, so film_day.py did not make it. Import the clip by "
                   "hand (docs/OWN_FOOTAGE.md).")  # fmt: skip
             continue
+        dates.add(filmed_on)
         out.append([
             sys.executable, str(bench.REPO / "training" / "data" / "import_footage.py"), str(path),
             "--seats", str(seats), "--ride", ride, "--day", filmed_on, "--camera", "cam1",
-            "--split", SPLIT[day], "--consent-ref", consent_ref,
+            "--split", SPLIT[day], "--consent-ref", consent_ref or f"consent-{filmed_on}",
             "--fps", str(1 / every),
             *suggestion(m),
             *(["--no-phone"] if no_phone else []),
@@ -214,6 +216,9 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
     if not out:
         raise ValueError(f"no clip of day {day} has a seat map of film_day.py. If film_day.py filmed that day, also copy the "
                          "..._seats.json files. If not, import the clips by hand (docs/OWN_FOOTAGE.md)")  # fmt: skip
+    if consent_ref and len(dates) > 1:  # one number for all would also go to the pictures imported before
+        raise ValueError(f"the clips of day {day} are from {len(dates)} dates ({', '.join(sorted(dates))}), and each date has its "
+                         "own consent forms. Leave --consent-ref out: then every clip gets the number of its own date")  # fmt: skip
     return out
 
 
@@ -242,7 +247,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--camera", type=int, choices=range(10), metavar="0-9", help="default: the camera the demo last used")
     f.add_argument("--empty", type=int, choices=(0, 1, 2), help="the seat without a rider (0 = none), to correct your first answer")
     i = sub.add_parser("import", help="import every clip of one day with the labels from the file names")
-    i.add_argument("--consent-ref", required=True, help="number of the signed consent forms, never a name")
+    i.add_argument("--consent-ref", help="how the numbers on the consent forms begin, never a name (default: consent- and the "
+                   "date the clip was filmed on)")  # fmt: skip
     i.add_argument("--ride", default="mock-seat")
     i.add_argument("--every", type=int, default=4, choices=(1, 2, 4), help="seconds between pictures. A person confirms every "
                    "picture, so start with 4; a smaller number later adds pictures and keeps confirmed labels")  # fmt: skip
@@ -258,4 +264,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    bench.closing_is_ctrl_c()  # or half a recording of people would stay behind
     raise SystemExit(main())
