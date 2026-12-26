@@ -31,7 +31,9 @@ const SIZE = { width: 960, height: 540 };
 
 describe("seat rules (cases shared with scripts/bench.py)", () => {
   it("has cases of every kind", () =>
-    expect(new Set(cases.map((c) => c.problem))).toEqual(new Set([null, "outside", "cross", "small", "overlap"])));
+    expect(new Set(cases.map((c) => c.problem))).toEqual(
+      new Set([null, "corners", "count", "outside", "cross", "small", "overlap"]),
+    ));
 
   it.each(cases)("$name", ({ width, height, seats, problem }) => {
     expect(seatProblem(seats, { width, height })?.kind ?? null).toBe(problem);
@@ -85,16 +87,25 @@ describe("seat rules (cases shared with scripts/bench.py)", () => {
     expect(benchSeatProblem("camera", { A: box(40, 440), B: box(40, 440) }, SIZE)).toBeNull();
   });
 
-  it("with no seats, or a single seat, there is nothing to refuse", () => {
-    expect(seatProblem({}, SIZE)).toBeNull();
-    expect(seatProblem({ A: box(40, 440) }, SIZE)).toBeNull();
+  it("the bench needs its two seats, each with 3 to 50 corners, as the launcher does", () => {
+    const line: Polygon = [[520, 40], [920, 500]];
+    expect(seatProblem({}, SIZE)?.text).toBe("The bench needs exactly 2 seats, and this picture has 0.");
+    expect(seatProblem({ A: box(40, 440) }, SIZE)?.text).toBe("The bench needs exactly 2 seats, and this picture has 1.");
+    expect(seatProblem({ A: box(40, 440), B: line }, SIZE)?.text).toBe("Seat B needs 3 to 50 corners.");
+    // the corners come first, as in the launcher, which cannot read such a file at all
+    expect(seatProblem({ B: line }, SIZE)?.kind).toBe("corners");
+    expect(benchSeatProblem("webcam_bench", { A: box(40, 440) }, SIZE)?.kind).toBe("count");
+    expect(benchSeatProblem("platform_cam_1", { A: box(40, 440) }, SIZE)).toBeNull();
+    expect(benchSeatProblem("platform_cam_1", { A: line }, SIZE)).toBeNull();
   });
 });
 
 describe("copy YAML in the bench demo", () => {
-  it("says not to paste it, because the bench launcher writes its own config", () => {
+  it("says not to paste it, and nowhere says to paste it, because the bench launcher writes its own config", () => {
     const text = seatRegionsYaml("webcam_bench", { A: box(40, 440) }, SIZE);
     expect(text).toContain('# Bench demo (scripts/run_bench.sh): do NOT paste this. Click "Download seats.json"');
+    expect(text).not.toMatch(/paste under/i);
+    expect(text.match(/paste/gi)).toHaveLength(1);
     expect(text.split("\n").filter((l) => !l.startsWith("#"))[0]).toBe("  seat_regions:");
   });
 

@@ -65,6 +65,7 @@ check is weaker. Run the real demo on a Mac with an M chip, and update it to mac
 ```bash
 scripts/run_bench.sh --seats
 ```
+(Windows: `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1 --seats`.)
 It picks the seat map you downloaded last and prints when it was drawn, so check that time.
 If your Mac asks whether Terminal may access the Downloads folder, say yes (**Allow**, or **OK** on an older Mac).
 It remembers the seats. Do this again whenever the camera moves.
@@ -163,6 +164,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
 | "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
+| "Not sure" with "the app did not say what it decided" | The page and the app are not the same version. Press Ctrl+C, start the app again and reload the page |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |
 | "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |
 | "picture too dark or too bright" | Change the light |

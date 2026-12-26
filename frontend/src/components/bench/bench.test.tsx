@@ -85,7 +85,11 @@ describe("bench readings", () => {
     const below = { text: "Not sure", tone: "none", score: 0.6, note: "score is below this model's limit" };
     expect(bar("UNKNOWN")).toEqual(below);
     expect(bar("CLOSED")).toEqual({ text: "Bar looks down", tone: "seen", score: 0.6, note: undefined });
-    expect(bar(undefined).text).toBe("Bar looks down"); // an older backend that does not send its decision
+    // no decision in the message is no decision: the screen and the app ship together
+    const silent = { text: "Not sure", tone: "none", score: 0.6, note: "the app did not say what it decided" };
+    expect(bar(undefined)).toEqual(silent);
+    expect(bar("")).toEqual(silent);
+    expect(bar(undefined, "not passed")).toMatchObject({ text: "Bar looks down", note: "unvalidated model" });
     expect(bar("UNKNOWN", "not passed")).toMatchObject({ text: "Bar looks down", note: "unvalidated model" });
   });
 

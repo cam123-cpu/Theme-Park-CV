@@ -102,9 +102,15 @@ function fromProbs(
   }
   const top = Object.entries(probs).reduce((a, b) => (b[1] > a[1] ? b : a));
   // 2. Secured, said by a model that passed its gate: only when the app decided so too. Below the model's own
-  //    limit the app says "unknown", and so does the screen.
-  if (gate === "passed" && secure.includes(top[0]) && state && !secure.includes(state))
-    return { text: "Not sure", tone: "none", score: top[1], note: "score is below this model's limit" };
+  //    limit the app says "unknown", and so does the screen. A message that does not say what the app decided
+  //    is no decision either: the screen and the app ship together, so there is no older app to allow for.
+  if (gate === "passed" && secure.includes(top[0]) && !(state && secure.includes(state)))
+    return {
+      text: "Not sure",
+      tone: "none",
+      score: top[1],
+      note: state ? "score is below this model's limit" : "the app did not say what it decided",
+    };
   // Own names only: a class named "constructor" or "toString" would otherwise find a built-in part of every object
   // and crash the screen. (hasOwnProperty.call and not Object.hasOwn, which older browsers do not have.)
   const known = Object.prototype.hasOwnProperty.call(words, top[0]);

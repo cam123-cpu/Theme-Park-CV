@@ -316,7 +316,10 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
   const video = useVideoStream(snapshot, hasBackendOverlay);
   const fw = vision.latest?.width ?? camera?.width ?? 1280;
   const fh = vision.latest?.height ?? camera?.height ?? 720;
+  const onBench = cameraId === BENCH_CAMERA;
   const problem = editing && draft ? benchSeatProblem(cameraId, draft, { width: fw, height: fh }) : null;
+  /** The seats on screen are the ones that were downloaded last. */
+  const downloaded = editing && onBench && draft !== null && draft === downloadedDraft;
 
   return (
     <div
@@ -326,7 +329,11 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
       }}
     >
       <div className="lcv-main">
-        <div className="lcv-toolbar" role="toolbar" aria-label="Live CV layers">
+        <div
+          className={`lcv-toolbar${editing && onBench ? " lcv-toolbar-note" : ""}`}
+          role="toolbar"
+          aria-label="Live CV layers"
+        >
           {!editing ? (
             <>
               {LAYER_LABELS.map(([key, label]) => (
@@ -349,8 +356,8 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
           ) : (
             <SeatEditBar
               problem={problem}
-              downloaded={cameraId === BENCH_CAMERA && draft !== null && draft === downloadedDraft}
-              onCopyYaml={() => void copyYaml()}
+              downloaded={downloaded}
+              onCopyYaml={onBench ? undefined : () => void copyYaml()}
               onDownload={downloadSeats}
               onReset={() => setDraft(clonePolygons(sourcePolygons()))}
               onDone={() => setEditing(false)}

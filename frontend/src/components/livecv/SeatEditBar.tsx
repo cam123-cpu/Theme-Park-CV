@@ -3,11 +3,14 @@ import type { SeatProblem } from "./calibration";
 
 /** What to do after a download. The launcher reads the newest seats.json in the Downloads folder. */
 export const NEXT_STEP =
-  "seats.json was downloaded. Now stop the app (Ctrl+C in Terminal) and start it with: scripts/run_bench.sh --seats";
+  "seats.json was downloaded. Press Ctrl+C where you started the app, then run: " +
+  "scripts/run_bench.sh --seats (Windows: run_bench.ps1 with --seats)";
 
 /**
  * The seat editor's buttons. While a seat has a shape the launcher would refuse, it says which and why, and
  * the download is switched off: otherwise the refusal only comes after stopping and starting the app.
+ * Without onCopyYaml there is no Copy YAML button: the bench launcher writes its own config, so there the
+ * YAML is of no use and its advice to paste it is wrong.
  */
 export function SeatEditBar({
   problem,
@@ -20,7 +23,7 @@ export function SeatEditBar({
   problem: SeatProblem | null;
   /** The seats on screen are the ones that were downloaded last. */
   downloaded: boolean;
-  onCopyYaml(): void;
+  onCopyYaml?: () => void;
   onDownload(): void;
   onReset(): void;
   onDone(): void;
@@ -42,16 +45,18 @@ export function SeatEditBar({
         </span>
       )}
       <span className="sv-spacer" />
-      <button type="button" className="btn btn-xs" onClick={onCopyYaml}>
-        <Icon name="file" size={13} /> Copy YAML
-      </button>
+      {onCopyYaml && (
+        <button type="button" className="btn btn-xs" onClick={onCopyYaml}>
+          <Icon name="file" size={13} /> Copy YAML
+        </button>
+      )}
       <button
         type="button"
         className="btn btn-xs"
         onClick={onDownload}
         disabled={problem !== null}
         aria-describedby={problem ? "lcv-seat-problem" : undefined}
-        title={problem ? "Fix the seat first" : "Then run: scripts/run_bench.sh --seats"}
+        title={problem ? "Fix the seat first" : "Then start the bench again with --seats"}
       >
         <Icon name="file" size={13} /> Download seats.json
       </button>
