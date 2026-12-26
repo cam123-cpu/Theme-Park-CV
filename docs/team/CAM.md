@@ -184,7 +184,9 @@ merged.
    One test expects "phone: 1 missing" for a public picture: adapt it, do not delete it. `dedupe_split.py` may mark pictures on your computer, but never commit a change to Ryan's lists in
    `training/data/`.
 4. **Let the final test finish.** Ryan's day 3 changes the lists. `--resume <run> --final-test` then scores `val` a second time
-   under the same report name and stops with "choose another --name". Do not score `val` again for finished models.
+   under the same report name and stops with "choose another --name". Do not score `val` again for finished models. The
+   report of the final test has the same problem when day 3 changes afterwards (somebody takes back their consent): a second
+   final test on other pictures must save its report under a new name and keep the old one.
 5. **Say PASSED or NOT PASSED.** With `--write-gate` only `eval_belt.py` prints it. Make it the last line of all three. For
    the lap bar also print "recognised N of M closed bars". Refuse when N is 0 (a model that never says closed passes today),
    and when no limit worked on `val` (today it writes the limit 0.9999 and "passed").
@@ -270,7 +272,8 @@ the final test and the gate step refuse the run, and you must train again.
 3. **If it was day 1 or 2:** train again and send Joseph the new models. If the final test was already done, its numbers and the
    safety gate belong to the deleted models: we need a new test day, and tasks 11 and 12 again.
    **If it was only day 3:** do not train again. The final test and the gate must be done again, on what is left if
-   `check_data.py` still says READY, or on a new test day.
+   `check_data.py` still says READY, or on a new test day. Give the gate a new name then, such as `--name gate_restraint_2`: the
+   tools never overwrite a report about other pictures. Do not delete old reports to get around that.
 
 ### Task 12. The safety gate
 **Why:** the app will not say "closed" or "buckled" until a model earns it.

@@ -449,7 +449,7 @@ closed = threading.Event()  # the window was closed: nobody can answer a questio
 def closing_is_ctrl_c() -> None:
     """Closing the Terminal window stops this program like Ctrl+C does, so it still puts everything away first. Only the
     first signal does: a window that closes often sends two, and the second one would stop the putting away.
-    Windows says SIGBREAK and gives a program only a few seconds."""
+    Windows says SIGBREAK, and may end the program before anything is put away (never tried on a real one)."""
     names = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, n)]
 
     def close(*_) -> None:
@@ -672,9 +672,9 @@ def main(argv: list[str] | None = None) -> int:
          "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2", "--header", f"X-Bench:{token}"], cwd=REPO / "backend", env=env,
         stderr=subprocess.PIPE)  # fmt: skip
     messages = threading.Thread(target=pass_on, args=(server.stderr, sys.stderr.buffer), daemon=True)
-    messages.start()
     ran = False
-    try:
+    try:  # right away: from here on the app is stopped whatever happens
+        messages.start()
         if not wait_ready(base, server, token):
             messages.join(1)  # so the app's own error comes first
             if server.poll() is None:  # still running, but silent (it is stopped below)
@@ -703,7 +703,8 @@ def main(argv: list[str] | None = None) -> int:
                 server.wait(30)  # it signs the event log first, and that reads every picture of the run
             except subprocess.TimeoutExpired:
                 server.kill()
-        messages.join(1)
+        if messages.is_alive():
+            messages.join(1)
         if ran:
             from delete_pictures import saved_line  # the script next to this one
 
