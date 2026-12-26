@@ -191,8 +191,8 @@ class PipelineSettings:
 
 FROZEN_TEXT = "the webcam keeps sending the same picture"
 SLOW_TEXT = (
-    "its picture is too slow for this demo: {:.2g} new pictures a second, longest wait {:.2g} s (needed: {:g} a second, no wait "
-    "over {:g} s). Give it more light, close heavy apps, plug it straight into the computer, or use another camera"
+    "its picture is too slow for this demo: {:.2g} new pictures a second, longest wait {:.2g} s (needed: clearly more than {:g} "
+    "a second, no wait over {:g} s). Give it more light, close heavy apps, plug it straight into the computer, or use another camera"
 )
 
 
@@ -485,7 +485,8 @@ class _Capture(threading.Thread):
 
     def _judge_speed(self, now: float) -> None:
         """For every new picture of a webcam: the line in Terminal that explains a "Camera fault" on the screen while
-        the picture still moves. The first seconds do not count, because many webcams wake up slowly."""
+        the picture still moves. The first seconds do not count, because many webcams wake up slowly. It only explains:
+        the limits that make the fault are elsewhere (domain/checks.py), and nothing here changes them."""
         if self._first_wall is None:
             self._first_wall = now
         if now - self._first_wall < 3.0:
@@ -495,8 +496,11 @@ class _Capture(threading.Thread):
             self._new_times.popleft()
         waits = np.diff(self._new_times)
         moving = waits[waits < 1.0]  # one long stop is not the camera's speed
-        slow = moving.sum() >= 3.0 and len(moving) < 0.98 * moving.sum() * self.min_fps
-        if slow or (waits > self.stale_after_s).sum() >= 3:
+        # A little above the limit: a camera that is right on it is measured above and below it in turn.
+        slow = moving.sum() >= 3.0 and len(moving) < 1.03 * moving.sum() * self.min_fps
+        # One or two short stops can happen to any camera. Two long ones make a fault for much of these ten seconds.
+        stops = waits[waits > self.stale_after_s]
+        if slow or len(stops) >= 3 or (len(stops) == 2 and stops.sum() >= 5 * self.stale_after_s):
             self._say("slow", now, SLOW_TEXT.format(len(waits) / waits.sum(), waits.max(), self.min_fps, self.stale_after_s))
 
     def _say(self, what: str, now: float, text: str) -> None:

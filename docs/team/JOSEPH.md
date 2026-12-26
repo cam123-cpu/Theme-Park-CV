@@ -73,7 +73,8 @@ It remembers the seats. Do this again whenever the camera moves.
 **Then check the camera itself, once.** Leave both chairs empty for a minute, with the light you will have at the demo,
 and watch the screen. It must never say **FAULT, Camera fault**. If it does, look at Terminal. "the webcam keeps sending the
 same picture" or "its picture is too slow for this demo" means that this camera sends too few new pictures while nothing
-moves, or stops again and again. Give it more light, or use another camera with `--camera 1`.
+moves, or stops again and again. Give it more light, or use another camera with `--camera 1`. Do the same if Terminal says
+nothing: then the camera only stops now and then, but the audience still sees the fault.
 
 ### Phones: try the larger detector
 ```bash
@@ -208,7 +209,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "picture too dark or too bright" | Change the light |
 | "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
 | "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
-| "FAULT, Camera fault" while the picture still moves | The app gets fewer than 5 pictures a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
+| "FAULT, Camera fault" while the picture still moves | The app gets too few pictures. It needs clearly more than 5 a second and no stop of over half a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
 
 The small grey "score 0.98" beside a reading is the model's raw score. It is not a chance of being right, so do not
 read it as "98% sure". "Bar up" and "Bar halfway" show the two scores added together, as the app itself counts them.
