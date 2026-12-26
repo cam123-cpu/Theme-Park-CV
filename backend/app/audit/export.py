@@ -1,6 +1,6 @@
 """Audit export: JSON bundle for a run (events, config, snapshot index, signed manifest).
 
-``chain_verification`` in the bundle is informational; ``python -m app.audit.verify``
+``chain_verification`` in the bundle is informational; ``../.venv/bin/python -m app.audit.verify``
 recomputes everything from the events, manifest and key, and ignores it.
 """
 
@@ -29,7 +29,7 @@ DISCLAIMER = "Decision-support prototype. Simulated interlock. Not a certified s
 ALGORITHM = KEYED_ALGORITHM
 CHAIN_VERIFICATION_NOTE = (
     "Informational only, recomputed by verifier: the server computed this block when the file was "
-    "exported. Do not trust it; run `python -m app.audit.verify <export.json> --key <audit.key>`."
+    "exported. Do not trust it; run `../.venv/bin/python -m app.audit.verify <export.json> --key <audit.key>`."
 )
 OPERATOR_ID_LABEL = "operator id (client-asserted, unauthenticated)"
 
@@ -123,8 +123,11 @@ class VerifyContext:
 
 def verify_context(db: Database) -> VerifyContext:
     key = db.verification_key()
+    # The number before the log: the live loop adds a line every few seconds. The other way round, a line added in
+    # between looked as if somebody had cut the end of the log off.
+    head = db.anchor_head()
     index = build_index(
-        db.anchor_log.lines(), key, db_head=db.anchor_head(), file_present=db.anchor_log.exists(),
+        db.anchor_log.lines(), key, db_head=head, file_present=db.anchor_log.exists(),
         anchor_required=db.anchor_required(),
     )
     era = db.keyed_era_start()
@@ -174,7 +177,10 @@ def verify_run(
     raises: an unreadable row makes this run ``failed`` (``unparsable``), nothing else.
     """
     try:
-        return _verify_run(db, run_id, summary, live, ctx)
+        # The log before the database: a line of the log may only speak of events that this look can see.
+        ctx = ctx or verify_context(db)
+        with db.one_moment() as now:
+            return _verify_run(now, run_id, summary, live, ctx)
     except Exception as e:  # per-run isolation: one bad row must not break the endpoint
         log.exception("verification of run %s failed", run_id)
         return _failed(f"Run {run_id} could not be verified ({type(e).__name__}: {str(e)[:200]}).",
@@ -182,9 +188,8 @@ def verify_run(
 
 
 def _verify_run(
-    db: Database, run_id: str, summary: RunSummary | None, live: LiveTail | None, ctx: VerifyContext | None
+    db: Database, run_id: str, summary: RunSummary | None, live: LiveTail | None, ctx: VerifyContext
 ) -> dict[str, Any] | None:
-    ctx = ctx or verify_context(db)
     key, index = ctx.key, ctx.index
     ra = index.run(run_id)
     if summary is None:
@@ -340,12 +345,19 @@ def integrity_report(
 def build_export(
     db: Database, run_id: str, summary: RunSummary | None = None, live: LiveTail | None = None
 ) -> dict[str, Any] | None:
+    ctx = verify_context(db)  # before the database, as in verify_run
+    with db.one_moment() as now:  # so the events, the pictures and the verdict in the file belong together
+        return _build_export(now, run_id, summary, live, ctx)
+
+
+def _build_export(
+    db: Database, run_id: str, summary: RunSummary | None, live: LiveTail | None, ctx: VerifyContext
+) -> dict[str, Any] | None:
     summary = summary or db.get_run(run_id)
     if summary is None:
         return None
     events = db.get_event_dicts(run_id)
     config = db.get_run_config(run_id)
-    ctx = verify_context(db)
     chain = verify_run(db, run_id, summary, live, ctx=ctx) or chain_report(events)
     summary = summary.model_copy(update={"events": len(events), "chain_valid": chain["ok"]})
     digests = {d["snapshot_id"]: d for d in db.snapshot_digests(run_id)}
@@ -391,7 +403,7 @@ def build_export(
             "algorithm": ALGORITHM,
             "canonical_form": verification.CANONICAL_FORM,
             "key_id": next((e.get("key_id") for e in events if e.get("key_id")), None),
-            "verify_with": "python -m app.audit.verify <export.json> --key <path to audit.key>  (from backend/); "
+            "verify_with": "../.venv/bin/python -m app.audit.verify <export.json> --key <path to audit.key>  (from backend/); "
                            "exit 0 verified, 1 tampered, 2 not verifiable, 3 malformed input",
         },
         "chain_verification": {**chain, "note": CHAIN_VERIFICATION_NOTE},

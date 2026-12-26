@@ -106,13 +106,16 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        csp = csp_for(scope.get("path", ""), _header(scope, b"host"))
+        path = scope.get("path", "")
+        extra = [("content-security-policy", csp_for(path, _header(scope, b"host")))]
+        if path.startswith("/api/"):  # pictures of people and live data: the browser must not keep a copy on the disk
+            extra.append(("cache-control", "no-store"))
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers") or [])
                 present = {k.lower() for k, _ in headers}
-                for name, value in (*BASE_HEADERS, ("content-security-policy", csp)):
+                for name, value in (*BASE_HEADERS, *extra):
                     key = name.encode("latin-1")
                     if key not in present:
                         headers.append((key, value.encode("latin-1")))
