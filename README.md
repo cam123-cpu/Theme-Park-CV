@@ -55,7 +55,7 @@ buckled and a phone is out, using models trained on our own footage.
 
 **The rules**
 1. Work only on branches that start with your name (`cam/...`). Never touch a teammate's branch or `main`.
-2. Edit only your own files. The list is in [CONTRACTS.md](docs/team/CONTRACTS.md); `python scripts/team.py check` tells you.
+2. Edit only your own files. The list is in [CONTRACTS.md](docs/team/CONTRACTS.md); `python3 scripts/team.py check` (Windows: `python`) tells you.
 3. Open a pull request when a task is done. Only Joseph merges.
 4. This repo is public: no videos, photos of people, consent forms, keys or model files.
 
@@ -97,8 +97,8 @@ the ride manufacturer's involvement and independent safety validation (see [Safe
 
 Then open **http://localhost:8000**.
 
-`run_demo` runs `scripts/setup.sh` (or `setup.ps1`) first. That script creates `.venv` (Python 3.11 or
-newer), installs the backend dependencies from `backend/requirements.lock` (exact pins + SHA-256
+`run_demo` runs `scripts/setup.sh` (or `setup.ps1`) first. That script creates `.venv` (Python 3.11 to
+3.14; 3.15 is too new for the pinned packages), installs the backend dependencies from `backend/requirements.lock` (exact pins + SHA-256
 hashes, `pip --require-hashes`; on Python 3.11, or with `CTD_NO_LOCK=1`, it falls back to the loose
 `backend/requirements.txt` with a warning), runs `npm install` and `npm run build` in `frontend/` if
 the build is missing or stale, and downloads the YOLOX-Nano weights if they are missing (being offline
@@ -114,8 +114,8 @@ Useful environment variables: `PORT` (default 8000), `HOST` (bash) / `CTD_HOST` 
 ### Manual steps
 
 ```bash
-# 1. Python environment (3.11+; developed on 3.13)
-python -m venv .venv
+# 1. Python environment (3.11 to 3.14; developed on 3.13)
+python3 -m venv .venv                  # Windows: python -m venv .venv
 # Windows:  .venv\Scripts\activate      POSIX:  source .venv/bin/activate
 pip install --require-hashes -r backend/requirements.lock   # Python 3.12+; exact pins + hashes
 # (Python 3.11, or to float versions: pip install -r backend/requirements.txt, the loose spec)
@@ -202,7 +202,8 @@ face-blurred frames:
 Track IDs are never stored or matched across runs. Motion flags are unevaluated heuristics capped at
 confidence 0.6, so they can only make a decision stricter.
 
-**Real footage.** `python scripts/fetch_clips.py` downloads 7 openly licensed clips (CC BY 3.0,
+**Real footage.** `.venv/bin/python scripts/fetch_clips.py` (Windows: `.venv\Scripts\python`) downloads 7 openly
+licensed clips (CC BY 3.0,
 CC BY-SA 4.0 and the Pexels License). Each is checked against a pinned SHA-256 and trimmed, then
 installed as `sample:cc_*`: coaster load stations, a train dispatch, cable-car boarding and seated
 riders using phones. Attribution travels with each file (`*.LICENSE.txt`), is shown in the video
@@ -236,7 +237,7 @@ sha256 and allows a certifying output only with at least 200 human-labelled real
 200 OPEN/PARTIAL, and a false-secure rate of at most 0.5%. Every label today is AI-assisted, so the gate is closed.
 Until it opens, the restraint model can only *add* a HOLD (OPEN/PARTIAL, confidence capped at 0.6) and otherwise
 reports UNKNOWN; the phone model can only add evidence. Rebuild with `training/train/build_models.py`; confirm labels
-with `python training/label_tool/server.py`.
+with `.venv/bin/python training/label_tool/server.py` (Windows: `.venv\Scripts\python`).
 
 ## Scenarios
 
@@ -428,19 +429,21 @@ UNKNOWN and not overridable) and it cannot clear a dark station (more than two c
 ## Testing and evaluation
 
 ```bash
+# Mac and Linux. On Windows, write .venv/Scripts/python wherever it says .venv/bin/python.
+
 # Backend unit, integration and scenario tests (domain, loose articles, simulator, API, vision)
-cd backend && ../.venv/Scripts/python -m pytest -q        # POSIX: ../.venv/bin/python -m pytest -q
+cd backend && ../.venv/bin/python -m pytest -q
 
 # All 33 scenarios end to end against the real evaluator
-cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e2e.py -q
+cd backend && ../.venv/bin/python -m pytest tests/simulator/test_scenarios_e2e.py -q
 
 # Simulator evaluation harness: every scenario x 3 seeds, a sweep of all 20 fault presets from READY,
 # and a CV latency bench. Writes eval/reports/latest.json and latest.html.
 # Exits 1 on any failed run or any false clear.
-.venv/Scripts/python eval/run_eval.py                    # options: --scenario ID --seeds N --no-cv --no-presets
+.venv/bin/python eval/run_eval.py                    # options: --scenario ID --seeds N --no-cv --no-presets
 
 # End-to-end smoke test against a real uvicorn process (HTTP + WebSocket)
-.venv/Scripts/python scripts/smoke_test.py
+.venv/bin/python scripts/smoke_test.py
 
 # Frontend: typecheck, vitest unit tests, ESLint
 cd frontend && npm run typecheck && npm test && npm run lint
@@ -456,7 +459,7 @@ cd frontend && npm run e2e          # or: make e2e (reuses a server already on $
 # chain), 1 = tampered (incl. key_id mismatch), 2 = not verifiable (key missing or different, no manifest
 # because the run crashed or the manifest was stripped, no run-start record, legacy unkeyed, hashing
 # disabled), 3 = malformed input (unreadable, > 200 MB, too deeply nested, wrong field types).
-cd backend && ../.venv/Scripts/python -m app.audit.verify path/to/run-...-audit.json --key ../data/keys/audit.key
+cd backend && ../.venv/bin/python -m app.audit.verify path/to/run-...-audit.json --key ../data/keys/audit.key
 # Anchor log vs database (runs deleted without a tombstone, runs that never ended cleanly, forged or
 # truncated anchor lines, runs the current key cannot verify); deep mode is paginated (limit/offset):
 curl "http://127.0.0.1:8000/api/audit/integrity?deep=true&limit=50&offset=0"
@@ -608,9 +611,10 @@ docker-compose port mapping do). Because any web page you visit can still try to
 Model weights are not committed.
 
 ```bash
-python scripts/download_models.py           # YOLOX-Nano ONNX (~3.7 MB), needed for video mode
-python scripts/download_models.py --all     # + YOLOX-S ONNX (~36 MB) + MediaPipe pose lite (~5.8 MB)
-python scripts/download_models.py --check   # verify size + SHA-256 of what is present
+# Mac and Linux shown. Windows: .venv\Scripts\python instead of .venv/bin/python
+.venv/bin/python scripts/download_models.py           # YOLOX-Nano ONNX (~3.7 MB), needed for video mode
+.venv/bin/python scripts/download_models.py --all     # + YOLOX-S ONNX (~36 MB) + MediaPipe pose lite (~5.8 MB)
+.venv/bin/python scripts/download_models.py --check   # verify size + SHA-256 of what is present
 ```
 
 Optional pose support (without it the bbox heuristic is used): `scripts/setup.sh --with-pose` or `scripts\setup.ps1 -WithPose`.
@@ -688,7 +692,7 @@ frontend/            React + TypeScript + Vite dashboard (renders backend state 
                      (vitest), e2e/ (Playwright)
 eval/                run_eval.py, lib/ (harness, metrics, report, cv_bench), labels/, reports/
 scripts/             run_demo.{sh,ps1}, setup.{sh,ps1}, dev.sh, verify_all.{sh,ps1}, smoke_test.py,
-                     download_models.py, gen_demo_geometry.py
+                     download_models.py, delete_pictures.py, gen_demo_geometry.py
 Makefile             setup / demo / dev / test / eval / smoke / lint / models / verify / clean
 models/              downloaded weights (gitignored) + README with SHA-256s
 sample_data/         synthetic_station.mp4 (drawn shapes, no people) + generator
