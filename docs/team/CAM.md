@@ -180,7 +180,9 @@ trained again. For the same reason, train without `--init`, or use `--init` only
 1. Run `train_all.py` and look at the `val` results.
 2. Run your mistakes tool on `val` and look at every dangerous mistake.
 3. Send Ryan a short list of what to film more of, for example "10 more halfway bars with hands on them".
-4. Put the `.onnx` files on the private drive for Joseph to try on the bench screen.
+4. Put the `.onnx` files on the private drive for Joseph to try on the bench screen. Joseph also plays the clips of day 2
+   through the demo with them (`scripts/check_clips.py`) and sends you a table and the dangerous mistakes, each with the clip
+   and the second where it starts.
 
 **Done when:** Joseph's screen shows readings from a model trained on our own seats.
 

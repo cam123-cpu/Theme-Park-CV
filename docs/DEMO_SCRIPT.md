@@ -35,8 +35,10 @@ claiming something nobody can see. Tell Cam.
 
 The big banner at the top never gives an all-clear here. That is correct: a webcam cannot see gates or the train.
 
-**If they ask how accurate it is:** give the number from the model card and how many images it came from. If there is no test on
-our own footage yet, say "we have not measured that yet".
+**If they ask how accurate it is:** give the number from the model card and how many images it came from. You can add what the
+screen itself said on our filmed clips: the last lines of `scripts/check_clips.py --day 3`, for example "right in 118 of 128
+checks, on 22 clips from 2 setups". Always say how many clips and setups. If there is no test on our own footage yet, say
+"we have not measured that yet".
 
 ---
 

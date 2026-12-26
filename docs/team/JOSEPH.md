@@ -132,7 +132,19 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 1. Put the model files in the `models/` folder. Never commit them.
 2. Run `scripts/run_bench.sh`. It lists each model as ready, missing, or there but not loading. On the screen,
    "No model yet" turns into readings.
-3. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
+3. Check the models on the clips of filming day 2. Copy the clips and their `..._seats.json` files from the shared folder
+   into `data/footage/` (git ignores it), then:
+```bash
+.venv/bin/python scripts/check_clips.py --day 2
+```
+   It plays every clip through the demo's own AI and compares the screen's words with the clip's name. "bar-halfway_belt-on"
+   already says what is true, so nobody has to label anything. You get a table (for example "Bar halfway: right in 14 of 20")
+   and a list of **DANGEROUS MISTAKES**, with the clip and the second where each one starts. Watch those clips, then send Cam
+   the table and the list. It needs no webcam and no running demo. `--setup 1` checks one setup only. Add `--better-phones`
+   if the demo runs with it.
+   **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say how often the screen was right.
+   You may tell other people that number, always with how many clips and setups it comes from.
+4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
    and its number):
 ```bash
 .venv/bin/python scripts/rehearse.py
