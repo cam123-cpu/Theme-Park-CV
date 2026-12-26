@@ -22,7 +22,7 @@ that sounds too good.
 Paste this into Claude Code, opened in an empty folder:
 
 > I'm Cam and I'm a beginner. Download https://github.com/cam123-cpu/Theme-Park-CV into this folder. Check that my computer has
-> Git, Python 3.12 or 3.13, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
+> Git, Python 3.13 (3.12 or 3.14 also work; 3.15 is too new) and Node 22.12 or newer, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
 > AGENTS.md, docs/team/CAM.md and docs/team/CONTRACTS.md, and do the First steps for me. Explain everything in
 > simple English and stop after each task.
 
@@ -162,7 +162,18 @@ a replacement for each risky one. Write it in the model cards.
 ## Stage C: real footage
 
 **Getting the images:** Ryan's labels arrive through GitHub. The images do **not**: Ryan puts a zip on the private drive.
-Unzip it in the project folder so the files land in `data/train/`. Then run `train_all.py` and check that 0 are missing.
+1. Wait until Ryan's pull request with the labels is merged, then pick it up: `git fetch origin && git merge origin/main`.
+   The check in step 4 only counts images that your labels list. With old labels it says "0 missing" without the new images.
+2. Keep the zip in `data/handoff/` or outside the project. It holds pictures of people, and this repo is public.
+3. Each zip holds every image of ours that may still be used. So delete the folders `data/train/restraint/own` and
+   `data/train/phone/own` and your older copy of the zip, then unzip in the project folder so the files land in
+   `data/train/`. An image that was excluded since the last zip (someone withdrew their consent) is then gone here too.
+4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
+
+**Before the first real training (new on 2026-12-25):** your pull request 44 must be merged. Its trainers write down which
+pictures a model has seen (`seen.json`). A model trained without that list can never get a gate, so it would have to be
+trained again. For the same reason, train without `--init`, or use `--init` only with a model whose run folder has a
+`seen.json`.
 
 ### Task 9. First real training
 **Needs:** Ryan's day 1 (`train`) and day 2 (`val`), labelled. Do not wait for day 3.
@@ -176,12 +187,15 @@ Unzip it in the project folder so the files land in `data/train/`. Then run `tra
 ### Task 10. Improve it
 Repeat: look at the mistakes, change **one** thing, retrain, compare on `val`. Try in this order: fix wrong labels (Ryan), more
 real images, more varied images, then training settings. Stop after about five rounds or when `val` stops improving.
+Ask Ryan to finish fixing `val` labels before you train the final models. If a `val` picture or label changes after that,
+the final test and the gate step refuse the run, and you must train again.
 **Done when:** you have picked one final model per task and written why.
 
 ### Task 11. The final test, once
 **Why:** day 3 is the only honest score. If you tune after seeing it, it is no longer honest.
 1. Ask Ryan for day 3 and for `check_data.py` to say READY.
-2. Run `train_all.py --final-test` one time, with your final models.
+2. Run `train_all.py --resume <run> --final-test` one time. `<run>` is the folder of your final models in `data/runs/`.
+   Without `--resume` it trains new models and tests those, not the ones you chose.
 3. Write the real numbers in the model cards, good or bad, with image counts.
 
 **Done when:** the numbers are in a pull request. If you change a model after this, we need a new test day.
