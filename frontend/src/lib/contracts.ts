@@ -630,8 +630,21 @@ export interface SeatReadings {
   /** null = no usable score for this frame (or no model, when the gate is null too). */
   restraint_probs: Record<string, number> | null;
   restraint_gate: string | null;
+  /** What the app itself decided from the scores on this frame, or null (an older backend). */
+  restraint_state: string | null;
+  /** The model file is in the models folder but could not be loaded: not the same as "no model yet". */
+  restraint_not_loaded: boolean;
   belt_probs: Record<string, number> | null;
   belt_gate: string | null;
+  belt_state: string | null;
+  belt_not_loaded: boolean;
+  /** The phone model's own score for the hands at this seat, or null. A phone it is sure about is a box in `tracks`. */
+  phone_score: number | null;
+  /** It has not looked at every hand at this seat lately: a hidden hand, or a helper it did not get to. */
+  phone_hands_unseen: boolean;
+  /** null = there is no phone model: only the general object detector looks for phones. */
+  phone_gate: string | null;
+  phone_not_loaded: boolean;
   /** Why this seat cannot be read on this frame, or null. */
   blocked: string | null;
   unsure: string | null;

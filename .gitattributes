@@ -1,1 +1,4 @@
 .githooks/* text eol=lf
+# A Mac or Linux cannot run a script that was saved with Windows line ends ("bash\r: No such file or directory").
+*.sh text eol=lf
+Makefile text eol=lf

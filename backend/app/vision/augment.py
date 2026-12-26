@@ -76,18 +76,22 @@ def tiled_detect(detector: Detector, frame: np.ndarray, cols: int = 2, overlap: 
     return out
 
 
+def visible_wrists(pts: list[tuple[float, float, float]], kp_min: float = 0.5) -> list[tuple[float, float]]:
+    """Where the wrists are that the pose model really saw (COCO-17 indices 9, 10): two, one or none."""
+    return [(x, y) for x, y, s in (pts[9], pts[10]) if s >= kp_min]
+
+
 def wrist_crop_regions(
     persons: list[tuple[str, BoxT, list[tuple[float, float, float]]]],
     frame_wh: tuple[int, int],
     scale: float = 0.45,
     min_side: float = 48.0,
-    kp_min: float = 0.5,
 ) -> list[tuple[str, BoxT]]:
-    """One square crop per person around their visible wrists (COCO-17 indices 9, 10)."""
+    """One square crop per person around their visible wrists."""
     fw, fh = frame_wh
     out = []
     for tid, bbox, pts in persons:
-        wrists = [(x, y) for x, y, s in (pts[9], pts[10]) if s >= kp_min]
+        wrists = visible_wrists(pts)
         if not wrists:
             continue
         xs, ys = [p[0] for p in wrists], [p[1] for p in wrists]
@@ -108,9 +112,18 @@ log = logging.getLogger(__name__)
 PHONE_CLASSIFIER_LABEL = "cell phone"
 
 
+def _own_score(phone_classifier, crop: np.ndarray) -> float | None:
+    """The classifier's own P(phone) for this crop, or None. It costs one more look (about 1 ms)."""
+    try:
+        p = float(phone_classifier.phone_probability(crop))
+    except Exception:  # only for display: never worth more than "no score"
+        return None
+    return p if 0.0 <= p <= 1.0 else None  # also None for NaN, "could not judge"
+
+
 def detect_articles_in_crops(
     detector: Detector, frame: np.ndarray, regions: list[tuple[str, BoxT]], phone_classifier=_AUTO,
-    unread: set[str] | None = None,
+    unread: set[str] | None = None, scores: dict[str, float] | None = None,
 ) -> list[Detection]:
     """Article-class detections (no persons) inside the crops, in frame coordinates.
 
@@ -121,6 +134,11 @@ def detect_articles_in_crops(
 
     "The classifier could not judge this crop" is not "no phone": the ids of those regions are added
     to ``unread``, so the caller can block on them.
+
+    ``scores`` receives the classifier's own score for each region it judged. FOR DISPLAY ONLY: a score below the
+    classifier's limit adds no detection, but the bench screen may then not say a plain "No phone detected". It is
+    asked for its score also where the detector found a phone: that box counts only from its second picture on, and
+    without the score the screen said "No phone detected" in the very picture in which the detector saw one.
     """
     if phone_classifier is _AUTO:
         from .phone_classifier import get_phone_classifier
@@ -139,16 +157,24 @@ def detect_articles_in_crops(
                 continue
             found_phone |= d.label == PHONE_CLASSIFIER_LABEL
             out.append(_shift(d, ix1, iy1, w, h))
-        if phone_classifier is not None and not found_phone:
+        if phone_classifier is None:
+            continue
+        conf, failed = None, False
+        if not found_phone:
             try:
                 conf = phone_classifier.evidence(crop)
                 failed = conf is None and getattr(phone_classifier, "read_error", None) is not None
             except Exception as e:  # keep what the detector found in this crop
                 log.warning("phone classifier failed on a wrist crop: %s", e)
-                conf, failed = None, True
-            if failed and unread is not None:
-                unread.add(rid)
-            if conf is not None:
-                box = (float(ix1), float(iy1), float(min(ix2, w)), float(min(iy2, h)))
-                out.append(Detection(PHONE_CLASSIFIER_LABEL, -1, float(conf), box))
+                failed = True
+        if scores is not None and not failed:
+            if (raw := _own_score(phone_classifier, crop)) is not None:
+                scores[rid] = raw
+            else:
+                failed = found_phone  # it was asked nothing else about this crop, so only this says that it cannot read it
+        if failed and unread is not None:
+            unread.add(rid)
+        if conf is not None:
+            box = (float(ix1), float(iy1), float(min(ix2, w)), float(min(iy2, h)))
+            out.append(Detection(PHONE_CLASSIFIER_LABEL, -1, float(conf), box))
     return out
