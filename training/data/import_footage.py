@@ -23,7 +23,8 @@ What it guarantees:
     as unscaled PNG, so the model trains on what it will see in the app.
   * One filming day of one ride is one group, and a group lives in exactly ONE split. You choose it;
     a second import of that day into another split is refused (it would leak test data into training).
-    All manifests are checked, not only the ones written here.
+    All manifests are checked, not only the ones written here. A file named day1_... only goes into train, day2_...
+    into val and day3_... into test.
   * A confirmed label never moves to a different picture: once a person has labelled or excluded a seat of a
     clip, importing that clip again with that seat drawn differently is refused.
   * One video is imported under one ride, day and camera only. The same file under another name is refused.
@@ -55,6 +56,7 @@ BELT_STATES = ("UNBUCKLED", "BUCKLED", "no_belt_visible")
 ALL_TASKS = ("restraint", "belt", "phone")  # every manifest that can hold own footage
 MAX_FPS = 2.0  # docs/DATA_LABELING_GUIDE.md 2.1: denser sampling only adds near-copies
 SMALL_PX = 48
+DAY_SPLIT = {"1": "train", "2": "val", "3": "test"}  # docs/FILMING.md: what each filming day is for
 SAFE = re.compile(r"[A-Za-z0-9-]{1,40}")
 
 
@@ -73,6 +75,23 @@ def load_camera(path: Path, camera_id: str | None):
     if cam is None:
         raise SystemExit(f"--config-camera must be one of {[c['camera_id'] for c in cams]}")
     return CameraConfig(**cam)
+
+
+def check_name(video: Path, split: str) -> None:
+    m = re.match(r"day([123])_", video.name, re.IGNORECASE)
+    if m and DAY_SPLIT[m[1]] != split:
+        raise SystemExit(f"{video.name} is from filming day {m[1]}, which belongs to '{DAY_SPLIT[m[1]]}', not '{split}'. "
+                         "A wrong split spoils the final test.")  # fmt: skip
+
+
+def warn_if_excluded(video: Path, clip: str) -> None:
+    """Someone may have taken back their consent: more pictures of the same clip would show that person again."""
+    n = len({r["path"] for task in ALL_TASKS for r in C.read_manifest(task) if r.get("source") == SOURCE
+             and r.get("clip_id") == clip and r.get("excluded")})  # fmt: skip
+    if n:
+        C.log(f"WARNING: A PERSON EXCLUDED {n} PICTURES OF {video.name}. New pictures of this clip are NOT excluded. If "
+              "somebody took back their consent, stop here: take the clip out (training/data/undo_import.py --clip "
+              f"{clip}) and delete it.")  # fmt: skip
 
 
 def undo_command(group: str, clip: str | None = None) -> str:
@@ -195,6 +214,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     if bad := [s for s in camera.seat_regions if not SAFE.fullmatch(s)]:
         raise SystemExit(f"seat names may only use letters, digits and '-': {bad}")
     group = f"own:{ride}:{day}"
+    check_name(video, split)
     check_split(group, split)
 
     cap = cv2.VideoCapture(str(video))
@@ -205,6 +225,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
         src_fps = 30.0
     clip = C.sha256_bytes(video.read_bytes())[:10]
     check_clip_is_new(group, camera_name, clip)
+    warn_if_excluded(video, clip)
     max_w = PipelineSettings().max_width
     recs: dict[str, list[dict]] = {"restraint": [], "belt": [], "phone": []}
     with_phone = detector is not None and pose is not None

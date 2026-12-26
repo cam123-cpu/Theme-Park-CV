@@ -68,8 +68,10 @@ the picture before recording: **no part** of the belt may show. On an empty seat
 
 ## What changes between the 10 setups
 
-Riders are written as codes (R1, R2, ...) on the paper log, never by name. The codes link to consent forms only on the
-private drive.
+Riders are written as codes on the paper log, never by name. **One code belongs to one person for the whole project:** a new
+person gets the next free number (R3, R4, ...). In this table R1 and R2 only mean "one rider" and "the other". A list on the
+private drive says which consent numbers belong to which code. Write the codes of every setup on the log: without them nobody
+can find a person's clips when that person takes back their consent.
 
 | Setup | Change |
 |---|---|
@@ -122,7 +124,7 @@ clip its name from this page right away.
 
 Draw exactly our two seats in `training/label_tool/seats.html`, seat 1 first, and save the file beside the clips as
 `day1_setup01_seats.json` (with the right numbers). Draw them again if the phone moved. Then import clip by clip with the day's
-split. Clips 1 to 6, 10 and 11 can carry a suggestion; clips 7 to 9 are labelled by hand:
+split: `train` on day 1, `val` on day 2, `test` on day 3. A wrong one is refused, because it spoils the final test. Clips 1 to 6, 10 and 11 can carry a suggestion; clips 7 to 9 are labelled by hand:
 
 | File ends with | `--state` | `--belt-state` |
 |---|---|---|

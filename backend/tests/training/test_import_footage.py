@@ -231,11 +231,17 @@ def two_days(imp, clip, camera):
 @pytest.mark.parametrize("how", ["day", "clip id", "clip file"])
 def test_undo_takes_one_day_or_clip_out_of_all_three_lists(imp, undo, two_days, camera, capsys, how):
     clip_id = imp.C.sha256_bytes(two_days.read_bytes())[:10]
+    stray = imp.C.REPO / f"data/train/phone/own/mock_2027-01-05/own_mock_2027-01-05_cam1_{clip_id}_f000099_S1_wrist.png"
+    stray.parent.mkdir(parents=True)
+    stray.write_bytes(b"x")
     args = {"day": ["--day", "2027-01-05"], "clip id": ["--clip", clip_id], "clip file": ["--clip", str(two_days)]}
     assert undo.main([*args[how], "--yes"]) == 0
     for task in ("restraint", "belt"):
         assert {r["capture_day"] for r in imp.C.read_manifest(task)} == {"2027-01-06"}
     assert [r["id"] for r in imp.C.read_manifest("phone")] == ["web"]  # public pictures are never touched
+    # the pictures cut from it are gone, also one that no list named any more; the other day's and the video stay
+    left = list((imp.C.REPO / "data").rglob("*.png"))
+    assert left and all("2027-01-06" in p.name for p in left) and two_days.is_file()
     imp.import_clip(two_days, camera, **{**META, "split": "test"})  # and now the right split is accepted
 
 
@@ -246,10 +252,12 @@ def test_undo_asks_first_and_shows_what_a_person_did(imp, undo, two_days, monkey
     imp.C.write_manifest("restraint", rows)
     before = {t: imp.C.read_manifest(t) for t in undo.TASKS}
     monkeypatch.setattr("builtins.input", lambda _: "no")
+    pngs = sorted(imp.C.REPO.rglob("*.png"))
     assert undo.main(["--day", "2027-01-05"]) == 1
+    assert sorted(imp.C.REPO.rglob("*.png")) == pngs
     out = capsys.readouterr().out
     assert "restraint: 8 pictures, 1 of them labelled by a person" in out
-    assert "Exclude them again" in out and f"seat {rows[1]['seat_id']} (human_excluded)" in out
+    assert "exclude them again" in out and f"seat {rows[1]['seat_id']} (human_excluded)" in out
     assert {t: imp.C.read_manifest(t) for t in undo.TASKS} == before
 
 
@@ -263,6 +271,49 @@ def test_undo_refuses_a_day_with_two_rides_and_a_day_that_is_not_there(imp, undo
     assert imp.C.read_manifest("belt") == before
     assert undo.main(["--day", "2027-01-05", "--ride", "other", "--yes"]) == 0
     assert len(imp.C.read_manifest("belt")) == len(before) - 1
+
+
+def test_undo_takes_all_clips_of_a_setup_at_once(imp, undo, two_days, capsys):
+    other = two_days.with_name("other_day.mp4")
+    assert undo.main(["--clip", str(two_days), "day1_setup03_typo.mp4", "--yes"]) == 1  # a file that is not there
+    assert "no file day1_setup03_typo.mp4" in capsys.readouterr().err and len(imp.C.read_manifest("belt")) == 10
+    assert undo.main(["--clip", str(two_days), str(other), "--yes"]) == 0
+    assert imp.C.read_manifest("belt") == [] and not list(imp.C.REPO.rglob("*.png"))
+
+
+def test_undo_never_deletes_a_file_outside_the_picture_folder_or_one_that_is_still_listed(imp, undo, two_days, tmp_path):
+    outside = tmp_path / "keep.png"
+    outside.write_bytes(b"x")
+    rows = imp.C.read_manifest("restraint")
+    day1 = [r for r in rows if r["capture_day"] == "2027-01-05"]
+    shared = tmp_path / day1[1]["path"]
+    day1[0]["path"] = "data/train/../../keep.png"
+    imp.C.write_manifest("restraint", rows)
+    imp.C.write_manifest("phone", [imp.C.make_record(id="web", task="phone", source="open_images", path=day1[1]["path"])])
+    assert undo.main(["--day", "2027-01-05", "--yes"]) == 0
+    assert outside.is_file() and shared.is_file()
+
+
+def test_a_second_import_warns_about_pictures_a_person_excluded(imp, clip, camera, capsys):
+    imp.import_clip(clip, camera, **META)
+    imp.import_clip(clip, camera, **META)
+    assert "EXCLUDED" not in capsys.readouterr().out
+    rows = imp.C.read_manifest("phone") + imp.C.read_manifest("belt")
+    rows[0]["excluded"] = "human_excluded"
+    imp.C.write_manifest("belt", rows)
+    imp.import_clip(clip, camera, fps=2.0, **META)
+    out = capsys.readouterr().out
+    assert "WARNING: A PERSON EXCLUDED 1 PICTURES OF clip.mp4" in out and "undo_import.py --clip" in out
+
+
+@pytest.mark.parametrize("day,right", [("1", "train"), ("2", "val"), ("3", "test")])
+def test_a_filming_day_only_goes_into_its_own_split(imp, clip, camera, tmp_path, day, right):
+    video = clip.rename(clip.with_name(f"day{day}_setup01_phone.mp4"))
+    for split in {"train", "val", "test"} - {right}:
+        with pytest.raises(SystemExit, match=f"belongs to '{right}'"):
+            imp.import_clip(video, camera, **{**META, "split": split})
+    assert not (tmp_path / "data").exists()
+    imp.import_clip(video, camera, **{**META, "split": right})
 
 
 def test_the_errors_name_the_undo_command(imp, undo, clip, camera):

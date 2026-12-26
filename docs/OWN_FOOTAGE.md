@@ -39,8 +39,8 @@ An exact copy of a picture that is already listed is left out, and the import pr
 
 ### Wrong date, split or seat map? Undo the import
 
-This takes one day, or one clip, out of all three lists. It shows what goes and asks first. Labels that a person confirmed for
-those pictures go too:
+This takes one day, or one or more clips, out of all three lists, and deletes the pictures that were cut from them. It shows
+what goes and asks first. Labels that a person confirmed for those pictures go too. The clips themselves stay:
 
 ```bash
 .venv/bin/python training/data/undo_import.py --day 2027-01-05 --ride mock-seat
@@ -51,6 +51,15 @@ those pictures go too:
 ```
 
 Then import again the right way. If it prints pictures that a person had excluded, exclude them again.
+
+**Somebody took back their consent?** Excluding pictures is not enough. Run this for every clip of the setups the person was in,
+**before** you delete the clips, because the command needs the files. It takes many at once:
+
+```bash
+.venv/bin/python training/data/undo_import.py --clip data/footage/day1_setup03_*.mp4
+```
+
+Then delete the clips and the old zips, and tell Cam and Joseph: the other steps are in [team/RYAN.md](team/RYAN.md).
 
 ## 4. Label
 
