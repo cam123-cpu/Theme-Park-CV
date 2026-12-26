@@ -443,11 +443,24 @@ def setup_now(seat_map: dict | None) -> dict:
     return {"models": model_fingerprints(), "app": app_fingerprint(), "seats": seats}
 
 
+closed = threading.Event()  # the window was closed: nobody can answer a question any more
+
+
 def closing_is_ctrl_c() -> None:
-    """Closing the Terminal window stops this program like Ctrl+C does, so it still puts everything away first."""
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), signal.default_int_handler)
+    """Closing the Terminal window stops this program like Ctrl+C does, so it still puts everything away first. Only the
+    first signal does: a window that closes often sends two, and the second one would stop the putting away.
+    Windows says SIGBREAK and gives a program only a few seconds."""
+    names = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, n)]
+
+    def close(*_) -> None:
+        for name in names:
+            signal.signal(name, signal.SIG_IGN)
+        closed.set()
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    for name in names:
+        signal.signal(name, close)
 
 
 def note_start(port: int, token: str, setup: dict) -> None:

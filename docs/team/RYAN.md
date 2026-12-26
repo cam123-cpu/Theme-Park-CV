@@ -234,6 +234,8 @@ to an honest NOT READY.
 
 ### Task 8. Filming day 1
 1. Check that everyone signed a consent form. `docs/FILMING.md` is the plan of the day: who sits where, clothes, light.
+   Before the first clip, make a list on the private drive: which rider code (R1, R2, ...) belongs to which consent number. Write
+   the codes of every setup on the paper log. Without both, nobody can find a person's clips again.
 2. **Film with the demo's webcam on Joseph's laptop, not with a phone.** Joseph starts `scripts/film_day.py` ("Filming a whole
    day" in [JOSEPH.md](JOSEPH.md)). It says what to do in every clip, gives the clip its name and keeps the seat map beside it.
    If the camera moves even a little, Joseph draws the seats again and goes on with a new setup number.
@@ -287,21 +289,21 @@ The same with `--day 2`, which goes into `val`. Then Cam trains for the first ti
 ### When somebody takes back their consent
 Our consent form promises that their video is deleted. Do this the same day, in this order. Marking pictures as excluded is
 not enough: the clip would still be there, and the next import would cut new pictures out of it.
-1. Look up the consent number in the paper log: which days and setups was this person in? Every clip of those setups goes,
-   also when a second person is in it.
+1. Find the rider code (R1, R2, ...) of this consent number in the list on the private drive. Look that code up in the paper log
+   of every filming day: which setups was this person in? Every clip of those setups goes, also when a second person is in it.
 2. Take each of those clips out of the lists with the command from task 13, point 5. **Do this before you delete the clip:** the
    command needs the file. It also deletes the pictures that were cut from it.
 3. Delete the clips themselves (all files that begin with, for example, `day1_setup03_`): from the private drive, from
-   `data/footage/` on Joseph's laptop and on every other computer that has them, and from phones. Empty the trash there too.
+   `data/footage/` on Joseph's laptop and on every other computer that has them, and from phones. Also delete the 1-minute
+   test clip and the temporary project copy of task 6 (you can do that for everybody as soon as task 6 is done). Empty the trash
+   there too.
 4. Make a new zip, replace the old one on the private drive, and delete older copies. Open a pull request with the lists.
-5. Tell Cam and Joseph the days and setups, never the name. Cam deletes the old pictures and trains again. Joseph stops using
-   models that were trained with those pictures, and deletes the demo's pictures and the backup clip if the person is in them.
-6. When both have answered, write the date on the signed form and tell the person that it is done.
+5. Tell Cam and Joseph the days and setups, never the name. Their own steps are in CAM.md (after task 11) and JOSEPH.md. Cam
+   also deletes the contact sheets on the private drive. Look there yourself: no old zip and no sheet may be left.
+6. When both have answered "deleted", write the date on the signed form and tell the person that it is done.
+7. Run `check_data.py` again. If a day lost too many clips, film more on a new day. Cam's guide says when that means a new test.
 
-Taking clips out of day 2 changes `val`, so Cam trains again anyway. If day 3 loses clips, run `check_data.py` again: it may
-need another test day.
-
-**Done when:** Cam and Joseph have both written "deleted", and the import of the whole day no longer finds the clips.
+**Done when:** Cam and Joseph have both written "deleted", and nothing of these setups is left on the private drive.
 
 ## Stage D: after the demo
 

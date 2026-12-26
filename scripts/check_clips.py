@@ -160,11 +160,11 @@ def about_day_3(checked: list[str], lists: dict[str, set[str]], gaps: list[str])
                    "Tell Ryan and Cam, and tell nobody else this number.")  # fmt: skip
     elif unknown:
         out.append(f"The picture lists on this computer do not name {len(unknown)} of these {len(checked)} clips, so nobody has checked "
-                   "that no model learned from them.\nGet Ryan's newest lists (git fetch origin, then git merge origin/main), then "
+                   "that no model learned from them. Do not tell this number to other people yet.\nGet Ryan's newest lists (git fetch origin, then git merge origin/main), then "
                    "run this again.")  # fmt: skip
-    elif not gaps:
-        out.append(ABOUT_THE_DAY[3])
-    return "\n".join(out + [DAY_3_WITH_GAPS] * bool(gaps))
+    else:
+        out.append(DAY_3_WITH_GAPS if gaps else ABOUT_THE_DAY[3])
+    return "\n".join(out)
 
 
 def seats_of(day: int, setup: int):

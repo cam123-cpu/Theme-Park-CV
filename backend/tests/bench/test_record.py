@@ -80,6 +80,11 @@ class Camera:
             self.left -= 1
             if self.left == 0:
                 print("half a clip is on the disk", flush=True)
+                unlink = Path.unlink
+                def again(path, *a, **k):  # the second signal of the same window comes while the clip is being deleted
+                    os.kill(os.getpid(), closed)
+                    unlink(path, *a, **k)
+                Path.unlink = again
                 os.kill(os.getpid(), closed)
         time.sleep(0.02)
         return True, np.random.default_rng(1).integers(60, 190, (360, 640, 3), np.uint8)
@@ -97,6 +102,7 @@ runpy.run_path("scripts/" + sys.argv[0], run_name="__main__")
     ("SIGHUP", ["record.py", "backup", "--seconds", "20", "--wait", "0"]),
     ("SIGTERM", ["record.py", "backup", "--seconds", "20", "--wait", "0"]),
     ("SIGHUP", ["film_day.py", "film", "--day", "1", "--setup", "1", "--empty", "0"]),
+    ("SIGTERM", ["film_day.py", "film", "--day", "1", "--setup", "1", "--empty", "0"]),
 ])  # fmt: skip
 def test_closing_the_window_while_filming_leaves_no_half_clip_of_people(tmp_path, closed, command):
     """It stayed on the disk as "....part.mp4", and nothing told the people who were in it."""
@@ -104,10 +110,24 @@ def test_closing_the_window_while_filming_leaves_no_half_clip_of_people(tmp_path
     corners = {"C1-R1-S1": [[40, 40], [300, 40], [300, 340], [40, 340]], "C1-R1-S2": [[340, 40], [600, 40], [600, 340], [340, 340]]}
     (tmp_path / "bench" / "seats.json").write_text(json.dumps({"width": 640, "height": 360, "seats": corners}))
     done = subprocess.run([sys.executable, "-c", CLOSED, str(tmp_path), closed, *command],
-                          cwd=REPO, input="\n", capture_output=True, text=True, timeout=60)  # fmt: skip
+                          cwd=REPO, input="\n" * 9, capture_output=True, text=True, timeout=60)  # fmt: skip
     assert "half a clip is on the disk" in done.stdout and "camera released" in done.stdout, done.stdout + done.stderr
     assert "Stopped. Nothing was saved." in done.stderr and "Traceback" not in done.stderr
+    assert done.stdout.count("half a clip is on the disk") == 1 and done.stdout.count("Enter = film") <= 1  # and asks nothing more
     assert done.returncode == 1 and not list((tmp_path / "footage").glob("*.mp4"))
+
+
+def test_half_a_clip_from_last_time_is_named_before_the_next_one(tmp_path, monkeypatch, capsys):
+    """The computer went off while filming, or Windows closed the window too fast."""
+    monkeypatch.setattr(record, "FOLDER", tmp_path)
+    monkeypatch.setattr(record.bench, "open_camera", lambda n: Camera(stop_after=0))
+    record.main(["day1_setup02_bar-up_belt-off"])
+    assert "half a clip" not in capsys.readouterr().err
+    (tmp_path / "day1_setup01_bar-up_belt-off.part.mp4").write_bytes(b"half")
+    record.main(["day1_setup02_bar-up_belt-off"])
+    said = capsys.readouterr().err
+    assert "half a clip" in said and str(tmp_path / "day1_setup01_bar-up_belt-off.part.mp4") in said
+    assert (tmp_path / "day1_setup01_bar-up_belt-off.part.mp4").exists()  # another window may be filming it right now
 
 
 @pytest.mark.parametrize("name", ["Joseph", "day1", "day1_setup01_Bar-Up", "../day1_setup01_x", "day1_setup01_bar up"])

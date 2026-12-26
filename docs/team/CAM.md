@@ -261,10 +261,16 @@ the final test and the gate step refuse the run, and you must train again.
 
 **Done when:** the numbers are in a pull request. If you change a model after this, we need a new test day.
 
-**When Ryan writes that somebody took back their consent:** the same day, delete `data/train/restraint/own`,
-`data/train/phone/own`, every older zip (also the unzipped copy, and the trash), your training runs that used those pictures, and the
-`.parity.npz` files beside the models: they hold small copies of `val` pictures. Pull Ryan's lists, unzip the new zip, train
-again, and send Joseph the new models. Then write "deleted" to Ryan.
+**When Ryan writes that somebody took back their consent:**
+1. The same day, delete `data/train/restraint/own`, `data/train/phone/own`, every older zip and copies of what was in it, every
+   contact sheet (the folders `data/runs/t6_...` and the ones you put on the private drive) and the `.parity.npz` files beside
+   the models: they hold small copies of `val` pictures. For day 1 or 2 also delete the training runs and models that used
+   those pictures. Empty the trash. Then write "deleted" to Ryan.
+2. Wait until Ryan's pull request with the new lists is merged. Then do steps 1 to 4 of "Getting the images" again.
+3. **If it was day 1 or 2:** train again and send Joseph the new models. If the final test was already done, its numbers and the
+   safety gate belong to the deleted models: we need a new test day, and tasks 11 and 12 again.
+   **If it was only day 3:** do not train again. The final test and the gate must be done again, on what is left if
+   `check_data.py` still says READY, or on a new test day.
 
 ### Task 12. The safety gate
 **Why:** the app will not say "closed" or "buckled" until a model earns it.
