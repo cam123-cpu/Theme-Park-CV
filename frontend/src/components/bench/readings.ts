@@ -52,6 +52,8 @@ export const HAZARD_MIN = 0.5;
 export const WEBCAM_BACK = "webcam came back";
 /** A note of the live feed: the pictures come from a file. The screen must never pass a clip off as the live camera. */
 export const RECORDED = "recorded clip";
+/** What every view that shows such a picture says on it. */
+export const RECORDED_LABEL = "RECORDED CLIP, not the live camera";
 
 /** After "Can't see", the view must stay clear this long before readings come back. */
 export const CLEAR_MS = 1000;
@@ -198,12 +200,15 @@ export function phoneReading(
   return { text: "No phone detected", tone: "none", score: null, note: whoLooks(s, o) };
 }
 
-/** What a "No phone detected" is worth: without the hand check or the phone model, more phones are missed. */
+/** What a "No phone detected" is worth: when nobody looked at the hands with the phone model, more phones are missed. */
 function whoLooks(s: OverlaySeat, o: Pick<VisionOverlay, "model" | "notes">): string | undefined {
   if (!o.model.pose) return "hand check off: pose model not installed";
   if (o.notes.some((n) => /^load shedding level [23]/.test(n)))
     return "hand check paused: this computer is too slow";
   if (s.readings?.phone_not_loaded) return "phone model did not load: only the general detector is looking";
   if (s.readings && s.readings.phone_gate === null) return "no phone model yet: only the general detector is looking";
+  // The model is there, but it has not seen this person's hands lately. An empty chair has no hands to look at.
+  if (s.readings && s.readings.phone_score === null && (s.occupant || s.readings.unsure))
+    return "hands not seen: only the general detector is looking";
   return undefined;
 }

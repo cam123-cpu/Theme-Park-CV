@@ -929,6 +929,8 @@ class VideoSource:
         annot_kps: dict[str, list[Keypoint]] = {}
         assigned_ids = {pid for pid, _ in assigned.values()}
         seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
+        # Whose hands count for a seat on the bench screen: its rider, or whoever makes it "Not sure if someone is here".
+        hands_of = {sid: [pid] for sid, (pid, _) in assigned.items()}
         occ_min = self.config.confidence.occupancy_min_conf
 
         # --- pose: seated riders first, then other confirmed persons round-robin, time-budgeted
@@ -1052,6 +1054,7 @@ class VideoSource:
                     and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
                 if doubtful:
+                    hands_of[sid] = [t.track_id for t in doubtful]
                     detail["reason"] = "unconfirmed or non-seated person overlaps seat"
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
                     seat_states[sid] = "UNKNOWN (person overlaps seat)"
@@ -1224,9 +1227,9 @@ class VideoSource:
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
             problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
-            scores = {sid: self._hand_scores.get(pid) for sid, (pid, _) in assigned.items()}
-            fresh = {sid: v[0] for sid, v in scores.items() if v and fid - v[1] <= s.overlay_kp_max_age}
-            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, fresh)
+            fresh = {pid: score for pid, (score, at) in self._hand_scores.items() if fid - at <= s.overlay_kp_max_age}
+            scores = {sid: max(fresh[p] for p in pids if p in fresh) for sid, pids in hands_of.items() if fresh.keys() & pids}
+            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, scores)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None
