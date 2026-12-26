@@ -126,10 +126,19 @@ setup, copy the file from the shared folder. If the clip was filmed on its own w
 was drawn by hand and has no date), import it by hand (`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
 the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
-with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
+with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed. The new pictures come from
+every clip that is still in the folder, so a clip of somebody who took back their consent must be deleted first (below).
 
 **Day 3:** import it with `--every 2` or `--every 1`. Aim for 200 confirmed pictures with a hidden belt: below 200, one wrong
 answer fails the belt gate. One picture every 4 seconds gives 200 at most.
+
+**When somebody takes back their consent:** Ryan tells you the days and setups, never the name. The same day:
+1. Wait until Ryan says the clips are out of the lists. Then delete every file of those setups in `data/footage/` on your laptop
+   (their names begin with, for example, `day1_setup03_`), and empty the trash.
+2. If the person also sat in the demo, run `scripts/delete_pictures.py`. If they are in the backup clip, delete that too and
+   record a new one.
+3. Stop using the models that were trained with their pictures. Cam sends new ones.
+4. Write "deleted" to Ryan.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
