@@ -12,7 +12,6 @@ committed) as numbers only, no pictures. It says what to show in a demo. It does
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -41,6 +40,7 @@ MAYBE_PHONE = "Maybe a phone"  # the phone model thinks so, but not surely enoug
 CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
 NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
 NOT_LOADED = "Model file did not load"  # the file is in the models folder but could not be loaded
+RECORDED = "recorded clip"  # the app's note when the pictures come from a file: nobody can rehearse in front of that
 # The classes that mean "not secured" win when together they reach HAZARD_MIN, whichever single class scores highest:
 # the backend's own rule (decide() in backend/app/vision/restraint.py and belt.py). Scores arrive rounded to four
 # places, which never takes a sum that reached 0.5 below 0.5 (a test checks it).
@@ -242,9 +242,10 @@ def _no_constant(name: str):
     raise ValueError(name)
 
 
-def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0) -> dict[str, dict[str, Counter]]:
+def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0, notes=None) -> dict[str, dict[str, Counter]]:
     """{seat: {reading: how often each answer was given}} over the new pictures of the last ``seconds``.
-    ``started`` is called when the getting-ready time is over. ``at_most`` stops after that many pictures."""
+    ``started`` is called when the getting-ready time is over. ``at_most`` stops after that many pictures.
+    ``notes``, a set, collects what the app notes about those pictures."""
     from websockets.sync.client import connect
 
     seen: dict[str, dict[str, Counter]] = {}
@@ -275,6 +276,8 @@ def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 
             if started:
                 started()
                 started = None
+            if notes is not None:
+                notes.update(n for n in _list(overlay.get("notes")) if isinstance(n, str))
             for seat, words in said.items():
                 for reading, answer in words.items():
                     seen.setdefault(seat, {}).setdefault(reading, Counter())[answer] += 1
@@ -373,29 +376,12 @@ def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, n
         found = ", ".join(f"{name} {sha}" for name, sha in models.items()) or "none"
     out.append(f"Model files in this computer's models folder now: {found}.")
     if models_changed:
-        out.append("WARNING: the model files changed while you rehearsed. The app still runs the ones it read when it "
-                   "started.\nRestart scripts/run_bench.sh and rehearse again.")  # fmt: skip
+        out.append("WARNING: the model files changed after the app started, and it still runs the ones it read then.\n"
+                   "Restart scripts/run_bench.sh and rehearse again.")  # fmt: skip
     else:
         out.append("The app reads them when it starts: after you replace one, restart scripts/run_bench.sh, then rehearse again.")
     out.append("This is a rehearsal with these chairs, people and light, not an accuracy score.")
     return "\n".join(out)
-
-
-def model_fingerprints() -> dict[str, str] | None:
-    """{file: start of its SHA-256} of the trained models in this computer's models folder at this moment. The app
-    reads them when it starts, so these are the rehearsed models only if none was replaced since then.
-    None when they cannot be read, whatever the reason: the rehearsal result matters more."""
-    try:
-        from app.vision.belt import BELT_MODEL_FILE
-        from app.vision.paths import models_dir
-        from app.vision.phone_classifier import PHONE_MODEL_FILE
-        from app.vision.restraint import RESTRAINT_MODEL_FILE
-
-        folder = models_dir()
-        files = [f for f in (RESTRAINT_MODEL_FILE, BELT_MODEL_FILE, PHONE_MODEL_FILE) if (folder / f).is_file()]
-        return {f: hashlib.sha256((folder / f).read_bytes()).hexdigest()[:16] for f in files}
-    except Exception:  # anything at all: a missing package, a file that cannot be read, a broken models folder
-        return None
 
 
 def speak(words: str) -> None:
@@ -434,11 +420,16 @@ def main(argv: list[str] | None = None) -> int:
     url = f"ws://127.0.0.1:{a.port}/ws/stream"
     looks: list[tuple[int, dict]] = []
     everyone: list[str] = []
-    models_at_start = None
+    models_at_start = setup = None
+    notes: set[str] = set()
     try:
-        seats = sorted(watch(url, 0, 3, at_most=1))  # the first live picture names the seats
+        seats = sorted(watch(url, 0, 3, at_most=1, notes=notes))  # the first live picture names the seats
         if not seats:
             print("The app runs, but there are no live camera readings. Start it with scripts/run_bench.sh.", file=sys.stderr)
+            return 1
+        if RECORDED in notes:
+            print("The demo is playing a recorded clip, so there is nobody to rehearse with. Stop it, then start "
+                  "scripts/run_bench.sh without --clip or --sample.", file=sys.stderr)  # fmt: skip
             return 1
         everyone = seats
         if a.seat:
@@ -446,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"There is no seat {a.seat}. Seats: {', '.join(seats)}.", file=sys.stderr)
                 return 1
             seats = [a.seat]
-        models_at_start = model_fingerprints()
+        setup = bench.started_with(a.port)
+        models_at_start = setup["models"] if setup else bench.model_fingerprints()
         print(f"Seats: {', '.join(seats)}. In each step you get {a.wait:g} seconds to get into position, then hold still "
               f"for {a.seconds:g}.{' Stop with Ctrl+C.' if a.auto else ''}")  # fmt: skip
         for turn in range(1, a.rounds + 1):
@@ -477,12 +469,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     rows = judge(looks, seats)
     table = demo_rows(rows, seats)
-    models = model_fingerprints()
+    models = bench.model_fingerprints()
     changed = models is not None and models_at_start is not None and models != models_at_start
     not_judged = [s for s in everyone if s not in seats]
     print(report(rows, table, models, not_judged, changed), flush=True)  # first: nothing below may lose it
     result = {"show_share": SHOW_SHARE, "min_rounds": MIN_ROUNDS, "seats_judged": seats, "seats_not_judged": not_judged,
-              "models": models, "models_at_start": models_at_start, "demo_rows": table, "rows": rows}  # fmt: skip
+              "models": models, "models_at_start": models_at_start, "setup": setup, "demo_rows": table, "rows": rows}  # fmt: skip
     path = bench.BENCH_DIR / f"rehearsal_{time.strftime('%Y%m%d_%H%M%S')}.json"
     try:
         bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)
@@ -490,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"Could not save the result to {path} ({e}). The report above is complete.", file=sys.stderr)
         return 0
-    print(f"Saved: {path}")
+    print(f"Saved: {path}\nBefore the audience comes, scripts/demo_day.py says whether anything has changed since.")
     return 0
 
 

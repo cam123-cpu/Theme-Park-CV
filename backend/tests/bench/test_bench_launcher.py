@@ -301,6 +301,63 @@ def test_a_webcam_start_notes_its_camera_for_the_filming_tools(monkeypatch, tmp_
     assert bench.last_camera() == noted
 
 
+@pytest.mark.parametrize(
+    ("args", "camera", "better_phones"),
+    [([], 0, False), (["--camera", "2", "--better-phones"], 2, True), (["--sample", "synthetic_station"], None, None)],
+)
+def test_a_webcam_start_notes_what_it_runs_with(monkeypatch, tmp_path, args, camera, better_phones):
+    """scripts/demo_day.py compares this with what was rehearsed. A recording is not the demo, so it gets no note."""
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(poll=lambda: 0, wait=lambda *a: 0, stderr=io.BytesIO())
+    seat_map = {"width": 640, "height": 360, "seats": {"a": LEFT, "b": RIGHT}}
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "belt_classifier.onnx").write_bytes(b"model")
+    (tmp_path / "seats.json").write_text(json.dumps(seat_map))
+    monkeypatch.setenv("CTD_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: app)
+    monkeypatch.setattr(bench, "wait_ready", lambda *a, **k: True)
+    monkeypatch.setattr(bench, "start_video", lambda *a: None)
+    assert bench.main(["--port", "8997", "--no-browser", *args]) == 0
+    note = tmp_path / "running_8997.json"
+    assert note.is_file() is (camera is not None)
+    if camera is not None:
+        assert json.loads(note.read_text())["setup"] == {
+            **bench.setup_now(seat_map), "camera": camera, "better_phones": better_phones}  # fmt: skip
+
+
+def test_the_fingerprint_of_the_app_changes_with_its_code_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(bench, "REPO", tmp_path)
+    monkeypatch.setattr(bench, "THE_APP", ("app", "settings.txt"))
+    (tmp_path / "app" / "__pycache__").mkdir(parents=True)
+    (tmp_path / "app" / "main.py").write_text("a = 1")
+    (tmp_path / "settings.txt").write_text("x")
+    was = bench.app_fingerprint()
+    for name in ("app/.DS_Store", "app/__pycache__/main.pyc", "notes.txt"):  # what a computer adds by itself
+        (tmp_path / name).write_text("new")
+    assert bench.app_fingerprint() == was
+    seen = {was}
+    for name, text in (("app/main.py", "a = 2"), ("settings.txt", "y"), ("app/more.py", "")):
+        (tmp_path / name).write_text(text)
+        seen.add(bench.app_fingerprint())
+    (tmp_path / "app" / "more.py").rename(tmp_path / "app" / "other.py")
+    assert len(seen | {bench.app_fingerprint()}) == 5
+
+
+def test_the_fingerprint_of_the_app_covers_real_files():
+    assert all((REPO / place).exists() for place in bench.THE_APP)
+
+
+def test_a_seat_map_has_the_same_fingerprint_however_it_is_written():
+    one = {"width": 640, "height": 360, "seats": {"a": LEFT, "b": RIGHT}}
+    same = json.loads(json.dumps({"seats": {"b": RIGHT, "a": LEFT}, "height": 360, "width": 640}, indent=2))
+    assert bench.setup_now(one)["seats"] == bench.setup_now(same)["seats"] != bench.setup_now(None)["seats"]
+
+
 def test_ctrl_c_during_the_download_is_calm(monkeypatch, tmp_path, capsys):
     def interrupted(*a, **k):
         raise KeyboardInterrupt

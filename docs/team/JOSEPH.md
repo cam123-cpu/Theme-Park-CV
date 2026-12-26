@@ -164,6 +164,13 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    judges that seat only, and says so.
    Without Cam's models it still checks the person, phone and cover rows.
    It saves numbers only, no pictures. It is a rehearsal, not an accuracy score.
+5. On demo day, after a last rehearsal in the room itself:
+```bash
+.venv/bin/python scripts/demo_day.py
+```
+   It says in one screen which rows to show, which to leave out, and what is still to do. It compares the demo with the one
+   you rehearsed. If a model, the seat map, the camera or the app has changed since, it says which, and asks you to rehearse
+   again. It also looks for the backup clip. It changes nothing, so run it as often as you like.
 
 ## If something goes wrong
 

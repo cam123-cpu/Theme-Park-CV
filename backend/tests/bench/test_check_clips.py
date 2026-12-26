@@ -115,7 +115,7 @@ def day(tmp_path, monkeypatch):
     monkeypatch.setattr(C.bench, "BENCH_DIR", tmp_path / "bench")
     monkeypatch.setattr(C, "load_models", stand_ins)
     monkeypatch.setattr(C.bench, "model_report", lambda: ["  (stand-ins)"])
-    monkeypatch.setattr(C.rehearse, "model_fingerprints", lambda: {"restraint_classifier.onnx": "aaaa"})
+    monkeypatch.setattr(C.bench, "model_fingerprints", lambda: {"restraint_classifier.onnx": "aaaa"})
     for number in (1, 2, 3):
         seat_map(number, 1)
     return tmp_path
@@ -441,7 +441,7 @@ def test_choosing_models_by_the_final_test_is_pointed_out(day, monkeypatch, caps
     monkeypatch.setattr(C.time, "strftime", lambda _f: next(clock))
     for sha, sets in (("aaaa", None), ("aaaa", None), ("bbbb", 2), ("cccc", 3)):
         monkeypatch.setattr(
-            C.rehearse, "model_fingerprints", lambda sha=sha: {"restraint_classifier.onnx": sha}
+            C.bench, "model_fingerprints", lambda sha=sha: {"restraint_classifier.onnx": sha}
         )
         assert C.main(["--day", "3"]) == 0
         out = capsys.readouterr().out
@@ -499,7 +499,7 @@ def test_the_longest_stretch_ends_at_a_gap(times, seconds):
 
 def test_better_phones_needs_the_larger_detector_and_then_uses_it(day, monkeypatch, capsys):
     monkeypatch.setenv("CTD_MODELS_DIR", str(day))
-    monkeypatch.delenv("CTD_DETECTOR", raising=False)
+    monkeypatch.setenv("CTD_DETECTOR", "")  # so that it is put back: the command itself sets it
     film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
     assert C.main(["--day", "2", "--better-phones"]) == 1
     assert "Start scripts/run_bench.sh --better-phones once" in capsys.readouterr().err

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import copy
 import difflib
+import hashlib
 import itertools
 import json
 import math
@@ -397,6 +398,67 @@ def model_report(directory: Path | None = None) -> list[str]:
 # requests: the launcher then waited a minute for an app that had long been up, and said "The app did not start".
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+THE_APP = ("backend/app", "backend/requirements.txt", "config", "frontend/src", "scripts/bench.py")  # what the demo runs
+
+
+def fingerprint(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def model_fingerprints() -> dict[str, str] | None:
+    """{file: start of its SHA-256} of the trained models in this computer's models folder at this moment.
+    None when they cannot be read, whatever the reason: it is never worth stopping for."""
+    try:
+        from app.vision.belt import BELT_MODEL_FILE
+        from app.vision.paths import models_dir
+        from app.vision.phone_classifier import PHONE_MODEL_FILE
+        from app.vision.restraint import RESTRAINT_MODEL_FILE
+
+        folder = models_dir()
+        files = [f for f in (RESTRAINT_MODEL_FILE, BELT_MODEL_FILE, PHONE_MODEL_FILE) if (folder / f).is_file()]
+        return {f: fingerprint((folder / f).read_bytes()) for f in files}
+    except Exception:  # anything at all: a missing package, a file that cannot be read, a broken models folder
+        return None
+
+
+def app_fingerprint() -> str | None:
+    """Changes when the app's code does, also through an edit that nobody has committed. None when it cannot be read."""
+    said = b""
+    try:
+        for place in THE_APP:
+            start = REPO / place
+            for path in sorted(start.rglob("*")) if start.is_dir() else [start]:
+                name = path.relative_to(REPO)
+                if path.is_file() and not any(part.startswith((".", "__pycache__")) for part in name.parts):
+                    said += name.as_posix().encode() + b" " + hashlib.sha256(path.read_bytes()).digest()
+    except OSError:
+        return None
+    return fingerprint(said)
+
+
+def setup_now(seat_map: dict | None) -> dict:
+    """What the demo would start with now. A rehearsal is only worth something for the setup it was done with."""
+    seats = fingerprint(json.dumps(seat_map, sort_keys=True).encode()) if seat_map else "default halves"
+    return {"models": model_fingerprints(), "app": app_fingerprint(), "seats": seats}
+
+
+def note_start(port: int, token: str, setup: dict) -> None:
+    try:
+        (BENCH_DIR / f"running_{port}.json").write_text(json.dumps({"token": token, "setup": setup}), encoding="utf-8")
+    except OSError:
+        pass  # the demo itself does not need it: a rehearsal then says that it does not know what it ran with
+
+
+def started_with(port: int) -> dict | None:
+    """What the launcher started the app on this port with. None for any other program there: the app sends the token
+    of its start with every answer, so an old note, or a copy that was started in another way, is not believed."""
+    try:
+        note = json.loads((BENCH_DIR / f"running_{port}.json").read_text(encoding="utf-8"))
+        with LOCAL.open(f"http://127.0.0.1:{port}/api/health", timeout=2) as answer:
+            return note["setup"] if answer.headers.get("X-Bench") == note["token"] else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
 
 def wait_ready(base: str, server: subprocess.Popen, token: str, timeout_s: float = 60.0) -> bool:
     """True once OUR app answers. Another copy on the same port answers too, but without the token."""
@@ -572,6 +634,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Could not get the larger detector, so the normal one is used. Go online and try again.", file=sys.stderr)
 
     print("Trained models:", *model_report(), sep="\n", flush=True)
+    # Now, not later: the app reads the models when it starts, and a file that is replaced after that is not in the demo.
+    setup = None if a.sample else {**setup_now(seat_map), "camera": a.camera, "better_phones": bool(detector)}
 
     token = secrets.token_hex(8)
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector, **own}
@@ -599,6 +663,8 @@ def main(argv: list[str] | None = None) -> int:
         if err := start_video(base, source):
             print(f"The app started, but video did not: {err}", file=sys.stderr)
             return 1
+        if setup:
+            note_start(a.port, token, setup)
         url = f"{base}/?view=bench"
         print(f"\nBench demo: {url}\nUnvalidated models. Not a safety decision. Press Ctrl+C to stop.\n", flush=True)
         ran = True
