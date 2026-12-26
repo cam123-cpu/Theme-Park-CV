@@ -19,31 +19,93 @@ venv_python() {
   else return 1; fi
 }
 
-# Find a usable base interpreter (>= 3.11). Prints the command words, one per line.
+# Every pinned package exists for Python 3.11 to 3.14 and for no other. An older one cannot install them, and
+# neither can a newer one: there is no onnxruntime for 3.15 yet, and 3.15 is what "brew install python" and the
+# big button on python.org give.
+PY_OLDEST="3.11"; PY_NEWEST="3.14"
+
+# Prints a Python's version and how it fits, like "3.13 fits", "3.9 old" or "3.15 new". Fails if it does not start.
+py_check() {
+  "$@" -c 'import sys
+lo, hi = [tuple(int(x) for x in a.split(".")) for a in sys.argv[1:3]]
+v = tuple(sys.version_info[:2])
+print("%d.%d %s" % (v[0], v[1], "old" if v < lo else "new" if v > hi else "fits"))' "$PY_OLDEST" "$PY_NEWEST" 2>/dev/null
+}
+py_fits() { [[ "$(py_check "$@")" == *" fits" ]]; }
+
+# Find a usable base interpreter. Prints the command words. 3.13 comes first: the tests on GitHub run on it.
 # Skips the Windows Store "python3" stub, which exists but cannot run.
 find_base_python() {
   local cand
   local -a cands=()
   [[ -n "${PYTHON:-}" ]] && cands+=("$PYTHON")
-  cands+=(python3.13 python3.12 python3.11 python3 python "py -3.13" "py -3.12" "py -3.11" "py -3")
+  cands+=(python3.13 python3.12 python3.14 python3.11 python3 python "py -3.13" "py -3.12" "py -3.14" "py -3.11" "py -3")
   for cand in "${cands[@]}"; do
     # shellcheck disable=SC2086
-    if $cand -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
-      printf '%s' "$cand"; return 0
-    fi
+    if py_fits $cand; then printf '%s' "$cand"; return 0; fi
   done
   return 1
 }
 
+# For someone whose computer has no Python that fits: which one is here, and the one line that fixes it.
+no_python_text() {
+  local cand found="" here="There is no python3 on this computer."
+  for cand in ${PYTHON:+"$PYTHON"} python3 python; do
+    # shellcheck disable=SC2086
+    found="$(py_check $cand)" && [[ -n "$found" ]] && break
+    found=""
+  done
+  case "$found" in
+    *" new") here="$cand here is Python ${found%% *}, which is too new: some parts are not out for it yet." ;;
+    *" old") here="$cand here is Python ${found%% *}, which is too old." ;;
+  esac
+  printf '%s\n       %s\n       %s' \
+    "No Python here that this project can use. It needs Python $PY_OLDEST to $PY_NEWEST (3.13 is best)." \
+    "$here" \
+    "Mac: brew install python@3.13 , then run this again. Or set PYTHON=/path/to/python."
+}
+
 ensure_venv() {
-  if VPY="$(venv_python)"; then return 0; fi
-  local base
-  base="$(find_base_python)" || die "Python >= 3.11 not found. Install it or set PYTHON=/path/to/python."
+  local base="" had
+  local wont_start="the Python in the .venv folder here does not start. Delete the .venv folder (rm -rf .venv), then run this again."
+  if VPY="$(venv_python)"; then
+    py_fits "$VPY" && return 0
+    had="$(py_check "$VPY")" || die "$wont_start"
+    # Made with a Python this project cannot use (3.15, say). Nothing installs into it, and installing the right
+    # Python does not help while it is here. It only ever holds what this script put there, so make it again.
+    base="$(find_base_python)" || die "$(no_python_text)"
+    warn "the .venv folder here was made with Python ${had%% *}, which this project cannot use; making a new one"
+    rm -rf "$VENV_DIR"
+  elif [[ -e "$VENV_DIR/Scripts/python.exe" ]]; then
+    die "$wont_start"  # made on Windows
+  elif [[ -f "$VENV_DIR" ]]; then
+    die "there is a file called .venv here, and this needs a folder with that name. Rename the file, then run this again."
+  elif [[ -L "$VENV_DIR" || -L "$VENV_DIR/bin/python" || -f "$VENV_DIR/pyvenv.cfg" ]]; then
+    # Its Python was uninstalled ("brew uninstall python" after a first run with 3.15, say), or the folder is half
+    # made. "python -m venv" keeps the dead links in such a folder, so every next run failed too. Any other folder
+    # is not one of ours to delete, and "python -m venv" can use it as it is.
+    base="$(find_base_python)" || die "$(no_python_text)"
+    warn "the Python that the .venv folder here was made with is gone; making a new one"
+    rm -rf "$VENV_DIR"
+  fi
+  [[ -n "$base" ]] || base="$(find_base_python)" || die "$(no_python_text)"
   info "creating virtualenv in .venv (using: $base)"
   # shellcheck disable=SC2086
   $base -m venv "$VENV_DIR" || die "failed to create .venv"
   VPY="$(venv_python)" || die "venv created but no interpreter found in .venv"
   "$VPY" -m pip install --upgrade pip >/dev/null 2>&1 || warn "pip upgrade failed (continuing)"
+}
+
+# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip, or with a part of it. Every later run
+# then failed at "pip install" and blamed the internet. "pip --version" already works when a part is missing; the help
+# of "pip install" loads the code that installs.
+pip_works() { "$VPY" -m pip install --help >/dev/null 2>&1; }
+ensure_pip() {
+  pip_works && return 0
+  info "the .venv folder here is only half made (no working pip in it): finishing it"
+  "$VPY" -m ensurepip --upgrade --default-pip >/dev/null 2>&1 || true
+  pip_works \
+    || die "the .venv folder here is only half made. Delete it (rm -rf .venv), then run this again."
 }
 
 file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
@@ -82,6 +144,7 @@ ensure_backend_deps() {
     info "backend dependencies up to date"
     return 0
   fi
+  ensure_pip
   if [[ $use_lock == 1 ]]; then
     info "installing backend dependencies (backend/requirements.lock, --require-hashes)"
     "$VPY" -m pip install --require-hashes -r "$lock" \
@@ -95,14 +158,36 @@ ensure_backend_deps() {
 
 have_npm() { command -v npm >/dev/null 2>&1; }
 
+# The build tool (Vite, see frontend/package-lock.json) runs on Node "^20.19.0 || >=22.12.0". An older Node installs
+# with warnings and then fails to build, with an error that names the wrong fix. $1 is like v22.12.0.
+# tests/bench/test_setup_versions.py holds this rule against the lock file; bench.py and _common.ps1 have twins.
+NODE_NEED="Node 22.12 or newer (Mac: brew install node ; others: nodejs.org)"
+node_version_fits() {
+  local v="${1#v}" major minor
+  [[ "$v" =~ ^[0-9]+\.[0-9]+ ]] || return 1
+  major="${v%%.*}"; v="${v#*.}"; minor="${v%%.*}"
+  (( 10#$major > 22 || (10#$major == 22 && 10#$minor >= 12) || (10#$major == 20 && 10#$minor >= 19) ))
+}
+# Says once, with the fix, that this Node cannot build the screen.
+node_ready() {
+  local have; have="$(node --version 2>/dev/null)" || have=""
+  node_version_fits "$have" && return 0
+  if [[ "${CTD_NODE_TOLD:-0}" == "1" ]]; then :
+  elif [[ -n "$have" ]]; then warn "Node $have is too old to build the screen. It needs $NODE_NEED. Install it, then run this again."
+  else warn "There is no Node here. The screen needs $NODE_NEED. Install it, then run this again."; fi
+  CTD_NODE_TOLD=1
+  return 1
+}
+
 ensure_frontend_deps() {
   [[ -f "$FRONTEND_DIR/package.json" ]] || { warn "frontend/package.json not found; skipping frontend"; return 1; }
-  have_npm || { warn "npm not found (install Node.js >= 20 for the dashboard)"; return 1; }
+  have_npm || { warn "npm not found. The screen needs $NODE_NEED. Install it, then run this again."; return 1; }
   local lock="$FRONTEND_DIR/package-lock.json" marker="$FRONTEND_DIR/node_modules/.package-lock.json"
   if [[ -d "$FRONTEND_DIR/node_modules" && -f "$marker" && ( ! -f "$lock" || ! "$lock" -nt "$marker" ) ]]; then
     info "frontend dependencies up to date"
     return 0
   fi
+  node_ready || return 1
   info "installing frontend dependencies"
   if [[ -f "$lock" ]]; then
     (cd "$FRONTEND_DIR" && npm ci --no-audit --no-fund) || (cd "$FRONTEND_DIR" && npm install --no-audit --no-fund)
@@ -131,6 +216,7 @@ ensure_frontend_build() {
     info "frontend build up to date (frontend/dist)"
     return 0
   fi
+  node_ready || return 1
   info "building frontend (npm run build)"
   (cd "$FRONTEND_DIR" && npm run build)
 }
