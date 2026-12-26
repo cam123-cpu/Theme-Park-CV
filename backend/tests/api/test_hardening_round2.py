@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -399,6 +400,15 @@ def test_scripts_disable_proxy_headers():
     for rel in ("scripts/run_demo.sh", "scripts/run_demo.ps1", "scripts/dev.sh", "Dockerfile"):
         text = (root / rel).read_text(encoding="utf-8")
         assert "uvicorn" in text and "--no-proxy-headers" in text, rel
+
+
+def test_the_development_server_passes_on_the_address_that_the_browser_used():
+    """With changeOrigin, Vite tells the app "localhost" for everybody. Started with --host, it then showed the camera
+    picture to the whole network, and the app's own Host check could not see it."""
+    root = Path(__file__).resolve().parents[3]
+    settings = re.sub(r"//.*", "", (root / "frontend" / "vite.config.ts").read_text(encoding="utf-8"))
+    assert "proxy:" in settings and "changeOrigin" not in settings
+    assert "--host)" not in (root / "scripts" / "dev.sh").read_text(encoding="utf-8")
 
 
 # ===================================================================== 9 LOW: YAML / env flags

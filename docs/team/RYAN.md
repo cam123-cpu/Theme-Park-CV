@@ -23,7 +23,7 @@ that sounds too good.
 Paste this into Claude Code, opened in an empty folder:
 
 > I'm Ryan and I'm a beginner. Download https://github.com/cam123-cpu/Theme-Park-CV into this folder. Check that my computer has
-> Git, Python 3.12 or 3.13, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
+> Git, Python 3.13 (3.12 or 3.14 also work; 3.15 is too new) and Node 22.12 or newer, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
 > AGENTS.md, docs/team/RYAN.md, docs/team/CONTRACTS.md and docs/OWN_FOOTAGE.md, and do the First steps for me. Explain everything in
 > simple English and stop after each task.
 
@@ -67,7 +67,7 @@ merged yet, make the new branch from your previous branch instead of origin/main
 |---|---|---|
 | Mock seat | by hand | days 1 to 6, alongside the coding |
 | A. Build the tools on fake clips | 1 to 4 | days 1 to 5 |
-| B. Get ready to film | 5 to 7 | before day 7 |
+| B. Get ready to film | 5 to 7 and 13 | before day 7 |
 | C. Film and label | 8 to 11 | days 7 to 11 |
 | D. After the demo | 12 | later |
 
@@ -131,7 +131,8 @@ confirms it.
 
 Ready needs train, val and test days. The test day needs at least 200 confirmed OPEN or PARTIAL, 200 confirmed UNBUCKLED, and
 200 confirmed wrist crops with at least 50 phones.
-**Done when:** tests cover ready, not ready, missing images and a day in two splits.
+
+**Done when:** tests cover ready, not ready, missing images and a day in two splits. (Task 13 adds two more rules.)
 
 ## Stage B: get ready to film
 
@@ -146,7 +147,7 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 5. **mixed clips:** also film combinations, such as bar down with belt off. If the belt is only ever off when the bar is up,
    the AI learns the wrong clue
 
-**Done when:** someone who has never seen the project could film from it.
+**Done when:** someone who has never seen the project could film from it. (Task 13 adds two clips to the list.)
 
 ### Task 6. A full practice run
 **Why:** find the problems now, not on filming day.
@@ -167,6 +168,47 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 
 **Done when:** a test zips, unzips into an empty folder, and finds every image.
 
+### Task 13. Close the gaps a review found (new on 2026-12-26; do this before filming day 1)
+**Why:** as it is now, our filming would give few or no phone pictures, and the belt model could never pass its safety gate.
+**What to do:** small pull requests, titled "Task 13, point 7: ..." and so on. Start with point 7, the consent form. The task is
+done when all ten points are merged.
+1. **Phone pictures of our own seats.** In `import_footage.py`, `wrist_crops()` only counts a rider as seated when the bottom
+   of their box lies inside the seat. We draw the seats around the chairs, so the legs of many riders hang below them, and those
+   riders get no phone picture at all. Use the middle of the box, as the live app does (`seated_point: body` in
+   `config/rides/webcam_bench.yaml`; `pipeline.py` hands it to `assign_seats` as `anchors`). Print a warning when people were
+   seen and no phone picture was cut.
+2. **Two covered clips in every setup.** Put them into `docs/FILMING.md` as clips 10 and 11. `bar-down_belt-covered`: bar down
+   and in view, a jacket or hoodie over the whole belt. `lap-covered`: a jacket or bag over the lap covers the bar and the
+   whole belt. Import them with `--belt-state no_belt_visible`, and `lap-covered` also with `--state no_restraint_visible`.
+   Keep these two names: `scripts/film_day.py` already films and imports them.
+3. **"Covered" is not "unsure".** Pictures marked "unsure" are thrown away, and the belt needs pictures of a hidden belt to
+   pass its gate. Say in `docs/DATA_LABELING_GUIDE.md` and beside the keys of the label tool: the whole belt is covered or out
+   of view = `no_belt_visible`; the whole bar is covered = `no_restraint_visible`; you see a part of it but cannot tell =
+   "unsure".
+4. **READY must be true.** Let `check_data.py` say NOT READY when the test day has no confirmed `no_belt_visible` (and warn
+   below 200: one wrong answer is then already over the 0.5% limit), and when the same picture (`sha256`) is in a list twice.
+   Cam's training refuses such a list. Let the import leave out exact copies of a picture that is already listed, and print
+   how many.
+5. **A way to undo an import.** Whoever types a wrong date or split has no way back today. Add a command that takes one day or
+   one clip out of all three lists. Name it in the error about a day in two splits, and in `docs/OWN_FOOTAGE.md`.
+6. **`dedupe_split.py` must not empty the lists.** On a computer without the public pictures it marks all of them as missing.
+   Let it stop without writing anything then, unless it gets `--drop-missing`. Take the sentence that tells you to run it
+   after labelling out of `docs/TRAINING_DATA.md`.
+7. **The consent form is not true for the demo.** It says the video is "not shown in public". The live demo shows people on a
+   screen in front of others and saves small pictures of them on Joseph's laptop. Add a line with its own yes/no box:
+   "Live demo: you are shown live on a screen to the people in the room. The demo saves small pictures on the presenter's
+   laptop. Heads are blurred when the software finds you. If it misses you, your face can be seen. The pictures are deleted
+   after the demo."
+8. **`docs/OWN_FOOTAGE.md`:** take the training commands out (they stop, or score the test day by accident) and write that Cam
+   trains with `train_all.py`. Say that the import covers phones too.
+9. **Excluded must mean gone.** When someone takes back their consent, their pictures are marked as excluded. If that happens
+   in the lap-bar list only, `zip_images.py` still ships the phone picture that was cut out of the same seat. Leave out every
+   phone record whose `seat_crop_id` is an excluded seat picture, and stop when a picture is excluded in one list only.
+10. A Mac has no plain `python`: write `.venv/bin/python` in `sample_data/README.md` and at the top of `scripts/fetch_clips.py`.
+
+**Done when:** points 1, 4, 5, 6 and 9 each have a test, and someone followed `docs/FILMING.md` with a made-up clip up to READY or
+to an honest NOT READY.
+
 ## Stage C: film and label
 
 | Filming day | Split | Rule |
@@ -178,10 +220,15 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 ### Task 8. Filming day 1
 1. Check that everyone signed a consent form. Film from `docs/FILMING.md`.
 2. Copy the videos to the private drive the same day. Do not delete them from the phone until you have checked the copy.
+   Keep the project folder out of Desktop and Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
+   If you filmed with `scripts/film_day.py`, copy its `..._seats.json` files from `data/footage/` too, and keep all names as
+   they are: Joseph checks the demo with these clips, and the names say what is true in them.
 3. Draw the seats again if the camera moved even a little.
 4. Import with `--split train`, label, zip the images for Cam, and open a pull request with the manifests.
+5. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
+   so an old zip can still hold an image you excluded later.
 
-**Done when:** Cam says 0 images are missing.
+**Done when:** Cam says 0 images are missing. Cam can only check this after your pull request is merged.
 
 ### Task 9. Filming day 2
 The same, with `--split val`. Then Cam trains for the first time and tells you what to film more of.
@@ -193,6 +240,9 @@ The same, with `--split val`. Then Cam trains for the first time and tells you w
 2. Compare. Look at every one where you disagree, and fix the wrong ones.
 3. If you disagree on more than 5, write a clearer rule in `docs/DATA_LABELING_GUIDE.md` and check again.
 4. When a picture is unclear, choose "unsure". Never guess.
+5. Finish this before Cam's final training. From then until Cam says the gate is written, do not add, remove or relabel
+   `val` pictures. Cam's tools compare them with the ones the training started with (pull requests 38 and 44). A change
+   means training again, and after the final test it also means a new test day.
 
 **Done when:** the number of disagreements is in your pull request.
 
@@ -200,6 +250,7 @@ The same, with `--split val`. Then Cam trains for the first time and tells you w
 1. Import with `--split test`, and label it as carefully as you can.
 2. Run `check_data.py` until it says READY. If it is not, film more on a new day.
 3. Tell Cam. Do not describe the pictures to Cam, so nobody tunes the models to them.
+4. Do not skip the two covered clips on this day. The belt can only pass its gate with test pictures of a hidden belt.
 
 **Done when:** it says READY and Cam has run the final test.
 

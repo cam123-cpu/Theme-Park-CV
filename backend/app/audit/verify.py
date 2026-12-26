@@ -2,7 +2,7 @@
 
 Usage (from ``backend/``)::
 
-    python -m app.audit.verify <run-audit.json> [--key PATH] [--json]
+    ../.venv/bin/python -m app.audit.verify <run-audit.json> [--key PATH] [--json]
 
 Recomputes the keyed hash chain (including the run-bound genesis), the signed run manifest
 and run-start record, the config hash, snapshot index hashes, and the summary-vs-events
@@ -185,7 +185,7 @@ def _load(path: Path) -> Any:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m app.audit.verify", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="../.venv/bin/python -m app.audit.verify", description=__doc__.split("\n\n")[0])
     ap.add_argument("export", type=Path, help="exported <run>-audit.json")
     ap.add_argument("--key", type=Path, default=None, help="audit key file (default: CTD_AUDIT_KEY_PATH or "
                                                            "data/keys/audit.key)")

@@ -1070,12 +1070,24 @@ class OverlayTrack(Contract):
 
 class SeatReadings(Contract):
     """Raw model scores for the bench screen. DISPLAY ONLY: they travel on the overlay, which no check reads.
-    ``None`` probs with a gate means the model ran but gave no score; no gate means there is no model."""
+    ``None`` probs with a gate means the model ran but gave no score; no gate means there is no model in use.
+    ``*_not_loaded`` tells the two "no model" cases apart: the file is in the models folder but could not be loaded.
+    ``*_state`` is what the app itself decided from these scores on this frame. The screen shows it, so its words
+    can never be more reassuring than the app's own decision."""
 
     restraint_probs: dict[str, float] | None = None
     restraint_gate: str | None = None
+    restraint_state: str | None = None
+    restraint_not_loaded: bool = False
     belt_probs: dict[str, float] | None = None
     belt_gate: str | None = None
+    belt_state: str | None = None
+    belt_not_loaded: bool = False
+    # The phone model's own score for this rider's hands. A phone it is sure about is a box in ``tracks``; without
+    # this, a score below its limit would show as a plain "No phone detected".
+    phone_score: float | None = None
+    phone_gate: str | None = None
+    phone_not_loaded: bool = False
     blocked: str | None = None  # why this seat cannot be read on this frame; its scores are then left out
     unsure: str | None = None  # why nobody can say whether a person is in this seat
 

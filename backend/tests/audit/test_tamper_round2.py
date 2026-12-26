@@ -84,10 +84,23 @@ def clone(base_dir: Path, tmp_path: Path, name: str) -> Path:
     return dst / DB_NAME
 
 
+_OPENED: list[sqlite3.Connection] = []
+
+
 def raw(path: Path) -> sqlite3.Connection:
     c = sqlite3.connect(str(path))
     c.row_factory = sqlite3.Row
+    _OPENED.append(c)  # closed after the test by _close_raw_connections
     return c
+
+
+@pytest.fixture(autouse=True)
+def _close_raw_connections():
+    """Close what raw() opened. A connection nobody closes stays open until Python's garbage collector runs,
+    at a random later moment, and only then SQLite rewrites the database file and removes its helper files."""
+    yield
+    while _OPENED:
+        _OPENED.pop().close()
 
 
 def events(c, run_id):
@@ -951,6 +964,25 @@ def test_HELD_thinning_keeps_hold_evidence(tmp_path):
     assert pruned and not (set(pruned) & hold_snaps)
     mgr.stop_run("x")
     assert verify_run(db, rid)["status"] == "ok"
+    db.close()
+
+
+def test_thinning_reads_only_the_pictures_it_deletes(tmp_path, monkeypatch):
+    """It runs every few seconds in the live loop. Reading every kept picture there froze the screen for seconds
+    once a run had some thousand of them."""
+    db, mgr, run = _run_with_hold_and_routine(tmp_path)
+    read: list[list[str] | None] = []
+    real = db.snapshot_digests
+    monkeypatch.setattr(db, "snapshot_digests", lambda rid, ids=None: read.append(ids) or real(rid, ids))
+    stored = db.snapshot_ids(run.run_id)
+    assert thin_snapshots(run, cap=len(stored) - 1, force=True) == [] and read == []  # kept ones do not count
+    pruned = thin_snapshots(run, cap=5, force=True)
+    assert pruned and read == [pruned]
+    assert pruned == [s for s in stored if s in pruned], "the oldest go first"
+    assert db.snapshot_ids(run.run_id) == [s for s in stored if s not in pruned]
+    monkeypatch.undo()
+    mgr.stop_run("x")
+    assert verify_run(db, run.run_id)["status"] == "ok"
     db.close()
 
 

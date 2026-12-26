@@ -11,7 +11,7 @@ from _overlay_fakes import RIDER_A, FakePose, textured_frame
 
 from app.domain.evaluator import StationEvaluator
 from app.domain.models import RunMode
-from app.vision.augment import merge_detections, tiled_detect, wrist_crop_regions
+from app.vision.augment import detect_articles_in_crops, merge_detections, tiled_detect, wrist_crop_regions
 from app.vision.detectors import Detection
 from app.vision.pipeline import PipelineSettings, VideoSource
 
@@ -158,6 +158,77 @@ def test_failed_phone_check_is_dropped_when_the_person_leaves(ride_config, monke
         assert sf.observation.health.model_available
     finally:
         vs.close()
+
+
+class UnsurePhoneModel:
+    """Has an own score for every hand, and like the real one counts a phone only from its limit up."""
+
+    read_error, limit = None, 0.9
+
+    def __init__(self, p):
+        self.p, self.looks = p, 0
+
+    def phone_probability(self, crop):
+        self.looks += 1
+        return self.p
+
+    def evidence(self, crop):
+        return 0.6 if self.p >= self.limit else None
+
+
+def test_a_score_below_the_phone_models_limit_is_shown_but_never_counted(ride_config, monkeypatch):
+    """85% sure of a phone and a limit of 90%: the bench screen said a plain "No phone detected"."""
+    model = UnsurePhoneModel(0.85)
+    monkeypatch.setattr("app.vision.phone_classifier.get_phone_classifier", lambda *_: model)
+    vs = VideoSource(ride_config, "platform_cam_1", "sample:..", detector=CropAwareDetector(), pose=FakePose(),
+                     settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+
+    def step(i, frame=None):
+        obs = vs._process(textured_frame() if frame is None else frame, i / 10, i / 10, time.monotonic()).observation
+        return obs, {s.seat_id: s.readings for s in vs.latest_overlay.seats}
+
+    try:
+        for i in range(4):
+            obs, seats = step(i)
+        rider = next(s.seat_id for s in vs.latest_overlay.seats if s.occupant)
+        assert [sid for sid, r in seats.items() if r.phone_score is not None] == [rider]  # not on the empty seats
+        assert seats[rider].phone_score == 0.85 and seats[rider].phone_gate == "not passed"
+        assert obs.articles == [] and not [t for t in vs.latest_overlay.tracks if t.kind == "object"]
+        assert "phone" not in str([o.detail for o in obs.seats])  # display only: no check gets to read it
+
+        dark = step(4, np.zeros_like(textured_frame()))[1]
+        assert dark[rider].blocked and dark[rider].phone_score is None  # a seat nobody can see has no score
+
+        vs.settings.hand_crops_max = 0  # the hands are not looked at any more: the old answer runs out
+        shown = [step(i)[1][rider].phone_score for i in range(5, 5 + vs.settings.overlay_kp_max_age + 2)]
+        assert shown[0] == 0.85 and shown[-1] is None
+
+        vs.settings.hand_crops_max, model.p = 4, 0.95
+        for i in range(20, 24):
+            obs, seats = step(i)
+        assert len(obs.articles) == 1 and seats[rider].phone_score == 0.95  # sure enough: now it counts
+        model.p = float("nan")
+        assert step(24)[1][rider].phone_score is None
+    finally:
+        vs.close()
+
+
+def test_a_phone_model_without_a_score_of_its_own_changes_nothing(monkeypatch):
+    region, frame = [("P-1", (0.0, 0.0, 64.0, 64.0))], np.zeros((64, 64, 3), np.uint8)
+
+    class NoScore(UnsurePhoneModel):
+        def phone_probability(self, crop):
+            raise RuntimeError("inference failed")
+
+    for model in (NoScore(0.95), BrokenPhoneModel(False), UnsurePhoneModel(1.5), UnsurePhoneModel(float("nan"))):
+        scores, unread = {}, set()
+        found = detect_articles_in_crops(CropAwareDetector(), frame, region, model, unread, scores)
+        assert scores == {} and len(found) == int(getattr(model, "p", 0) >= 0.9), type(model)
+    model, scores = UnsurePhoneModel(0.2), {}
+    detect_articles_in_crops(CropAwareDetector(), frame, region, model)
+    assert model.looks == 0  # nobody asked for the score: no second look
+    detect_articles_in_crops(CropAwareDetector(), frame, region, model, scores=scores)
+    assert scores == {"P-1": 0.2}
 
 
 def test_auto_tiling_turns_on_for_crowds_only(ride_config):
