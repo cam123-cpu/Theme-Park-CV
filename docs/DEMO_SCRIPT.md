@@ -33,7 +33,7 @@ days says that those clips are not shown in public, so never use one of them her
 | 3 | Bar up, then halfway | Bar up, Bar halfway | "It spots a bar that is not down." |
 | 4 | Bar down | Bar looks down | "It says *looks* down. The operator and the ride's own sensors still decide." |
 | 5 | Belt off, then on | Belt off, Belt looks buckled | "Same for the belt." |
-| 6 | Hold up a phone, then put it away | Phone seen or Phone in hand, then No phone detected | "Loose items matter on a ride." |
+| 6 | Hold up a phone, then put it away | Phone in hand, Phone seen or Maybe a phone, then No phone detected | "Loose items matter on a ride." |
 | 7 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
 | 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
 

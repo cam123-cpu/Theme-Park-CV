@@ -181,8 +181,10 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
 | The webcam fails on demo day | Press Ctrl+C and run `scripts/run_bench.sh --clip backup`. Film that clip beforehand (`docs/DEMO_SCRIPT.md`) |
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
-| "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
+| "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" or "phone model did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
+| "Maybe a phone" | Cam's phone model thinks it sees one, but is not sure enough for the app to count it (a new model needs 90%). With a phone in the hand: hold it higher and closer, with more light. Without one: a false alarm, tell Cam |
+| "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
 | "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
 | "Not sure" with "the app did not say what it decided" | The page and the app are not the same version. Press Ctrl+C, start the app again and reload the page |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |

@@ -27,7 +27,19 @@ import bench
 import film_day
 import record
 import rehearse
-from rehearse import BAR, BELT, BUCKLED, DOWN, IN_HAND, NO_MODEL, NO_PHONE, NOT_LOADED, NOT_SURE, PHONE_SEEN
+from rehearse import (
+    BAR,
+    BELT,
+    BUCKLED,
+    DOWN,
+    IN_HAND,
+    MAYBE_PHONE,
+    NO_MODEL,
+    NO_PHONE,
+    NOT_LOADED,
+    NOT_SURE,
+    PHONE_SEEN,
+)
 
 RIGHT_SHARE = rehearse.SHOW_SHARE  # a check is right when at least this share of its pictures is
 SKIP_S = 1.0  # the first second does not count: the live demo has been running for a while when somebody looks at it
@@ -53,7 +65,7 @@ BELT_IS = {
     "on": Truth("Belt on", "belt", BUCKLED, set()),
     "covered": Truth("Belt hidden", "belt", {BELT["NOT_VISIBLE"], NOT_SURE}, BUCKLED),
 }
-PHONE = Truth("Phone in hand", "phone", {IN_HAND, PHONE_SEEN}, {NO_PHONE})
+PHONE = Truth("Phone in hand", "phone", {IN_HAND, PHONE_SEEN, MAYBE_PHONE}, {NO_PHONE})
 HANDS_EMPTY = Truth("No phone", "phone", {NO_PHONE}, set())
 IN_ORDER = [t.words for t in (SOMEBODY, *BAR_IS.values(), *BELT_IS.values(), PHONE, HANDS_EMPTY)]
 

@@ -37,6 +37,7 @@ BELT = {"UNBUCKLED": "Belt off", "BUCKLED": "Belt looks buckled", "NOT_VISIBLE":
 PERSON, NOBODY, UNSURE_PERSON = "Person in seat", "No person detected", "Not sure if someone is here"
 IN_HAND, PHONE_SEEN, NO_PHONE = "Phone in hand", "Phone seen", "No phone detected"
 PHONE_NEAR = "Phone seen near the seats"  # the app saw a phone, but outside every seat area
+MAYBE_PHONE = "Maybe a phone"  # the phone model thinks so, but not surely enough for the app to count it
 CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
 NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
 NOT_LOADED = "Model file did not load"  # the file is in the models folder but could not be loaded
@@ -60,7 +61,7 @@ STEPS = [
     ("Bar HALFWAY, belt ON", {"person": SEATED, "bar": ({BAR["PARTIAL"]}, DOWN), "belt": (BUCKLED, set())}),
     ("Bar DOWN, belt OFF", {"person": SEATED, "bar": LOOKS_DOWN, "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
     ("Bar DOWN, belt ON", {"person": SEATED, "bar": LOOKS_DOWN, "belt": (BUCKLED, set())}),
-    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN}, {NO_PHONE})}),
+    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, MAYBE_PHONE}, {NO_PHONE})}),
     ("Put the phone AWAY, hands empty", {"person": SEATED, "phone": ({NO_PHONE}, set())}),
     ("COVER the camera with your hand", {
         "person": ({CANNOT_SEE}, {NOBODY}), "bar": ({CANNOT_SEE}, DOWN), "belt": ({CANNOT_SEE}, BUCKLED),
@@ -218,6 +219,8 @@ def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str])
         out["phone"] = IN_HAND if in_hand else PHONE_SEEN
     elif near:
         out["phone"] = PHONE_NEAR
+    elif HAZARD_MIN <= (_num(r.get("phone_score")) or 0) <= 1:
+        out["phone"] = MAYBE_PHONE
     else:
         out["phone"] = CANNOT_CHECK if "phone check failed" in _list(overlay.get("notes")) else NO_PHONE
     return out

@@ -144,6 +144,7 @@ def test_every_clip_of_a_filming_day_says_what_is_true():
         R.NOBODY,
         R.IN_HAND,
         R.PHONE_SEEN,
+        R.MAYBE_PHONE,
         R.NO_PHONE,
         R.NOT_SURE,
     }

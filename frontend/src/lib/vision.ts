@@ -85,11 +85,11 @@ function track(v: unknown): OverlayTrack | null {
   };
 }
 
+const isScore = (v: unknown): v is number => typeof v === "number" && v >= 0 && v <= 1;
+
 function probs(v: unknown): Record<string, number> | null {
   if (!isRec(v)) return null;
-  const ok = Object.entries(v).filter(
-    (e): e is [string, number] => typeof e[1] === "number" && e[1] >= 0 && e[1] <= 1,
-  );
+  const ok = Object.entries(v).filter((e): e is [string, number] => isScore(e[1]));
   return ok.length ? Object.fromEntries(ok) : null;
 }
 
@@ -104,6 +104,9 @@ function readings(v: unknown): SeatReadings | null {
     belt_gate: strOrNull(v.belt_gate),
     belt_state: strOrNull(v.belt_state),
     belt_not_loaded: v.belt_not_loaded === true,
+    phone_score: isScore(v.phone_score) ? v.phone_score : null,
+    phone_gate: strOrNull(v.phone_gate),
+    phone_not_loaded: v.phone_not_loaded === true,
     blocked: strOrNull(v.blocked),
     unsure: strOrNull(v.unsure),
   };

@@ -605,6 +605,8 @@ class VideoSource:
         self._last_person_count = 0
         self._hand_rr: dict[str, int] = {}
         self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
+        self._hand_scores: dict[str, tuple[float, int]] = {}  # person -> the phone model's own score, and when
+        self._phone_model = _phone_model()
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
@@ -1182,7 +1184,9 @@ class VideoSource:
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
             problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
-            self.latest_overlay = with_readings(overlay, seat_obs, problem)
+            scores = {sid: self._hand_scores.get(pid) for sid, (pid, _) in assigned.items()}
+            fresh = {sid: v[0] for sid, v in scores.items() if v and fid - v[1] <= s.overlay_kp_max_age}
+            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, fresh)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None
@@ -1242,18 +1246,22 @@ class VideoSource:
             tc = time.perf_counter()
             self._hand_rr[region[0]] = fid
             unread: set[str] = set()
+            scores: dict[str, float] = {}
             try:
-                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread)
+                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread, scores=scores)
             except Exception as e:
                 log.warning("wrist-crop detection failed: %s", e)
                 unread.add(region[0])
             self._hand_unread.discard(region[0])
             self._hand_unread |= unread
+            self._hand_scores.pop(region[0], None)
+            self._hand_scores.update({pid: (score, fid) for pid, score in scores.items()})
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
         live = {t.track_id for t in self.person_tracker.live()}
         self._hand_rr = {k: v for k, v in self._hand_rr.items() if k in live}
+        self._hand_scores = {k: v for k, v in self._hand_scores.items() if k in live}
         self.last_hand_ms = (time.perf_counter() - t0) * 1000.0
         return out
 
@@ -1380,7 +1388,7 @@ class VideoSource:
             )
             for sid, poly in calib.seat_polygons.items()
         ]
-        notes = [f"restraint: {self.restraint.name} (no trained restraint model: UNKNOWN)"]
+        notes = [f"restraint: {self.restraint.name} ({_bar_note(self.restraint.detail())})"]
         if not model_ok:
             notes.append(f"person detector unavailable: {self._model_error() or 'model error'}")
         if not self.pose.available:
@@ -1503,6 +1511,27 @@ class VideoSource:
         if not total:
             return 1.0, False  # no grid block centre inside the seat: fail safe, treat as occluded
         return inside / total, True
+
+
+def _phone_model() -> dict[str, Any]:
+    """What the bench screen has to know about the phone model: is there one, did it pass its gate, did it load?"""
+    from . import phone_classifier as phones
+
+    model = phones.get_phone_classifier()
+    if model is None:
+        return {"phone_gate": None, "phone_not_loaded": (phones.models_dir() / phones.PHONE_MODEL_FILE).is_file()}
+    passed = getattr(getattr(model, "gate", None), "passed", None) is True
+    return {"phone_gate": "passed" if passed else "not passed", "phone_not_loaded": False}
+
+
+def _bar_note(detail: dict[str, Any]) -> str:
+    """Which lap-bar model is in use, in words, for the notes of the live view."""
+    if detail.get("restraint_model_error"):
+        return "the model file did not load: UNKNOWN"
+    gate = detail.get("restraint_gate")
+    if gate is None:
+        return "no trained restraint model: UNKNOWN"
+    return "it passed its gate" if gate == "passed" else "not validated: it can only make a seat stricter"
 
 
 def _expand(b, frac: float, w: int, h: int) -> tuple[float, float, float, float]:

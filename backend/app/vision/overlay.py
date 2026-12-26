@@ -122,18 +122,18 @@ def seat_readings(
 
 
 def with_readings(
-    overlay: VisionOverlay, observations: list[SeatObservation], problem: str | None = None
+    overlay: VisionOverlay, observations: list[SeatObservation], problem: str | None = None,
+    phone_model: dict[str, Any] | None = None, phone_scores: dict[str, float] | None = None,
 ) -> VisionOverlay:
-    """Copy of ``overlay`` carrying each observed seat's raw scores; ``problem`` blanks every seat."""
-    by_id = {
-        o.seat_id: seat_readings(
-            o.detail,
-            problem or ("seat blocked from view" if o.occluded else None),
-            o.restraint.value,
-            o.belt.value,
-        )
-        for o in observations
-    }
+    """Copy of ``overlay`` carrying each observed seat's raw scores; ``problem`` blanks every seat.
+    ``phone_model``: ``phone_gate`` and ``phone_not_loaded``, the same for every seat. ``phone_scores``: seat -> what
+    the phone model said about its rider's hands."""
+    by_id = {}
+    for o in observations:
+        blocked = problem or ("seat blocked from view" if o.occluded else None)
+        r = seat_readings(o.detail, blocked, o.restraint.value, o.belt.value)
+        score = (phone_scores or {}).get(o.seat_id) if r.blocked is None else None
+        by_id[o.seat_id] = r.model_copy(update={**(phone_model or {}), "phone_score": score})
     return overlay.model_copy(
         update={"seats": [s.model_copy(update={"readings": by_id.get(s.seat_id)}) for s in overlay.seats]}
     )
