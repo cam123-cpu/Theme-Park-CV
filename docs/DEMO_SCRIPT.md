@@ -1,15 +1,39 @@
 # ClearToDispatch: Demo script
 
 **Showing the two-chair webcam demo? Use the bench script right below.** The rest of this page is for the simulator, which is
-also your backup if the webcam fails.
+also your second backup if the webcam fails.
 
 ## Bench demo script (two chairs and a webcam)
 
 **Before:** run `scripts/run_bench.sh`, load your seat map, and rehearse every row twice with the real chairs, light and people.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
-Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` running in another window as the backup.
+Everyone on camera has signed consent that also covers this: being shown live on a screen, the small pictures that the
+demo saves on this laptop, and the backup clip.
+Plug the laptop in. The demo page keeps its screen on while the page is in front, but a browser may stop doing that on a low
+battery.
+While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
+each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the backup: if the bench demo runs on another
+port, add `--port` and its number.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
+
+**Film a backup clip, in case the webcam fails.** Do it after the last good rehearsal, with the same chairs, seats and light.
+Stop the demo (only one program can use the webcam), then do rows 2 to 7 in front of the camera:
+```bash
+.venv/bin/python scripts/record.py backup --seconds 90
+```
+If the webcam fails on the day, stop the demo and run `scripts/run_bench.sh --clip backup`. The same AI reads the clip live, and
+the screen says RECORDED CLIP. Say it too. Put only people in this clip who agree to be shown: the consent form of the filming
+days says that those clips are not shown in public, so never use one of them here. No clip? Keep
+`PORT=8010 scripts/run_demo.sh` running in another window: the simulator is the second backup.
+
+**On demo day, before people come:** rehearse once more in the room itself, then run `.venv/bin/python scripts/demo_day.py`. It
+tells you which rows to show, and what is still to do. For example, it says so when a model, the seat map or the app has changed
+since you rehearsed. The day before, stop pulling new code and swapping models: every change means rehearsing again.
+
+**After the demo:** press Ctrl+C in every window, then run `python3 scripts/delete_pictures.py`. It deletes the pictures that the
+demo saved, and refuses while a copy of the app is still running. Then delete the backup clip, as the consent form promises:
+`data/footage/backup.mp4`. Only this file, not the folder: the clips of the filming days are in it too.
 
 | # | Do | The seat should show | Say |
 |---|---|---|---|
@@ -18,16 +42,25 @@ Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` runn
 | 3 | Bar up, then halfway | Bar up, Bar halfway | "It spots a bar that is not down." |
 | 4 | Bar down | Bar looks down | "It says *looks* down. The operator and the ride's own sensors still decide." |
 | 5 | Belt off, then on | Belt off, Belt looks buckled | "Same for the belt." |
-| 6 | Hold up a phone, then put it away | Phone seen or Phone in hand, then No phone detected | "Loose items matter on a ride." |
+| 6 | Hold up a phone, then put it away | Phone in hand, Phone seen or Maybe a phone, then No phone detected | "Loose items matter on a ride." |
 | 7 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
 | 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
 
 Someone standing right in front of a chair also counts as "Person in seat", so keep the space in front clear.
 
+If both seats say "Phone seen near the seats", the app saw the phone but outside the seat areas. Hold it in front of
+you, not out to the side.
+
+If a seat says "Bar looks down and locked", do not show the bar rows. These chairs have no lock, so the model would be
+claiming something nobody can see. Tell Cam.
+
 The big banner at the top never gives an all-clear here. That is correct: a webcam cannot see gates or the train.
 
-**If they ask how accurate it is:** give the number from the model card and how many images it came from. If there is no test on
-our own footage yet, say "we have not measured that yet".
+**If they ask how accurate it is:** give the number from the model card and how many images it came from. You can add what the
+screen itself said on our filmed clips: the last lines of `scripts/check_clips.py --day 3`, for example "right in 118 of 128
+checks, dangerous in 3, on 22 clips from 2 setups". Dangerous means that it looked fine at some moment while it was not. Always
+say the whole line, and everything it lists under NOT CHECKED. If there is no test on our own footage yet, say "we have not
+measured that yet".
 
 ---
 
@@ -59,7 +92,8 @@ or certification. Say this in the first 15 seconds and again at the close.
    can watch the 8-frame counter. Faults can be injected at any speed. Do not use **Pause** to "freeze
    a good moment": while paused, **Confirm all clear** and **Dispatch** are refused ("Paused — resume
    to dispatch").
-5. For video mode: run `python scripts/download_models.py` beforehand, and open the **Video mode** menu
+5. For video mode: run `.venv/bin/python scripts/download_models.py` beforehand (Windows: `.venv\Scripts\python`),
+   and open the **Video mode** menu
    once to confirm **Model available**.
 6. Know the timing at 1×. A boarding cycle reaches CLEAR about 6.5 s after LOADING starts. A recovered
    check needs 5 stable frames (0.5 s), and a loose article needs 8 fresh frames (0.8 s). After

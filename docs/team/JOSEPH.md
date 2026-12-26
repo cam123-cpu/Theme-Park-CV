@@ -20,6 +20,15 @@
 ## What only you can do
 
 ### Step 1. Try the webcam
+**Once, before anything else:** the computer needs Git, Python 3.13 and Node 22.12 or newer. On a Mac this one line
+installs all three (it needs Homebrew, from https://brew.sh):
+```bash
+brew install git python@3.13 node
+```
+Not plain `brew install python`, and not the big button on python.org: both give Python 3.15, which is too new for
+some of the parts. Python 3.12 and 3.14 work too. If the Python or Node on your computer does not fit, the first run
+stops and names the line that fixes it.
+
 Run it yourself in **Terminal** or VS Code's terminal, not through your AI, the first time: a Mac asks for camera
 permission there. One line at a time:
 ```bash
@@ -37,8 +46,9 @@ scripts/run_bench.sh
 (Windows: `python scripts\team.py setup joseph`, then `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1`.)
 
 The first run installs things. Click **Allow** when your Mac asks for the camera; the demo waits up to a
-minute for you. Your browser opens on the bench screen.
-You need Git, Python 3.12 or 3.13, and Node 20 or newer. Stop it with Ctrl+C.
+minute for you. Your browser opens on the bench screen. Stop it with Ctrl+C.
+The first start also prints that it created an audit key and that you should back it up. That is normal, and for the
+bench demo you do not need to do anything with it.
 On an Intel Mac (Apple menu > About This Mac says "Processor: Intel") hand tracking cannot be installed, so the phone
 check is weaker. Run the real demo on a Mac with an M chip, and update it to macOS 15 or newer first.
 
@@ -49,13 +59,22 @@ check is weaker. Run the real demo on a Mac with an M chip, and update it to mac
 
 ### Step 2. Fit the seats to your chairs
 1. Put two chairs in view. Click **Live CV**, then **Edit seat zones**.
-2. Drag the corners so each box fits one chair, then click **Download seats.json**.
-3. Stop the app with Ctrl+C and run:
+2. Drag the corners so each box fits one chair, then click **Download seats.json**. If a box is too small, its sides
+   cross, or both boxes are on one chair, the app says so and the button stays grey until you fix it.
+3. Stop the app with Ctrl+C and run (the app shows this command after the download):
 ```bash
 scripts/run_bench.sh --seats
 ```
+(Windows: `powershell -ExecutionPolicy Bypass -File scripts\run_bench.ps1 --seats`.)
 It picks the seat map you downloaded last and prints when it was drawn, so check that time.
+If your Mac asks whether Terminal may access the Downloads folder, say yes (**Allow**, or **OK** on an older Mac).
 It remembers the seats. Do this again whenever the camera moves.
+
+**Then check the camera itself, once.** Leave both chairs empty for a minute, with the light you will have at the demo,
+and watch the screen. It must never say **FAULT, Camera fault**. If it does, look at Terminal. "the webcam keeps sending the
+same picture" or "its picture is too slow for this demo" means that this camera sends too few new pictures while nothing
+moves, or stops again and again. Give it more light, or use another camera with `--camera 1`. Do the same if Terminal says
+nothing: then the camera only stops now and then, but the audience still sees the fault.
 
 ### Phones: try the larger detector
 ```bash
@@ -71,59 +90,157 @@ Best training pictures come from the camera and seat map the demo itself uses. S
 ```bash
 .venv/bin/python scripts/record.py day1_setup01_bar-up
 ```
-It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the clips with
-the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
+It films the camera the demo last used, and prints which camera and which seat map that is. To film another camera, add
+`--camera 1`. It counts down, films 20 seconds without sound and saves to `data/footage/` (git ignores it). Ryan imports the
+clips with the same `seats.json`, as long as nobody moved the camera. If it prints **WARNING**, the clip is too dark, too bright, covered,
 or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Filming a whole day
-This walks you through all 7 clips of one setup (bar up, halfway and down, each with the belt off and on, plus a phone). It
-tells you what to do, and you can film a clip again or stop and carry on later:
+This walks you through the 9 clips of one setup from the filming guide (`docs/FILMING.md`), then 2 more in which a jacket or
+bag hides the belt. It tells you what to do, and you can film a clip again or stop and carry on later:
 ```bash
 .venv/bin/python scripts/film_day.py film --day 1 --setup 1
 ```
 Change people, clothes or light, then use `--setup 2`, and so on. Day 1 is for training, day 2 for checking and day 3 for the
 final test. They must be three different dates, and it refuses to mix them. It keeps the seat map with each setup.
 
+Before the first clip it looks through the camera once. It prints which camera it films and when the seats were drawn, and
+it refuses to start when the seats do not fit that camera's picture. If you set the camera or the chairs up again since the
+seats were drawn, draw them again first (Step 2): pictures cut with old seat boxes are wasted.
+
+At the start of a new setup it asks who sits there. Press Enter when both chairs have a rider. In setups 06 and 07 of the
+filming guide one chair stays empty: answer 1 or 2 there. Still move the bar and the belt of the empty chair for every clip.
+Without that answer the clip check in Step 4 calls the empty chair a mistake. Wrong answer? Run the same command with
+`--empty 1`, `--empty 2` or `--empty 0` (nobody missing).
+
+**Why the 2 covered clips:** the AI must also see laps where nobody can see the belt or the bar. Without such pictures
+nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
+has none. Bring a jacket or hoodie and a bag to every filming day.
+
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
+.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
 ```
-Those labels are only suggestions. A person must still confirm every picture in the label tool.
+It skips a clip when the `..._seats.json` file of its setup is not next to it, and says so. If `film_day.py` filmed that
+setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, or with a phone (its seat map
+was drawn by hand and has no date), import it by hand (`docs/OWN_FOOTAGE.md`).
+Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
+the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
+with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
+
+**Day 3:** import it with `--every 2` or `--every 1`. Aim for 200 confirmed pictures with a hidden belt: below 200, one wrong
+answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
 - Pick three filming days, and who brings the chairs, bars, belts and tripod.
+- Be there on all three days with your laptop and the webcam: the clips are filmed with them.
 
 ### Step 4. When Cam sends models
 1. Put the model files in the `models/` folder. Never commit them.
 2. Run `scripts/run_bench.sh`. It lists each model as ready, missing, or there but not loading. On the screen,
    "No model yet" turns into readings.
-3. Move each bar and belt, and hold up a phone. Tell Cam and Ryan what it gets wrong.
+3. Check the models on the clips of filming day 2. Copy the clips and their `..._seats.json` files from the shared folder
+   into `data/footage/` (git ignores it), then:
+```bash
+.venv/bin/python scripts/check_clips.py --day 2
+```
+   It plays every clip through the demo's own AI and compares the screen's words with the clip's name. "bar-halfway_belt-on"
+   already says what is true, so nobody has to label anything. You get a table (for example "Bar halfway: right in 14 of 20")
+   and a list of **DANGEROUS MISTAKES**, with the clip and the second where each one starts. Watch those clips on the demo
+   screen, for example `scripts/run_bench.sh --clip day2_setup01_bar-halfway_belt-on`. It plays the clip again and again with
+   the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
+   webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
+   Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
+   **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one
+   passed its gate, Cam's pull request for it is merged and you pulled it. Before that, the app still uses other limits than at
+   the demo. The last lines say in how many checks the screen was right, and in how many it was dangerous (it looked fine while
+   it was not, even if only for a moment). You may tell other people that line, always the whole line. If it lists something
+   under **NOT CHECKED** (a model that did not load, clips that are missing), get that right first, or say it too.
+4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
+   and its number):
+```bash
+.venv/bin/python scripts/rehearse.py
+```
+   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it lists rows 2 to 8 of
+   the demo script (`docs/DEMO_SCRIPT.md`) with a verdict each. Only **SHOW IT** means ready. Every other verdict says why
+   not: **DO NOT SHOW**, **ONE MORE ROUND**, **NO MODEL YET**, **TOO FEW PICTURES**, **PROVES NOTHING** or **NOT REHEARSED**.
+   It judges the same words the screen shows.
+   Send Cam and Ryan the lines under **DANGEROUS MISTAKES** (there it looked fine while it was not), with the "Model files"
+   line. That line names the files in your `models/` folder at that moment. The app reads them when it starts, so after you
+   replace a model, restart `scripts/run_bench.sh` and rehearse again.
+   A row is also not ready while its seat says "No person detected" with somebody sitting there, or "Bar looks down and
+   locked": these chairs have no lock.
+   Alone? Add `--seat C1-R1-S1 --auto --wait 10`: it needs no Enter and beeps, and a Mac says each step aloud. It then
+   judges that seat only, and says so.
+   Without Cam's models it still checks the person, phone and cover rows.
+   It saves numbers only, no pictures. It is a rehearsal, not an accuracy score.
+5. On demo day, after a last rehearsal in the room itself:
+```bash
+.venv/bin/python scripts/demo_day.py
+```
+   It says in one screen which rows to show, which to leave out, and what is still to do. It compares the demo with the one
+   you rehearsed. If a model, the seat map, the camera or the app has changed since, it says which, and asks you to rehearse
+   again. It also looks for the backup clip. It changes nothing, so run it as often as you like.
 
 ## If something goes wrong
 
 | You see | Do this |
 |---|---|
 | "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
-| "Port 8000 is busy" | Close the other copy, or add `--port 8010` |
+| "Port 8000 is busy" | Close the other copy, or add the `--port` number it suggests |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
-| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. Check that it is the right camera (a Mac can switch to the built-in one), then click Begin checks again |
-| "IS THERE BUT DID NOT LOAD" | Get the latest `main`. If it stays, ask Cam to export that model again |
+| "two seats cover the same place" | Both boxes are on one chair. Do Step 2 again and draw one box around each chair |
+| The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The filming tools then film that camera too. Draw the seats again |
+| Filming says "you are filming camera 0, but the demo last used camera 1" | You gave `--camera` yourself. Leave it out to film the demo's camera |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, look at Terminal: see the next two rows |
+| Terminal: "webcam 0 was lost ..." or "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself, and Terminal says "webcam 0 is back" when it works. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |
+| Terminal: "the webcam keeps sending the same picture" | The camera sends one still picture: it is paused or frozen. Check the camera itself (wake it, or unplug it and plug it in), or use another camera with `--camera 1` |
+| Terminal: "its picture is too slow for this demo" | Give the camera more light, close heavy apps, plug it straight into the computer (no hub), or use another one with `--camera 1`. A phone as webcam needs its cable. Until then the screen says "Camera fault" |
+| A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
+| The webcam fails on demo day | Press Ctrl+C and run `scripts/run_bench.sh --clip backup`. Film that clip beforehand (`docs/DEMO_SCRIPT.md`) |
+| "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
+| "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" or "phone model did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
+| "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
+| "Maybe a phone" | Cam's phone model thinks it sees one, but is not sure enough for the app to count it (a new model needs 90%). With a phone in the hand: hold it higher and closer, with more light. Without one: a false alarm, tell Cam |
+| "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
+| "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
+| "Not sure" with "the app did not say what it decided" | The page and the app are not the same version. Press Ctrl+C, start the app again and reload the page |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |
 | "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |
 | "picture too dark or too bright" | Change the light |
 | "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
 | "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
+| "FAULT, Camera fault" while the picture still moves | The app gets too few pictures. It needs clearly more than 5 a second and no stop of over half a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
 
-No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip.
+The small grey "score 0.98" beside a reading is the model's raw score. It is not a chance of being right, so do not
+read it as "98% sure". "Bar up" and "Bar halfway" show the two scores added together, as the app itself counts them.
+
+No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a sample clip. With the clip, both seats say
+"No person detected", and every 8 seconds every line says "Can't see" for about 2 seconds. That is the clip, which has a
+dark stretch. It means the app runs.
 
 ## Pictures the demo keeps
-While it runs, the demo saves small pictures of what the camera saw, with the heads of detected people blurred, in
-`data/ctd.sqlite3` on your computer. A person the detector misses is not blurred. Say this in the consent form. To delete
-them all, together with the event log, stop the demo and run:
+While it runs, the demo saves small pictures of what the camera saw on your computer, in `data/ctd.sqlite3`. The heads of
+the people it finds are blurred. A person it misses is not blurred. A clip that somebody uploads in Demo controls is kept
+too, in `data/uploads`, and is not blurred at all.
+
+**Ask everyone who sits in the demo first.** They are shown live on a screen, and these pictures are kept until you delete
+them. The consent form of the filming days promises the opposite ("not shown in public"), so it does not cover the demo
+until Ryan has added a line for it.
+
+When you stop the demo, Terminal says how many pictures and uploaded clips there are. To delete them all, together with the
+event log:
 ```bash
-rm data/ctd.sqlite3*
+python3 scripts/delete_pictures.py
 ```
+(Windows: `python scripts\delete_pictures.py`.) It shows what it found and asks first. While a copy of the app still runs,
+also the backup simulator, it deletes nothing and says so: that copy would keep the pictures. Do not delete
+`data/ctd.sqlite3` by hand: a copy that still runs keeps the pictures then, and nothing can notice it.
+
+**Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
+your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder
+is fine.
 
 ## Merging (every pull request)
 
