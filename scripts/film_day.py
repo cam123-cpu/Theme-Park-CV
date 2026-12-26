@@ -4,7 +4,8 @@
     .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
 
 (Windows: .venv\\Scripts\\python.) One "setup" is the same people, clothes and light. Stop the demo first and draw the
-seats in it before you film. Stop any time with q and run the same command again: it carries on where you were.
+seats in it before you film. It films the camera the demo last used, and refuses when the seats do not fit that
+camera's picture. Stop any time with q and run the same command again: it carries on where you were.
 Day 1 is for training, day 2 for checking, day 3 for the final test. They must be three different dates.
 """
 
@@ -22,19 +23,29 @@ import bench
 import record
 
 SPLIT = {1: "train", 2: "val", 3: "test"}
-BAR = {"up": "OPEN", "half": "PARTIAL", "down": "CLOSED_UNVERIFIED"}  # file name -> label of import_footage.py
-BELT = {"off": "UNBUCKLED", "on": "BUCKLED"}
-# Every bar position with both belt states: if the belt were only ever off while the bar is up, the AI would learn that.
+BAR = {"up": "OPEN", "halfway": "PARTIAL", "down": "CLOSED_UNVERIFIED"}  # file name -> label of import_footage.py
+BELT = {"off": "UNBUCKLED", "on": "BUCKLED", "covered": "no_belt_visible"}
+LAP_COVERED = ("no_restraint_visible", "no_belt_visible")  # lap-bar label, belt label
+# The 9 clips and file names of docs/FILMING.md. Every bar position comes with both belt states: if the belt were only
+# ever off while the bar is up, the AI would look at the bar instead of the buckle.
+# Then 2 clips in which nobody can see the belt. Without such pictures nobody knows what the AI says about a hidden belt,
+# and a lap under a jacket must never read as closed or buckled.
 SHOTS = {
     "bar-up_belt-off": "Bar UP, belt OFF",
-    "bar-up_belt-on": "Bar UP, belt ON",
-    "bar-half_belt-off": "Bar HALFWAY, belt OFF",
-    "bar-half_belt-on": "Bar HALFWAY, belt ON",
+    "bar-halfway_belt-off": "Bar HALFWAY, belt OFF",
     "bar-down_belt-off": "Bar DOWN, belt OFF",
+    "bar-up_belt-on": "Bar UP, belt ON",
+    "bar-halfway_belt-on": "Bar HALFWAY, belt ON",
     "bar-down_belt-on": "Bar DOWN, belt ON",
-    "bar-down_belt-on_phone": "Bar DOWN, belt ON, and hold a PHONE in your hand",
+    "phone": "Bar DOWN, belt ON, PHONE in hand: low on the lap, raised to film, both hands",
+    "no-phone": "Bar DOWN, belt ON, NO phone: move your empty hands, or hold a wallet",
+    "mixed": "MIXED. Seat 1: bar UP, belt ON, phone in hand. Seat 2: bar DOWN, belt OFF, no phone",
+    "bar-down_belt-covered": "Bar DOWN and in view. Belt HIDDEN: pull a jacket or hoodie over the whole belt, strap and buckle",
+    "lap-covered": "Lap HIDDEN: lay a jacket or a bag over the lap, so that it covers the bar and the whole belt",
 }
-CLIP = re.compile(r"day([1-3])_setup(\d+)_bar-(up|half|down)_belt-(off|on)(_phone)?")
+CLIP = re.compile(
+    r"day([1-3])_setup(\d+)_(?:bar-(up|halfway|down)_belt-(off|on|covered)|(lap-covered)|phone|no-phone|mixed)"
+)
 
 
 def seats_path(day: int, setup: int) -> Path:
@@ -42,7 +53,7 @@ def seats_path(day: int, setup: int) -> Path:
 
 
 def read_note(path: Path) -> dict:
-    """The seat map of one setup plus its filming date."""
+    """The seat map of one setup plus its filming date. (The caller makes sure the file is there.)"""
     try:
         note = json.loads(path.read_text(encoding="utf-8"))
         datetime.date.fromisoformat(note["filmed_on"])
@@ -53,8 +64,10 @@ def read_note(path: Path) -> dict:
     return note
 
 
-def start_setup(day: int, setup: int, today: str) -> None:
-    """Keeps the seat map with the clips it belongs to, and refuses mixes that would spoil the test."""
+def start_setup(day: int, setup: int, today: str, camera_fits=lambda: None) -> None:
+    """Keeps the seat map with the clips it belongs to, and refuses mixes that would spoil the test.
+    `camera_fits()` raises ValueError when the drawn seats do not fit the camera: asked last, as it opens the camera,
+    and before anything is written, so a setup is never started with seats its clips cannot be imported with."""
     for path in sorted(record.FOLDER.glob("day*_setup*_seats.json")):
         other = int(path.name[3])
         if other != day and read_note(path)["filmed_on"] == today:
@@ -64,22 +77,44 @@ def start_setup(day: int, setup: int, today: str) -> None:
         raise ValueError("there is no seat map yet. Draw the seats in the demo first (JOSEPH.md, step 2)")
     seats = bench.read_seats(drawn)
     mine = seats_path(day, setup)
-    if mine.is_file():
+    started = mine.is_file()
+    if started:
         old = read_note(mine)
         if old["filmed_on"] != today or any(old.get(k) != seats.get(k) for k in ("width", "height", "seats")):
             raise ValueError(f"setup {setup} was filmed on another date or with other seats. Use a new --setup number")
-        return
-    mine.parent.mkdir(parents=True, exist_ok=True)
-    mine.write_text(json.dumps({**seats, "filmed_on": today}), encoding="utf-8")
+    camera_fits()
+    if not started:
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        mine.write_text(json.dumps({**seats, "filmed_on": today}), encoding="utf-8")
 
 
 def film(a: argparse.Namespace) -> int:
+    camera, other_camera = record.which_camera(a.camera)
+    if other_camera:  # said first: it is the likely reason when the seats do not fit
+        print(f"WARNING: {other_camera}", file=sys.stderr, flush=True)
+    picture = []
+
+    def camera_fits() -> None:
+        size = bench.probe(camera)
+        if size is None:
+            raise record.NoPicture
+        record.saved_seats(*size)
+        picture.append(size)
+
     try:
-        start_setup(a.day, a.setup, datetime.date.today().isoformat())
+        start_setup(a.day, a.setup, datetime.date.today().isoformat(), camera_fits)
+    except record.NoPicture:
+        print(record.no_picture_help(camera), file=sys.stderr)
+        return 1
     except ValueError as e:
         print(f"Cannot film: {e}.", file=sys.stderr)
         return 1
-    print("Film only if everyone in view has signed the consent form. Every seat does the same thing in each clip.")
+    print(f"Filming camera {camera}, picture {picture[0][0]}x{picture[0][1]}.")
+    line, old = record.seats_line()
+    print(line, flush=True)
+    if old:
+        print(f"WARNING: {old}. Stop with q, draw them, and use a new --setup number.", file=sys.stderr, flush=True)
+    print("Film only if everyone in view is an adult who signed the consent form. Both seats do the same, except in MIXED.")
     for n, (shot, words) in enumerate(SHOTS.items(), 1):
         name = f"day{a.day}_setup{a.setup:02d}_{shot}"
         path = record.FOLDER / f"{name}.mp4"
@@ -95,7 +130,7 @@ def film(a: argparse.Namespace) -> int:
                 break
             if answer:
                 continue
-            if record.main([name, "--seconds", str(a.seconds), "--camera", str(a.camera)]) != 0:
+            if record.main([name, "--seconds", str(a.seconds), "--camera", str(camera), "--setup-clip"]) != 0:
                 continue
             if input("Enter = keep it, r = film it again: ").strip().lower() != "r":
                 break
@@ -107,30 +142,50 @@ def film(a: argparse.Namespace) -> int:
     return 0
 
 
-def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False) -> list[list[str]]:
+def suggestion(m: re.Match) -> list[str]:
+    """The labels a clip's name stands for. Phone, no-phone and mixed clips get none: a person labels them by hand."""
+    if m[3]:
+        return ["--state", BAR[m[3]], "--belt-state", BELT[m[4]]]
+    if m[5]:
+        return ["--state", LAP_COVERED[0], "--belt-state", LAP_COVERED[1]]
+    return []
+
+
+def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = False, every: int = 4) -> list[list[str]]:
     """One import_footage.py command per clip. Raises ValueError before anything is imported."""
     found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
     if not found:
         raise ValueError(f"there are no clips of day {day} in {record.FOLDER}")
     out = []
     for path in found:
+        if path.name.endswith(".part.mp4"):  # Ctrl+C pressed twice, or the computer went off
+            print(f"Skipped {path.name}: this recording was cut off. Delete it.")
+            continue
         m = CLIP.fullmatch(path.stem)
         if not m:
             print(f"Skipped {path.name}: it was not filmed with film_day.py, so import it by hand.")
             continue
         seats = seats_path(day, int(m[2]))
+        if not seats.is_file():
+            print(f"Skipped {path.name}: setup {int(m[2])} has no seat map of its own, so this clip was filmed with "
+                  "record.py and not with film_day.py. Import it by hand.")  # fmt: skip
+            continue
         out.append([
             sys.executable, str(bench.REPO / "training" / "data" / "import_footage.py"), str(path),
             "--seats", str(seats), "--ride", ride, "--day", read_note(seats)["filmed_on"], "--camera", "cam1",
-            "--split", SPLIT[day], "--consent-ref", consent_ref, "--state", BAR[m[3]], "--belt-state", BELT[m[4]],
+            "--split", SPLIT[day], "--consent-ref", consent_ref,
+            "--fps", str(1 / every),
+            *suggestion(m),
             *(["--no-phone"] if no_phone else []),
         ])  # fmt: skip
+    if not out:
+        raise ValueError(f"no clip of day {day} was filmed with film_day.py. Import them by hand (docs/OWN_FOOTAGE.md)")
     return out
 
 
 def import_day(a: argparse.Namespace) -> int:
     try:
-        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone)
+        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone, a.every)
     except ValueError as e:
         print(f"Cannot import: {e}.", file=sys.stderr)
         return 1
@@ -150,10 +205,12 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("film", help="film every clip of one setup, one after the other")
     f.add_argument("--setup", type=int, required=True, choices=range(1, 100), metavar="1-99")
     f.add_argument("--seconds", type=int, default=20, choices=range(5, 121), metavar="5-120")
-    f.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
+    f.add_argument("--camera", type=int, choices=range(10), metavar="0-9", help="default: the camera the demo last used")
     i = sub.add_parser("import", help="import every clip of one day with the labels from the file names")
     i.add_argument("--consent-ref", required=True, help="number of the signed consent forms, never a name")
     i.add_argument("--ride", default="mock-seat")
+    i.add_argument("--every", type=int, default=4, choices=(1, 2, 4), help="seconds between pictures. A person confirms every "
+                   "picture, so start with 4; a smaller number later adds pictures and keeps confirmed labels")  # fmt: skip
     i.add_argument("--no-phone", action="store_true", help="only bar and belt pictures (if the importer asks for it)")
     for p in (f, i):
         p.add_argument("--day", type=int, required=True, choices=sorted(SPLIT))
