@@ -21,6 +21,7 @@ from app.storage.db import Database
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 import delete_pictures as dp  # noqa: E402
+import record  # noqa: E402
 
 UPLOAD = "20261226-101500-0a1b2c3d-queue.mp4"
 
@@ -65,8 +66,28 @@ def test_yes_deletes_the_log_and_the_uploads_and_nothing_else(data, monkeypatch,
     said = capsys.readouterr().out
     assert "3 pictures from 1 run, with the event log" in said and f"1 uploaded clip, not blurred: {UPLOAD}" in said
     assert "Not touched: 1 file" in said and "Not touched: 1 filmed clip" in said
-    assert dp.main([]) == 0 and "saved no pictures" in capsys.readouterr().out
+    assert dp.main([]) == 0
+    said = capsys.readouterr().out  # where it looked, because the demo may have used another place or still run
+    assert f"No saved pictures in {data / 'ctd.sqlite3'} and no uploaded clips in {data / 'uploads'}" in said
+    assert "press Ctrl+C in every window that runs it" in said and "Deleted" not in said
     assert "ctd.sqlite3" not in files(data), "looking must not make a new empty log"
+
+
+def test_the_backup_clip_is_named_until_it_is_gone(data, capsys):
+    """The consent form says that it is deleted after the demo. This command may also run after a rehearsal, so it only
+    says so."""
+    assert dp.BACKUP == f"{record.BACKUP}.mp4"
+    clip = data / "footage" / dp.BACKUP
+    clip.write_bytes(b"x")
+    for _ in range(2):  # also when there is nothing else to delete any more
+        assert dp.main(["--yes"]) == 0
+        said = capsys.readouterr().out
+        assert f"Still there: the backup clip {clip}. After the demo, delete this file too." in said
+        assert "Not touched: 1 filmed clip in" in said, "the backup clip is not one of the filming days"
+        assert clip.is_file()
+    clip.unlink()
+    assert dp.main(["--yes"]) == 0
+    assert "Still there" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("what", ["", "y", "no", "yes please", EOFError, KeyboardInterrupt])
@@ -112,6 +133,34 @@ def test_a_copy_started_while_the_question_stood_there_is_noticed(data, monkeypa
     assert before <= files(data) and "still running" in capsys.readouterr().err
 
 
+def test_what_was_saved_while_the_question_stood_there_is_shown_first(data, monkeypatch, capsys):
+    """The demo ran again in another window, and somebody uploaded a clip there. It said "Deleted.", but the new clip
+    stayed on the disk."""
+    late = data / "uploads" / UPLOAD.replace("queue", "late")
+    questions = []
+
+    def reply():
+        questions.append(files(data))
+        if len(questions) == 1:
+            late.write_bytes(b"x")
+        return "yes"
+
+    answer(monkeypatch, reply)
+    assert dp.main([]) == 0
+    said = capsys.readouterr().out
+    assert len(questions) == 2 and f"uploads/{UPLOAD}" in questions[1], "nothing goes before the second yes"
+    assert said.index("ran again in the meantime") < said.index(late.name) < said.index("Deleted.")
+    assert not {"ctd.sqlite3", f"uploads/{UPLOAD}", f"uploads/{late.name}"} & files(data)
+
+
+def test_no_to_the_second_question_deletes_nothing(data, monkeypatch, capsys):
+    late = data / "uploads" / UPLOAD.replace("queue", "late")
+    answers = iter(["yes", "no"])
+    answer(monkeypatch, lambda: late.write_bytes(b"x") and next(answers))
+    before = files(data) | {f"uploads/{late.name}"}
+    assert dp.main([]) == 1 and files(data) == before and "Nothing was deleted" in capsys.readouterr().out
+
+
 def test_a_new_demo_starts_with_the_old_key(data):
     """The key and its signed list of runs stay, so the next run can still be signed."""
     db = Database(data / "ctd.sqlite3")
@@ -124,14 +173,20 @@ def test_a_new_demo_starts_with_the_old_key(data):
 
 
 def test_the_launcher_line(data, monkeypatch):
+    """It names an uploaded clip too: that one is a whole video, and nobody in it is blurred."""
     line = dp.saved_line()
-    assert line.startswith("Saved on this computer: 3 pictures of what the camera saw (") and line.endswith(dp.COMMAND)
+    assert line.startswith("Saved on this computer: 3 pictures of what the camera saw and 1 uploaded clip, not blurred (")
+    assert line.endswith(f"). To delete them: {dp.COMMAND}")
+    (data / "uploads" / UPLOAD).rename(data / "clip.mp4")
+    assert dp.saved_line().startswith("Saved on this computer: 3 pictures of what the camera saw (")
     db = Database(data / "ctd.sqlite3")
     db.delete_run("r1", reason="retention")
     db.close()
-    assert dp.saved_line() is None, "no pictures: nothing to say"
+    assert dp.saved_line() is None, "nothing saved: nothing to say"
     monkeypatch.setenv("CTD_DB_PATH", str(data / "none.sqlite3"))
     assert dp.saved_line() is None and "none.sqlite3" not in files(data)
+    (data / "clip.mp4").rename(data / "uploads" / UPLOAD)
+    assert dp.saved_line() == f"Saved on this computer: 1 uploaded clip, not blurred (0.0 MB). To delete them: {dp.COMMAND}"
 
 
 def test_paths_and_names_are_the_ones_the_app_uses(monkeypatch):

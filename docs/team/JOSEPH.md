@@ -73,7 +73,8 @@ It remembers the seats. Do this again whenever the camera moves.
 **Then check the camera itself, once.** Leave both chairs empty for a minute, with the light you will have at the demo,
 and watch the screen. It must never say **FAULT, Camera fault**. If it does, look at Terminal. "the webcam keeps sending the
 same picture" or "its picture is too slow for this demo" means that this camera sends too few new pictures while nothing
-moves, or stops again and again. Give it more light, or use another camera with `--camera 1`.
+moves, or stops again and again. Give it more light, or use another camera with `--camera 1`. Do the same if Terminal says
+nothing: then the camera only stops now and then, but the audience still sees the fault.
 
 ### Phones: try the larger detector
 ```bash
@@ -107,16 +108,22 @@ Before the first clip it looks through the camera once. It prints which camera i
 it refuses to start when the seats do not fit that camera's picture. If you set the camera or the chairs up again since the
 seats were drawn, draw them again first (Step 2): pictures cut with old seat boxes are wasted.
 
+At the start of a new setup it asks who sits there. Press Enter when both chairs have a rider. In setups 06 and 07 of the
+filming guide one chair stays empty: answer 1 or 2 there. Still move the bar and the belt of the empty chair for every clip.
+Without that answer the clip check in Step 4 calls the empty chair a mistake. Wrong answer? Run the same command with
+`--empty 1`, `--empty 2` or `--empty 0` (nobody missing).
+
 **Why the 2 covered clips:** the AI must also see laps where nobody can see the belt or the bar. Without such pictures
 nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
 has none. Bring a jacket or hoodie and a bag to every filming day.
 
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
+.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
 ```
-It skips clips that were filmed one at a time with `record.py` in a setup that `film_day.py` never started, and says so.
-Import those by hand (`docs/OWN_FOOTAGE.md`).
+It skips a clip when the `..._seats.json` file of its setup is not next to it, and says so. If `film_day.py` filmed that
+setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, or with a phone (its seat map
+was drawn by hand and has no date), import it by hand (`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
 the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
 with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
@@ -127,6 +134,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
 - Pick three filming days, and who brings the chairs, bars, belts and tripod.
+- Be there on all three days with your laptop and the webcam: the clips are filmed with them.
 
 ### Step 4. When Cam sends models
 1. Put the model files in the `models/` folder. Never commit them.
@@ -144,8 +152,11 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
-   **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say how often the screen was right.
-   You may tell other people that number, always with how many clips and setups it comes from.
+   **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one
+   passed its gate, Cam's pull request for it is merged and you pulled it. Before that, the app still uses other limits than at
+   the demo. The last lines say in how many checks the screen was right, and in how many it was dangerous (it looked fine while
+   it was not, even if only for a moment). You may tell other people that line, always the whole line. If it lists something
+   under **NOT CHECKED** (a model that did not load, clips that are missing), get that right first, or say it too.
 4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
    and its number):
 ```bash
@@ -200,7 +211,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "picture too dark or too bright" | Change the light |
 | "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
 | "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
-| "FAULT, Camera fault" while the picture still moves | The app gets fewer than 5 pictures a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
+| "FAULT, Camera fault" while the picture still moves | The app gets too few pictures. It needs clearly more than 5 a second and no stop of over half a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
 
 The small grey "score 0.98" beside a reading is the model's raw score. It is not a chance of being right, so do not
 read it as "98% sure". "Bar up" and "Bar halfway" show the two scores added together, as the app itself counts them.
@@ -218,13 +229,14 @@ too, in `data/uploads`, and is not blurred at all.
 them. The consent form of the filming days promises the opposite ("not shown in public"), so it does not cover the demo
 until Ryan has added a line for it.
 
-When you stop the demo, Terminal says how many pictures there are. To delete them all, together with the event log and the
-uploads:
+When you stop the demo, Terminal says how many pictures and uploaded clips there are. To delete them all, together with the
+event log:
 ```bash
 python3 scripts/delete_pictures.py
 ```
 (Windows: `python scripts\delete_pictures.py`.) It shows what it found and asks first. While a copy of the app still runs,
-also the backup simulator, it deletes nothing and says so: that copy would keep the pictures.
+also the backup simulator, it deletes nothing and says so: that copy would keep the pictures. Do not delete
+`data/ctd.sqlite3` by hand: a copy that still runs keeps the pictures then, and nothing can notice it.
 
 **Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
 your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder

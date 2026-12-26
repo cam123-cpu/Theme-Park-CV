@@ -65,12 +65,14 @@ function Initialize-Venv {
     return $py
 }
 
-# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip. Same as ensure_pip in _common.sh.
+# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip, or with a part of it. Same as
+# pip_works and ensure_pip in _common.sh.
+function Test-PipWorks([string]$Py) { return (Invoke-Native $Py @('-m', 'pip', 'install', '--help') -Quiet) }
 function Confirm-Pip([string]$Py) {
-    if (Invoke-Native $Py @('-m', 'pip', '--version') -Quiet) { return }
-    Write-Info 'the .venv folder here is only half made (no pip in it): finishing it'
+    if (Test-PipWorks $Py) { return }
+    Write-Info 'the .venv folder here is only half made (no working pip in it): finishing it'
     $null = Invoke-Native $Py @('-m', 'ensurepip', '--upgrade', '--default-pip') -Quiet
-    if (-not (Invoke-Native $Py @('-m', 'pip', '--version') -Quiet)) {
+    if (-not (Test-PipWorks $Py)) {
         Stop-WithError 'The .venv folder here is only half made. Delete the .venv folder, then run this again.'
     }
 }

@@ -268,6 +268,24 @@ def test_only_the_backup_clip_gets_its_own_seats(monkeypatch, tmp_path, capsys):
     assert not list(tmp_path.glob("*_seats.json"))
 
 
-def test_a_backup_clip_without_seats_is_still_filmed(monkeypatch, tmp_path, capsys):
-    film(monkeypatch, tmp_path, capsys, lambda t: busy_picture(), None, record.BACKUP)
-    assert not (tmp_path / "backup_seats.json").exists()
+OTHER_SHAPE = {"width": 640, "height": 360, "seats": {"C1-R1-S1": [[0, 0], [300, 0], [300, 360]], "C1-R1-S2": [[320, 0], [640, 0], [640, 360]]}}  # fmt: skip
+
+
+def test_a_backup_clip_never_keeps_the_seats_of_an_older_one(monkeypatch, tmp_path, capsys):
+    """The old backup clip was deleted, and the saved seats do not fit the camera of today."""
+    (tmp_path / "backup_seats.json").write_text("of the older clip")
+    warnings = film(monkeypatch, tmp_path, capsys, lambda t: busy_picture(), OTHER_SHAPE, record.BACKUP)
+    assert not (tmp_path / "backup_seats.json").exists() and (tmp_path / "backup.mp4").is_file()
+    assert "this backup has no seats and its words would be wrong" in warnings[-1]
+    assert "delete this clip and film it again" in warnings[-1]
+
+
+def test_a_backup_clip_of_a_demo_with_the_default_seats_keeps_those(monkeypatch, tmp_path, capsys):
+    """Else it would play with the seats that somebody draws later for another place of the camera."""
+    (tmp_path / "backup_seats.json").write_text("of the older clip")
+    assert film(monkeypatch, tmp_path, capsys, lambda t: busy_picture(), None, record.BACKUP) == []
+    own = json.loads((tmp_path / "backup_seats.json").read_text())
+    assert (own["width"], own["height"]) == (640, 480)
+    left, right = record.seat_regions(640, 480, own).values()
+    assert max(x for x, _ in left) <= 320 <= min(x for x, _ in right)  # the left and the right half of the picture
+    assert record.seat_regions(640, 480, own) == record.seat_regions(640, 480, None)

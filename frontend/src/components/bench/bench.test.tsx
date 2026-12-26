@@ -147,7 +147,19 @@ describe("bench readings", () => {
     expect(at(own(0.85))).toEqual(maybe);
     expect(at(own(0.85, "passed"))).toEqual({ ...maybe, note: "not sure enough to count as a phone" });
     const none = { text: "No phone detected", tone: "none", score: null, note: undefined };
-    for (const low of [0.4999, null, 7, Number.NaN]) expect(at(own(low))).toEqual(none);
+    expect(at(own(0.4999))).toEqual(none);
+    // no score: the phone model has not seen this person's hands, so only the general detector was looking
+    const unseen = { ...none, note: "hands not seen: only the general detector is looking" };
+    for (const nothing of [null, 7, Number.NaN]) expect(at(own(nothing))).toEqual(unseen);
+    const chair = (readings: object) => {
+      const o = overlay({ ...own(null), ...readings });
+      return phoneReading({ ...o.seats[0], occupant: null }, o);
+    };
+    expect(chair({})).toEqual(none); // an empty chair has no hands
+    expect(chair({ unsure: "person overlaps seat" })).toEqual(unseen);
+    expect(chair({ unsure: "person overlaps seat", phone_score: 0.85 })).toEqual(maybe);
+    // the detector's first box does not count yet, and must not take the model's own score away
+    expect(at(own(0.85), [{ ...phone, flags: ["new"] }])).toEqual(maybe);
     // a phone box that comes from the model has a capped score: the higher of the two is the model's own
     expect(at(own(0.95), [{ ...phone, conf: 0.6 }])).toMatchObject({ text: "Phone seen", score: 0.95 });
     expect(at(own(0.3), [{ ...phone, conf: 0.6 }])).toMatchObject({ text: "Phone seen", score: 0.6 });
@@ -278,6 +290,26 @@ describe("bench screen", () => {
     act(() => void vi.advanceTimersByTime(20_000)); // no more pictures: the last one stays up, so the label must too
     expect(screen.getByText(/No live readings/)).toBeInTheDocument();
     expect(screen.getByText(/RECORDED CLIP/)).toBeInTheDocument();
+  });
+
+  it("says so on the Live CV view too, one click away, and never calls a clip live", () => {
+    const snap = { ...readySnapshot, mode: "VIDEO", scene: null } as StationSnapshot;
+    vi.spyOn(VisionStore.prototype, "acquire").mockReturnValue(() => {}); // no pretend feed
+    const subscribed = vi.spyOn(VisionStore.prototype, "subscribe");
+    renderApp(<StationView />, makeStore(snap)); // opens on Live CV, not on the bench screen
+    const store = subscribed.mock.contexts[0] as VisionStore;
+    const push = (o: ReturnType<typeof overlay>) => act(() => store.push(o));
+    push(overlay({}));
+    expect(screen.getByText("LIVE CV")).toBeInTheDocument();
+    expect(screen.queryByText(/RECORDED CLIP/)).toBeNull();
+    push({ ...overlay({}), notes: ["recorded clip"] });
+    expect(screen.getByText("RECORDED CLIP, not the live camera")).toBeInTheDocument();
+    expect(screen.queryByText("LIVE CV")).toBeNull();
+    act(() => void vi.advanceTimersByTime(20_000)); // the clip stops: its last picture stays up, and so does the label
+    expect(screen.getByText(/RECORDED CLIP/)).toBeInTheDocument();
+    push(overlay({})); // back to the webcam
+    expect(screen.getByText("LIVE CV")).toBeInTheDocument();
+    expect(screen.queryByText(/RECORDED CLIP/)).toBeNull();
   });
 
   it("notices a blocked view that comes and goes between two looks of the screen's timer", () => {

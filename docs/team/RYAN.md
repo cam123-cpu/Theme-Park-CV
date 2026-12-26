@@ -171,7 +171,7 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 ### Task 13. Close the gaps a review found (new on 2026-12-26; do this before filming day 1)
 **Why:** as it is now, our filming would give few or no phone pictures, and the belt model could never pass its safety gate.
 **What to do:** small pull requests, titled "Task 13, point 7: ..." and so on. Start with point 7, the consent form. The task is
-done when all ten points are merged.
+done when all eleven points are merged.
 1. **Phone pictures of our own seats.** In `import_footage.py`, `wrist_crops()` only counts a rider as seated when the bottom
    of their box lies inside the seat. We draw the seats around the chairs, so the legs of many riders hang below them, and those
    riders get no phone picture at all. Use the middle of the box, as the live app does (`seated_point: body` in
@@ -197,14 +197,22 @@ done when all ten points are merged.
 7. **The consent form is not true for the demo.** It says the video is "not shown in public". The live demo shows people on a
    screen in front of others and saves small pictures of them on Joseph's laptop. Add a line with its own yes/no box:
    "Live demo: you are shown live on a screen to the people in the room. The demo saves small pictures on the presenter's
-   laptop. Heads are blurred when the software finds you. If it misses you, your face can be seen. The pictures are deleted
-   after the demo."
+   laptop. Heads are blurred when the software finds you. If it misses you, your face can be seen. We also record one backup
+   clip of about 90 seconds, not blurred. It is shown only if the camera fails. The pictures and the clip are deleted after
+   the demo."
 8. **`docs/OWN_FOOTAGE.md`:** take the training commands out (they stop, or score the test day by accident) and write that Cam
-   trains with `train_all.py`. Say that the import covers phones too.
+   trains with `train_all.py`. Say that the import covers phones too, and that a whole filming day is imported with
+   `scripts/film_day.py import` (task 8), so this page is for single clips.
 9. **Excluded must mean gone.** When someone takes back their consent, their pictures are marked as excluded. If that happens
    in the lap-bar list only, `zip_images.py` still ships the phone picture that was cut out of the same seat. Leave out every
    phone record whose `seat_crop_id` is an excluded seat picture, and stop when a picture is excluded in one list only.
 10. A Mac has no plain `python`: write `.venv/bin/python` in `sample_data/README.md` and at the top of `scripts/fetch_clips.py`.
+11. **`docs/FILMING.md` must say to film with the demo's webcam.** It says to use a phone and to import clip by clip. Joseph's
+   check of the models (`scripts/check_clips.py`) and the import of a whole day need the clips and the seat map that
+   `scripts/film_day.py` makes, and the AI should learn from the camera of the demo. Change the phone line in the checklist, the
+   sentence about drawing the seats again, and the part "The same day, after filming" to the steps of task 8 below. Keep the
+   phone way as a short emergency part. A test reads this page: leave the table of the 9 clips and the example
+   `import_footage.py` command in it.
 
 **Done when:** points 1, 4, 5, 6 and 9 each have a test, and someone followed `docs/FILMING.md` with a made-up clip up to READY or
 to an honest NOT READY.
@@ -218,20 +226,34 @@ to an honest NOT READY.
 | Day 3 | `test` | include people the AI has never seen. Nobody trains on this |
 
 ### Task 8. Filming day 1
-1. Check that everyone signed a consent form. Film from `docs/FILMING.md`.
-2. Copy the videos to the private drive the same day. Do not delete them from the phone until you have checked the copy.
-   Keep the project folder out of Desktop and Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
-   If you filmed with `scripts/film_day.py`, copy its `..._seats.json` files from `data/footage/` too, and keep all names as
-   they are: Joseph checks the demo with these clips, and the names say what is true in them.
-3. Draw the seats again if the camera moved even a little.
-4. Import with `--split train`, label, zip the images for Cam, and open a pull request with the manifests.
-5. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
+1. Check that everyone signed a consent form. `docs/FILMING.md` is the plan of the day: who sits where, clothes, light.
+2. **Film with the demo's webcam on Joseph's laptop, not with a phone.** Joseph starts `scripts/film_day.py` ("Filming a whole
+   day" in [JOSEPH.md](JOSEPH.md)). It says what to do in every clip, gives the clip its name and keeps the seat map beside it.
+   If the camera moves even a little, Joseph draws the seats again and goes on with a new setup number.
+3. Copy the day's files from `data/footage/` on Joseph's laptop to the private drive the same day: the clips **and** the
+   `..._seats.json` files. Keep all names as they are: they say what is true in the clip, and Joseph checks the models with them.
+   Do not delete anything from the laptop until you have checked the copy. On your own computer, keep the project folder out of
+   Desktop and Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
+4. Put the files into `data/footage/` in your project folder and import the whole day with one command:
+```bash
+.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+```
+   After `--consent-ref` comes how the numbers on that day's consent forms begin: `consent-` and the date, never a name. The
+   command puts day 1 into `train` and suggests labels from the clip names. A suggestion is not a label: confirm every picture
+   in the label tool.
+5. Zip the images for Cam, and open a pull request with the manifests.
+6. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
    so an old zip can still hold an image you excluded later.
+
+**Only if the webcam or the laptop fails on the day:** film with a phone, with the clip names of `docs/FILMING.md`. Draw exactly
+our two seats in `training/label_tool/seats.html`, seat 1 first, and save the file beside the clips as `day1_setup01_seats.json`
+(with the right numbers). Then import clip by clip with `training/data/import_footage.py` and `--split train`
+(`docs/OWN_FOOTAGE.md`). Joseph can still check the models with these clips.
 
 **Done when:** Cam says 0 images are missing. Cam can only check this after your pull request is merged.
 
 ### Task 9. Filming day 2
-The same, with `--split val`. Then Cam trains for the first time and tells you what to film more of.
+The same with `--day 2`, which goes into `val`. Then Cam trains for the first time and tells you what to film more of.
 **Done when:** Cam has both days.
 
 ### Task 10. Check your labels
@@ -247,7 +269,8 @@ The same, with `--split val`. Then Cam trains for the first time and tells you w
 **Done when:** the number of disagreements is in your pull request.
 
 ### Task 11. Filming day 3, the test day
-1. Import with `--split test`, and label it as carefully as you can.
+1. Film and import like day 1, with `--day 3 --every 2` (it goes into `test`). `--every 2` takes twice as many pictures: for the
+   belt's gate we want 200 confirmed pictures of a hidden belt. Label as carefully as you can.
 2. Run `check_data.py` until it says READY. If it is not, film more on a new day.
 3. Tell Cam. Do not describe the pictures to Cam, so nobody tunes the models to them.
 4. Do not skip the two covered clips on this day. The belt can only pass its gate with test pictures of a hidden belt.

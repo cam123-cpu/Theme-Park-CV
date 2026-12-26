@@ -2913,6 +2913,18 @@ img.lcv-video {
   font-weight: 400;
   color: #9aa4ae;
 }
+.lcv-recorded {
+  /* the colours of the bench screen's label, but smaller: here it must leave room for the riders */
+  align-self: flex-start;
+  margin: 1px 0 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--warn);
+  color: #14100a;
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 800;
+}
 .lcv-live-dot {
   width: 7px;
   height: 7px;

@@ -42,6 +42,7 @@ from rehearse import (
 )
 
 RIGHT_SHARE = rehearse.SHOW_SHARE  # a check is right when at least this share of its pictures is
+MIN_LOOKS = rehearse.MIN_LOOKS  # fewer pictures than this prove nothing
 SKIP_S = 1.0  # the first second does not count: the live demo has been running for a while when somebody looks at it
 MOST_LINES = 12  # dangerous mistakes printed; all of them are in the saved file
 
@@ -54,6 +55,7 @@ class Truth(NamedTuple):
 
 
 SOMEBODY = Truth("Somebody sits there", "person", *rehearse.SEATED)
+EMPTY_CHAIR = Truth("Chair is empty", "person", {rehearse.NOBODY}, set())
 BAR_IS = {
     "up": Truth("Bar up", "bar", {BAR["OPEN"]}, DOWN),
     "halfway": Truth("Bar halfway", "bar", {BAR["PARTIAL"]}, DOWN),
@@ -67,7 +69,7 @@ BELT_IS = {
 }
 PHONE = Truth("Phone in hand", "phone", {IN_HAND, PHONE_SEEN, MAYBE_PHONE}, {NO_PHONE})
 HANDS_EMPTY = Truth("No phone", "phone", {NO_PHONE}, set())
-IN_ORDER = [t.words for t in (SOMEBODY, *BAR_IS.values(), *BELT_IS.values(), PHONE, HANDS_EMPTY)]
+IN_ORDER = [t.words for t in (SOMEBODY, EMPTY_CHAIR, *BAR_IS.values(), *BELT_IS.values(), PHONE, HANDS_EMPTY)]
 
 ABOUT_THE_DAY = {
     1: "Day 1 trained the models, so these numbers look better than the demo will be. Use day 2 to compare models.",
@@ -75,11 +77,23 @@ ABOUT_THE_DAY = {
     3: "Day 3 was never used for training, so this is the honest number. Check it when the models are final: if you keep "
        "choosing models by it, it stops being honest. Compare models on day 2.",
 }  # fmt: skip
+DAY_3_WITH_GAPS = (
+    "Day 3 was never used for training, but this number leaves out what is NOT CHECKED above. Say so when you tell it to "
+    "other people, or check again when nothing is missing."
+)
 
 
-def truths(clip: re.Match) -> tuple[list[Truth], list[Truth]]:
-    """What the name of a clip (film_day.CLIP) says is true for seat 1 and for seat 2. In the two phone clips only the
-    person and the phone count: hands hide the belt now and then, and the name does not say when."""
+def truths(clip: re.Match, empty: int | None = None) -> tuple[list[Truth], list[Truth]]:
+    """What is true for seat 1 and for seat 2, from the name of a clip (film_day.CLIP) and the seat that stayed empty in
+    this setup (1, 2 or None). In the two phone clips only the person and the phone count: hands hide the belt now and
+    then, and the name does not say when. The bar and the belt of an empty chair are moved too, but nobody holds a phone."""
+    seats = _with_riders(clip)
+    if empty:
+        seats[empty - 1][:] = [EMPTY_CHAIR, *(t for t in seats[empty - 1] if t.reading in ("bar", "belt"))]
+    return seats
+
+
+def _with_riders(clip: re.Match) -> tuple[list[Truth], list[Truth]]:
     if clip[3]:
         both = [BAR_IS[clip[3]], BELT_IS[clip[4]]]
     elif clip[5]:
@@ -108,6 +122,21 @@ def find_clips(day: int, setup: int | None) -> list[tuple[Path, re.Match]]:
         else:
             out.append((path, clip))
     return out
+
+
+def setups_of(day: int, setup: int | None) -> list[int]:
+    """Every setup of this day that has any file here: also one whose clips were all left out."""
+    names = (re.match(rf"day{day}_setup(\d+)_", path.name) for path in record.FOLDER.glob(f"day{day}_setup*"))
+    return sorted({int(m[1]) for m in names if m and setup in (None, int(m[1]))})
+
+
+def seats_of(day: int, setup: int):
+    """The seat map of one setup. It may also be drawn by hand (training/label_tool/seats.html) and have no date."""
+    path = film_day.seats_path(day, setup)
+    try:
+        return bench.read_seats(path)
+    except (OSError, ValueError):
+        raise ValueError(f"{path.name} is damaged. Copy it again from where the clip came from") from None
 
 
 def ride_config(seats: dict, width: int, height: int):
@@ -185,14 +214,22 @@ def longest(times: list[float]) -> float:
     return round(best, 1)
 
 
+def empty_chair(seats) -> int | None:
+    """The seat (1 or 2) without a rider in this setup, as film_day.py noted it, or None."""
+    said = seats.get(film_day.EMPTY) if isinstance(seats, dict) else None
+    return said if said in (1, 2) else None
+
+
 def check_clip(path: Path, clip: re.Match, seats: dict, models: dict) -> list[dict]:
     """One line per seat and thing that is true in this clip."""
     said = [(t, words) for t, words in looks(path, seats, models) if t >= SKIP_S]
+    if len(said) < MIN_LOOKS:
+        raise ValueError(f"it is too short. A clip needs at least {SKIP_S + MIN_LOOKS / record.FPS:g} seconds")
     names = sorted({seat for _, words in said for seat in words})
     if len(names) != 2:
-        raise ValueError(f"it is shorter than {SKIP_S:g} second, or it shows no seats")
+        raise ValueError("it shows no seats")
     out = []
-    for seat, wanted in zip(names, truths(clip), strict=True):
+    for seat, wanted in zip(names, truths(clip, empty_chair(seats)), strict=True):
         for truth in wanted:
             answers = [(t, words[seat][truth.reading]) for t, words in said if seat in words]
             count = Counter(word for _, word in answers)
@@ -245,7 +282,21 @@ def summary(rows: list[dict]) -> list[dict]:
     return out
 
 
-def report(day: int, rows: list[dict], table: list[dict], swapped: list[str]) -> str:
+def not_checked(rows: list[dict], table: list[dict], setups: list[int]) -> list[str]:
+    """What the number at the end leaves out: things no model could read, and clips that are missing or were skipped."""
+    out = []
+    for why in (NO_MODEL, NOT_LOADED):
+        if mine := [t for t in table if t["nothing_to_check"] == why]:
+            out.append(f"{', '.join(t['truth'] for t in mine)}: {sum(t['checks'] for t in mine)} checks ({why})")
+    for setup in setups:
+        have = {r["clip"].split("_", 2)[2] for r in rows if r["setup"] == setup}
+        if gone := [shot for shot in film_day.SHOTS if shot not in have]:
+            out.append(f"setup {setup}: {len(gone)} of {len(film_day.SHOTS)} clips"
+                       + (f" ({', '.join(gone)})" if len(gone) <= 4 else ""))  # fmt: skip
+    return out
+
+
+def report(day: int, rows: list[dict], table: list[dict], swapped: list[str], gaps: list[str]) -> str:
     setups = len({r["setup"] for r in rows})
     out = [f"\n{'What is true':<21}{'Right in':<16}{'Pictures':<10}{'Dangerous in':<14}Most common mistake"]
     for t in table:
@@ -255,7 +306,8 @@ def report(day: int, rows: list[dict], table: list[dict], swapped: list[str]) ->
         bad = f"{t['dangerous_checks']} of {t['checks']}" if t["dangerous_checks"] else "-"
         out.append(f"{t['truth']:<21}{str(t['right_checks']) + ' of ' + str(t['checks']):<16}"
                    f"{str(100 * t['right_looks'] // t['looks']) + '%':<10}{bad:<14}{t['most_common_mistake'] or '-'}")  # fmt: skip
-    out.append(f"One check is one seat in one clip. It is right when at least {RIGHT_SHARE:.0%} of its pictures are.")
+    out.append(f"One check is one seat in one clip. It is right when at least {RIGHT_SHARE:.0%} of its pictures are. It is "
+               "dangerous when the\nscreen looked fine while it was not, even in one picture.")  # fmt: skip
     bad_rows = sorted((r for r in rows if r["dangerous_looks"]), key=lambda r: (-r["longest_dangerous_s"], r["clip"]))
     if bad_rows:
         out.append("\nDANGEROUS MISTAKES: the screen looked fine while it was not. The longest come first:")
@@ -271,9 +323,12 @@ def report(day: int, rows: list[dict], table: list[dict], swapped: list[str]) ->
     counted = [t for t in table if not t["nothing_to_check"]]
     right, checks = sum(t["right_checks"] for t in counted), sum(t["checks"] for t in counted)
     clips = len({r["clip"] for r in rows})
-    out.append(f"\nRight in {right} of {checks} checks, on {clips} clip{'s' if clips > 1 else ''} from {setups} "
-               f"setup{'s' if setups > 1 else ''} of day {day}.")  # fmt: skip
-    out.append(ABOUT_THE_DAY[day])
+    # Both numbers in the one line that people are told: a check with 1.9 bad seconds in 20 still counts as right.
+    out.append(f"\nRight in {right} of {checks} checks, dangerous in {len(bad_rows) or 'none'}, on {clips} "
+               f"clip{'s' if clips > 1 else ''} from {setups} setup{'s' if setups > 1 else ''} of day {day}.")  # fmt: skip
+    if gaps:
+        out.append("NOT CHECKED, so not in this number:\n" + "\n".join(f"  {gap}" for gap in gaps))
+    out.append(DAY_3_WITH_GAPS if day == 3 and gaps else ABOUT_THE_DAY[day])
     out.append("Pictures of one clip are nearly the same picture. New people, clothes and light count, so film more setups "
                "to be more sure.")  # fmt: skip
     return "\n".join(out)
@@ -327,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
             left = f", about {minutes:.0f} min to go" if minutes >= 1 else ""
             print(f"{n}/{len(clips)} {path.stem}{left}", flush=True)
             try:
-                mine = check_clip(path, clip, film_day.read_note(film_day.seats_path(a.day, int(clip[2]))), loaded)
+                mine = check_clip(path, clip, seats_of(a.day, int(clip[2])), loaded)
             except ValueError as e:
                 print(f"  Skipped: {e}.", flush=True)
                 continue
@@ -343,11 +398,13 @@ def main(argv: list[str] | None = None) -> int:
         print("Nothing was checked.", file=sys.stderr)
         return 1
     table = summary(rows)
-    print(report(a.day, rows, table, swapped), flush=True)  # first: nothing below may lose it
+    gaps = not_checked(rows, table, setups_of(a.day, a.setup))
+    print(report(a.day, rows, table, swapped, gaps), flush=True)  # first: nothing below may lose it
     if a.day == 3 and (others := other_models(3, models)):
         print(f"You have now checked {others + 1} different sets of models on day 3.")
     result = {"day": a.day, "setup": a.setup, "better_phones": a.better_phones, "clips_checked": done,
-              "clips_found": len(clips), "models": models, "swapped": swapped, "summary": table, "checks": rows}  # fmt: skip
+              "clips_found": len(clips), "models": models, "not_checked": gaps, "swapped": swapped, "summary": table,
+              "checks": rows}  # fmt: skip
     path = bench.BENCH_DIR / f"clip_check_day{a.day}_{time.strftime('%Y%m%d_%H%M%S')}.json"
     try:
         bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)

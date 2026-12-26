@@ -80,6 +80,10 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
   await page.getByRole("button", { name: "Live CV" }).click();
   await expect(page.locator(".bench")).toHaveCount(0);
   await expect.poll(screenLocks).toBe(0);
+  // One click away the same clip plays, and it may not look live there either.
+  await expect(page.locator(".lcv-recorded")).toHaveText("RECORDED CLIP, not the live camera");
+  await expect(page.locator(".lcv-recorded")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".lcv-hud-title")).not.toContainText("LIVE");
 
   // A bench run never gets to all clear.
   await expect(page.getByRole("button", { name: /Confirm all clear/ })).toBeDisabled();

@@ -191,8 +191,8 @@ class PipelineSettings:
 
 FROZEN_TEXT = "the webcam keeps sending the same picture"
 SLOW_TEXT = (
-    "its picture is too slow for this demo: {:.2g} new pictures a second, longest wait {:.2g} s (needed: {:g} a second, no wait "
-    "over {:g} s). Give it more light, close heavy apps, plug it straight into the computer, or use another camera"
+    "its picture is too slow for this demo: {:.2g} new pictures a second, longest wait {:.2g} s (needed: clearly more than {:g} "
+    "a second, no wait over {:g} s). Give it more light, close heavy apps, plug it straight into the computer, or use another camera"
 )
 
 
@@ -485,7 +485,8 @@ class _Capture(threading.Thread):
 
     def _judge_speed(self, now: float) -> None:
         """For every new picture of a webcam: the line in Terminal that explains a "Camera fault" on the screen while
-        the picture still moves. The first seconds do not count, because many webcams wake up slowly."""
+        the picture still moves. The first seconds do not count, because many webcams wake up slowly. It only explains:
+        the limits that make the fault are elsewhere (domain/checks.py), and nothing here changes them."""
         if self._first_wall is None:
             self._first_wall = now
         if now - self._first_wall < 3.0:
@@ -495,8 +496,11 @@ class _Capture(threading.Thread):
             self._new_times.popleft()
         waits = np.diff(self._new_times)
         moving = waits[waits < 1.0]  # one long stop is not the camera's speed
-        slow = moving.sum() >= 3.0 and len(moving) < 0.98 * moving.sum() * self.min_fps
-        if slow or (waits > self.stale_after_s).sum() >= 3:
+        # A little above the limit: a camera that is right on it is measured above and below it in turn.
+        slow = moving.sum() >= 3.0 and len(moving) < 1.03 * moving.sum() * self.min_fps
+        # One or two short stops can happen to any camera. Two long ones make a fault for much of these ten seconds.
+        stops = waits[waits > self.stale_after_s]
+        if slow or len(stops) >= 3 or (len(stops) == 2 and stops.sum() >= 5 * self.stale_after_s):
             self._say("slow", now, SLOW_TEXT.format(len(waits) / waits.sum(), waits.max(), self.min_fps, self.stale_after_s))
 
     def _say(self, what: str, now: float, text: str) -> None:
@@ -929,6 +933,8 @@ class VideoSource:
         annot_kps: dict[str, list[Keypoint]] = {}
         assigned_ids = {pid for pid, _ in assigned.values()}
         seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
+        # Whose hands count for a seat on the bench screen: its rider, or whoever makes it "Not sure if someone is here".
+        hands_of = {sid: [pid] for sid, (pid, _) in assigned.items()}
         occ_min = self.config.confidence.occupancy_min_conf
 
         # --- pose: seated riders first, then other confirmed persons round-robin, time-budgeted
@@ -1052,6 +1058,7 @@ class VideoSource:
                     and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
                 if doubtful:
+                    hands_of[sid] = [t.track_id for t in doubtful]
                     detail["reason"] = "unconfirmed or non-seated person overlaps seat"
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
                     seat_states[sid] = "UNKNOWN (person overlaps seat)"
@@ -1224,9 +1231,9 @@ class VideoSource:
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
             problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
-            scores = {sid: self._hand_scores.get(pid) for sid, (pid, _) in assigned.items()}
-            fresh = {sid: v[0] for sid, v in scores.items() if v and fid - v[1] <= s.overlay_kp_max_age}
-            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, fresh)
+            fresh = {pid: score for pid, (score, at) in self._hand_scores.items() if fid - at <= s.overlay_kp_max_age}
+            scores = {sid: max(fresh[p] for p in pids if p in fresh) for sid, pids in hands_of.items() if fresh.keys() & pids}
+            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, scores)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None

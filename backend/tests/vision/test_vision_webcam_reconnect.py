@@ -422,14 +422,16 @@ def test_a_picture_that_changes_every_two_seconds_is_called_frozen_in_between(ca
 
 @pytest.mark.parametrize(
     ("change_every_s", "says"),
-    [(0.9, "1.1 new pictures a second, longest wait 0.9 s"), (0.4, "2.5 new"), (0.21, "4."), (1 / 6, ""), (1 / 15, "")],
-)
+    [(0.9, "1.1 new pictures a second, longest wait 0.9 s"), (0.4, "2.5 new"), (0.21, "4."), (0.2, "5 new"),
+     (1 / 5.25, ""), (1 / 6, ""), (1 / 15, "")],
+)  # fmt: skip
 def test_terminal_says_when_a_camera_repeats_so_much_that_it_is_too_slow(change_every_s, says, caplog):
-    """The screen only says "Camera fault" then, and the camera claims 30 pictures a second."""
+    """The screen only says "Camera fault" then, and the camera claims 30 pictures a second. Right on the limit of 5 a
+    second the screen says it on and off, because the measured speed is a little above and below 5 in turn."""
     _watch(change_every_s, seconds=50)
     lines = _warnings(caplog, SLOW)
     assert len(lines) == bool(says) and all(says in line for line in lines), lines
-    assert all("(needed: 5 a second, no wait over 0.5 s). Give it more light" in line for line in lines)
+    assert all("(needed: clearly more than 5 a second, no wait over 0.5 s). Give it more light" in line for line in lines)
 
 
 def _play(times, caplog, pictures=None):
@@ -484,6 +486,17 @@ def test_a_slow_start_is_not_called_a_slow_camera(caplog):
 def test_only_three_stops_within_ten_seconds_are_worth_a_line(stops, said, caplog):
     live = [i / 30 for i in range(50 * 30)]
     assert len(_play([t for t in live if not any(s < t < s + 0.8 for s in stops)], caplog)) == said
+
+
+@pytest.mark.parametrize("speed", [30, 7.5])
+@pytest.mark.parametrize(("stop_s", "every_s", "said"), [(1.9, 5.2, 1), (1.9, 6, 1), (1.5, 5.2, 1), (1.0, 5.2, 0), (1.9, 12, 0)])
+def test_two_long_stops_within_ten_seconds_are_explained_too(speed, stop_s, every_s, said, caplog):
+    """A camera that hangs for 1.9 s every 5 seconds: the screen said "Camera fault" most of the time, and Terminal
+    said nothing. Stops of 1 s hardly show, and one stop in ten seconds is no reason to buy another camera."""
+    live = [i / speed for i in range(int(40 * speed))]
+    lines = _play([t for t in live if t % every_s < every_s - stop_s], caplog)
+    assert len(lines) == said
+    assert all(at < 15 and "too slow for this demo" in line for at, line in lines)
 
 
 def test_one_long_stop_is_not_a_slow_camera(caplog):

@@ -564,7 +564,8 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f"Cannot play that clip: {e}.", file=sys.stderr)
             return 1
-        own = {"CTD_SAMPLE_DATA_DIR": str(FOOTAGE)}
+        # Only this clip: the seats below are its own, and another clip would play with them (Demo controls can start one).
+        own = {"CTD_SAMPLE_DATA_DIR": str(FOOTAGE), "CTD_ONLY_SAMPLE": a.sample}
     source = f"sample:{a.sample}" if a.sample else f"webcam:{a.camera}"
     allow = "" if a.sample else " (if your computer asks for camera access, allow it)"
     print(f"Checking {source} ...{allow}", flush=True)
@@ -614,6 +615,10 @@ def main(argv: list[str] | None = None) -> int:
     # Files copied from the shared folder have the date of the copy, so no date for a clip's own seats.
     seats = seat_file.name if own and seat_file and seat_file.parent == FOOTAGE else seat_age(seat_file)
     print(f"Picture {size[0]}x{size[1]}. Seats: {seats}.", flush=True)
+    if own and a.seats is None and (seat_file is None or seat_file.parent != FOOTAGE):
+        whose = "the default left / right halves" if seat_file is None else "the seats of the webcam demo"
+        print(f"WARNING: this clip has no seat map of its own ({a.sample}_seats.json next to it), so it plays with {whose}. "
+              "If the chairs are somewhere else in it, the words are wrong.", file=sys.stderr, flush=True)  # fmt: skip
     if own:
         print("This is a recording, and the screen says so. Show it to other people only if everyone in it agreed to that. "
               "The consent form of the filming days says those clips are not shown in public.", flush=True)  # fmt: skip
@@ -677,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         if server.poll() is None:
             server.terminate()
             try:
-                server.wait(10)
+                server.wait(30)  # it signs the event log first, and that reads every picture of the run
             except subprocess.TimeoutExpired:
                 server.kill()
         messages.join(1)
