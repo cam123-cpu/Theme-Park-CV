@@ -24,8 +24,8 @@ log = logging.getLogger(__name__)
 
 VISION_SETUP_INSTRUCTIONS = (
     "Video mode needs the vision pipeline (backend/app/vision) and its model weights. "
-    "Install onnxruntime (pip install onnxruntime) and run `python scripts/download_models.py` "
-    "from the repo root, then restart the backend. Simulator mode works without them."
+    "From the repo root, run scripts/setup.sh again (Windows: scripts\\setup.ps1): it installs onnxruntime and "
+    "runs scripts/download_models.py. Then restart the backend. Simulator mode works without them."
 )
 
 
