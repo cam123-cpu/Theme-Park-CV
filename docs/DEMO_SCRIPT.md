@@ -8,8 +8,8 @@ also your second backup if the webcam fails.
 **Before:** run `scripts/run_bench.sh`, load your seat map, and rehearse every row twice with the real chairs, light and people.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
-Everyone on camera has signed consent that also covers this: being shown live on a screen, and the small pictures that the
-demo saves on this laptop.
+Everyone on camera has signed consent that also covers this: being shown live on a screen, the small pictures that the
+demo saves on this laptop, and the backup clip.
 Plug the laptop in. The demo page keeps its screen on while the page is in front, but a browser may stop doing that on a low
 battery.
 While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
@@ -32,7 +32,8 @@ tells you which rows to show, and what is still to do. For example, it says so w
 since you rehearsed. The day before, stop pulling new code and swapping models: every change means rehearsing again.
 
 **After the demo:** press Ctrl+C in every window, then run `python3 scripts/delete_pictures.py`. It deletes the pictures that the
-demo saved, and refuses while a copy of the app is still running.
+demo saved, and refuses while a copy of the app is still running. Then delete the backup clip, as the consent form promises:
+`data/footage/backup.mp4`. Only this file, not the folder: the clips of the filming days are in it too.
 
 | # | Do | The seat should show | Say |
 |---|---|---|---|

@@ -250,16 +250,59 @@ def test_a_day_of_only_record_py_clips_says_so_instead_of_importing_nothing(fold
     monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
     assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
     said = capsys.readouterr()
-    assert "no clip of day 1 has its seat map next to it" in said.err and "docs/OWN_FOOTAGE.md" in said.err
+    assert "no clip of day 1 has a seat map of film_day.py" in said.err and "docs/OWN_FOOTAGE.md" in said.err
     assert "If film_day.py filmed that day, also copy the ..._seats.json files." in said.err
     assert said.out.count("Skipped ") == 2 and "Imported" not in said.out
     assert (film_day.bench.REPO / "docs" / "OWN_FOOTAGE.md").is_file()
 
 
-def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monkeypatch, capsys):
+def by_hand(setup: int) -> None:
+    """The seat map of this setup as training/label_tool/seats.html saves it: without a filming date."""
+    path = film_day.seats_path(1, setup)
+    note = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({k: note[k] for k in ("width", "height", "seats")}), encoding="utf-8")
+
+
+def test_clips_with_a_seat_map_drawn_by_hand_are_left_to_import_by_hand(folder, monkeypatch, capsys):
+    """Filmed with a phone in an emergency. It said "damaged. Film that setup again", and imported nothing of the day."""
     answers(monkeypatch)
     film(1)
-    film_day.seats_path(1, 1).write_text("{}")
+    film(1, setup=2)
+    by_hand(1)
+    capsys.readouterr()
+    commands = film_day.import_commands(1, "c1", "mock-seat")
+    assert sorted(Path(c[2]).name for c in commands) == sorted(f"day1_setup02_{shot}.mp4" for shot in film_day.SHOTS)
+    out = capsys.readouterr().out
+    assert out.count("day1_setup01_seats.json has no filming date, so film_day.py did not make it.") == len(film_day.SHOTS)
+    assert "Import the clip by hand (docs/OWN_FOOTAGE.md)." in out and "damaged" not in out
+
+    by_hand(2)
+    monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
+    assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
+    assert "no clip of day 1 has a seat map of film_day.py" in capsys.readouterr().err
+
+
+def test_filming_stops_at_a_seat_map_without_a_date_and_says_what_to_do(folder, monkeypatch, capsys):
+    """Nobody can tell whether those clips are from today too, and one real day in two splits spoils the test."""
+    answers(monkeypatch)
+    film(1)
+    by_hand(1)
+    capsys.readouterr()
+    for day, setup in ((2, 1), (1, 1)):
+        assert film_day.main(["film", "--day", str(day), "--setup", str(setup)]) == 1
+        said = capsys.readouterr().err
+        assert "day1_setup01_seats.json has no filming date, so film_day.py did not make it. Move it to another folder" in said
+        assert "damaged" not in said
+    assert not film_day.seats_path(2, 1).exists()
+
+
+@pytest.mark.parametrize("left", [
+    "{}", '{"seats": ', '{"seats": {}, "filmed_on": "2026-12-26"}', '{"seats": {"S1": [[0, 0]]}, "filmed_on": "yesterday"}'
+])  # fmt: skip
+def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monkeypatch, capsys, left):
+    answers(monkeypatch)
+    film(1)
+    film_day.seats_path(1, 1).write_text(left, encoding="utf-8")
     monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
     assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
     assert "damaged" in capsys.readouterr().err

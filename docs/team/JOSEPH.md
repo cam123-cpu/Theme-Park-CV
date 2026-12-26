@@ -119,11 +119,11 @@ has none. Bring a jacket or hoodie and a bag to every filming day.
 
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
+.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
 ```
 It skips a clip when the `..._seats.json` file of its setup is not next to it, and says so. If `film_day.py` filmed that
-setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, import it by hand
-(`docs/OWN_FOOTAGE.md`).
+setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, or with a phone (its seat map
+was drawn by hand and has no date), import it by hand (`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
 the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
 with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
@@ -134,6 +134,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
 - Pick three filming days, and who brings the chairs, bars, belts and tripod.
+- Be there on all three days with your laptop and the webcam: the clips are filmed with them.
 
 ### Step 4. When Cam sends models
 1. Put the model files in the `models/` folder. Never commit them.
@@ -151,10 +152,11 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
-   **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say in how many checks the screen was
-   right, and in how many it was dangerous (it looked fine while it was not, even if only for a moment). You may tell other
-   people that line, always the whole line. If it lists something under **NOT CHECKED** (a model that did not load, clips that
-   are missing), get that right first, or say it too.
+   **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one
+   passed its gate, Cam's pull request for it is merged and you pulled it. Before that, the app still uses other limits than at
+   the demo. The last lines say in how many checks the screen was right, and in how many it was dangerous (it looked fine while
+   it was not, even if only for a moment). You may tell other people that line, always the whole line. If it lists something
+   under **NOT CHECKED** (a model that did not load, clips that are missing), get that right first, or say it too.
 4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
    and its number):
 ```bash

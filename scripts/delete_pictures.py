@@ -8,7 +8,8 @@ uploads in Demo controls in data/uploads. This shows what is there, asks, and de
 the app is still running, also the backup simulator: that copy keeps the file open and can go on showing the pictures,
 although the file looks gone.
 
-Not touched: the filmed clips in data/footage, the seat map, the models and the keys.
+Not touched: the filmed clips in data/footage, the seat map, the models and the keys. It names the backup clip, because
+the people in it were told that it is deleted after the demo.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 FOOTAGE = REPO / "data" / "footage"
+BACKUP = "backup.mp4"  # the clip for demo day, see scripts/record.py
 UPLOADED = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}-")  # how the app names an upload; other files there are not its own
 COMMAND = f"{'python' if sys.platform == 'win32' else 'python3'} scripts/delete_pictures.py"
 STILL_OPEN = (
@@ -162,7 +164,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if other := in_folder(folder)[1]:
         print(f"Not touched: {some(len(other), 'file')} in {folder} that the demo did not put there.")
-    filmed = [p for p in FOOTAGE.iterdir() if p.suffix.lower() in (".mp4", ".mov")] if FOOTAGE.is_dir() else []
+    if (FOOTAGE / BACKUP).is_file():
+        print(f"Still there: the backup clip {FOOTAGE / BACKUP}. After the demo, delete this file too.")
+    clips = [p for p in FOOTAGE.iterdir() if p.suffix.lower() in (".mp4", ".mov")] if FOOTAGE.is_dir() else []
+    filmed = [p for p in clips if p.name != BACKUP]
     if filmed:
         print(f"Not touched: {some(len(filmed), 'filmed clip')} in {FOOTAGE}. Delete those when the consent form says so.")
     return 0

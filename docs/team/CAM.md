@@ -176,8 +176,12 @@ merged.
    add `train_all.py --draw`, which draws every set that is not there yet. Expect about half an hour (estimated from drawing
    300 pictures of each kind).
 3. **Count our own pictures and the public ones separately.** Today one public picture that is no longer online stops the
-   whole training and sends you to Ryan's zip, which never holds it. Leave a public picture that cannot be fetched out, print
-   how many, and do not change Ryan's lists in `training/data/` for it. A missing picture of our own must still stop.
+   whole training and sends you to Ryan's zip, which never holds it. Three programs stop: the check of `train_all.py`, each
+   trainer (`require_files`), and the safety gate of task 12 (`require_gate_data`). All three read the count of `load_real()` in
+   `training/train/common.py`, so change it there: leave a public picture that cannot be fetched out, and print how many. What
+   must still stop everywhere: a missing picture of our own, and a missing `val` or `test` picture whose label a person
+   confirmed. `dedupe_split.py` may mark pictures on your computer, but never commit a change to Ryan's lists in
+   `training/data/`.
 4. **Let the final test finish.** Ryan's day 3 changes the lists. `--resume <run> --final-test` then scores `val` a second time
    under the same report name and stops with "choose another --name". Do not score `val` again for finished models.
 5. **Say PASSED or NOT PASSED.** With `--write-gate` only `eval_belt.py` prints it. Make it the last line of all three. For
@@ -196,8 +200,9 @@ merged.
    seat stricter. It is not "treated as missing".
 
 **Done when:** in a fresh clone with the public pictures rebuilt and one of them deleted, `train_all.py --draw` and then
-`train_all.py --check-only` end with "Ready to train: restraint, belt, phone"; a lap-bar model that always says open is
-NOT PASSED; and points 2 to 8 each have a test. Joseph also has a list of smaller points from earlier reviews. Ask for it.
+`train_all.py --check-only` end with "Ready to train: restraint, belt, phone", and neither a trainer nor a gate command of task 12
+stops because of that picture; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. Joseph
+also has a list of smaller points from earlier reviews. Ask for it.
 
 ## Stage C: real footage
 
@@ -212,8 +217,8 @@ NOT PASSED; and points 2 to 8 each have a test. Joseph also has a list of smalle
    `data/train/`. An image that was excluded since the last zip (someone withdrew their consent) is then gone here too.
 4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
    Until task 14 is done, that count includes the public pictures of task 5, which are not in Ryan's zip.
-   `training/data/check_data.py` counts ours alone ("Missing on disk: 0 of our images"), and `--tasks belt` trains the belt
-   without any public pictures.
+   `training/data/check_data.py` counts ours alone ("Missing on disk: 0 of our images"). After point 2 of task 14 (or if you
+   still have the drawn pictures in `data/synth/belt/t3_b1`), `--tasks belt` trains the belt without any public pictures.
 
 **Before the first real training (new on 2026-12-25):** your pull request 44 must be merged. Its trainers write down which
 pictures a model has seen (`seen.json`). A model trained without that list can never get a gate, so it would have to be
@@ -247,13 +252,17 @@ the final test and the gate step refuse the run, and you must train again.
 2. Run `train_all.py --resume <run> --final-test` one time. `<run>` is the name of the run you chose, like
    `t4_20270110_153000`, without anything behind it.
    Without `--resume` it trains new models and tests those, not the ones you chose.
+   If the models you chose come from different runs, run it once per run and name only what you chose from that run, for example
+   `--resume <run A> --final-test --tasks restraint` and `--resume <run B> --final-test --tasks belt phone`. Otherwise day 3 is
+   also used up for models you did not choose.
 3. Write the real numbers in the model cards, good or bad, with image counts.
 
 **Done when:** the numbers are in a pull request. If you change a model after this, we need a new test day.
 
 ### Task 12. The safety gate
 **Why:** the app will not say "closed" or "buckled" until a model earns it.
-1. Run these three, with the name of your final run in place of `<run>`. They fill in `gate.json`. **Never edit it by hand.**
+1. Run these three, with the name of your final run in place of `<run>` (it can be another run in each line). They fill in
+   `gate.json`. **Never edit it by hand.**
 ```bash
 training/.venv/bin/python training/eval/eval_restraint.py --model data/runs/<run>_r3_hardneg/restraint_classifier.onnx --name gate_restraint --split test --write-gate
 ```
@@ -268,8 +277,11 @@ training/.venv/bin/python training/eval/eval_phone.py --model data/runs/<run>_ph
 2. If a gate passes, add the file's size and hash to `model_table.py` and tell Joseph in the pull request: this one needs an
    extra careful review.
 3. If it fails, say so. The demo still works: the bench screen shows raw readings either way.
+4. Put the three final model files on the private drive, also when a gate failed, and tell Joseph that they are final. Joseph
+   then plays the clips of day 3 through the demo, one time, and that number is the one we tell people. It must be the same
+   files and the same limits as at the demo, so Joseph waits until your pull request of step 2 is merged, if there is one.
 
-**Done when:** the model cards say passed or not passed for each model, with the numbers.
+**Done when:** the model cards say passed or not passed for each model, with the numbers, and Joseph has the final files.
 
 ## Stage D: after the demo
 

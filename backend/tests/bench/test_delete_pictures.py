@@ -21,6 +21,7 @@ from app.storage.db import Database
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 import delete_pictures as dp  # noqa: E402
+import record  # noqa: E402
 
 UPLOAD = "20261226-101500-0a1b2c3d-queue.mp4"
 
@@ -70,6 +71,23 @@ def test_yes_deletes_the_log_and_the_uploads_and_nothing_else(data, monkeypatch,
     assert f"No saved pictures in {data / 'ctd.sqlite3'} and no uploaded clips in {data / 'uploads'}" in said
     assert "press Ctrl+C in every window that runs it" in said and "Deleted" not in said
     assert "ctd.sqlite3" not in files(data), "looking must not make a new empty log"
+
+
+def test_the_backup_clip_is_named_until_it_is_gone(data, capsys):
+    """The consent form says that it is deleted after the demo. This command may also run after a rehearsal, so it only
+    says so."""
+    assert dp.BACKUP == f"{record.BACKUP}.mp4"
+    clip = data / "footage" / dp.BACKUP
+    clip.write_bytes(b"x")
+    for _ in range(2):  # also when there is nothing else to delete any more
+        assert dp.main(["--yes"]) == 0
+        said = capsys.readouterr().out
+        assert f"Still there: the backup clip {clip}. After the demo, delete this file too." in said
+        assert "Not touched: 1 filmed clip in" in said, "the backup clip is not one of the filming days"
+        assert clip.is_file()
+    clip.unlink()
+    assert dp.main(["--yes"]) == 0
+    assert "Still there" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("what", ["", "y", "no", "yes please", EOFError, KeyboardInterrupt])

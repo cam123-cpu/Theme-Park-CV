@@ -46,11 +46,12 @@ elif args[:2] == ["-m", "venv"]:
 elif args[:1] == ["-m"]:
     here = os.path.dirname(os.path.dirname(wrapper))  # the .venv folder
     with open(os.path.join(here, "calls"), "a") as f:
-        f.write(" ".join(args[1:3]) + chr(10))
-    no_pip = os.path.join(here, "no-pip")
-    if args[1] == "ensurepip" and not os.path.exists(os.path.join(here, "ensurepip-fails")):
-        os.unlink(no_pip)
-    elif os.path.exists(no_pip):
+        f.write(" ".join(args[1:4]) + chr(10))
+    has = lambda name: os.path.exists(os.path.join(here, name))
+    if args[1] == "ensurepip" and not has("ensurepip-fails"):
+        for name in filter(has, ("no-pip", "half-pip")):
+            os.unlink(os.path.join(here, name))
+    elif has("no-pip") or (has("half-pip") and args[2] == "install"):  # half unpacked: "pip --version" already works
         sys.exit("No module named pip")
 """
 
@@ -289,23 +290,24 @@ HALF_MADE = "the .venv folder here is only half made"
 
 
 @needs_bash
-def test_a_setup_that_was_stopped_halfway_is_finished_by_the_next_run(box):
+@pytest.mark.parametrize("left", ["no-pip", "half-pip"])
+def test_a_setup_that_was_stopped_halfway_is_finished_by_the_next_run(box, left):
     """Before, every later run said "No module named pip" and "pip install failed (offline? hash mismatch?)"."""
     mark = box.venv((3, 13))
-    (box.repo / ".venv" / "no-pip").touch()
+    (box.repo / ".venv" / left).touch()
     (box.repo / "backend").mkdir()
     (box.repo / "backend" / "requirements.lock").write_text("x==1\n", encoding="utf-8")
     out = box.run("ensure_venv; ensure_backend_deps")
     assert out.returncode == 0, out.stderr
-    assert f"{HALF_MADE} (no pip in it): finishing it" in out.stdout and "failed" not in out.stderr
+    assert f"{HALF_MADE} (no working pip in it): finishing it" in out.stdout and "failed" not in out.stderr
     calls = (box.repo / ".venv" / "calls").read_text(encoding="utf-8").splitlines()
-    assert calls == ["pip --version", "ensurepip --upgrade", "pip --version", "pip install"]
+    assert calls == ["pip install --help", "ensurepip --upgrade --default-pip", "pip install --help", "pip install --require-hashes"]
     assert mark.exists()
 
     (box.repo / ".venv" / "calls").unlink()
     out = box.run("ensure_venv; ensure_pip")  # with pip in it: one quick look and no word about it
     assert (out.returncode, out.stdout) == (0, "")
-    assert (box.repo / ".venv" / "calls").read_text(encoding="utf-8") == "pip --version\n"
+    assert (box.repo / ".venv" / "calls").read_text(encoding="utf-8") == "pip install --help\n"
 
 
 @needs_bash
@@ -320,15 +322,16 @@ def test_a_half_made_venv_that_cannot_be_finished_says_what_to_do(box):
 
 
 @needs_pwsh
+@pytest.mark.parametrize("left", ["no-pip", "half-pip"])
 @pytest.mark.parametrize("ensurepip_works", [True, False])
-def test_the_windows_setup_finishes_a_half_made_venv_too(box, ensurepip_works):
+def test_the_windows_setup_finishes_a_half_made_venv_too(box, ensurepip_works, left):
     box.venv((3, 13))
-    (box.repo / ".venv" / "no-pip").touch()
+    (box.repo / ".venv" / left).touch()
     if not ensurepip_works:
         (box.repo / ".venv" / "ensurepip-fails").touch()
     out = box.run_ps("Confirm-Pip (Get-VenvPython); Write-Host went on")
     assert (out.returncode, "went on" in out.stdout) == ((0, True) if ensurepip_works else (1, False)), out.stdout
-    assert f"{HALF_MADE} (no pip in it): finishing it" in out.stdout
+    assert f"{HALF_MADE} (no working pip in it): finishing it" in out.stdout
     assert ("Delete the .venv folder, then run this again." in out.stdout) != ensurepip_works
     assert "Confirm-Pip $Py\n    if ($useLock) {" in COMMON_PS1.read_text(encoding="utf-8")  # right before the install
 

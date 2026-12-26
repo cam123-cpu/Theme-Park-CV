@@ -1,7 +1,7 @@
 """Films every training clip of one setup in order, then imports a whole day with the right labels.
 
     .venv/bin/python scripts/film_day.py film --day 1 --setup 1
-    .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
+    .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
 
 (Windows: .venv\\Scripts\\python.) One "setup" is the same people, clothes and light. Stop the demo first and draw the
 seats in it before you film. It films the camera the demo last used, and refuses when the seats do not fit that
@@ -53,15 +53,22 @@ def seats_path(day: int, setup: int) -> Path:
     return record.FOLDER / f"day{day}_setup{setup:02d}_seats.json"
 
 
+class NoDate(ValueError):
+    """A seat map that somebody drew by hand for a clip from another camera (training/label_tool/seats.html)."""
+
+
 def read_note(path: Path) -> dict:
     """The seat map of one setup plus its filming date. (The caller makes sure the file is there.)"""
     try:
         note = json.loads(path.read_text(encoding="utf-8"))
-        datetime.date.fromisoformat(note["filmed_on"])
         if not note["seats"]:
             raise ValueError
+        if "filmed_on" in note:
+            datetime.date.fromisoformat(note["filmed_on"])
     except (OSError, ValueError, KeyError, TypeError):
         raise ValueError(f"{path} is damaged. Film that setup again under a new setup number") from None
+    if "filmed_on" not in note:  # without it nobody can tell whether one real day ends up in two splits
+        raise NoDate(f"{path} has no filming date, so film_day.py did not make it. Move it to another folder")
     return note
 
 
@@ -190,16 +197,22 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
             print(f"Skipped {path.name}: {seats.name} is not next to it. If film_day.py filmed this setup, copy that file "
                   "from where the clip came from. If record.py filmed the clip, import it by hand.")  # fmt: skip
             continue
+        try:
+            filmed_on = read_note(seats)["filmed_on"]
+        except NoDate:
+            print(f"Skipped {path.name}: {seats.name} has no filming date, so film_day.py did not make it. Import the clip by "
+                  "hand (docs/OWN_FOOTAGE.md).")  # fmt: skip
+            continue
         out.append([
             sys.executable, str(bench.REPO / "training" / "data" / "import_footage.py"), str(path),
-            "--seats", str(seats), "--ride", ride, "--day", read_note(seats)["filmed_on"], "--camera", "cam1",
+            "--seats", str(seats), "--ride", ride, "--day", filmed_on, "--camera", "cam1",
             "--split", SPLIT[day], "--consent-ref", consent_ref,
             "--fps", str(1 / every),
             *suggestion(m),
             *(["--no-phone"] if no_phone else []),
         ])  # fmt: skip
     if not out:
-        raise ValueError(f"no clip of day {day} has its seat map next to it. If film_day.py filmed that day, also copy the "
+        raise ValueError(f"no clip of day {day} has a seat map of film_day.py. If film_day.py filmed that day, also copy the "
                          "..._seats.json files. If not, import the clips by hand (docs/OWN_FOOTAGE.md)")  # fmt: skip
     return out
 

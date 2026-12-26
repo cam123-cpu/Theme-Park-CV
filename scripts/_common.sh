@@ -96,13 +96,15 @@ ensure_venv() {
   "$VPY" -m pip install --upgrade pip >/dev/null 2>&1 || warn "pip upgrade failed (continuing)"
 }
 
-# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip. Every later run then failed at
-# "pip install" and blamed the internet.
+# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip, or with a part of it. Every later run
+# then failed at "pip install" and blamed the internet. "pip --version" already works when a part is missing; the help
+# of "pip install" loads the code that installs.
+pip_works() { "$VPY" -m pip install --help >/dev/null 2>&1; }
 ensure_pip() {
-  "$VPY" -m pip --version >/dev/null 2>&1 && return 0
-  info "the .venv folder here is only half made (no pip in it): finishing it"
+  pip_works && return 0
+  info "the .venv folder here is only half made (no working pip in it): finishing it"
   "$VPY" -m ensurepip --upgrade --default-pip >/dev/null 2>&1 || true
-  "$VPY" -m pip --version >/dev/null 2>&1 \
+  pip_works \
     || die "the .venv folder here is only half made. Delete it (rm -rf .venv), then run this again."
 }
 
