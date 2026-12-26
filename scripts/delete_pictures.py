@@ -80,31 +80,29 @@ def some(n: int, one: str) -> str:
     return f"{n:,} {one}{'' if n == 1 else 's'}"
 
 
+def in_folder(folder: Path) -> tuple[list[Path], list[Path]]:
+    """The clips that somebody uploaded, and the files there that the demo did not put there."""
+    files = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
+    return [p for p in files if UPLOADED.match(p.name)], [p for p in files if not UPLOADED.match(p.name)]
+
+
 def saved_line() -> str | None:
-    """For the launcher, when the demo stops: how many pictures are on this computer now. None when there are none."""
+    """For the launcher, when the demo stops: what is on this computer now. None when there is nothing."""
     db = database()
     try:
         pictures = count(db)[0] if db.is_file() else 0
-        kept = size(parts(db))
+        uploads = in_folder(upload_folder())[0]
+        kept = size([*(parts(db) if pictures else ()), *uploads])
     except (sqlite3.Error, OSError):
         return None
-    if not pictures:
-        return None
-    return f"Saved on this computer: {some(pictures, 'picture')} of what the camera saw ({kept}). To delete them: {COMMAND}"
+    what = [f"{some(pictures, 'picture')} of what the camera saw"] if pictures else []
+    what += [f"{some(len(uploads), 'uploaded clip')}, not blurred"] if uploads else []
+    return f"Saved on this computer: {' and '.join(what)} ({kept}). To delete them: {COMMAND}" if what else None
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--yes", action="store_true", help="delete without asking")
-    a = ap.parse_args(argv)
-
-    db, folder = database(), upload_folder()
-    inside_folder = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
-    uploads = [p for p in inside_folder if UPLOADED.match(p.name)]
-    if in_use(db):
-        print(STILL_OPEN, file=sys.stderr)
-        return 1
-    found = []
+def look(db: Path, folder: Path) -> tuple[list[str], list[Path]]:
+    """What there is to delete: the lines that say so, and the files."""
+    uploads, found = in_folder(folder)[0], []
     if parts(db):
         try:
             pictures, runs = count(db) if db.is_file() else (0, 0)
@@ -115,9 +113,23 @@ def main(argv: list[str] | None = None) -> int:
     if uploads:
         names = ", ".join(p.name for p in uploads[:5]) + (f" and {len(uploads) - 5} more" if len(uploads) > 5 else "")
         found.append(f"  {some(len(uploads), 'uploaded clip')}, not blurred: {names} in {folder} ({size(uploads)})")
+    # The database itself last: if something goes wrong before, the next run still finds and names it.
+    return found, [*uploads, *reversed(parts(db))]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--yes", action="store_true", help="delete without asking")
+    a = ap.parse_args(argv)
+
+    db, folder = database(), upload_folder()
+    if in_use(db):
+        print(STILL_OPEN, file=sys.stderr)
+        return 1
+    found, files = look(db, folder)
     if found:
         print("The demo has saved on this computer:", *found, sep="\n")
-        if not a.yes:
+        while not a.yes:
             try:
                 answer = input("Type yes to delete all of it for good: ")
             except (EOFError, KeyboardInterrupt):
@@ -129,8 +141,12 @@ def main(argv: list[str] | None = None) -> int:
             if in_use(db):  # started while the question stood there
                 print(STILL_OPEN, file=sys.stderr)
                 return 1
-        # The database itself last: if something goes wrong before, the next run still finds and names it.
-        for p in [*uploads, *reversed(parts(db))]:
+            shown = found
+            found, files = look(db, folder)
+            if not found or found == shown:
+                break
+            print("The demo ran again in the meantime. Now there is:", *found, sep="\n")  # so "yes" was not about this
+        for p in files:
             try:
                 p.unlink()
             except FileNotFoundError:
@@ -140,10 +156,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         print("Deleted.")
     else:
-        print("The demo has saved no pictures on this computer.")
+        # Only what is in these two places: a copy of the app that lost its file (somebody deleted it by hand) still has it.
+        print(f"No saved pictures in {db} and no uploaded clips in {folder}. If a copy of the app still runs, it can hold "
+              "some: press Ctrl+C in every window that runs it, then run this again.")  # fmt: skip
 
-    if other := len(inside_folder) - len(uploads):
-        print(f"Not touched: {some(other, 'file')} in {folder} that the demo did not put there.")
+    if other := in_folder(folder)[1]:
+        print(f"Not touched: {some(len(other), 'file')} in {folder} that the demo did not put there.")
     filmed = [p for p in FOOTAGE.iterdir() if p.suffix.lower() in (".mp4", ".mov")] if FOOTAGE.is_dir() else []
     if filmed:
         print(f"Not touched: {some(len(filmed), 'filmed clip')} in {FOOTAGE}. Delete those when the consent form says so.")

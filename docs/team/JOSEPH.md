@@ -227,13 +227,14 @@ too, in `data/uploads`, and is not blurred at all.
 them. The consent form of the filming days promises the opposite ("not shown in public"), so it does not cover the demo
 until Ryan has added a line for it.
 
-When you stop the demo, Terminal says how many pictures there are. To delete them all, together with the event log and the
-uploads:
+When you stop the demo, Terminal says how many pictures and uploaded clips there are. To delete them all, together with the
+event log:
 ```bash
 python3 scripts/delete_pictures.py
 ```
 (Windows: `python scripts\delete_pictures.py`.) It shows what it found and asks first. While a copy of the app still runs,
-also the backup simulator, it deletes nothing and says so: that copy would keep the pictures.
+also the backup simulator, it deletes nothing and says so: that copy would keep the pictures. Do not delete
+`data/ctd.sqlite3` by hand: a copy that still runs keeps the pictures then, and nothing can notice it.
 
 **Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
 your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder

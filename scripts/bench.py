@@ -682,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         if server.poll() is None:
             server.terminate()
             try:
-                server.wait(10)
+                server.wait(30)  # it signs the event log first, and that reads every picture of the run
             except subprocess.TimeoutExpired:
                 server.kill()
         messages.join(1)
