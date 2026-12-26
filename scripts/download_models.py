@@ -1,9 +1,9 @@
 """Download and verify ClearToDispatch model weights into models/.
 
-    python scripts/download_models.py            # YOLOX-Nano ONNX (default, ~3.7 MB)
-    python scripts/download_models.py --all      # + YOLOX-S ONNX (~36 MB) + MediaPipe pose lite (~5.8 MB)
-    python scripts/download_models.py --only pose_landmarker_lite.task
-    python scripts/download_models.py --check    # verify what is present, download nothing
+    .venv/bin/python scripts/download_models.py            # YOLOX-Nano ONNX (default, ~3.7 MB)
+    .venv/bin/python scripts/download_models.py --all      # + YOLOX-S ONNX (~36 MB) + MediaPipe pose lite (~5.8 MB)
+    .venv/bin/python scripts/download_models.py --only pose_landmarker_lite.task
+    .venv/bin/python scripts/download_models.py --check    # verify what is present, download nothing
 
 Every file is checked against a pinned size and full SHA-256 (table:
 backend/app/vision/model_table.py, shared with the app, which refuses unverified

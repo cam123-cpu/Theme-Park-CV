@@ -108,9 +108,18 @@ log = logging.getLogger(__name__)
 PHONE_CLASSIFIER_LABEL = "cell phone"
 
 
+def _own_score(phone_classifier, crop: np.ndarray) -> float | None:
+    """The classifier's own P(phone) for this crop, or None. It costs one more look (about 1 ms)."""
+    try:
+        p = float(phone_classifier.phone_probability(crop))
+    except Exception:  # only for display: never worth more than "no score"
+        return None
+    return p if 0.0 <= p <= 1.0 else None  # also None for NaN, "could not judge"
+
+
 def detect_articles_in_crops(
     detector: Detector, frame: np.ndarray, regions: list[tuple[str, BoxT]], phone_classifier=_AUTO,
-    unread: set[str] | None = None,
+    unread: set[str] | None = None, scores: dict[str, float] | None = None,
 ) -> list[Detection]:
     """Article-class detections (no persons) inside the crops, in frame coordinates.
 
@@ -121,6 +130,9 @@ def detect_articles_in_crops(
 
     "The classifier could not judge this crop" is not "no phone": the ids of those regions are added
     to ``unread``, so the caller can block on them.
+
+    ``scores`` receives the classifier's own score for each region it judged. FOR DISPLAY ONLY: a score below the
+    classifier's limit adds no detection, but the bench screen may then not say a plain "No phone detected".
     """
     if phone_classifier is _AUTO:
         from .phone_classifier import get_phone_classifier
@@ -148,6 +160,8 @@ def detect_articles_in_crops(
                 conf, failed = None, True
             if failed and unread is not None:
                 unread.add(rid)
+            if not failed and scores is not None and (raw := _own_score(phone_classifier, crop)) is not None:
+                scores[rid] = raw
             if conf is not None:
                 box = (float(ix1), float(iy1), float(min(ix2, w)), float(min(iy2, h)))
                 out.append(Detection(PHONE_CLASSIFIER_LABEL, -1, float(conf), box))

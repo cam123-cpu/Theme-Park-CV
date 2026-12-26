@@ -393,7 +393,7 @@ occupancy or a posture capped at 0.6, up to 2 per cycle. The station still holds
 
 ## 4. Offline behaviour
 * No weights → `UnavailableDetector`: no detections, `health.model_available=false`, error text with
-  `python scripts/download_models.py`. The domain raises `model.health` FAULT. Seats are reported with
+  `.venv/bin/python scripts/download_models.py`. The domain raises `model.health` FAULT. Seats are reported with
   confidence 0.0, never as a confident EMPTY.
 * No `onnxruntime`, corrupt / truncated / unpinned ONNX file → same path (after trying the next verified model),
   with the reason in `error`. Seats are UNKNOWN and the annotated frame is fully pixelated.
