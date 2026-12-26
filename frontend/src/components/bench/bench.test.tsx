@@ -158,6 +158,14 @@ describe("bench readings", () => {
     expect(chair({})).toEqual(none); // an empty chair has no hands
     expect(chair({ unsure: "person overlaps seat" })).toEqual(unseen);
     expect(chair({ unsure: "person overlaps seat", phone_score: 0.85 })).toEqual(maybe);
+    // one hand is hidden, or a helper at this seat was not looked at: a low score speaks only for the hands it saw
+    const some = { ...none, note: "not all hands seen: only the general detector looks for the rest" };
+    expect(at({ ...own(0.1), phone_hands_unseen: true })).toEqual(some);
+    expect(at({ ...own(0.1), phone_hands_unseen: false })).toEqual(none);
+    expect(at({ ...own(0.1), phone_hands_unseen: "true" })).toEqual(none); // only a real yes counts
+    expect(at({ ...own(null), phone_hands_unseen: true })).toEqual(unseen); // nobody's hands were seen
+    expect(at({ ...own(0.85), phone_hands_unseen: true })).toEqual(maybe);
+    expect(at({ phone_gate: null, phone_hands_unseen: true }).note).toContain("no phone model yet");
     // the detector's first box does not count yet, and must not take the model's own score away
     expect(at(own(0.85), [{ ...phone, flags: ["new"] }])).toEqual(maybe);
     // a phone box that comes from the model has a capped score: the higher of the two is the model's own

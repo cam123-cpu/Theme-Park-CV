@@ -136,7 +136,7 @@ def test_the_screen_and_the_app_spell_what_they_share_the_same_way():
     assert f'export const WEBCAM_BACK = "{WEBCAM_BACK_NOTE}";' in code
     parser = (SCREEN.parent.parent / "lib" / "vision.ts").read_text(encoding="utf-8")
     twin = (REPO / "scripts" / "rehearse.py").read_text(encoding="utf-8")
-    only_a_note = {"phone_gate", "phone_not_loaded"}  # small print beside "No phone detected": no word changes
+    only_a_note = {"phone_gate", "phone_not_loaded", "phone_hands_unseen"}  # small print beside "No phone detected": no word changes
     for field in SeatReadings.model_fields:  # every field the app sends is read by the screen and by its twin
         assert f"v.{field}" in parser, field
         assert (f'r.get("{field}")' in twin) == (field not in only_a_note), field

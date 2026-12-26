@@ -349,7 +349,9 @@ the exported ONNX through onnxruntime). Full details, data and metrics: `docs/MO
   positive on a wrist crop where the detector found no phone adds one "cell phone" box (`class_id` -1, the crop
   box) at confidence ≤ 0.6; it never removes or lowers a detector box. It gives its raw score for every wrist crop,
   also where the detector found a phone. The bench screen shows that score (display only, no check reads it): from
-  0.5 up it says "Maybe a phone". It belongs to the seat's rider, or to whoever makes the seat "not sure".
+  0.5 up it says "Maybe a phone". It is the highest score of the hands at the seat: its rider's, and those of everybody
+  else who reaches into it, like a helper at the lap bar. (The riders of the other seats have a line there.) When the
+  model has not looked at both hands of all these people in the last few pictures, the small print says so.
 * A rebuilt model gets a new sha256 → not the pinned file → ungated until re-evaluated and re-pinned.
 
 ## 2. Models and licenses

@@ -1083,9 +1083,11 @@ class SeatReadings(Contract):
     belt_gate: str | None = None
     belt_state: str | None = None
     belt_not_loaded: bool = False
-    # The phone model's own score for this rider's hands. A phone it is sure about is a box in ``tracks``; without
-    # this, a score below its limit would show as a plain "No phone detected".
+    # The phone model's own score for the hands at this seat (the highest one: the rider's, or those of a helper who
+    # reaches into it). A phone it is sure about is a box in ``tracks``; without this, a score below its limit would
+    # show as a plain "No phone detected". ``phone_hands_unseen``: it has not looked at every one of these hands lately.
     phone_score: float | None = None
+    phone_hands_unseen: bool = False
     phone_gate: str | None = None
     phone_not_loaded: bool = False
     blocked: str | None = None  # why this seat cannot be read on this frame; its scores are then left out
