@@ -107,6 +107,14 @@ def default_db_path() -> str:
     return env if env else str(REPO_ROOT / "data" / "ctd.sqlite3")
 
 
+def _digest(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "snapshot_id": row["snapshot_id"],
+        "sha256": hashlib.sha256(str(row["json"]).encode("utf-8")).hexdigest(),
+        "jpeg_sha256": hashlib.sha256(bytes(row["jpeg"])).hexdigest() if row["jpeg"] is not None else None,
+    }
+
+
 class Database:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = str(path) if path is not None else default_db_path()
@@ -127,6 +135,8 @@ class Database:
             if self.path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
                 self._conn.execute("PRAGMA synchronous=NORMAL")
+            # A deleted picture shows people: overwrite it in the file, instead of only marking its space as free.
+            self._conn.execute("PRAGMA secure_delete=ON")
             self._conn.executescript(SCHEMA)
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
             # Tail anchor (M3): the last seq/hash the runtime appended, so truncation of the
@@ -579,20 +589,24 @@ class Database:
             hashlib.sha256(bytes(row["jpeg"])).hexdigest() if row["jpeg"] is not None else None,
         )
 
-    def snapshot_digests(self, run_id: str) -> list[dict[str, Any]]:
-        """Recomputed content hashes of every stored snapshot of a run."""
+    def snapshot_ids(self, run_id: str) -> list[str]:
+        """Ids of the stored snapshots of a run, oldest first. Does not read the pictures."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT snapshot_id, json, jpeg FROM snapshots WHERE run_id=? ORDER BY snapshot_id", (run_id,)
+                "SELECT snapshot_id FROM snapshots WHERE run_id=? ORDER BY created_at, snapshot_id", (run_id,)
             ).fetchall()
-        return [
-            {
-                "snapshot_id": r["snapshot_id"],
-                "sha256": hashlib.sha256(str(r["json"]).encode("utf-8")).hexdigest(),
-                "jpeg_sha256": hashlib.sha256(bytes(r["jpeg"])).hexdigest() if r["jpeg"] is not None else None,
-            }
-            for r in rows
-        ]
+        return [r["snapshot_id"] for r in rows]
+
+    def snapshot_digests(self, run_id: str, snapshot_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        """Recomputed content hashes of the stored snapshots of a run: of all, or only of ``snapshot_ids``.
+
+        Hashed one by one while reading: the pictures of a whole day do not fit in memory."""
+        sql = "SELECT snapshot_id, json, jpeg FROM snapshots WHERE run_id=?"
+        with self._lock:
+            if snapshot_ids is None:
+                return [_digest(r) for r in self._conn.execute(f"{sql} ORDER BY snapshot_id", (run_id,))]
+            found = (self._conn.execute(f"{sql} AND snapshot_id=?", (run_id, i)).fetchone() for i in snapshot_ids)
+            return [_digest(r) for r in found if r is not None]
 
     def delete_snapshots(self, run_id: str, snapshot_ids: list[str]) -> int:
         """Delete snapshot rows (callers must first record the removal in the audit chain)."""
