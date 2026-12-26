@@ -71,9 +71,9 @@ If your Mac asks whether Terminal may access the Downloads folder, say yes (**Al
 It remembers the seats. Do this again whenever the camera moves.
 
 **Then check the camera itself, once.** Leave both chairs empty for a minute, with the light you will have at the demo,
-and watch the screen. It must never say **FAULT, Camera fault**. If it does and Terminal says "the webcam keeps sending the
-same picture" or "it repeats its pictures", this camera sends too few new pictures while nothing moves. Give it more light,
-or use another camera with `--camera 1`.
+and watch the screen. It must never say **FAULT, Camera fault**. If it does, look at Terminal. "the webcam keeps sending the
+same picture" or "its picture is too slow for this demo" means that this camera sends too few new pictures while nothing
+moves, or stops again and again. Give it more light, or use another camera with `--camera 1`.
 
 ### Phones: try the larger detector
 ```bash
@@ -177,7 +177,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, look at Terminal: see the next two rows |
 | Terminal: "webcam 0 was lost ..." or "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself, and Terminal says "webcam 0 is back" when it works. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |
 | Terminal: "the webcam keeps sending the same picture" | The camera sends one still picture: it is paused or frozen. Check the camera itself (wake it, or unplug it and plug it in), or use another camera with `--camera 1` |
-| Terminal: "it repeats its pictures, and fewer than 5 a second are new" | Give the camera more light, or use another one with `--camera 1`. Until then the screen says "Camera fault" |
+| Terminal: "its picture is too slow for this demo" | Give the camera more light, close heavy apps, plug it straight into the computer (no hub), or use another one with `--camera 1`. A phone as webcam needs its cable. Until then the screen says "Camera fault" |
 | A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
 | The webcam fails on demo day | Press Ctrl+C and run `scripts/run_bench.sh --clip backup`. Film that clip beforehand (`docs/DEMO_SCRIPT.md`) |
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |

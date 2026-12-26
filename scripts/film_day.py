@@ -156,6 +156,9 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
     found = sorted(record.FOLDER.glob(f"day{day}_setup*.mp4"))
     if not found:
         raise ValueError(f"there are no clips of day {day} in {record.FOLDER}")
+    if all(path.name.endswith(".part.mp4") for path in found):
+        cut = ", ".join(path.name for path in found)
+        raise ValueError(f"every recording of day {day} was cut off ({cut}). Delete them and film again")
     out = []
     for path in found:
         if path.name.endswith(".part.mp4"):  # Ctrl+C pressed twice, or the computer went off

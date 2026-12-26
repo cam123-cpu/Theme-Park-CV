@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from app.domain.models import CameraStatus
-from app.vision.pipeline import FROZEN_TEXT, SLOW_TEXT, PipelineSettings, VideoSource, _Capture
+from app.vision.pipeline import FROZEN_TEXT, SLOW_TEXT, PipelineSettings, VideoSource, _Capture, cannot_read
 
 GONE = OSError("USB device gone")
 
@@ -157,7 +157,8 @@ def test_the_help_table_quotes_what_terminal_says():
     code = (repo / "backend" / "app" / "vision" / "pipeline.py").read_text(encoding="utf-8")
     for said in ("webcam 0 was lost", "webcam 0 did not open", "Trying again every 2 s.", "webcam 0 is back"):
         assert said in table and said.replace("webcam 0", "webcam %s").replace("2 s.", "%g s.") in code, said
-    assert FROZEN_TEXT in table and SLOW_TEXT.format(5).split(". ")[0] in table
+    assert FROZEN_TEXT in table and SLOW_TEXT.split(":")[0] == "its picture is too slow for this demo"
+    assert table.count(SLOW_TEXT.split(":")[0]) == 2  # in the camera check before the demo, and in the help table
     assert PipelineSettings().webcam_reconnect_s == 2.0
 
 
@@ -380,6 +381,9 @@ def test_a_webcam_that_repeats_one_picture_stops_counting_as_live():
         c.stop()
 
 
+SLOW = "its picture is too slow for this demo"
+
+
 def _watch(change_every_s, seconds=10.0, reads_per_s=30):
     """Reads a webcam that shows a new picture only every ``change_every_s`` and repeats it in between. The time
     is made up, so this is exact and takes no time. Returns the reader and how many pictures really were new."""
@@ -393,7 +397,7 @@ def _watch(change_every_s, seconds=10.0, reads_per_s=30):
             now[0] += 1 / reads_per_s
             return (True, _noise(int(now[0] / change_every_s))) if self.left >= 0 else (False, None)
 
-    c = _Capture("webcam", 0, False, lambda: now[0], 0, 0.0, frozen_after_s=1.0, min_fps=5)
+    c = _Capture("webcam", 0, False, lambda: now[0], 0, 0.0, frozen_after_s=1.0, min_fps=5, stale_after_s=0.5)
     c._loop(Slow(None))
     return c, int(now[0] / change_every_s) + 1
 
@@ -413,15 +417,79 @@ def test_a_picture_that_changes_every_two_seconds_is_called_frozen_in_between(ca
     assert abs(c.seq - really_new) <= 1 and c.frozen
     # it froze 65 times in these 130 seconds: that fills Terminal, so it is said once a minute
     assert len(_warnings(caplog, "the webcam keeps sending the same picture")) == 3
-    assert _warnings(caplog, "it repeats its pictures") == []
+    assert _warnings(caplog, SLOW) == []
 
 
-@pytest.mark.parametrize(("change_every_s", "said"), [(0.9, 1), (0.4, 1), (0.21, 1), (1 / 6, 0), (1 / 15, 0)])
-def test_terminal_says_when_a_camera_repeats_so_much_that_it_is_too_slow(change_every_s, said, caplog):
+@pytest.mark.parametrize(
+    ("change_every_s", "says"),
+    [(0.9, "1.1 new pictures a second, longest wait 0.9 s"), (0.4, "2.5 new"), (0.21, "4."), (1 / 6, ""), (1 / 15, "")],
+)
+def test_terminal_says_when_a_camera_repeats_so_much_that_it_is_too_slow(change_every_s, says, caplog):
     """The screen only says "Camera fault" then, and the camera claims 30 pictures a second."""
     _watch(change_every_s, seconds=50)
-    lines = _warnings(caplog, "it repeats its pictures")
-    assert len(lines) == said and all("fewer than 5 a second are new" in line for line in lines), lines
+    lines = _warnings(caplog, SLOW)
+    assert len(lines) == bool(says) and all(says in line for line in lines), lines
+    assert all("(needed: 5 a second, no wait over 0.5 s). Give it more light" in line for line in lines)
+
+
+def _play(times, caplog, pictures=None):
+    """Reads a webcam whose pictures come at these made-up times, each one new unless ``pictures`` says which it is.
+    Returns the lines about its speed, each with the time at which it was said."""
+    now, n, said = [0.0], [-1], []
+
+    class Timed(Pictures):
+        def read(self):
+            n[0] += 1
+            if n[0] >= len(times):
+                return False, None
+            now[0] = times[n[0]]
+            return True, _noise(pictures[n[0]] if pictures else n[0])
+
+    c = _Capture("webcam", 0, False, lambda: now[0], 0, 0.0, frozen_after_s=1.0, min_fps=5, stale_after_s=0.5)
+    say = c._say
+    c._say = lambda what, at, text: (said.append(at) if what == "slow" and what not in c._said else None, say(what, at, text))
+    c._loop(Timed(None))
+    return [(round(at, 1), line) for at, line in zip(said, _warnings(caplog, SLOW), strict=True)]
+
+
+def _bursts(stop_s, seconds=60):
+    """Ten new pictures at 30 a second, then a stop, again and again."""
+    out, t = [], 0.0
+    while t < seconds:
+        out += [t + i / 30 for i in range(10)]
+        t = out[-1] + stop_s
+    return out
+
+
+@pytest.mark.parametrize(("stop_s", "said"), [(0.3, False), (0.6, True), (0.95, True), (1.5, True)])
+def test_a_camera_that_stops_again_and_again_is_explained(stop_s, said, caplog):
+    """Fast enough on average, but every stop of more than half a second is a "Camera fault" on the screen. Before,
+    Terminal said nothing at all, for as long as it lasted."""
+    lines = _play(_bursts(stop_s), caplog)
+    assert len(lines) == said
+    if said:
+        at, line = lines[0]
+        assert at < 10 and f"longest wait {stop_s:.2g} s" in line
+
+
+def test_a_slow_start_is_not_called_a_slow_camera(caplog):
+    """Many webcams need a second or two to wake up. Advice to buy another camera is wrong then."""
+    waking = [0.0, 0.7, 1.4, 2.1, 2.8]
+    live = [3.0 + i / 30 for i in range(20 * 30)]
+    twice = [*range(5), *(5 + i // 2 for i in range(len(live)))]  # and afterwards it sends every picture twice
+    assert _play(waking + live, caplog, twice) == []
+
+
+@pytest.mark.parametrize(("stops", "said"), [((10, 14), 0), ((10, 14, 17), 1), ((10, 14, 25, 29, 40, 44), 0)])
+def test_only_three_stops_within_ten_seconds_are_worth_a_line(stops, said, caplog):
+    live = [i / 30 for i in range(50 * 30)]
+    assert len(_play([t for t in live if not any(s < t < s + 0.8 for s in stops)], caplog)) == said
+
+
+def test_one_long_stop_is_not_a_slow_camera(caplog):
+    """A laptop that slept for ten minutes, or a camera that hung once for nine seconds."""
+    live = [i / 30 for i in range(5 * 30)]
+    assert _play([*live, *(t + 600 for t in live), *(t + 614 for t in live)], caplog) == []
 
 
 def test_one_pause_is_not_called_a_slow_camera(caplog):
@@ -438,7 +506,7 @@ def test_one_pause_is_not_called_a_slow_camera(caplog):
     c = _Capture("webcam", 0, False, lambda: now[0], 0, 0.0, frozen_after_s=1.0, min_fps=5)
     c._loop(Paused(None))
     assert len(_warnings(caplog, "keeps sending the same picture")) == 1
-    assert _warnings(caplog, "it repeats its pictures") == []
+    assert _warnings(caplog, SLOW) == []
 
 
 def test_the_demo_uses_the_ride_s_own_limit_for_a_slow_camera(ride_config, monkeypatch, fake_detector):
@@ -446,6 +514,7 @@ def test_the_demo_uses_the_ride_s_own_limit_for_a_slow_camera(ride_config, monke
     src = VideoSource(ride_config, "platform_cam_1", "webcam:0", detector=fake_detector(), enable_pose=False)
     try:
         assert src._capture.min_fps == ride_config.system_health.min_fps == 5
+        assert src._capture.stale_after_s == ride_config.system_health.stale_frame_timeout_ms / 1000 == 0.5
     finally:
         src.close()
 
@@ -495,7 +564,67 @@ def test_a_feed_that_moves_only_now_and_then_reads_stale_in_between(ride_config,
     assert len(stale) >= 2 and all(o.seats == [] for o in stale)  # no seat is read from an old picture
 
 
-def test_doubled_pictures_and_flat_pictures_stay_live():
+COVERED = "camera looks covered, or the wall behind is too plain"
+
+
+def _blocks(low, high, size=32):
+    """A picture of squares in two greys: hardly any contrast, and still something to see."""
+    y, x = np.mgrid[:360, :640] // size
+    return np.repeat(np.where((x + y) % 2, high, low).astype(np.uint8)[..., None], 3, axis=2)
+
+
+STUCK = {  # one and the same picture, again and again: what the screen says about it
+    "a closed shutter": (np.zeros((360, 640, 3), np.uint8), "Can't see"),
+    "a covered lens": (np.full((360, 640, 3), 200, np.uint8), "Can't see"),
+    "pointed at a lamp": (np.full((360, 640, 3), 255, np.uint8), "Can't see"),
+    "a dark room": (_blocks(2, 20), "Can't see"),
+    "fine noise": (100 + _noise(1, (360, 640, 3)) % 23, "Can't see"),
+    "a busy scene": (_noise(1, (360, 640, 3)), "Camera fault"),
+    "a grey scene": (_blocks(100, 122), "Camera fault"),
+    "a dim grey scene": (_blocks(45, 66), "Camera fault"),
+    "a grey scene in small parts": (_blocks(100, 122, 12), "Camera fault"),
+}
+
+
+@pytest.mark.parametrize("name", STUCK)
+def test_a_webcam_stuck_on_any_picture_is_never_read_as_live(name, ride_config, monkeypatch, fake_detector):
+    """Before, a stuck picture with little contrast counted as "flat", and "flat" was not the rule the checks use. So the
+    screen went on saying "No person detected" from one old picture, at full speed and without any fault."""
+    picture, says = STUCK[name]
+    monkeypatch.setattr(_Capture, "_make_capture", Pictures(lambda: picture).make)
+    settings = PipelineSettings(max_process_fps=200.0, webcam_frozen_after_s=0.02)
+    src = VideoSource(ride_config, "platform_cam_1", "webcam:0", detector=fake_detector(), settings=settings, enable_pose=False)  # fmt: skip
+    src.stale_timeout_s = 0.05
+    last = {}
+
+    def shown():
+        f = src.next_frame(time.time())
+        if f is None:
+            return None
+        last["health"] = f.observation.health
+        if f.observation.health.status == CameraStatus.STALE:
+            return "Camera fault"
+        blocked = {s.readings.blocked for s in src.latest_overlay.seats}
+        assert len(blocked) == 1 and blocked <= {None, "picture too dark or too bright", COVERED}, blocked
+        return "a reading" if blocked == {None} else "Can't see"
+
+    try:
+        seen, end = [], time.monotonic() + 0.6
+        while time.monotonic() < end:
+            seen.append(shown())
+            time.sleep(0.002)
+        seen = [s for s in seen if s]
+        assert seen[-1] == says, seen
+        if says == "Camera fault":
+            assert last["health"].error == FROZEN_TEXT and seen.count("a reading") == 1  # the very first picture
+        else:
+            assert set(seen) == {"Can't see"} and len(seen) > 5  # it still counts as a camera that works
+        assert cannot_read(picture, settings, ride_config.system_health) == (says == "Can't see")
+    finally:
+        src.close()
+
+
+def test_doubled_pictures_and_covered_pictures_stay_live(ride_config):
     """In low light some webcams send every picture twice: that is not frozen. A covered lens or a closed
     shutter gives one flat picture again and again: the checks further on already say "Can't see" for it."""
     n = [0]
@@ -509,7 +638,8 @@ def test_doubled_pictures_and_flat_pictures_stay_live():
         lambda: np.zeros((48, 64, 3), np.uint8),
         lambda: np.full((48, 64, 3), 200, np.uint8),
     ):
-        c = _Capture("webcam", 0, False, time.monotonic, 2, 0.001, reconnect_s=0.01, frozen_after_s=0.03)
+        c = _Capture("webcam", 0, False, time.monotonic, 2, 0.001, reconnect_s=0.01, frozen_after_s=0.03,
+                     cannot_read=lambda f: cannot_read(f, PipelineSettings(), ride_config.system_health))  # fmt: skip
         c._make_capture = Pictures(picture).make
         c.start()
         try:

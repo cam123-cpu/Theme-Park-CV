@@ -204,6 +204,20 @@ def test_a_recording_that_was_cut_off_is_not_imported_and_does_not_block_the_res
     assert "by hand" not in out
 
 
+def test_a_day_of_only_cut_off_recordings_must_be_filmed_again(folder, monkeypatch, capsys):
+    """Before, it said "Delete it" and then "Import them by hand" about the same files."""
+    clip(folder[0] / "day1_setup01_bar-up_belt-off.part.mp4")
+    clip(folder[0] / "day1_setup01_phone.part.mp4")
+    monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
+    assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
+    said = capsys.readouterr()
+    assert said.err == (
+        "Cannot import: every recording of day 1 was cut off (day1_setup01_bar-up_belt-off.part.mp4, "
+        "day1_setup01_phone.part.mp4). Delete them and film again.\n"
+    )
+    assert said.out == ""
+
+
 def test_a_day_of_only_record_py_clips_says_so_instead_of_importing_nothing(folder, monkeypatch, capsys):
     clip(folder[0] / "day1_setup07_bar-down_belt-off.mp4")
     clip(folder[0] / "day1_setup01_bar-up.mp4")
