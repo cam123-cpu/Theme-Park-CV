@@ -236,6 +236,9 @@ to an honest NOT READY.
 1. Check that everyone signed a consent form. `docs/FILMING.md` is the plan of the day: who sits where, clothes, light.
    Before the first clip, make a list on the private drive: which rider code (R1, R2, ...) belongs to which consent number. Write
    the codes of every setup on the paper log. Without both, nobody can find a person's clips again.
+   **A code belongs to one person for the whole project.** Never give it to somebody else, also not on another day: a new person
+   gets the next free number (R3, R4, ...). R1 and R2 in the setup table of `docs/FILMING.md` only mean "one rider" and "the
+   other". Somebody who comes on two days signs two forms: write both consent numbers in the same row of the list.
 2. **Film with the demo's webcam on Joseph's laptop, not with a phone.** Joseph starts `scripts/film_day.py` ("Filming a whole
    day" in [JOSEPH.md](JOSEPH.md)). It says what to do in every clip, gives the clip its name and keeps the seat map beside it.
    If the camera moves even a little, Joseph draws the seats again and goes on with a new setup number.
@@ -289,8 +292,8 @@ The same with `--day 2`, which goes into `val`. Then Cam trains for the first ti
 ### When somebody takes back their consent
 Our consent form promises that their video is deleted. Do this the same day, in this order. Marking pictures as excluded is
 not enough: the clip would still be there, and the next import would cut new pictures out of it.
-1. Find the rider code (R1, R2, ...) of this consent number in the list on the private drive. Look that code up in the paper log
-   of every filming day: which setups was this person in? Every clip of those setups goes, also when a second person is in it.
+1. Find the row of this consent number in the list on the private drive. It says the person's rider code (R1, R2, ...) and all
+   their consent numbers. Look the code up in the paper log of every filming day: which setups was this person in? Every clip of those setups goes, also when a second person is in it.
 2. Take each of those clips out of the lists with the command from task 13, point 5. **Do this before you delete the clip:** the
    command needs the file. It also deletes the pictures that were cut from it.
 3. Delete the clips themselves (all files that begin with, for example, `day1_setup03_`): from the private drive, from

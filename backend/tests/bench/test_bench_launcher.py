@@ -330,6 +330,24 @@ def test_a_webcam_start_notes_what_it_runs_with(monkeypatch, tmp_path, args, cam
             **bench.setup_now(seat_map), "camera": camera, "better_phones": better_phones}  # fmt: skip
 
 
+def test_a_window_closed_right_after_the_start_still_stops_the_app(monkeypatch, tmp_path):
+    """The app kept running, with the camera, when the window closed before its messages were being read."""
+    from types import SimpleNamespace
+
+    calls = []
+
+    def closed(thread):
+        raise KeyboardInterrupt
+
+    app = SimpleNamespace(poll=lambda: None, terminate=lambda: calls.append("stopped"), wait=lambda *a: 0, stderr=io.BytesIO())
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: app)
+    monkeypatch.setattr(bench.threading.Thread, "start", closed)
+    assert bench.main(["--port", "8997", "--no-browser"]) == 0 and calls == ["stopped"]
+
+
 def test_the_fingerprint_of_the_app_changes_with_its_code_only(monkeypatch, tmp_path):
     monkeypatch.setattr(bench, "REPO", tmp_path)
     monkeypatch.setattr(bench, "THE_APP", ("app", "settings.txt"))

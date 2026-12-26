@@ -658,6 +658,7 @@ class VideoSource:
         self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
         self._hand_scores: dict[str, tuple[float, int]] = {}  # person -> the phone model's own score, and when
         self._wrists: dict[str, tuple[list[tuple[float, float]], int]] = {}  # person -> the wrists in that picture, and when
+        self._both_hands: dict[str, int] = {}  # person -> when it last had both of their hands in that picture
         self._phone_model = _phone_model()
         self.shed_level = 0
         self._proc_ema: float | None = None
@@ -1306,9 +1307,11 @@ class VideoSource:
             self._hand_unread |= unread
             self._hand_scores.pop(region[0], None)
             self._hand_scores.update({pid: (score, fid) for pid, score in scores.items()})
-            wrists = visible_wrists(fresh_pose[region[0]])
-            if region[0] in scores and (len(wrists) == 2 or len(self._wrists_since(region[0], fid)) < 2):
-                self._wrists[region[0]] = (wrists, fid)
+            self._wrists.pop(region[0], None)
+            if region[0] in scores:  # always the hands that this score is about, never those of an older picture
+                self._wrists[region[0]] = (wrists := visible_wrists(fresh_pose[region[0]]), fid)
+                if len(wrists) == 2:
+                    self._both_hands[region[0]] = fid
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
@@ -1316,11 +1319,12 @@ class VideoSource:
         self._hand_rr = {k: v for k, v in self._hand_rr.items() if k in live}
         self._hand_scores = {k: v for k, v in self._hand_scores.items() if k in live}
         self._wrists = {k: v for k, v in self._wrists.items() if k in live}
+        self._both_hands = {k: v for k, v in self._both_hands.items() if k in live}
         self.last_hand_ms = (time.perf_counter() - t0) * 1000.0
         return out
 
     def _wrists_since(self, pid: str, fid: int) -> list[tuple[float, float]]:
-        """The wrists the phone model looked at lately: two when it saw both of them in one picture."""
+        """The wrists that the phone model's last score is about."""
         wrists, at = self._wrists.get(pid, ([], fid))
         return wrists if at >= fid - self.settings.overlay_kp_max_age else []
 
@@ -1339,10 +1343,10 @@ class VideoSource:
         scores = {pid: score for pid, (score, at) in self._hand_scores.items() if at >= oldest}
         people = [t for t in self.person_tracker.live() if t.confirmed and t.time_since_update <= s.overlay_kp_max_age]
         wrists = {t.track_id: self._wrists_since(t.track_id, fid) for t in people}
-        both_seen = {pid for pid, seen in wrists.items() if len(seen) == 2}
+        both_seen = {pid for pid, at in self._both_hands.items() if at >= oldest}
         in_seat = {(pid, sid) for pid, seen in wrists.items() for sid, poly in calib.seat_polygons.items()
                    if any(point_in_polygon(w, poly) for w in seen)}  # fmt: skip
-        placed = {pid for pid, _ in in_seat} & both_seen
+        placed = {pid for pid, _ in in_seat if len(wrists[pid]) == 2}
         others = [t for t in people if t.track_id not in riders.values() and t.track_id not in placed]
         best: dict[str, float] = {}
         unseen: set[str] = set()

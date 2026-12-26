@@ -377,6 +377,27 @@ def test_a_helper_between_the_seats_counts_where_the_hands_are(watch):
         assert {k for k, s in step(8).items() if s.readings.phone_hands_unseen} == {"C1-R1-S1", "C1-R1-S2"}
 
 
+def test_a_hand_that_moves_to_the_other_seat_takes_its_phone_along(watch):
+    """Both hands were in seat 1. Then one is hidden and the other is in seat 2, with a phone: for half a second the
+    phone was shown at seat 1, and seat 2 said a plain "No phone detected"."""
+
+    class Moving(FakePose):
+        moved = False
+
+        def estimate(self, frame_bgr, bbox):
+            points = super().estimate(frame_bgr, bbox)
+            if not self.moved or (bbox[3] - bbox[1]) <= 2 * (bbox[2] - bbox[0]):
+                return points
+            new = {"left_wrist": {"confidence": 0.1}, "right_wrist": {"x": 200.0}}
+            return [k.model_copy(update=new.get(k.name, {})) for k in points]
+
+    pose, model = Moving(), LargeHandPicture(0.1)
+    step = watch([RIDER_A, BETWEEN], pose, model)
+    step(8)
+    pose.moved, model.p = True, 0.85
+    assert [step()["C1-R1-S2"].readings.phone_score for _ in range(8)] == [0.85] * 8
+
+
 def test_a_helper_the_detector_misses_for_a_moment_still_counts(watch):
     people = [RIDER_A, HELPER]
     step = watch(people, model=LargeHandPicture(0.85))
