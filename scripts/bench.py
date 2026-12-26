@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import itertools
 import json
 import math
 import os
@@ -45,6 +46,10 @@ LARGE_DETECTOR = "yolox_s.onnx"
 MAX_ASPECT_DIFF = 0.02
 MAX_SEAT_FILE = 100_000  # bytes; a real one is under 1 kB
 MIN_SEAT_SHARE = 0.005  # of the picture
+MAX_SEAT_OVERLAP = 0.5  # of the smaller seat: more than this, and both boxes are on one chair
+MAX_SEAT_CORNERS = 50
+SHAPES = {"16:9": 16 / 9, "4:3": 4 / 3, "16:10": 16 / 10, "3:2": 3 / 2, "1:1": 1.0, "9:16": 9 / 16, "3:4": 3 / 4}
+RESET_HINT = " (run with --reset-seats first)"  # the filming tools, which have no such option, swap this for their own
 DASHBOARD = REPO / "frontend" / "dist" / "index.html"
 CAMERA_HELP = (
     "Could not get a picture from camera {n}.\n"
@@ -52,7 +57,7 @@ CAMERA_HELP = (
     "  - Mac: System Settings > Privacy & Security > Camera, switch on {app}.\n"
     "    Then quit {app} fully (Cmd+Q), open it again, and run this again.\n"
     "  - Windows: Settings > Privacy & security > Camera, allow desktop apps, then run this again.\n"
-    "  - More than one camera? Try --camera 1."
+    "  - More than one camera? Try {other}."
 )
 PERMISSION_WAIT_S = 60.0
 # Harmless start-up chatter of the hand finder (MediaPipe): dozens of lines that hide the ones that matter.
@@ -67,6 +72,32 @@ def camera_app() -> str:
     """The app a Mac's camera switch belongs to: the one this terminal is in."""
     names = {"vscode": "Visual Studio Code (or Cursor)", "iTerm.app": "iTerm", "Apple_Terminal": "Terminal"}
     return names.get(os.environ.get("TERM_PROGRAM", ""), "the app you ran this from")
+
+
+def camera_help(n: int) -> str:
+    """What to try when camera `n` gives no picture. The last line never suggests the number that just failed."""
+    other = "--camera 1" if n == 0 else f"--camera 0 or --camera {n + 1}" if n < 9 else "--camera 0"
+    return CAMERA_HELP.format(n=n, app=camera_app(), other=other)
+
+
+def port_number(text: str) -> int:
+    try:
+        port = int(text)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port. Use a number such as 8010")
+    return port
+
+
+def free_port(busy: int) -> int:
+    """A port to suggest instead of a busy one: the next one, in steps of 10, that nothing answers on."""
+    for port in range(busy + 10, min(busy + 60, 65536), 10):
+        with socket.socket() as s:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    return busy + 10 if busy + 10 <= 65535 else busy - 10
 
 
 def open_logged(opener):
@@ -111,16 +142,23 @@ def open_camera(index: int):
     return cv2.VideoCapture(index, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
 
 
-def first_picture(cap, attempts: int = 40, wait_s: float = 0.1) -> tuple[int, int] | None:
-    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up."""
+def first_picture(cap, give_up_s: float = 10.0, wait_s: float = 0.1, say_after_s: float = 3.0) -> tuple[int, int] | None:
+    """(width, height) of a picture the source really delivers, or None. Webcams need a moment to wake up.
+    By the clock and not by tries: on a Mac every failed read takes a second, so 40 tries were 44 silent seconds."""
     if not cap.isOpened():
         return None
-    for _ in range(attempts):
+    started, said = time.monotonic(), False
+    while True:
         ok, frame = cap.read()
         if ok and frame is not None:
             return frame.shape[1], frame.shape[0]
+        waited = time.monotonic() - started
+        if waited >= give_up_s:
+            return None
+        if not said and waited >= say_after_s:
+            print("Still waiting for the first picture from the camera ...", flush=True)
+            said = True
         time.sleep(wait_s)
-    return None
 
 
 def probe(target) -> tuple[int, int] | None:
@@ -163,9 +201,46 @@ def check_shape(points, width: float, height: float) -> None:
         raise ValueError("a seat is outside the picture. Draw the seats again")
     if any(crosses(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n]) for i in range(n) for j in range(i)):
         raise ValueError("the sides of a seat cross each other. Draw it again as a simple box")
-    area = abs(sum(points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1] for i in range(n))) / 2
-    if area < MIN_SEAT_SHARE * width * height:
+    twice = 0.0
+    for i in range(n):  # term by term, as the seat editor adds them: sum() rounds differently from Python 3.12 on
+        twice += points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1]
+    if abs(twice) / 2 < MIN_SEAT_SHARE * width * height:
         raise ValueError("a seat is too small. Draw it around the whole chair")
+
+
+def inside(point, shape) -> bool:
+    """Is the point inside the shape? A line from the point to the right then crosses its outline an odd number of times."""
+    x, y = point
+    hit = False
+    for (x1, y1), (x2, y2) in zip(shape, [*shape[1:], shape[0]], strict=True):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            hit = not hit
+    return hit
+
+
+def overlap(a, b, steps: int = 100) -> float:
+    """How much of the smaller of two seats lies inside the other, from 0 to 1. Counted on a grid of points."""
+    xs, ys = [x for x, _ in (*a, *b)], [y for _, y in (*a, *b)]
+    grid = [
+        (min(xs) + (i + 0.5) * (max(xs) - min(xs)) / steps, min(ys) + (j + 0.5) * (max(ys) - min(ys)) / steps)
+        for i in range(steps)
+        for j in range(steps)
+    ]
+    in_a, in_b = [inside(p, a) for p in grid], [inside(p, b) for p in grid]
+    smaller = min(sum(in_a), sum(in_b))
+    return sum(1 for one, other in zip(in_a, in_b, strict=True) if one and other) / smaller if smaller else 0.0
+
+
+def shape_names(drawn: float, camera: float) -> tuple[str, str]:
+    """Two picture shapes (width / height) in words. The seat editor shrinks the picture, so the drawn size in pixels
+    is one nobody has seen: a 1280x720 camera's seat map says 960x540."""
+
+    def name(ratio: float, digits: int = 2) -> str:
+        known = [n for n, r in SHAPES.items() if abs(ratio / r - 1) <= MAX_ASPECT_DIFF / 2]
+        return known[0] if known and digits == 2 else f"{ratio:.{digits}f}:1"
+
+    names = name(drawn), name(camera)
+    return names if names[0] != names[1] else (name(drawn, 4), name(camera, 4))
 
 
 def newest_download(folder: Path | None = None) -> Path:
@@ -176,6 +251,33 @@ def newest_download(folder: Path | None = None) -> Path:
         return max(found, key=lambda p: p.stat().st_mtime)
     except ValueError:
         raise ValueError(f"there is no seats.json in {folder}. Click Download seats.json in the app first") from None
+    except PermissionError:  # a Mac asks once whether the terminal may read Downloads, and "Don't Allow" ends here
+        raise ValueError(
+            f"this computer does not let {camera_app()} read {folder}. Mac: System Settings > Privacy & Security > "
+            f"Files and Folders, switch on Downloads for {camera_app()}. Or name the file: --seats path/to/seats.json"
+        ) from None
+    except FileNotFoundError:
+        raise ValueError(f"there is no folder {folder}. Name the file: --seats path/to/seats.json") from None
+
+
+def remember_camera(index: int) -> None:
+    """So the filming tools film the camera the demo showed, without anyone having to repeat --camera."""
+    try:
+        (BENCH_DIR / "camera.json").write_text(json.dumps({"camera": index}), encoding="utf-8")
+    except OSError:
+        pass  # only a convenience: filming then asks for camera 0, and says so
+
+
+def last_camera() -> int | None:
+    """The webcam number the demo last ran with, or None when it never did (or the note cannot be read)."""
+    path = BENCH_DIR / "camera.json"
+    try:
+        if path.stat().st_size > 1000:
+            return None
+        n = json.loads(path.read_text(encoding="utf-8"))["camera"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return n if type(n) is int and 0 <= n <= 9 else None
 
 
 def seat_age(path: Path | None) -> str:
@@ -185,7 +287,13 @@ def seat_age(path: Path | None) -> str:
 
 
 def read_seats(path: Path):
-    if path.stat().st_size > MAX_SEAT_FILE:
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder. Name the seats.json file itself")
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        raise ValueError(f"there is no file {path}") from None
+    if size > MAX_SEAT_FILE:
         raise ValueError(f"{path} is too big to be a seat map")
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -209,18 +317,22 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
         mw, mh = float(seat_map["width"]), float(seat_map["height"])
         drawn = {str(k): [(float(x), float(y)) for x, y in p] for k, p in dict(seat_map["seats"]).items()}
         numbers = [mw, mh, *(v for p in drawn.values() for q in p for v in q)]
-        if not all(map(math.isfinite, numbers)) or min(mw, mh) <= 0 or any(not 3 <= len(p) <= 50 for p in drawn.values()):
+        corners_fit = all(3 <= len(p) <= MAX_SEAT_CORNERS for p in drawn.values())
+        if not all(map(math.isfinite, numbers)) or min(mw, mh) <= 0 or not corners_fit:
             raise ValueError
     except (KeyError, TypeError, ValueError, OverflowError):
         raise ValueError("that is not a seat map (expected the seats.json the app or seats.html downloads)") from None
     if abs((mw / mh) / (width / height) - 1) > MAX_ASPECT_DIFF:
+        was, now = shape_names(mw / mh, width / height)
         raise ValueError(
-            f"the seat map was drawn on a {mw:.0f}x{mh:.0f} picture, but this camera gives {width}x{height}. "
-            "Draw the seats again (run with --reset-seats first)"
+            f"the seat map was drawn on a {was} picture, but this camera gives a {now} picture ({width}x{height}). "
+            f"Draw the seats again{RESET_HINT}"
         )
     seats = assign_seats(drawn, ids)
     for points in seats.values():
         check_shape(points, mw, mh)
+    if any(overlap(a, b) > MAX_SEAT_OVERLAP for a, b in itertools.combinations(seats.values(), 2)):
+        raise ValueError("two seats cover the same place. Draw one box around each chair")
     cam["seat_regions"] = {i: scale(p, width / mw, height / mh) for i, p in seats.items()}
     return cfg
 
@@ -256,12 +368,17 @@ def model_report(directory: Path | None = None) -> list[str]:
     return lines
 
 
+# The app runs on this computer. A proxy setting (a school or office network, some VPN tools) must never get these
+# requests: the launcher then waited a minute for an app that had long been up, and said "The app did not start".
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def wait_ready(base: str, server: subprocess.Popen, token: str, timeout_s: float = 60.0) -> bool:
     """True once OUR app answers. Another copy on the same port answers too, but without the token."""
     end = time.monotonic() + timeout_s
     while time.monotonic() < end and server.poll() is None:
         try:
-            with urllib.request.urlopen(f"{base}/api/health", timeout=2) as answer:
+            with LOCAL.open(f"{base}/api/health", timeout=2) as answer:
                 if answer.headers.get("X-Bench") == token:
                     return True
         except OSError:
@@ -286,12 +403,38 @@ def start_video(base: str, source: str) -> str | None:
     body = json.dumps({"mode": "VIDEO", "video_source": source}).encode()
     req = urllib.request.Request(f"{base}/api/runs", body, {"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=30):
+        with LOCAL.open(req, timeout=30):
             return None
     except urllib.error.HTTPError as e:
         return e.read().decode(errors="replace")[:500]
     except OSError as e:
         return str(e)
+
+
+def node_fits(version: str) -> bool:
+    """True when this Node can build the screen. The build tool needs "^20.19.0 || >=22.12.0" (scripts/_common.sh)."""
+    m = re.match(r"v?(\d+)\.(\d+)", version)
+    if not m:
+        return False
+    major, minor = int(m[1]), int(m[2])
+    return major > 22 or (major == 22 and minor >= 12) or (major == 20 and minor >= 19)
+
+
+def node_version() -> str:
+    """What "node --version" prints here, or "" when there is no Node."""
+    try:
+        return subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def no_screen_text(node: str) -> str:
+    need = "Node 22.12 or newer (Mac: brew install node ; others: nodejs.org)"
+    if not node:
+        return f"The screen has not been built: there is no Node on this computer. Install {need}, then run this again."
+    if not node_fits(node):
+        return f"The screen has not been built: Node here is {node}, which is too old. Install {need}, then run this again."
+    return f"The screen has not been built, although Node here ({node}) is new enough. The reason is in the lines above."
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -302,13 +445,13 @@ def main(argv: list[str] | None = None) -> int:
                     help="seat map to use from now on (without a FILE: the newest seats.json in Downloads)")  # fmt: skip
     ap.add_argument("--better-phones", action="store_true", help="larger detector: finds more phones, but is slower")
     ap.add_argument("--reset-seats", action="store_true", help="forget the saved seat map")
-    ap.add_argument("--port", type=int, default=os.environ.get("PORT") or "8000")
+    ap.add_argument("--port", type=port_number, default=os.environ.get("PORT") or "8000")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args(argv)
     if not 1 <= a.port <= 65535:
         ap.error("--port must be between 1 and 65535")
     if not DASHBOARD.is_file() and not a.no_browser:
-        print("The screen has not been built. Install Node 20 or newer (nodejs.org), then run this again.", file=sys.stderr)
+        print(no_screen_text(node_version()), file=sys.stderr)
         return 1
 
     import yaml
@@ -321,11 +464,13 @@ def main(argv: list[str] | None = None) -> int:
     with socket.socket() as s:
         s.settimeout(0.5)
         if s.connect_ex(("127.0.0.1", a.port)) == 0:
-            print(f"Port {a.port} is busy. Stop the other copy of the app, or add --port 8010.", file=sys.stderr)
+            other = free_port(a.port)
+            print(f"Port {a.port} is busy. Stop the other copy of the app, or add --port {other}.", file=sys.stderr)
             return 1
 
     source = f"sample:{a.sample}" if a.sample else f"webcam:{a.camera}"
-    print(f"Checking {source} ... (if your computer asks for camera access, allow it)", flush=True)
+    allow = "" if a.sample else " (if your computer asks for camera access, allow it)"
+    print(f"Checking {source} ...{allow}", flush=True)
     try:
         size = probe(resolve_source(source)[1])
     except ValueError:  # a sample name that is really a path
@@ -333,16 +478,20 @@ def main(argv: list[str] | None = None) -> int:
     if size is None:
         clips = ", ".join(sorted(p.stem for p in sample_data_dir().glob("*.mp4"))) or "none"
         no_clip = f"No sample clip called {a.sample!r}. You have: {clips}."
-        print(no_clip if a.sample else CAMERA_HELP.format(n=a.camera, app=camera_app()), file=sys.stderr)
+        print(no_clip if a.sample else camera_help(a.camera), file=sys.stderr)
         return 1
 
     saved = BENCH_DIR / "seats.json"
     BENCH_DIR.mkdir(parents=True, exist_ok=True)
-    if a.reset_seats:
+    if a.reset_seats and a.sample:
+        print("--reset-seats does nothing with --sample: a sample clip always uses the default seats. "
+              "The webcam's seat map is kept.", file=sys.stderr)  # fmt: skip
+    elif a.reset_seats:
         saved.unlink(missing_ok=True)
     seat_file = saved if saved.is_file() and not a.sample else None
     try:
         if a.seats is not None:
+            seat_file = None  # until the new one is found: a failed search must not be blamed on the saved map
             seat_file = Path(a.seats).expanduser() if a.seats else newest_download()
         seat_map = read_seats(seat_file) if seat_file else None
         if seat_file and seat_map is None:
@@ -352,13 +501,17 @@ def main(argv: list[str] | None = None) -> int:
         path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
         load_ride_config(path)  # the app's own checks, before anything starts
     except (OSError, ValueError, ConfigError) as e:
-        print(f"Seat map problem: {e}.", file=sys.stderr)
+        # Name the file: with --seats alone it is "the newest seats*.json in Downloads", which may not be the one meant.
+        named = "" if seat_file is None or str(seat_file) in str(e) else f" in {seat_file}"
+        print(f"Seat map problem{named}: {e}.", file=sys.stderr)
         return 1
     if a.seats is not None and not a.sample:
         drawn_at = seat_file.stat().st_mtime
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
         os.utime(saved, (drawn_at, drawn_at))  # so the next start still shows when it was drawn
     print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
+    if not a.sample:
+        remember_camera(a.camera)
 
     detector = {}
     if a.better_phones:
@@ -391,7 +544,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not wait_ready(base, server, token):
             messages.join(1)  # so the app's own error comes first
-            print("The app did not start. Its error is above.", file=sys.stderr)
+            if server.poll() is None:  # still running, but silent (it is stopped below)
+                print(f"The app did not answer on port {a.port} within a minute, so it is stopped now. "
+                      "Run the same command again: a first start can be slow.", file=sys.stderr)  # fmt: skip
+            else:
+                print("The app did not start. Its error is above.", file=sys.stderr)
             return 1
         if err := start_video(base, source):
             print(f"The app started, but video did not: {err}", file=sys.stderr)
