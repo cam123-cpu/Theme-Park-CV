@@ -115,7 +115,7 @@ def day(tmp_path, monkeypatch):
     monkeypatch.setattr(C.bench, "BENCH_DIR", tmp_path / "bench")
     monkeypatch.setattr(C, "load_models", stand_ins)
     monkeypatch.setattr(C.bench, "model_report", lambda: ["  (stand-ins)"])
-    monkeypatch.setattr(C.rehearse, "model_fingerprints", lambda: {"restraint_classifier.onnx": "aaaa"})
+    monkeypatch.setattr(C.bench, "model_fingerprints", lambda: {"restraint_classifier.onnx": "aaaa"})
     for number in (1, 2, 3):
         seat_map(number, 1)
     return tmp_path
@@ -441,7 +441,7 @@ def test_choosing_models_by_the_final_test_is_pointed_out(day, monkeypatch, caps
     monkeypatch.setattr(C.time, "strftime", lambda _f: next(clock))
     for sha, sets in (("aaaa", None), ("aaaa", None), ("bbbb", 2), ("cccc", 3)):
         monkeypatch.setattr(
-            C.rehearse, "model_fingerprints", lambda sha=sha: {"restraint_classifier.onnx": sha}
+            C.bench, "model_fingerprints", lambda sha=sha: {"restraint_classifier.onnx": sha}
         )
         assert C.main(["--day", "3"]) == 0
         out = capsys.readouterr().out

@@ -315,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
               "from the shared folder into it.", file=sys.stderr)  # fmt: skip
         return 1
     print("Trained models:", *bench.model_report(), sep="\n", flush=True)
-    models, loaded = rehearse.model_fingerprints(), load_models()
+    models, loaded = bench.model_fingerprints(), load_models()
 
     rows: list[dict] = []
     swapped: list[str] = []

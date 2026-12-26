@@ -27,6 +27,10 @@ the screen says RECORDED CLIP. Say it too. Put only people in this clip who agre
 days says that those clips are not shown in public, so never use one of them here. No clip? Keep
 `PORT=8010 scripts/run_demo.sh` running in another window: the simulator is the second backup.
 
+**On demo day, before people come:** rehearse once more in the room itself, then run `.venv/bin/python scripts/demo_day.py`. It
+tells you which rows to show, and what is still to do. For example, it says so when a model, the seat map or the app has changed
+since you rehearsed. The day before, stop pulling new code and swapping models: every change means rehearsing again.
+
 **After the demo:** press Ctrl+C in every window, then run `python3 scripts/delete_pictures.py`. It deletes the pictures that the
 demo saved, and refuses while a copy of the app is still running.
 

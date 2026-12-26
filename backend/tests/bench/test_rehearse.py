@@ -525,7 +525,7 @@ def test_a_run_saves_numbers_only_and_stops_with_q(run, tmp_path):
     assert (saved["seats_judged"], saved["seats_not_judged"]) == ([A], [B])
     assert f"That is for {A} only. NOT judged: {B}." in out
     assert set(saved) == {"show_share", "min_rounds", "seats_judged", "seats_not_judged", "models", "models_at_start",
-                          "demo_rows", "rows"}  # no pictures, no names  # fmt: skip
+                          "setup", "demo_rows", "rows"}  # no pictures, no names  # fmt: skip
 
 
 def test_a_model_replaced_while_rehearsing_is_called_out(run, tmp_path):
@@ -540,7 +540,34 @@ def test_a_model_replaced_while_rehearsing_is_called_out(run, tmp_path):
 
     code, saved, out, _ = run(keys=keys())
     assert code == 0 and saved["models"] != saved["models_at_start"]
-    assert "WARNING: the model files changed while you rehearsed." in out and "Restart scripts/run_bench.sh" in out
+    assert "WARNING: the model files changed after the app started" in out and "Restart scripts/run_bench.sh" in out
+
+
+def test_what_the_launcher_started_is_saved_with_the_result(run, tmp_path, monkeypatch):
+    """The app reads its models when it starts, so the file of now may be a newer one than the one that was rehearsed."""
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "belt_classifier.onnx").write_bytes(b"a newer model")
+    setup = {"models": {"belt_classifier.onnx": "the one the app loaded"}, "camera": 1}
+    monkeypatch.setattr(R.bench, "started_with", lambda port: setup)
+    code, saved, out, _ = run(keys=["", "q"])
+    assert code == 0 and saved["setup"] == setup and saved["models_at_start"] == setup["models"]
+    assert "WARNING: the model files changed after the app started" in out
+
+
+def test_a_recorded_clip_cannot_be_rehearsed(run, feed):
+    """The steps say what to do now, and a recording does not listen."""
+    from app.vision.overlay import RECORDED_NOTE
+
+    assert R.RECORDED == RECORDED_NOTE
+
+    def play(send, _now):
+        for n in range(100):
+            send({**overlay(n), "notes": [R.RECORDED]})
+            time.sleep(0.02)
+
+    feed["play"] = play
+    code, saved, out, err = run(keys=[])
+    assert (code, saved) == (1, None) and "playing a recorded clip" in err and "Round" not in out
 
 
 def test_ctrl_c_still_gives_the_report_of_what_was_done(run):
@@ -612,19 +639,19 @@ def test_the_port_comes_from_the_same_setting_as_the_demo(monkeypatch, capsys):
 
 def test_models_that_cannot_be_read_do_not_lose_the_result(monkeypatch, tmp_path):
     monkeypatch.setenv("CTD_MODELS_DIR", str(tmp_path))
-    assert R.model_fingerprints() == {}  # an empty folder: really none
+    assert R.bench.model_fingerprints() == {}  # an empty folder: really none
     (tmp_path / "belt_classifier.onnx").mkdir()  # a folder with that name is not a model
     (tmp_path / "phone_classifier.onnx").write_bytes(b"p")
-    assert R.model_fingerprints() == {"phone_classifier.onnx": hashlib.sha256(b"p").hexdigest()[:16]}
+    assert R.bench.model_fingerprints() == {"phone_classifier.onnx": hashlib.sha256(b"p").hexdigest()[:16]}
     monkeypatch.setitem(sys.modules, "app.vision.belt", None)  # as if that file could not be loaded
-    assert R.model_fingerprints() is None
+    assert R.bench.model_fingerprints() is None
 
 
 def test_the_report_comes_first_whatever_goes_wrong_after_it(run, tmp_path, monkeypatch):
     def broken(*_):
         raise ValueError("a models folder nobody expected")
 
-    monkeypatch.setattr(R.hashlib, "sha256", broken)
+    monkeypatch.setattr(R.bench.hashlib, "sha256", broken)
     (tmp_path / "models").mkdir()
     (tmp_path / "models" / "belt_classifier.onnx").write_bytes(b"m")
     code, saved, out, _ = run(keys=["", "q"])
