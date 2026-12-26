@@ -290,7 +290,10 @@ def test_the_docs_never_tell_a_mac_to_run_plain_python():
     # "python scripts/..." fails on a Mac ("command not found"). The .venv's own python, or python3, works.
     plain = re.compile(r"(?<![\\/\w.-])python (?=[\w./\\-])")
     assert plain.search("with `python training/label_tool/server.py`") and not plain.search("run .venv/bin/python x.py")
-    for name in ("AGENTS.md", "README.md", "docs/DEMO_SCRIPT.md", "docs/team/JOSEPH.md", "docs/team/CAM.md", "docs/team/RYAN.md"):
+    listed = subprocess.run(["git", "ls-files", "*.md"], cwd=REPO, capture_output=True, text=True, check=True).stdout.split("\n")
+    mine = [name for name in listed if name and team.owner(name) == "joseph"]  # Cam and Ryan change their own documents
+    assert {"AGENTS.md", "README.md", "docs/CV_PIPELINE.md", "docs/team/CAM.md", "docs/team/RYAN.md"} <= set(mine)
+    for name in mine:
         in_venv = False  # after an "activate" line, until that code block ends, "python" is the .venv's own
         for number, line in enumerate((REPO / name).read_text(encoding="utf-8").splitlines(), 1):
             in_venv = (in_venv or "activate" in line) and not line.startswith("```")

@@ -18,7 +18,7 @@ import rehearse as R  # noqa: E402
 A, B = "C1-R1-S1", "C1-R1-S2"
 SCREEN = REPO / "frontend" / "src" / "components" / "bench"
 CASES = json.loads((SCREEN / "readings.cases.json").read_text(encoding="utf-8"))["cases"]
-WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.NO_PHONE,
+WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.MAYBE_PHONE, R.NO_PHONE,
          R.PHONE_NEAR, R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_LOADED, R.NOT_SURE,
          R.NO_READING}  # fmt: skip
 SIT, HALFWAY, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = 0, 1, R.PHONE_UP, R.PHONE_AWAY, 6, 7
@@ -136,9 +136,10 @@ def test_the_screen_and_the_app_spell_what_they_share_the_same_way():
     assert f'export const WEBCAM_BACK = "{WEBCAM_BACK_NOTE}";' in code
     parser = (SCREEN.parent.parent / "lib" / "vision.ts").read_text(encoding="utf-8")
     twin = (REPO / "scripts" / "rehearse.py").read_text(encoding="utf-8")
+    only_a_note = {"phone_gate", "phone_not_loaded"}  # small print beside "No phone detected": no word changes
     for field in SeatReadings.model_fields:  # every field the app sends is read by the screen and by its twin
         assert f"v.{field}" in parser, field
-        assert f'r.get("{field}")' in twin, field
+        assert (f'r.get("{field}")' in twin) == (field not in only_a_note), field
 
 
 def test_every_word_is_in_a_shared_case_and_in_the_screen_code():

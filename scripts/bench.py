@@ -8,6 +8,7 @@ scripts/run_bench.sh (Mac, Linux) or scripts\\run_bench.ps1 (Windows), which set
     scripts/run_bench.sh --reset-seats                 # back to the default left / right halves
     scripts/run_bench.sh --better-phones               # larger detector: finds more phones, needs a faster computer
     scripts/run_bench.sh --sample synthetic_station    # no camera: play a sample clip
+    scripts/run_bench.sh --clip day2_setup01_mixed     # no camera: play one of our own clips, with its own seats
 
 What it does: opens the camera once here, on the main thread, because macOS only shows its permission
 question there, and waits for the answer; measures the real picture size; writes a two-seat ride config that fits it to
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import difflib
 import itertools
 import json
 import math
@@ -41,6 +43,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "backend"))
 TEMPLATE = REPO / "config" / "rides" / "webcam_bench.yaml"
 BENCH_DIR = REPO / "data" / "bench"
+FOOTAGE = REPO / "data" / "footage"  # our own clips: record.py and film_day.py save them there, git ignores them
 CAMERA_ID = "webcam_bench"
 LARGE_DETECTOR = "yolox_s.onnx"
 MAX_ASPECT_DIFF = 0.02
@@ -286,6 +289,28 @@ def seat_age(path: Path | None) -> str:
     return f"{path}, drawn {time.strftime('%a %d %b %H:%M', time.localtime(path.stat().st_mtime))}"
 
 
+def own_clip(asked: str) -> str:
+    """The name of one of our own clips. A file dragged into the terminal window gives its whole path, so that works too."""
+    name = Path(asked).name.removesuffix(".mp4")
+    if (FOOTAGE / f"{name}.mp4").is_file():
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,120}", name):  # the app's own rule (runtime/factories.py)
+            return name
+        raise ValueError(f"rename {name}.mp4 first: only letters, numbers, - and _ in its name")
+    have = sorted(p.stem for p in FOOTAGE.glob("*.mp4") if not p.name.endswith(".part.mp4"))
+    if not have:
+        raise ValueError(f"there are no clips in {FOOTAGE}")
+    like = difflib.get_close_matches(name, have, 5, 0.5) or have[:5]
+    raise ValueError(f"there is no clip called {name!r} in {FOOTAGE}. It has {len(have)}, for example {', '.join(like)}")
+
+
+def clip_seats(name: str) -> Path | None:
+    """The seats a clip was filmed with: its own file, else the one of its filming setup, else the webcam's."""
+    setup = re.match(r"day\d+_setup\d+", name)
+    owners = [name, *([setup[0]] if setup else [])]
+    files = [*(FOOTAGE / f"{owner}_seats.json" for owner in owners), BENCH_DIR / "seats.json"]
+    return next((path for path in files if path.is_file()), None)
+
+
 def read_seats(path: Path):
     if path.is_dir():
         raise ValueError(f"{path} is a folder. Name the seats.json file itself")
@@ -440,7 +465,9 @@ def no_screen_text(node: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="run_bench", description="Bench demo: a webcam pointed at two chairs.")
     ap.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
-    ap.add_argument("--sample", help="play a sample clip instead of a webcam")
+    recorded = ap.add_mutually_exclusive_group()
+    recorded.add_argument("--sample", help="play a sample clip instead of a webcam")
+    recorded.add_argument("--clip", metavar="NAME", help="play one of our own clips from data/footage, with the seats it was filmed with")
     ap.add_argument("--seats", nargs="?", const="", metavar="FILE",
                     help="seat map to use from now on (without a FILE: the newest seats.json in Downloads)")  # fmt: skip
     ap.add_argument("--better-phones", action="store_true", help="larger detector: finds more phones, but is slower")
@@ -468,13 +495,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Port {a.port} is busy. Stop the other copy of the app, or add --port {other}.", file=sys.stderr)
             return 1
 
+    own = {}
+    if a.clip:
+        try:
+            a.sample = own_clip(a.clip)  # from here on a sample clip, only from another folder and with its own seats
+        except ValueError as e:
+            print(f"Cannot play that clip: {e}.", file=sys.stderr)
+            return 1
+        own = {"CTD_SAMPLE_DATA_DIR": str(FOOTAGE)}
     source = f"sample:{a.sample}" if a.sample else f"webcam:{a.camera}"
     allow = "" if a.sample else " (if your computer asks for camera access, allow it)"
     print(f"Checking {source} ...{allow}", flush=True)
     try:
-        size = probe(resolve_source(source)[1])
+        size = probe(FOOTAGE / f"{a.sample}.mp4" if own else resolve_source(source)[1])
     except ValueError:  # a sample name that is really a path
         size = None
+    if size is None and own:
+        print(f"{FOOTAGE / a.sample}.mp4 cannot be played, so the file is damaged. Copy it again.", file=sys.stderr)
+        return 1
     if size is None:
         clips = ", ".join(sorted(p.stem for p in sample_data_dir().glob("*.mp4"))) or "none"
         no_clip = f"No sample clip called {a.sample!r}. You have: {clips}."
@@ -484,11 +522,12 @@ def main(argv: list[str] | None = None) -> int:
     saved = BENCH_DIR / "seats.json"
     BENCH_DIR.mkdir(parents=True, exist_ok=True)
     if a.reset_seats and a.sample:
-        print("--reset-seats does nothing with --sample: a sample clip always uses the default seats. "
-              "The webcam's seat map is kept.", file=sys.stderr)  # fmt: skip
+        uses = "one of our own clips uses the seats it was filmed with" if own else "a sample clip always uses the default seats"
+        print(f"--reset-seats does nothing with {'--clip' if own else '--sample'}: {uses}. The webcam's seat map is kept.",
+              file=sys.stderr)  # fmt: skip
     elif a.reset_seats:
         saved.unlink(missing_ok=True)
-    seat_file = saved if saved.is_file() and not a.sample else None
+    seat_file = clip_seats(a.sample) if own else saved if saved.is_file() and not a.sample else None
     try:
         if a.seats is not None:
             seat_file = None  # until the new one is found: a failed search must not be blamed on the saved map
@@ -503,13 +542,19 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, ConfigError) as e:
         # Name the file: with --seats alone it is "the newest seats*.json in Downloads", which may not be the one meant.
         named = "" if seat_file is None or str(seat_file) in str(e) else f" in {seat_file}"
-        print(f"Seat map problem{named}: {e}.", file=sys.stderr)
+        why = str(e).replace(RESET_HINT, ", or name another seat map with --seats") if own else e
+        print(f"Seat map problem{named}: {why}.", file=sys.stderr)
         return 1
     if a.seats is not None and not a.sample:
         drawn_at = seat_file.stat().st_mtime
         saved.write_text(json.dumps(seat_map), encoding="utf-8")
         os.utime(saved, (drawn_at, drawn_at))  # so the next start still shows when it was drawn
-    print(f"Picture {size[0]}x{size[1]}. Seats: {seat_age(seat_file)}.", flush=True)
+    # Files copied from the shared folder have the date of the copy, so no date for a clip's own seats.
+    seats = seat_file.name if own and seat_file and seat_file.parent == FOOTAGE else seat_age(seat_file)
+    print(f"Picture {size[0]}x{size[1]}. Seats: {seats}.", flush=True)
+    if own:
+        print("This is a recording, and the screen says so. Show it to other people only if everyone in it agreed to that. "
+              "The consent form of the filming days says those clips are not shown in public.", flush=True)  # fmt: skip
     if not a.sample:
         remember_camera(a.camera)
 
@@ -529,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
     print("Trained models:", *model_report(), sep="\n", flush=True)
 
     token = secrets.token_hex(8)
-    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector}
+    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector, **own}
     base = f"http://127.0.0.1:{a.port}"  # not "localhost": a Mac may send that to another program over IPv6
     # Closing the terminal must also stop the app, or it would keep the camera and the port.
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
@@ -541,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
         stderr=subprocess.PIPE)  # fmt: skip
     messages = threading.Thread(target=pass_on, args=(server.stderr, sys.stderr.buffer), daemon=True)
     messages.start()
+    ran = False
     try:
         if not wait_ready(base, server, token):
             messages.join(1)  # so the app's own error comes first
@@ -555,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         url = f"{base}/?view=bench"
         print(f"\nBench demo: {url}\nUnvalidated models. Not a safety decision. Press Ctrl+C to stop.\n", flush=True)
+        ran = True
         if not a.no_browser:
             webbrowser.open(url)
         return server.wait()
@@ -568,6 +615,11 @@ def main(argv: list[str] | None = None) -> int:
             except subprocess.TimeoutExpired:
                 server.kill()
         messages.join(1)
+        if ran:
+            from delete_pictures import saved_line  # the script next to this one
+
+            if saved := saved_line():
+                print(saved, flush=True)
 
 
 if __name__ == "__main__":

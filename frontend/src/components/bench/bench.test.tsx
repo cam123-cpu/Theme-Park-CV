@@ -136,6 +136,28 @@ describe("bench readings", () => {
     expect(phoneReading(seen.seats[0], seen).text).toBe("Phone seen"); // a phone that was seen still counts
   });
 
+  it("does not hide what the phone model thinks, and says when only the general detector is looking", () => {
+    const at = (readings: object, tracks: unknown[] = []) => {
+      const o = overlay(readings, tracks);
+      return phoneReading(o.seats[0], o);
+    };
+    const own = (phone_score: unknown, phone_gate = "not passed") => ({ phone_score, phone_gate });
+    // the reviewer's picture: 85% sure of a phone, but the app only counts one from 90%
+    const maybe = { text: "Maybe a phone", tone: "alert", score: 0.85, note: "unvalidated model" };
+    expect(at(own(0.85))).toEqual(maybe);
+    expect(at(own(0.85, "passed"))).toEqual({ ...maybe, note: "not sure enough to count as a phone" });
+    const none = { text: "No phone detected", tone: "none", score: null, note: undefined };
+    for (const low of [0.4999, null, 7, Number.NaN]) expect(at(own(low))).toEqual(none);
+    // a phone box that comes from the model has a capped score: the higher of the two is the model's own
+    expect(at(own(0.95), [{ ...phone, conf: 0.6 }])).toMatchObject({ text: "Phone seen", score: 0.95 });
+    expect(at(own(0.3), [{ ...phone, conf: 0.6 }])).toMatchObject({ text: "Phone seen", score: 0.6 });
+    expect(at(own(0.95), [rider])).toMatchObject({ text: "Phone in hand", score: 0.95 });
+    expect(at({}, [rider])).toMatchObject({ text: "Phone in hand", score: null });
+    // without the phone model many phones are missed, so "No phone detected" says who was looking
+    expect(at({ phone_not_loaded: true }).note).toContain("phone model did not load");
+    expect(at({}).note).toContain("no phone model yet");
+  });
+
   it("says nobody is there only when it really looked and saw nobody", () => {
     const at = (occupant: string | null, readings: unknown = {}, detector = "d") => {
       const o = overlay(readings);
@@ -244,6 +266,18 @@ describe("bench screen", () => {
     expect(screen.getByText("Bar up")).toBeInTheDocument(); // the readings stay: the camera may well be the right one
     push(overlay(readings)); // somebody pressed Begin checks: the app stops sending the note
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("never passes a recorded clip off as the live camera, also when it stops", () => {
+    const readings = { restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" };
+    const push = show(overlay(readings));
+    expect(screen.queryByText(/RECORDED CLIP/)).toBeNull(); // the webcam
+    push({ ...overlay(readings), notes: ["recorded clip"] });
+    expect(screen.getByText("RECORDED CLIP, not the live camera")).toBeInTheDocument();
+    expect(screen.getByText("Bar up")).toBeInTheDocument(); // the readings are real: the AI looks at the clip now
+    act(() => void vi.advanceTimersByTime(20_000)); // no more pictures: the last one stays up, so the label must too
+    expect(screen.getByText(/No live readings/)).toBeInTheDocument();
+    expect(screen.getByText(/RECORDED CLIP/)).toBeInTheDocument();
   });
 
   it("notices a blocked view that comes and goes between two looks of the screen's timer", () => {

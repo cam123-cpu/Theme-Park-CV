@@ -102,7 +102,7 @@ def busy_picture(light=120):
     return np.repeat(np.clip(light + pattern, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
 
 
-def film(monkeypatch, tmp_path, capsys, picture_at, seats=None):
+def film(monkeypatch, tmp_path, capsys, picture_at, seats=None, name="day1_setup01_bar-up"):
     """Runs the real command on pretend pictures. Returns the WARNING lines."""
 
     class Scene(Camera):
@@ -119,8 +119,8 @@ def film(monkeypatch, tmp_path, capsys, picture_at, seats=None):
     monkeypatch.setattr(record.bench, "open_camera", lambda n: cam)
     monkeypatch.setattr(record.time, "monotonic", cam.clock)
     monkeypatch.setattr(record.record, "__defaults__", (cam.clock,))
-    assert record.main(["day1_setup01_bar-up", "--seconds", "4", "--wait", "1"]) == 0
-    assert (tmp_path / "day1_setup01_bar-up.mp4").is_file()  # the clip is kept either way
+    assert record.main([name, "--seconds", "4", "--wait", "1"]) == 0
+    assert (tmp_path / f"{name}.mp4").is_file()  # the clip is kept either way
     return [line for line in capsys.readouterr().err.splitlines() if line.startswith("WARNING")]
 
 
@@ -247,3 +247,27 @@ def test_a_clip_of_a_whole_setup_leaves_the_camera_and_seat_lines_to_film_day(tm
 def test_the_step_it_sends_people_to_exists():
     guide = (record.bench.REPO / "docs" / "team" / "JOSEPH.md").read_text(encoding="utf-8")
     assert "### Step 2. Fit the seats to your chairs" in guide and "Step 2 of docs/team/JOSEPH.md" in record.REDRAW
+
+
+def test_the_backup_clip_keeps_its_own_seats_and_may_cover_the_camera(monkeypatch, tmp_path, capsys):
+    """For demo day. The demo's seats may be drawn again before the clip is needed, and row 7 of the demo script covers
+    the camera on purpose, so a dark picture in the middle is no reason to film it again."""
+    seats = {"width": 640, "height": 480, "seats": {"C1-R1-S1": [[0, 0], [300, 0], [300, 480]], "C1-R1-S2": [[320, 0], [640, 0], [640, 480]]}}  # fmt: skip
+    covered = np.zeros((480, 640, 3), np.uint8)
+    warnings = film(
+        monkeypatch, tmp_path, capsys, lambda t: covered if t > 3 else busy_picture(), seats, record.BACKUP
+    )
+    assert warnings == []
+    assert json.loads((tmp_path / "backup_seats.json").read_text()) == seats
+
+
+def test_only_the_backup_clip_gets_its_own_seats(monkeypatch, tmp_path, capsys):
+    """Next to a clip of a filming day such a file would look like the notes of film_day.py."""
+    seats = {"width": 640, "height": 480, "seats": {"C1-R1-S1": [[0, 0], [300, 0], [300, 480]], "C1-R1-S2": [[320, 0], [640, 0], [640, 480]]}}  # fmt: skip
+    film(monkeypatch, tmp_path, capsys, lambda t: busy_picture(), seats)
+    assert not list(tmp_path.glob("*_seats.json"))
+
+
+def test_a_backup_clip_without_seats_is_still_filmed(monkeypatch, tmp_path, capsys):
+    film(monkeypatch, tmp_path, capsys, lambda t: busy_picture(), None, record.BACKUP)
+    assert not (tmp_path / "backup_seats.json").exists()

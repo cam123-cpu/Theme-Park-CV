@@ -2,6 +2,7 @@
 
     .venv/bin/python scripts/record.py day1_setup03_bar-up                 # 20 seconds
     .venv/bin/python scripts/record.py day1_setup03_bar-half --seconds 30 --camera 1
+    .venv/bin/python scripts/record.py backup --seconds 90                 # for demo day, in case the webcam fails
 
 (Windows: .venv\\Scripts\\python.) Stop the demo first: only one program can use the webcam. Without --camera it films
 the camera the demo last used, and says which one. Clips go to
@@ -15,15 +16,17 @@ import argparse
 import datetime
 import functools
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
 
 import bench  # the demo launcher next to this file: same way of opening the camera
 
-FOLDER = bench.REPO / "data" / "footage"
+FOLDER = bench.FOOTAGE
 FPS = 10  # the import uses 1 or 2 pictures a second, so this is plenty
-NAME = re.compile(r"day[0-9]+_setup[0-9]+_[a-z0-9-]+(_[a-z0-9-]+)*")
+BACKUP = "backup"  # a clip of ourselves for demo day, in case the webcam fails: run_bench.sh --clip backup
+NAME = re.compile(BACKUP + r"|day[0-9]+_setup[0-9]+_[a-z0-9-]+(_[a-z0-9-]+)*")
 REDRAW = ": stop here, start the demo with --reset-seats, and do Step 2 of docs/team/JOSEPH.md"
 
 
@@ -202,8 +205,10 @@ def main(argv: list[str] | None = None) -> int:
             ok, frame = cap.read()
             if ok and frame is not None and (why := picture_problem(frame, seats)):
                 print(f"WARNING: {why}. Press Ctrl+C to stop and fix it.", file=sys.stderr, flush=True)
-            print(f"RECORDING for {a.seconds:.0f} seconds. Hold still.", flush=True)
-            count, size = record(cap, path, a.seconds, look=look)
+            now_do = "Do rows 2 to 7 of docs/DEMO_SCRIPT.md." if a.name == BACKUP else "Hold still."
+            print(f"RECORDING for {a.seconds:.0f} seconds. {now_do}", flush=True)
+            # Row 7 covers the camera on purpose, so a dark picture is no mistake in the backup clip.
+            count, size = record(cap, path, a.seconds, look=None if a.name == BACKUP else look)
         except KeyboardInterrupt:
             print("\nStopped. Nothing was saved.", file=sys.stderr)
             return 1
@@ -213,6 +218,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         cap.release()
     print(f"Saved {path} ({count / FPS:.0f} s, {size[0]}x{size[1]}). Watch it before you film the next one.")
+    if a.name == BACKUP and seats:  # its own copy: the demo's seats may be drawn again before it is needed
+        shutil.copy2(bench.BENCH_DIR / "seats.json", FOLDER / f"{BACKUP}_seats.json")
+        print("Try it now: scripts/run_bench.sh --clip backup")
     if found:
         print(f"WARNING: {found[0]}. The demo cannot read such a picture. Fix it, delete this clip and film it again.", file=sys.stderr)
     return 0

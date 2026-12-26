@@ -638,6 +638,11 @@ export interface SeatReadings {
   belt_gate: string | null;
   belt_state: string | null;
   belt_not_loaded: boolean;
+  /** The phone model's own score for this rider's hands, or null. A phone it is sure about is a box in `tracks`. */
+  phone_score: number | null;
+  /** null = there is no phone model: only the general object detector looks for phones. */
+  phone_gate: string | null;
+  phone_not_loaded: boolean;
   /** Why this seat cannot be read on this frame, or null. */
   blocked: string | null;
   unsure: string | null;

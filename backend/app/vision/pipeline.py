@@ -66,6 +66,7 @@ from app.domain.models import (
     RunMode,
     SeatObservation,
     StationState,
+    SystemHealthConfig,
     TrainObservation,
     VisionOverlay,
 )
@@ -91,7 +92,14 @@ from .motion import (
     pts_to_keypoints,
     to_coco17,
 )
-from .overlay import WEBCAM_BACK_NOTE, finite, provisional_seat_status, view_problem, with_readings
+from .overlay import (
+    RECORDED_NOTE,
+    WEBCAM_BACK_NOTE,
+    finite,
+    provisional_seat_status,
+    view_problem,
+    with_readings,
+)
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
@@ -182,8 +190,10 @@ class PipelineSettings:
 
 
 FROZEN_TEXT = "the webcam keeps sending the same picture"
-SLOW_TEXT = "it repeats its pictures, and fewer than {:g} a second are new. That is too slow: give it more light, or use another camera"
-FROZEN_MIN_RANGE = 24  # darkest to brightest pixel; below this the picture is flat (a covered lens, a shutter)
+SLOW_TEXT = (
+    "its picture is too slow for this demo: {:.2g} new pictures a second, longest wait {:.2g} s (needed: {:g} a second, no wait "
+    "over {:g} s). Give it more light, close heavy apps, plug it straight into the computer, or use another camera"
+)
 
 
 def resolve_source(source: str) -> tuple[str, Any]:
@@ -219,6 +229,21 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
     return g.std(axis=(1, 3)) < std_threshold
 
 
+def fit_width(frame: np.ndarray, max_width: int) -> np.ndarray:
+    """The picture as the checks get it: never wider than ``max_width``."""
+    h, w = frame.shape[:2]
+    if w <= max_width:
+        return frame
+    scale = max_width / w
+    return cv2.resize(frame, (max_width, int(round(h * scale))), interpolation=cv2.INTER_AREA)
+
+
+def cannot_read(frame: np.ndarray, s: PipelineSettings, health: SystemHealthConfig) -> bool:
+    """True when the checks show no reading at all for this picture: too dark, too bright or covered."""
+    _, light, uniform, _ = picture_quality(fit_width(frame, s.max_width), s)
+    return view_problem(light, health.min_lighting_score, float(uniform.mean()), health.max_global_occlusion) is not None
+
+
 def picture_quality(frame: np.ndarray, s: PipelineSettings) -> tuple[np.ndarray, float, np.ndarray, int]:
     """(small gray picture, light score, grid of near-uniform blocks, block size). scripts/record.py uses it too,
     so a clip is judged by the same rule as the live picture."""
@@ -250,6 +275,8 @@ class _Capture(threading.Thread):
         give_up_s: float = 2.0,
         frozen_after_s: float | None = None,
         min_fps: float = 0.0,
+        stale_after_s: float = float("inf"),
+        cannot_read: Callable[[np.ndarray], bool] = lambda frame: False,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
@@ -265,8 +292,10 @@ class _Capture(threading.Thread):
         self.frozen_after_s = frozen_after_s
         self.frozen = False  # a webcam that keeps sending one and the same picture
         self._same_since: float | None = None
-        self.min_fps = min_fps
+        self.min_fps, self.stale_after_s, self.cannot_read = min_fps, stale_after_s, cannot_read
         self._said: dict[str, float] = {}  # when Terminal was told what
+        self._first_wall: float | None = None  # the first picture since this webcam was opened
+        self._new_times: deque[float] = deque()  # when the new pictures of the last seconds came
         self._had_picture = False  # has any picture arrived since the start?
         self._refused = False  # the source was refused for good (too big): opening it again cannot help
         self.failed = False  # no working capture (exception or webcam retries exhausted), until a frame arrives again
@@ -423,8 +452,10 @@ class _Capture(threading.Thread):
         always has noise. Counting repeats as new made a feed that moves once a second look live at full speed.
         Left out, the limits further on (how old the newest picture may be, how many there must be a second)
         judge what the camera really sees, and a camera that doubles its pictures in low light counts at its
-        real speed. After ``frozen_after_s`` of nothing but repeats the feed is called paused or frozen. Flat
-        pictures (a covered lens, a closed shutter) still count: the checks further on say "Can't see" for them."""
+        real speed. After ``frozen_after_s`` of nothing but repeats the feed is called paused or frozen. A picture
+        that the checks cannot read anyway (a covered lens, a closed shutter) still counts, because "Can't see, camera
+        looks covered" helps more than "Camera fault". It is the same rule as on the screen, so no picture can be
+        repeated and still be read."""
         prev = self.frame
         same = (
             self.frozen_after_s is not None
@@ -437,12 +468,12 @@ class _Capture(threading.Thread):
             self._same_since = None
             if self.frozen:
                 self.frozen = False
+                self._new_times.clear()  # the stop had its own line, and it is not this camera's speed
                 if self.error == FROZEN_TEXT:
                     self.error = None
                 log.info("webcam %s sends new pictures again", self.target)
             return False
-        small = frame[::8, ::8]
-        if int(small.max()) - int(small.min()) < FROZEN_MIN_RANGE:
+        if self.cannot_read(frame):
             return False
         if self._same_since is None:
             self._same_since = now
@@ -450,10 +481,23 @@ class _Capture(threading.Thread):
             self.frozen = True
             self.error = FROZEN_TEXT
             self._say("frozen", now, FROZEN_TEXT)
-        gaps = np.diff(list(self._read_times)[-10:])  # seconds between the newest pictures that really were new
-        if len(gaps) == 9 and gaps.max() < self.frozen_after_s and gaps.sum() * self.min_fps > 9:
-            self._say("slow", now, SLOW_TEXT.format(self.min_fps))
         return True
+
+    def _judge_speed(self, now: float) -> None:
+        """For every new picture of a webcam: the line in Terminal that explains a "Camera fault" on the screen while
+        the picture still moves. The first seconds do not count, because many webcams wake up slowly."""
+        if self._first_wall is None:
+            self._first_wall = now
+        if now - self._first_wall < 3.0:
+            return
+        self._new_times.append(now)
+        while now - self._new_times[0] > 10.0:
+            self._new_times.popleft()
+        waits = np.diff(self._new_times)
+        moving = waits[waits < 1.0]  # one long stop is not the camera's speed
+        slow = moving.sum() >= 3.0 and len(moving) < 0.98 * moving.sum() * self.min_fps
+        if slow or (waits > self.stale_after_s).sum() >= 3:
+            self._say("slow", now, SLOW_TEXT.format(len(waits) / waits.sum(), waits.max(), self.min_fps, self.stale_after_s))
 
     def _say(self, what: str, now: float, text: str) -> None:
         """A line in Terminal about this webcam, at most once a minute: a feed can stutter every second."""
@@ -466,6 +510,8 @@ class _Capture(threading.Thread):
         self.nominal_fps = float(fps) if 1.0 <= fps <= 240.0 else (30.0 if self.kind == "webcam" else 25.0)
         self.opened = True
         self._delivered = False  # has this opened camera sent a picture yet?
+        self._first_wall = None
+        self._new_times.clear()
         period = 1.0 / self.nominal_fps
         next_due = self.clock()
         while not self.stop_event.is_set():
@@ -513,6 +559,8 @@ class _Capture(threading.Thread):
                     log.warning("webcam %s is back", self.target)  # shown in Terminal, like the line that said it was lost
                 self._had_picture = True
                 self._read_times.append(now)
+            if self.kind == "webcam" and self.frozen_after_s is not None:
+                self._judge_speed(now)
             if self.kind == "file":  # pace files at their native rate
                 next_due += period
                 delay = next_due - self.clock()
@@ -598,6 +646,8 @@ class VideoSource:
         self._last_person_count = 0
         self._hand_rr: dict[str, int] = {}
         self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
+        self._hand_scores: dict[str, tuple[float, int]] = {}  # person -> the phone model's own score, and when
+        self._phone_model = _phone_model()
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
@@ -639,6 +689,7 @@ class VideoSource:
                 max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
                 decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s, give_up_s=s.webcam_give_up_s,
                 frozen_after_s=s.webcam_frozen_after_s, min_fps=config.system_health.min_fps,
+                stale_after_s=self.stale_timeout_s, cannot_read=lambda f: cannot_read(f, s, config.system_health),
             )  # fmt: skip
             self._capture.start()
         self.kind = kind
@@ -796,10 +847,8 @@ class VideoSource:
         s = self.settings
         h, w = frame.shape[:2]
         self._source_size = (w, h)
-        if w > s.max_width:
-            scale = s.max_width / w
-            frame = cv2.resize(frame, (s.max_width, int(round(h * scale))), interpolation=cv2.INTER_AREA)
-            h, w = frame.shape[:2]
+        frame = fit_width(frame, s.max_width)
+        h, w = frame.shape[:2]
         if self._calib is None or (self._calib.frame_width, self._calib.frame_height) != (w, h):
             self._calib = CameraCalibration(self.camera, w, h)
         calib = self._calib
@@ -1175,7 +1224,9 @@ class VideoSource:
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
             problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
-            self.latest_overlay = with_readings(overlay, seat_obs, problem)
+            scores = {sid: self._hand_scores.get(pid) for sid, (pid, _) in assigned.items()}
+            fresh = {sid: v[0] for sid, v in scores.items() if v and fid - v[1] <= s.overlay_kp_max_age}
+            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, fresh)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None
@@ -1235,18 +1286,22 @@ class VideoSource:
             tc = time.perf_counter()
             self._hand_rr[region[0]] = fid
             unread: set[str] = set()
+            scores: dict[str, float] = {}
             try:
-                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread)
+                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread, scores=scores)
             except Exception as e:
                 log.warning("wrist-crop detection failed: %s", e)
                 unread.add(region[0])
             self._hand_unread.discard(region[0])
             self._hand_unread |= unread
+            self._hand_scores.pop(region[0], None)
+            self._hand_scores.update({pid: (score, fid) for pid, score in scores.items()})
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
         live = {t.track_id for t in self.person_tracker.live()}
         self._hand_rr = {k: v for k, v in self._hand_rr.items() if k in live}
+        self._hand_scores = {k: v for k, v in self._hand_scores.items() if k in live}
         self.last_hand_ms = (time.perf_counter() - t0) * 1000.0
         return out
 
@@ -1373,7 +1428,7 @@ class VideoSource:
             )
             for sid, poly in calib.seat_polygons.items()
         ]
-        notes = [f"restraint: {self.restraint.name} (no trained restraint model: UNKNOWN)"]
+        notes = [f"restraint: {self.restraint.name} ({_bar_note(self.restraint.detail())})"]
         if not model_ok:
             notes.append(f"person detector unavailable: {self._model_error() or 'model error'}")
         if not self.pose.available:
@@ -1397,6 +1452,8 @@ class VideoSource:
             notes.append("phone check failed")  # the bench screen reads this
         if self._webcam_back:
             notes.append(WEBCAM_BACK_NOTE)  # a Mac can come back on another camera: the bench screen says so
+        if self.kind == "file":
+            notes.append(RECORDED_NOTE)
         notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
         if privacy_text:
             notes.append(privacy_text)
@@ -1494,6 +1551,27 @@ class VideoSource:
         if not total:
             return 1.0, False  # no grid block centre inside the seat: fail safe, treat as occluded
         return inside / total, True
+
+
+def _phone_model() -> dict[str, Any]:
+    """What the bench screen has to know about the phone model: is there one, did it pass its gate, did it load?"""
+    from . import phone_classifier as phones
+
+    model = phones.get_phone_classifier()
+    if model is None:
+        return {"phone_gate": None, "phone_not_loaded": (phones.models_dir() / phones.PHONE_MODEL_FILE).is_file()}
+    passed = getattr(getattr(model, "gate", None), "passed", None) is True
+    return {"phone_gate": "passed" if passed else "not passed", "phone_not_loaded": False}
+
+
+def _bar_note(detail: dict[str, Any]) -> str:
+    """Which lap-bar model is in use, in words, for the notes of the live view."""
+    if detail.get("restraint_model_error"):
+        return "the model file did not load: UNKNOWN"
+    gate = detail.get("restraint_gate")
+    if gate is None:
+        return "no trained restraint model: UNKNOWN"
+    return "it passed its gate" if gate == "passed" else "not validated: it can only make a seat stricter"
 
 
 def _expand(b, frac: float, w: int, h: int) -> tuple[float, float, float, float]:

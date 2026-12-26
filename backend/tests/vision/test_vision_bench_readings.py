@@ -6,6 +6,7 @@ import importlib.util
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,7 +14,7 @@ from _overlay_fakes import PHONE_IN_A_HAND, RIDER_A, RIDER_B, FakePose, textured
 
 from app.domain.models import BeltState, RestraintState
 from app.vision.overlay import seat_readings, vision_message
-from app.vision.pipeline import PipelineSettings, VideoSource
+from app.vision.pipeline import PipelineSettings, VideoSource, _bar_note
 
 OPEN = {"OPEN": 0.97, "PARTIAL": 0.01, "CLOSED": 0.01, "LOCKED": 0.0, "UNKNOWN": 0.01}
 LOCKED = {"OPEN": 0.0, "PARTIAL": 0.0, "CLOSED": 0.01, "LOCKED": 0.99, "UNKNOWN": 0.0}
@@ -49,6 +50,44 @@ def test_a_model_file_that_did_not_load_is_not_shown_as_no_model():
     assert seat_readings({"restraint_gate": "not passed", "restraint_model_error": "x"}).restraint_gate == "not passed"
     assert seat_readings({"restraint_model_error": ""}).restraint_gate is None
     assert seat_readings({"restraint_model_error": 7}).restraint_gate is None
+
+
+@pytest.mark.parametrize(
+    ("file", "model", "says"),
+    [
+        (False, None, {"phone_gate": None, "phone_not_loaded": False}),
+        (True, None, {"phone_gate": None, "phone_not_loaded": True}),  # a damaged file, or another task's model
+        (True, SimpleNamespace(gate=SimpleNamespace(passed=False)), {"phone_gate": "not passed", "phone_not_loaded": False}),
+        (True, SimpleNamespace(gate=SimpleNamespace(passed=True)), {"phone_gate": "passed", "phone_not_loaded": False}),
+        (True, SimpleNamespace(gate=SimpleNamespace(passed="yes")), {"phone_gate": "not passed", "phone_not_loaded": False}),
+    ],
+)
+def test_the_screen_is_told_which_phone_model_is_looking(monkeypatch, tmp_path, ride_config, fake_detector, file, model, says):
+    """A phone model that did not load gave a plain "No phone detected", with nothing but a log line about it."""
+    monkeypatch.setattr("app.vision.phone_classifier.models_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.vision.phone_classifier.get_phone_classifier", lambda *_: model)
+    if file:
+        (tmp_path / "phone_classifier.onnx").write_bytes(b"not a model")
+    src = _source(ride_config, fake_detector())
+    try:
+        src._process(textured_frame(seed=0), 0.0, 0.0, time.monotonic())
+        seats = vision_message(src.latest_overlay)["data"]["seats"]
+    finally:
+        src.close()
+    assert seats and all({k: s["readings"][k] for k in says} == says for s in seats)
+
+
+def test_the_live_notes_do_not_say_that_a_loaded_lap_bar_model_is_missing(ride_config, fake_detector):
+    """"no trained restraint model" was written there whatever was loaded, which sends the reader after a missing file."""
+    src = _source(ride_config, fake_detector())  # with a lap-bar model
+    try:
+        src._process(textured_frame(seed=0), 0.0, 0.0, time.monotonic())
+        assert src.latest_overlay.notes[0] == "restraint: fake (not validated: it can only make a seat stricter)"
+    finally:
+        src.close()
+    assert _bar_note({"restraint_gate": "passed"}) == "it passed its gate"
+    assert _bar_note({"restraint_model_error": "bad file"}) == "the model file did not load: UNKNOWN"
+    assert _bar_note({}) == "no trained restraint model: UNKNOWN"
 
 
 def test_what_the_app_decided_travels_with_the_scores_and_not_for_a_seat_it_cannot_see():
@@ -161,3 +200,17 @@ def test_a_phone_lands_on_the_right_seat_and_clears_when_it_is_gone(ride_config)
         src.close()
     assert shown[5] == {"C1-R1-S1"}  # rider A's seat, not rider B's
     assert shown[-1] == set()
+
+
+def test_the_feed_says_when_the_pictures_come_from_a_file(ride_config, test_video, fake_detector):
+    """The bench screen must never pass a clip off as the live camera (test_vision_webcam_reconnect.py: a webcam does
+    not get this note)."""
+    src = VideoSource(ride_config, "platform_cam_1", str(test_video), detector=fake_detector(), enable_pose=False)
+    try:
+        t0 = time.monotonic()
+        while src.latest_overlay is None and time.monotonic() - t0 < 6:
+            src.next_frame(time.time())
+            time.sleep(0.005)
+        assert vision_message(src.latest_overlay)["data"]["notes"].count("recorded clip") == 1
+    finally:
+        src.close()

@@ -429,19 +429,21 @@ UNKNOWN and not overridable) and it cannot clear a dark station (more than two c
 ## Testing and evaluation
 
 ```bash
+# Mac and Linux. On Windows, write .venv/Scripts/python wherever it says .venv/bin/python.
+
 # Backend unit, integration and scenario tests (domain, loose articles, simulator, API, vision)
-cd backend && ../.venv/Scripts/python -m pytest -q        # POSIX: ../.venv/bin/python -m pytest -q
+cd backend && ../.venv/bin/python -m pytest -q
 
 # All 33 scenarios end to end against the real evaluator
-cd backend && ../.venv/Scripts/python -m pytest tests/simulator/test_scenarios_e2e.py -q
+cd backend && ../.venv/bin/python -m pytest tests/simulator/test_scenarios_e2e.py -q
 
 # Simulator evaluation harness: every scenario x 3 seeds, a sweep of all 20 fault presets from READY,
 # and a CV latency bench. Writes eval/reports/latest.json and latest.html.
 # Exits 1 on any failed run or any false clear.
-.venv/Scripts/python eval/run_eval.py                    # options: --scenario ID --seeds N --no-cv --no-presets
+.venv/bin/python eval/run_eval.py                    # options: --scenario ID --seeds N --no-cv --no-presets
 
 # End-to-end smoke test against a real uvicorn process (HTTP + WebSocket)
-.venv/Scripts/python scripts/smoke_test.py
+.venv/bin/python scripts/smoke_test.py
 
 # Frontend: typecheck, vitest unit tests, ESLint
 cd frontend && npm run typecheck && npm test && npm run lint
@@ -457,7 +459,7 @@ cd frontend && npm run e2e          # or: make e2e (reuses a server already on $
 # chain), 1 = tampered (incl. key_id mismatch), 2 = not verifiable (key missing or different, no manifest
 # because the run crashed or the manifest was stripped, no run-start record, legacy unkeyed, hashing
 # disabled), 3 = malformed input (unreadable, > 200 MB, too deeply nested, wrong field types).
-cd backend && ../.venv/Scripts/python -m app.audit.verify path/to/run-...-audit.json --key ../data/keys/audit.key
+cd backend && ../.venv/bin/python -m app.audit.verify path/to/run-...-audit.json --key ../data/keys/audit.key
 # Anchor log vs database (runs deleted without a tombstone, runs that never ended cleanly, forged or
 # truncated anchor lines, runs the current key cannot verify); deep mode is paginated (limit/offset):
 curl "http://127.0.0.1:8000/api/audit/integrity?deep=true&limit=50&offset=0"
@@ -690,7 +692,7 @@ frontend/            React + TypeScript + Vite dashboard (renders backend state 
                      (vitest), e2e/ (Playwright)
 eval/                run_eval.py, lib/ (harness, metrics, report, cv_bench), labels/, reports/
 scripts/             run_demo.{sh,ps1}, setup.{sh,ps1}, dev.sh, verify_all.{sh,ps1}, smoke_test.py,
-                     download_models.py, gen_demo_geometry.py
+                     download_models.py, delete_pictures.py, gen_demo_geometry.py
 Makefile             setup / demo / dev / test / eval / smoke / lint / models / verify / clean
 models/              downloaded weights (gitignored) + README with SHA-256s
 sample_data/         synthetic_station.mp4 (drawn shapes, no people) + generator

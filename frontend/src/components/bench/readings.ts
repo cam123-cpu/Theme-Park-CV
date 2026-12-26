@@ -50,6 +50,8 @@ const BELT: Kind = {
 export const HAZARD_MIN = 0.5;
 /** A note of the live feed: the webcam was lost and came back, and nobody has begun checks since. */
 export const WEBCAM_BACK = "webcam came back";
+/** A note of the live feed: the pictures come from a file. The screen must never pass a clip off as the live camera. */
+export const RECORDED = "recorded clip";
 
 /** After "Can't see", the view must stay clear this long before readings come back. */
 export const CLEAR_MS = 1000;
@@ -164,8 +166,12 @@ export function phoneReading(
   const best = (boxes: OverlayTrack[]) => (boxes.length ? Math.max(...boxes.map((p) => p.conf)) : null);
   const phones = live.filter((t) => isPhone(t) && t.seat_id === s.seat_id);
   const held = live.some((t) => holdsOne(t) && t.seat_id === s.seat_id);
-  if (phones.length || held)
-    return { text: held ? "Phone in hand" : "Phone seen", tone: "alert", score: best(phones) };
+  const own = s.readings?.phone_score ?? null; // the phone model's own score for this rider's hands
+  if (phones.length || held) {
+    // A box that comes from the phone model carries a capped score: show the model's own one when it is higher.
+    const score = own === null ? best(phones) : Math.max(best(phones) ?? 0, own);
+    return { text: held ? "Phone in hand" : "Phone seen", tone: "alert", score };
+  }
   // A phone between the seat areas, or held out to the side, is in no seat. The app still saw a phone, so no seat
   // may say "No phone detected".
   const shown = new Set(o.seats.map((seat) => seat.seat_id));
@@ -177,17 +183,27 @@ export function phoneReading(
       score: best(near.filter(isPhone)),
       note: "outside the seat areas",
     };
+  // The app counts a phone only above a high limit, and only when two pictures in a row show it. From 0.5 up the
+  // model's best guess is already "phone" (as for the bar and the belt), so the screen may not say "No phone detected".
+  if (own !== null && own >= HAZARD_MIN)
+    return {
+      text: "Maybe a phone",
+      tone: "alert",
+      score: own,
+      note: s.readings?.phone_gate === "passed" ? "not sure enough to count as a phone" : "unvalidated model",
+    };
   // The app does not say which rider's hands it could not read, so no seat may claim "no phone".
   if (o.notes.includes("phone check failed"))
     return { text: "Can't check", tone: "none", score: null, note: "phone check failed: look for phones yourself" };
-  return {
-    text: "No phone detected",
-    tone: "none",
-    score: null,
-    note: !o.model.pose
-      ? "hand check off: pose model not installed"
-      : o.notes.some((n) => /^load shedding level [23]/.test(n))
-        ? "hand check paused: this computer is too slow"
-        : undefined,
-  };
+  return { text: "No phone detected", tone: "none", score: null, note: whoLooks(s, o) };
+}
+
+/** What a "No phone detected" is worth: without the hand check or the phone model, more phones are missed. */
+function whoLooks(s: OverlaySeat, o: Pick<VisionOverlay, "model" | "notes">): string | undefined {
+  if (!o.model.pose) return "hand check off: pose model not installed";
+  if (o.notes.some((n) => /^load shedding level [23]/.test(n)))
+    return "hand check paused: this computer is too slow";
+  if (s.readings?.phone_not_loaded) return "phone model did not load: only the general detector is looking";
+  if (s.readings && s.readings.phone_gate === null) return "no phone model yet: only the general detector is looking";
+  return undefined;
 }

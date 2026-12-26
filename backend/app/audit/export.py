@@ -1,6 +1,6 @@
 """Audit export: JSON bundle for a run (events, config, snapshot index, signed manifest).
 
-``chain_verification`` in the bundle is informational; ``python -m app.audit.verify``
+``chain_verification`` in the bundle is informational; ``../.venv/bin/python -m app.audit.verify``
 recomputes everything from the events, manifest and key, and ignores it.
 """
 
@@ -29,7 +29,7 @@ DISCLAIMER = "Decision-support prototype. Simulated interlock. Not a certified s
 ALGORITHM = KEYED_ALGORITHM
 CHAIN_VERIFICATION_NOTE = (
     "Informational only, recomputed by verifier: the server computed this block when the file was "
-    "exported. Do not trust it; run `python -m app.audit.verify <export.json> --key <audit.key>`."
+    "exported. Do not trust it; run `../.venv/bin/python -m app.audit.verify <export.json> --key <audit.key>`."
 )
 OPERATOR_ID_LABEL = "operator id (client-asserted, unauthenticated)"
 
@@ -391,7 +391,7 @@ def build_export(
             "algorithm": ALGORITHM,
             "canonical_form": verification.CANONICAL_FORM,
             "key_id": next((e.get("key_id") for e in events if e.get("key_id")), None),
-            "verify_with": "python -m app.audit.verify <export.json> --key <path to audit.key>  (from backend/); "
+            "verify_with": "../.venv/bin/python -m app.audit.verify <export.json> --key <path to audit.key>  (from backend/); "
                            "exit 0 verified, 1 tampered, 2 not verifiable, 3 malformed input",
         },
         "chain_verification": {**chain, "note": CHAIN_VERIFICATION_NOTE},

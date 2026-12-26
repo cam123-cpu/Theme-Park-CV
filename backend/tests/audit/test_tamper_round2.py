@@ -967,6 +967,25 @@ def test_HELD_thinning_keeps_hold_evidence(tmp_path):
     db.close()
 
 
+def test_thinning_reads_only_the_pictures_it_deletes(tmp_path, monkeypatch):
+    """It runs every few seconds in the live loop. Reading every kept picture there froze the screen for seconds
+    once a run had some thousand of them."""
+    db, mgr, run = _run_with_hold_and_routine(tmp_path)
+    read: list[list[str] | None] = []
+    real = db.snapshot_digests
+    monkeypatch.setattr(db, "snapshot_digests", lambda rid, ids=None: read.append(ids) or real(rid, ids))
+    stored = db.snapshot_ids(run.run_id)
+    assert thin_snapshots(run, cap=len(stored) - 1, force=True) == [] and read == []  # kept ones do not count
+    pruned = thin_snapshots(run, cap=5, force=True)
+    assert pruned and read == [pruned]
+    assert pruned == [s for s in stored if s in pruned], "the oldest go first"
+    assert db.snapshot_ids(run.run_id) == [s for s in stored if s not in pruned]
+    monkeypatch.undo()
+    mgr.stop_run("x")
+    assert verify_run(db, run.run_id)["status"] == "ok"
+    db.close()
+
+
 @pytest.mark.parametrize("event_type", [AuditEventType.CYCLE_EVENT, AuditEventType.SYSTEM_HEALTH])
 def test_prune_record_cannot_cover_hold_evidence(tmp_path, event_type):
     """Was ND: any event carrying data.snapshot_prune licensed deleting HOLD evidence."""

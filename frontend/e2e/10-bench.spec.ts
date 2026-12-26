@@ -7,15 +7,31 @@ test.skip(!bench, "needs an app started with config/rides/webcam_bench.yaml (CTD
 test("bench screen: live picture and seats, a frozen or lost picture is never shown as live", async ({
   page,
   request,
+  context,
 }) => {
   const run = await request.post(`${bench}/api/runs`, {
     data: { mode: "VIDEO", video_source: "sample:synthetic_station" },
   });
   expect(run.status(), await run.text()).toBe(201);
+  // Counts the "keep the screen on" locks the page really holds. A test browser refuses them unless it is told to allow them.
+  await context.grantPermissions(["screen-wake-lock"]);
+  await page.addInitScript(() => {
+    const locks: WakeLockSentinel[] = [];
+    const ask = navigator.wakeLock.request.bind(navigator.wakeLock);
+    navigator.wakeLock.request = async (type) => {
+      const lock = await ask(type);
+      locks.push(lock);
+      return lock;
+    };
+    Object.assign(window, { screenLocks: () => locks.filter((l) => !l.released).length });
+  });
+  const screenLocks = () => page.evaluate(() => (window as unknown as { screenLocks(): number }).screenLocks());
   await page.goto(`${bench}/?view=bench`);
 
   // Always labelled as a demo, with both chairs and all three readings.
   await expect(page.locator(".bench-banner")).toHaveText("BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION");
+  // This spec plays a clip, and the screen must say so: it may never look like the live camera.
+  await expect(page.locator(".bench-recorded")).toHaveText("RECORDED CLIP, not the live camera");
   for (const id of ["C1-R1-S1", "C1-R1-S2"]) {
     const seat = page.getByRole("region", { name: `Seat ${id}` });
     await expect(seat.locator("dt")).toHaveText(["Lap bar", "Belt", "Phone"], { timeout: 20_000 });
@@ -58,6 +74,12 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
   await expect(frozen).toBeVisible();
   await page.unroute(frames);
   await expect(frozen).toBeHidden();
+
+  // Nobody touches the laptop during the demo, so the bench screen keeps the laptop's screen on. Other views do not.
+  await expect.poll(screenLocks).toBe(1);
+  await page.getByRole("button", { name: "Live CV" }).click();
+  await expect(page.locator(".bench")).toHaveCount(0);
+  await expect.poll(screenLocks).toBe(0);
 
   // A bench run never gets to all clear.
   await expect(page.getByRole("button", { name: /Confirm all clear/ })).toBeDisabled();

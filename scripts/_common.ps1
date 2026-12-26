@@ -65,6 +65,16 @@ function Initialize-Venv {
     return $py
 }
 
+# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip. Same as ensure_pip in _common.sh.
+function Confirm-Pip([string]$Py) {
+    if (Invoke-Native $Py @('-m', 'pip', '--version') -Quiet) { return }
+    Write-Info 'the .venv folder here is only half made (no pip in it): finishing it'
+    $null = Invoke-Native $Py @('-m', 'ensurepip', '--upgrade', '--default-pip') -Quiet
+    if (-not (Invoke-Native $Py @('-m', 'pip', '--version') -Quiet)) {
+        Stop-WithError 'The .venv folder here is only half made. Delete the .venv folder, then run this again.'
+    }
+}
+
 # Installs from backend/requirements.lock (exact pins + SHA-256, pip --require-hashes) when the
 # venv is Python >= 3.12 (what the lock is resolved for). Python 3.11, or CTD_NO_LOCK=1, falls
 # back to the loose requirements.txt with a warning. MediaPipe is not in the lock (see README).
@@ -85,6 +95,7 @@ function Install-BackendDeps([string]$Py) {
     if ($want -eq $have -and (Invoke-Native $Py @('-c', 'import fastapi, uvicorn, httpx, websockets') -Quiet)) {
         Write-Info 'backend dependencies up to date'; return
     }
+    Confirm-Pip $Py
     if ($useLock) {
         Write-Info 'installing backend dependencies (backend/requirements.lock, --require-hashes)'
         if (-not (Invoke-Native $Py @('-m', 'pip', 'install', '--require-hashes', '-r', $lock))) {

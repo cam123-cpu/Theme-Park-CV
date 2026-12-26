@@ -67,17 +67,23 @@ no_python_text() {
 
 ensure_venv() {
   local base="" had
+  local wont_start="the Python in the .venv folder here does not start. Delete the .venv folder (rm -rf .venv), then run this again."
   if VPY="$(venv_python)"; then
     py_fits "$VPY" && return 0
-    had="$(py_check "$VPY")" || die "the Python in the .venv folder here does not start. Delete the .venv folder (rm -rf .venv), then run this again."
+    had="$(py_check "$VPY")" || die "$wont_start"
     # Made with a Python this project cannot use (3.15, say). Nothing installs into it, and installing the right
     # Python does not help while it is here. It only ever holds what this script put there, so make it again.
     base="$(find_base_python)" || die "$(no_python_text)"
     warn "the .venv folder here was made with Python ${had%% *}, which this project cannot use; making a new one"
     rm -rf "$VENV_DIR"
-  elif [[ -e "$VENV_DIR" ]]; then
+  elif [[ -e "$VENV_DIR/Scripts/python.exe" ]]; then
+    die "$wont_start"  # made on Windows
+  elif [[ -f "$VENV_DIR" ]]; then
+    die "there is a file called .venv here, and this needs a folder with that name. Rename the file, then run this again."
+  elif [[ -L "$VENV_DIR" || -L "$VENV_DIR/bin/python" || -f "$VENV_DIR/pyvenv.cfg" ]]; then
     # Its Python was uninstalled ("brew uninstall python" after a first run with 3.15, say), or the folder is half
-    # made. "python -m venv" keeps the dead links in such a folder, so every next run failed too.
+    # made. "python -m venv" keeps the dead links in such a folder, so every next run failed too. Any other folder
+    # is not one of ours to delete, and "python -m venv" can use it as it is.
     base="$(find_base_python)" || die "$(no_python_text)"
     warn "the Python that the .venv folder here was made with is gone; making a new one"
     rm -rf "$VENV_DIR"
@@ -88,6 +94,16 @@ ensure_venv() {
   $base -m venv "$VENV_DIR" || die "failed to create .venv"
   VPY="$(venv_python)" || die "venv created but no interpreter found in .venv"
   "$VPY" -m pip install --upgrade pip >/dev/null 2>&1 || warn "pip upgrade failed (continuing)"
+}
+
+# Ctrl+C in the first seconds of the very first setup leaves a .venv without pip. Every later run then failed at
+# "pip install" and blamed the internet.
+ensure_pip() {
+  "$VPY" -m pip --version >/dev/null 2>&1 && return 0
+  info "the .venv folder here is only half made (no pip in it): finishing it"
+  "$VPY" -m ensurepip --upgrade --default-pip >/dev/null 2>&1 || true
+  "$VPY" -m pip --version >/dev/null 2>&1 \
+    || die "the .venv folder here is only half made. Delete it (rm -rf .venv), then run this again."
 }
 
 file_hash() { "$VPY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
@@ -126,6 +142,7 @@ ensure_backend_deps() {
     info "backend dependencies up to date"
     return 0
   fi
+  ensure_pip
   if [[ $use_lock == 1 ]]; then
     info "installing backend dependencies (backend/requirements.lock, --require-hashes)"
     "$VPY" -m pip install --require-hashes -r "$lock" \

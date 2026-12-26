@@ -40,8 +40,18 @@ if args[:1] == ["-c"]:
     sys.argv = ["-c"] + args[2:]
     exec(args[1])
 elif args[:2] == ["-m", "venv"]:
-    os.makedirs(os.path.join(args[2], "bin"))
+    os.makedirs(os.path.join(args[2], "bin"), exist_ok=True)
+    open(os.path.join(args[2], "pyvenv.cfg"), "w").close()
     shutil.copy(wrapper, os.path.join(args[2], "bin", "python"))
+elif args[:1] == ["-m"]:
+    here = os.path.dirname(os.path.dirname(wrapper))  # the .venv folder
+    with open(os.path.join(here, "calls"), "a") as f:
+        f.write(" ".join(args[1:3]) + chr(10))
+    no_pip = os.path.join(here, "no-pip")
+    if args[1] == "ensurepip" and not os.path.exists(os.path.join(here, "ensurepip-fails")):
+        os.unlink(no_pip)
+    elif os.path.exists(no_pip):
+        sys.exit("No module named pip")
 """
 
 
@@ -70,6 +80,7 @@ class Box:
     def venv(self, version: tuple[int, int]) -> Path:
         """A .venv as an earlier run left it, with one file in it to see whether it was made again."""
         self.python("python", version, self.repo / ".venv" / "bin")
+        (self.repo / ".venv" / "pyvenv.cfg").write_text("home = /opt/homebrew/bin\n", encoding="utf-8")
         mark = self.repo / ".venv" / "from-the-earlier-run"
         mark.write_text("x", encoding="utf-8")
         return mark
@@ -223,6 +234,103 @@ def test_a_venv_that_fits_is_left_as_it_is(box, version):
     assert out.returncode == 0, out.stderr
     assert out.stdout == f"{version[0]}.{version[1]} fits\n"  # and no "creating virtualenv" line
     assert mark.exists()
+
+
+@needs_bash
+def test_a_venv_that_this_script_did_not_make_is_never_deleted(box):
+    """Before, everything without a working bin/python counted as "its Python is gone" and was deleted."""
+    box.python("python3.13", (3, 13))
+    venv = box.repo / ".venv"
+
+    venv.write_text("my notes", encoding="utf-8")
+    out = box.run("ensure_venv")
+    assert out.returncode == 1 and "there is a file called .venv here" in out.stderr and "Rename the file" in out.stderr
+    assert venv.read_text(encoding="utf-8") == "my notes"
+    venv.unlink()
+
+    (venv / "Scripts").mkdir(parents=True)
+    (venv / "Scripts" / "python.exe").write_bytes(b"MZ")  # made on Windows; it cannot run here
+    (venv / "pyvenv.cfg").write_text("home = C:/Python313\n", encoding="utf-8")
+    out = box.run("ensure_venv")
+    assert out.returncode == 1 and "does not start. Delete the .venv folder (rm -rf .venv)" in out.stderr
+    assert (venv / "Scripts" / "python.exe").is_file()
+
+
+@needs_bash
+@pytest.mark.parametrize("inside", [[], ["my-own-file"]])
+def test_a_folder_without_a_python_is_used_as_it_is(box, inside):
+    """An empty folder, or one with other things in it: nothing has to go for a new .venv."""
+    box.python("python3.13", (3, 13))
+    (box.repo / ".venv").mkdir()
+    for name in inside:
+        (box.repo / ".venv" / name).write_text("x", encoding="utf-8")
+    out = box.run('ensure_venv; py_check "$VPY"')
+    assert out.returncode == 0 and out.stdout.splitlines()[-1] == "3.13 fits", out.stderr
+    assert "gone" not in out.stderr and all((box.repo / ".venv" / name).is_file() for name in inside)
+
+
+@needs_bash
+@pytest.mark.parametrize("target_is_here", [False, True])
+def test_a_link_whose_folder_has_no_python_is_replaced_and_its_folder_is_kept(box, target_is_here):
+    box.python("python3.13", (3, 13))
+    target = box.root / "another-disk"
+    if target_is_here:
+        target.mkdir()
+        (target / "a-file").write_text("x", encoding="utf-8")
+    (box.repo / ".venv").symlink_to(target)
+    out = box.run('ensure_venv; py_check "$VPY"')
+    assert out.returncode == 0 and out.stdout.splitlines()[-1] == "3.13 fits", out.stderr
+    assert not (box.repo / ".venv").is_symlink()
+    assert (target / "a-file").is_file() == target_is_here
+
+
+# Ctrl+C in the first seconds of the very first setup: a .venv with a Python and without pip.
+HALF_MADE = "the .venv folder here is only half made"
+
+
+@needs_bash
+def test_a_setup_that_was_stopped_halfway_is_finished_by_the_next_run(box):
+    """Before, every later run said "No module named pip" and "pip install failed (offline? hash mismatch?)"."""
+    mark = box.venv((3, 13))
+    (box.repo / ".venv" / "no-pip").touch()
+    (box.repo / "backend").mkdir()
+    (box.repo / "backend" / "requirements.lock").write_text("x==1\n", encoding="utf-8")
+    out = box.run("ensure_venv; ensure_backend_deps")
+    assert out.returncode == 0, out.stderr
+    assert f"{HALF_MADE} (no pip in it): finishing it" in out.stdout and "failed" not in out.stderr
+    calls = (box.repo / ".venv" / "calls").read_text(encoding="utf-8").splitlines()
+    assert calls == ["pip --version", "ensurepip --upgrade", "pip --version", "pip install"]
+    assert mark.exists()
+
+    (box.repo / ".venv" / "calls").unlink()
+    out = box.run("ensure_venv; ensure_pip")  # with pip in it: one quick look and no word about it
+    assert (out.returncode, out.stdout) == (0, "")
+    assert (box.repo / ".venv" / "calls").read_text(encoding="utf-8") == "pip --version\n"
+
+
+@needs_bash
+def test_a_half_made_venv_that_cannot_be_finished_says_what_to_do(box):
+    mark = box.venv((3, 13))
+    for name in ("no-pip", "ensurepip-fails"):
+        (box.repo / ".venv" / name).touch()
+    out = box.run("ensure_venv; ensure_pip; echo went on")
+    assert out.returncode == 1 and "went on" not in out.stdout
+    assert f"{HALF_MADE}. Delete it (rm -rf .venv), then run this again." in out.stderr
+    assert mark.exists()
+
+
+@needs_pwsh
+@pytest.mark.parametrize("ensurepip_works", [True, False])
+def test_the_windows_setup_finishes_a_half_made_venv_too(box, ensurepip_works):
+    box.venv((3, 13))
+    (box.repo / ".venv" / "no-pip").touch()
+    if not ensurepip_works:
+        (box.repo / ".venv" / "ensurepip-fails").touch()
+    out = box.run_ps("Confirm-Pip (Get-VenvPython); Write-Host went on")
+    assert (out.returncode, "went on" in out.stdout) == ((0, True) if ensurepip_works else (1, False)), out.stdout
+    assert f"{HALF_MADE} (no pip in it): finishing it" in out.stdout
+    assert ("Delete the .venv folder, then run this again." in out.stdout) != ensurepip_works
+    assert "Confirm-Pip $Py\n    if ($useLock) {" in COMMON_PS1.read_text(encoding="utf-8")  # right before the install
 
 
 # ---- Windows ---------------------------------------------------------------------------------------------------------
