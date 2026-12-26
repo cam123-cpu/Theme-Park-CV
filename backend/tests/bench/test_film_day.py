@@ -191,6 +191,19 @@ def test_one_clip_filmed_with_record_py_does_not_block_the_days_import(folder, m
     assert "Import it by hand" in out and "damaged" not in out
 
 
+def test_a_recording_that_was_cut_off_is_not_imported_and_does_not_block_the_rest(folder, monkeypatch, capsys):
+    """Pressing Ctrl+C twice while filming can leave "....part.mp4" behind. No label tool can open such a clip."""
+    answers(monkeypatch)
+    film(1)
+    clip(folder[0] / "day1_setup01_bar-up_belt-off.part.mp4")
+    capsys.readouterr()
+    commands = film_day.import_commands(1, "c1", "mock-seat")
+    assert sorted(Path(c[2]).name for c in commands) == sorted(f"day1_setup01_{shot}.mp4" for shot in film_day.SHOTS)
+    out = capsys.readouterr().out
+    assert "Skipped day1_setup01_bar-up_belt-off.part.mp4: this recording was cut off. Delete it." in out
+    assert "by hand" not in out
+
+
 def test_a_day_of_only_record_py_clips_says_so_instead_of_importing_nothing(folder, monkeypatch, capsys):
     clip(folder[0] / "day1_setup07_bar-down_belt-off.mp4")
     clip(folder[0] / "day1_setup01_bar-up.mp4")

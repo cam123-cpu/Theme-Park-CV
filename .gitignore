@@ -69,6 +69,23 @@ training/data/__pycache__/
 *.[pP][tT][hH]
 *.[cC][kK][pP][tT]
 *.[sS][aA][fF][eE][tT][eE][nN][sS][oO][rR][sS]
+# Windows saves photos from a web page as .jfif. (.mts stays allowed: the same ending is used for TypeScript settings.)
+*.[jJ][fF][iI][fF]
+*.[cC][rR][23]
+*.[nN][eE][fF]
+*.[aA][rR][wW]
+*.[mM][pP][gG]
+*.[mM][pP][eE][gG]
+*.[mM]2[tT][sS]
+*.3[gG][pP][pP]
+*.[oO][dD][tT]
+*.[rR][tT][fF]
+*.[hH]5
+*.[pP][kK][lL]
+*.[tT][fF][lL][iI][tT][eE]
+# Private keys
+*.[kK][eE][yY]
+*.[pP][eE][mM]
 # Archives: the picture handoff is a zip of crops of real people (training/data/zip_images.py), and unzipping starts
 # with a copy of it somewhere. No archive belongs in this repo, so none can be added by accident.
 *.[zZ][iI][pP]

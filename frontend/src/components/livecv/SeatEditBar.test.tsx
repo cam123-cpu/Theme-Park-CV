@@ -5,9 +5,9 @@ import { NEXT_STEP, SeatEditBar } from "./SeatEditBar";
 
 const TOO_SMALL: SeatProblem = { kind: "small", text: "Seat A is too small. Draw it around the whole chair." };
 
-function bar(problem: SeatProblem | null, downloaded = false) {
+function bar(problem: SeatProblem | null, downloaded = false, withYaml = true) {
   const on = { onCopyYaml: vi.fn(), onDownload: vi.fn(), onReset: vi.fn(), onDone: vi.fn() };
-  render(<SeatEditBar problem={problem} downloaded={downloaded} {...on} />);
+  render(<SeatEditBar problem={problem} downloaded={downloaded} {...on} onCopyYaml={withYaml ? on.onCopyYaml : undefined} />);
   return { on, download: screen.getByRole("button", { name: /Download seats\.json/ }) as HTMLButtonElement };
 }
 
@@ -36,6 +36,16 @@ describe("seat editor buttons", () => {
     expect(screen.getByRole("status").textContent).toContain(NEXT_STEP);
     expect(NEXT_STEP).toContain("Ctrl+C");
     expect(NEXT_STEP).toContain("scripts/run_bench.sh --seats");
+    expect(NEXT_STEP).toContain("Windows: run_bench.ps1 with --seats");
+    expect(NEXT_STEP).not.toContain("Terminal"); // the Mac's name for it: Windows has no such window
+  });
+
+  it("have no Copy YAML on the bench, where pasting it would be wrong", () => {
+    const { on, download } = bar(null, false, false);
+    expect(screen.queryByRole("button", { name: /Copy YAML/ })).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Download seats.json", "Reset", "Done"]);
+    fireEvent.click(download);
+    expect([on.onDownload.mock.calls.length, on.onCopyYaml.mock.calls.length]).toEqual([1, 0]);
   });
 
   it("put a problem before the next step", () => {

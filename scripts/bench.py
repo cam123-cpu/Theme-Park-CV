@@ -47,6 +47,7 @@ MAX_ASPECT_DIFF = 0.02
 MAX_SEAT_FILE = 100_000  # bytes; a real one is under 1 kB
 MIN_SEAT_SHARE = 0.005  # of the picture
 MAX_SEAT_OVERLAP = 0.5  # of the smaller seat: more than this, and both boxes are on one chair
+MAX_SEAT_CORNERS = 50
 SHAPES = {"16:9": 16 / 9, "4:3": 4 / 3, "16:10": 16 / 10, "3:2": 3 / 2, "1:1": 1.0, "9:16": 9 / 16, "3:4": 3 / 4}
 RESET_HINT = " (run with --reset-seats first)"  # the filming tools, which have no such option, swap this for their own
 DASHBOARD = REPO / "frontend" / "dist" / "index.html"
@@ -200,8 +201,10 @@ def check_shape(points, width: float, height: float) -> None:
         raise ValueError("a seat is outside the picture. Draw the seats again")
     if any(crosses(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n]) for i in range(n) for j in range(i)):
         raise ValueError("the sides of a seat cross each other. Draw it again as a simple box")
-    area = abs(sum(points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1] for i in range(n))) / 2
-    if area < MIN_SEAT_SHARE * width * height:
+    twice = 0.0
+    for i in range(n):  # term by term, as the seat editor adds them: sum() rounds differently from Python 3.12 on
+        twice += points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1]
+    if abs(twice) / 2 < MIN_SEAT_SHARE * width * height:
         raise ValueError("a seat is too small. Draw it around the whole chair")
 
 
@@ -251,7 +254,7 @@ def newest_download(folder: Path | None = None) -> Path:
     except PermissionError:  # a Mac asks once whether the terminal may read Downloads, and "Don't Allow" ends here
         raise ValueError(
             f"this computer does not let {camera_app()} read {folder}. Mac: System Settings > Privacy & Security > "
-            f"Files and Folders, switch on Downloads for {camera_app()}. Or name the file: --seats path/to/seats.json"
+            f"Files & Folders, switch on Downloads for {camera_app()}. Or name the file: --seats path/to/seats.json"
         ) from None
     except FileNotFoundError:
         raise ValueError(f"there is no folder {folder}. Name the file: --seats path/to/seats.json") from None
@@ -314,7 +317,8 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
         mw, mh = float(seat_map["width"]), float(seat_map["height"])
         drawn = {str(k): [(float(x), float(y)) for x, y in p] for k, p in dict(seat_map["seats"]).items()}
         numbers = [mw, mh, *(v for p in drawn.values() for q in p for v in q)]
-        if not all(map(math.isfinite, numbers)) or min(mw, mh) <= 0 or any(not 3 <= len(p) <= 50 for p in drawn.values()):
+        corners_fit = all(3 <= len(p) <= MAX_SEAT_CORNERS for p in drawn.values())
+        if not all(map(math.isfinite, numbers)) or min(mw, mh) <= 0 or not corners_fit:
             raise ValueError
     except (KeyError, TypeError, ValueError, OverflowError):
         raise ValueError("that is not a seat map (expected the seats.json the app or seats.html downloads)") from None
@@ -567,4 +571,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:  # Ctrl+C before the app runs, while it waits for the camera, say
+        print("\nStopped.", file=sys.stderr)
+        raise SystemExit(130) from None

@@ -182,6 +182,7 @@ class PipelineSettings:
 
 
 FROZEN_TEXT = "the webcam keeps sending the same picture"
+SLOW_TEXT = "it repeats its pictures, and fewer than {:g} a second are new. That is too slow: give it more light, or use another camera"
 FROZEN_MIN_RANGE = 24  # darkest to brightest pixel; below this the picture is flat (a covered lens, a shutter)
 
 
@@ -248,6 +249,7 @@ class _Capture(threading.Thread):
         reconnect_s: float | None = None,
         give_up_s: float = 2.0,
         frozen_after_s: float | None = None,
+        min_fps: float = 0.0,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
@@ -263,6 +265,8 @@ class _Capture(threading.Thread):
         self.frozen_after_s = frozen_after_s
         self.frozen = False  # a webcam that keeps sending one and the same picture
         self._same_since: float | None = None
+        self.min_fps = min_fps
+        self._said: dict[str, float] = {}  # when Terminal was told what
         self._had_picture = False  # has any picture arrived since the start?
         self._refused = False  # the source was refused for good (too big): opening it again cannot help
         self.failed = False  # no working capture (exception or webcam retries exhausted), until a frame arrives again
@@ -379,12 +383,24 @@ class _Capture(threading.Thread):
         try:
             self._loop(cap)
         except Exception as e:
-            log.exception("capture thread crashed")
-            self.error = f"capture thread crashed: {type(e).__name__}: {e}"
-            self.failed = True
-            self.lost = self.kind == "webcam"
+            why = f"capture thread crashed: {type(e).__name__}: {e}"
+            if why != self.error:  # a lost webcam is tried again every few seconds: say the same thing once
+                log.exception("capture thread crashed")
+            if self.kind == "webcam":
+                self._webcam_lost(why)
+            else:
+                self.error, self.failed = why, True
         finally:
             self._release()
+
+    def _webcam_lost(self, why: str) -> None:
+        """No pictures any more, and opening the webcam again may help. Terminal says so once per loss, not at
+        every try: JOSEPH.md sends people there when the screen waits for the camera."""
+        first, self.error = not self.lost, why
+        self.failed = self.lost = True
+        if first:
+            again = "" if self.reconnect_s is None else f" Trying again every {self.reconnect_s:g} s."
+            log.warning("webcam %s was lost (%s).%s", self.target, why, again)
 
     def _read_webcam_with_retry(self, cap: cv2.VideoCapture) -> tuple[bool, np.ndarray | None]:
         """Webcams drop the odd read (USB hiccup, driver re-sync): retry before giving up."""
@@ -403,10 +419,12 @@ class _Capture(threading.Thread):
         return ok, frame
 
     def _repeats(self, frame: np.ndarray, now: float) -> bool:
-        """True while a webcam has sent one and the same picture for ``frozen_after_s``: a paused or frozen feed.
-        A live sensor always has noise, so two live pictures never match bit for bit; a camera that doubles
-        pictures in low light repeats one for a moment, never for a second. Flat pictures (a covered lens, a
-        closed shutter) are left alone: the checks further on already say "Can't see" for those."""
+        """True when a webcam sends the same picture again, bit for bit. That is not a new picture: a live sensor
+        always has noise. Counting repeats as new made a feed that moves once a second look live at full speed.
+        Left out, the limits further on (how old the newest picture may be, how many there must be a second)
+        judge what the camera really sees, and a camera that doubles its pictures in low light counts at its
+        real speed. After ``frozen_after_s`` of nothing but repeats the feed is called paused or frozen. Flat
+        pictures (a covered lens, a closed shutter) still count: the checks further on say "Can't see" for them."""
         prev = self.frame
         same = (
             self.frozen_after_s is not None
@@ -423,18 +441,25 @@ class _Capture(threading.Thread):
                     self.error = None
                 log.info("webcam %s sends new pictures again", self.target)
             return False
-        if self._same_since is None:
-            self._same_since = now
-        if now - self._same_since < self.frozen_after_s:
-            return False
         small = frame[::8, ::8]
         if int(small.max()) - int(small.min()) < FROZEN_MIN_RANGE:
             return False
-        if not self.frozen:
+        if self._same_since is None:
+            self._same_since = now
+        if not self.frozen and now - self._same_since >= self.frozen_after_s:
             self.frozen = True
             self.error = FROZEN_TEXT
-            log.warning("webcam %s: %s", self.target, FROZEN_TEXT)
+            self._say("frozen", now, FROZEN_TEXT)
+        gaps = np.diff(list(self._read_times)[-10:])  # seconds between the newest pictures that really were new
+        if len(gaps) == 9 and gaps.max() < self.frozen_after_s and gaps.sum() * self.min_fps > 9:
+            self._say("slow", now, SLOW_TEXT.format(self.min_fps))
         return True
+
+    def _say(self, what: str, now: float, text: str) -> None:
+        """A line in Terminal about this webcam, at most once a minute: a feed can stutter every second."""
+        if now - self._said.get(what, float("-inf")) >= 60.0:
+            self._said[what] = now
+            log.warning("webcam %s: %s", self.target, text)
 
     def _loop(self, cap: cv2.VideoCapture) -> None:
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
@@ -458,8 +483,7 @@ class _Capture(threading.Thread):
                     if self.kind == "file":
                         self.ended = True
                     else:
-                        self.error = f"webcam stopped delivering frames ({self._failed_reads} consecutive failed reads)"
-                        self.failed = self.lost = True
+                        self._webcam_lost(f"webcam stopped delivering frames ({self._failed_reads} consecutive failed reads)")
                     break
             # Headers can lie: check every decoded frame too. Drop it (never published to the
             # pipeline) and fail the capture.
@@ -486,7 +510,7 @@ class _Capture(threading.Thread):
                     self.failed = self.lost = False
                     self.error = None
                     self._read_times.clear()
-                    log.info("webcam %s is back", self.target)
+                    log.warning("webcam %s is back", self.target)  # shown in Terminal, like the line that said it was lost
                 self._had_picture = True
                 self._read_times.append(now)
             if self.kind == "file":  # pace files at their native rate
@@ -614,7 +638,7 @@ class VideoSource:
                 kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s,
                 max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
                 decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s, give_up_s=s.webcam_give_up_s,
-                frozen_after_s=s.webcam_frozen_after_s,
+                frozen_after_s=s.webcam_frozen_after_s, min_fps=config.system_health.min_fps,
             )  # fmt: skip
             self._capture.start()
         self.kind = kind

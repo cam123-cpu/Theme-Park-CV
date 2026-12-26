@@ -75,6 +75,12 @@ ensure_venv() {
     base="$(find_base_python)" || die "$(no_python_text)"
     warn "the .venv folder here was made with Python ${had%% *}, which this project cannot use; making a new one"
     rm -rf "$VENV_DIR"
+  elif [[ -e "$VENV_DIR" ]]; then
+    # Its Python was uninstalled ("brew uninstall python" after a first run with 3.15, say), or the folder is half
+    # made. "python -m venv" keeps the dead links in such a folder, so every next run failed too.
+    base="$(find_base_python)" || die "$(no_python_text)"
+    warn "the Python that the .venv folder here was made with is gone; making a new one"
+    rm -rf "$VENV_DIR"
   fi
   [[ -n "$base" ]] || base="$(find_base_python)" || die "$(no_python_text)"
   info "creating virtualenv in .venv (using: $base)"

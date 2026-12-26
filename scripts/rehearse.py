@@ -146,7 +146,8 @@ def top_word(probs, gate, kind: tuple, state=None, not_loaded=False) -> str:
     """The screen's words for one model's scores (fromProbs() in readings.ts). ``state`` is what the app itself
     decided. "Not secured" wins: when the app decided so, or when those classes reach HAZARD_MIN together. Then
     the class with the highest score, except that a model which passed its gate only says "secured" when the app
-    decided so too (below the model's own limit the app says unknown, and so does the screen)."""
+    decided so too (below the model's own limit the app says unknown, and so does the screen; a message that
+    does not say what the app decided is no decision either)."""
     words, hazards, secure = kind
     probs = probs if isinstance(probs, dict) else {}
     ok = {k: probs[k] for k in _screen_order(probs) if type(probs[k]) in (int, float) and 0 <= probs[k] <= 1}
@@ -160,7 +161,7 @@ def top_word(probs, gate, kind: tuple, state=None, not_loaded=False) -> str:
     if sum(ok.get(k, 0) for k in hazards) >= HAZARD_MIN:
         return words[max(hazards, key=lambda k: ok.get(k, 0))]  # the first one wins when equal, as in the backend
     top = max(ok, key=ok.get)
-    if gate == "passed" and top in secure and state is not None and state not in secure:
+    if gate == "passed" and top in secure and state not in secure:
         return NOT_SURE
     return words.get(top, NOT_SURE)
 

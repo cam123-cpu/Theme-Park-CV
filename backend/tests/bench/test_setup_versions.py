@@ -15,17 +15,21 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 COMMON = REPO / "scripts" / "_common.sh"
+COMMON_PS1 = REPO / "scripts" / "_common.ps1"
 _spec = importlib.util.spec_from_file_location("ctd_bench_versions", REPO / "scripts" / "bench.py")
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
 
 BASH = shutil.which("bash")
 needs_bash = pytest.mark.skipif(os.name == "nt" or not BASH, reason="needs bash and POSIX shebangs")
+PWSH = shutil.which("pwsh")  # GitHub's test computers have it; a Mac usually does not
+needs_pwsh = pytest.mark.skipif(os.name == "nt" or not PWSH, reason="needs PowerShell 7 and POSIX shebangs")
 
 # A pretend Python of another version: enough for the calls the setup makes.
 FAKE_PYTHON = """
@@ -74,6 +78,16 @@ class Box:
         script = f'set -euo pipefail\nREPO="{self.repo}"; source "{COMMON}"\n{body}'
         env = {"PATH": str(self.bin), "HOME": str(self.root)}
         return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=env)
+
+    def run_ps(self, body: str) -> subprocess.CompletedProcess:
+        """The same with the Windows helpers, which take the folder above their own as the project."""
+        scripts = self.repo / "scripts"
+        scripts.mkdir(exist_ok=True)
+        shutil.copy(COMMON_PS1, scripts)
+        (self.root / "t.ps1").write_text(f'. "{scripts / COMMON_PS1.name}"\n{body}\n', encoding="utf-8")
+        cmd = [PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(self.root / "t.ps1")]
+        env = {"PATH": str(self.bin), "HOME": str(self.root), "POWERSHELL_TELEMETRY_OPTOUT": "1"}
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
 
 
 @pytest.fixture
@@ -154,6 +168,40 @@ def test_a_bad_venv_is_kept_while_no_better_python_is_here(box):
     assert mark.exists()
 
 
+def uninstall(box: Box) -> None:
+    """What "brew uninstall" leaves in a .venv: links to a Python that is not there any more."""
+    python = box.repo / ".venv" / "bin" / "python"
+    python.unlink()
+    python.symlink_to("/opt/homebrew/opt/python@3.15/bin/python3.15")
+
+
+@needs_bash
+@pytest.mark.parametrize("left", ["dead links", "no Python at all"])
+def test_a_venv_whose_python_is_gone_is_made_again(box, left):
+    """Before: "venv created but no interpreter found in .venv", at every run, for whoever followed the advice to
+    replace Python 3.15 by 3.13."""
+    mark = box.venv((3, 15))
+    uninstall(box)
+    if left == "no Python at all":
+        (box.repo / ".venv" / "bin" / "python").unlink()
+    box.python("python3.13", (3, 13))
+    out = box.run('ensure_venv; py_check "$VPY"')
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines()[-1] == "3.13 fits"
+    assert "the Python that the .venv folder here was made with is gone; making a new one" in out.stderr
+    assert not mark.exists()
+
+
+@needs_bash
+def test_a_venv_whose_python_is_gone_is_kept_while_no_other_python_is_here(box):
+    mark = box.venv((3, 15))
+    uninstall(box)
+    out = box.run("ensure_venv")
+    assert out.returncode == 1
+    assert "There is no python3 on this computer." in out.stderr and "brew install python@3.13" in out.stderr
+    assert mark.exists()
+
+
 @needs_bash
 def test_a_venv_whose_python_does_not_start_is_never_deleted(box):
     """Not starting can be a passing hiccup, so the script only says what to do."""
@@ -175,6 +223,44 @@ def test_a_venv_that_fits_is_left_as_it_is(box, version):
     assert out.returncode == 0, out.stderr
     assert out.stdout == f"{version[0]}.{version[1]} fits\n"  # and no "creating virtualenv" line
     assert mark.exists()
+
+
+# ---- Windows ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("version", "fits"),
+    [((2, 7), False), ((3, 10), False), ((3, 11), True), ((3, 14), True), ((3, 15), False), ((4, 0), False)],
+)
+def test_windows_takes_the_same_pythons(version, fits):
+    """The check is one line of Python inside the PowerShell file, so it can be tried without PowerShell."""
+    check = re.search(r"^\$PyFits = '(.+)'$", COMMON_PS1.read_text(encoding="utf-8"), re.M)[1]
+    assert check.startswith("import sys; ")
+    said = []
+    exec(check.removeprefix("import sys; "), {"sys": SimpleNamespace(version_info=(*version, 0), exit=said.append)})
+    assert said == [0 if fits else 1]
+
+
+@needs_pwsh
+@pytest.mark.parametrize(
+    ("here", "earlier", "code", "says"),
+    [
+        ({"python": (3, 15)}, None, 1, "No Python here that this project can use. It needs Python 3.11 to 3.14"),
+        ({}, None, 1, "Get 3.13 from python.org/downloads/windows (not the big button"),
+        ({"python": (3, 15), "python3": (3, 12)}, None, 0, "(using: python3)"),
+        ({"python": (3, 13)}, (3, 15), 1, "this project cannot use. Delete the .venv folder, then run this again."),
+        ({"python": (3, 12)}, (3, 13), 0, "kept"),
+    ],
+)
+def test_the_windows_setup_picks_a_python_or_says_what_to_do(box, here, earlier, code, says):
+    for name, version in here.items():
+        box.python(name, version)
+    mark = box.venv(earlier) if earlier else None
+    out = box.run_ps("$py = Initialize-Venv; if (Test-Path $VenvDir/from-the-earlier-run) { Write-Host kept }; Write-Host $py")
+    assert (out.returncode, says in out.stdout) == (code, True), out.stdout + out.stderr
+    assert mark is None or mark.exists()  # it says "delete it", and never deletes by itself
+    if code == 0:
+        assert out.stdout.rstrip().endswith(str(box.repo / ".venv" / "bin" / "python"))
 
 
 # ---- Node -----------------------------------------------------------------------------------------------------------
@@ -224,6 +310,17 @@ def test_the_setup_knows_which_node_builds_the_screen(box):
     assert box.run("node_version_fits 22.12.0 && node_version_fits v27.0.0-alpha.0.5.0").returncode == 0
 
 
+@needs_pwsh
+def test_the_windows_setup_knows_which_node_builds_the_screen(box):
+    versions = [f"v{major}.{minor}.0" for major, minor in GRID] + ["", "junk", "22", "v22", "22.x"]
+    listed = ",".join(f"'{v}'" for v in versions)
+    body = f"foreach ($v in @({listed})) {{ if (Test-NodeVersionFits $v) {{ $said += '1' }} else {{ $said += '0' }} }}"
+    out = box.run_ps(f"$said = ''; {body}; Write-Host $said")
+    assert out.returncode == 0, out.stderr
+    want = "".join("1" if in_range((major, minor, 0), VITE_RANGE) else "0" for major, minor in GRID)
+    assert out.stdout.strip() == want + "00000"
+
+
 def test_the_copies_of_the_node_rule_agree_and_the_project_states_it():
     def numbers(path: str, marker: str) -> list[str]:
         line = next(x for x in (REPO / path).read_text(encoding="utf-8").splitlines() if marker in x)
@@ -233,6 +330,11 @@ def test_the_copies_of_the_node_rule_agree_and_the_project_states_it():
     assert shell == ["22", "22", "12", "20", "19"]
     assert numbers("scripts/bench.py", "major > 22") == shell
     assert numbers("scripts/_common.ps1", "$major -gt 22") == shell
+    # Word for word, because most computers have no PowerShell to try it with (the test above is skipped there).
+    assert (
+        "    return (($major -gt 22) -or (($major -eq 22) -and ($minor -ge 12)) -or (($major -eq 20) -and ($minor -ge 19)))"
+        in COMMON_PS1.read_text(encoding="utf-8").splitlines()
+    )
     package = json.loads((REPO / "frontend" / "package.json").read_text(encoding="utf-8"))
     assert package["engines"]["node"] == VITE_RANGE == LOCK[""]["engines"]["node"]
 

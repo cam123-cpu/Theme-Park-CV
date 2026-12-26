@@ -74,7 +74,8 @@ def test_rounding_scores_to_four_places_never_takes_half_below_half():
 def test_the_screen_never_reads_more_secure_than_the_backend(gated):
     """The backend decides with full scores; the screen gets them rounded to four places. For every row: when the
     backend says "not secured", so does the screen, with or without being told what the backend decided. And a
-    model that passed its gate only reads "secured" on the screen when the backend said so."""
+    model that passed its gate only reads "secured" on the screen when the backend said so: never without being
+    told, and never when the backend said something else."""
     from app.domain.models import BeltState, RestraintState
     from app.vision import belt, restraint
     from app.vision.overlay import seat_readings
@@ -97,6 +98,8 @@ def test_the_screen_never_reads_more_secure_than_the_backend(gated):
             assert R.top_word(told.restraint_probs, word, R.BAR_KIND, told.restraint_state) == R.BAR[state.value]
         elif gated and R.top_word(told.restraint_probs, word, R.BAR_KIND, told.restraint_state) in R.DOWN:
             assert state in (RestraintState.CLOSED, RestraintState.LOCKED), (row, state)
+        if gated:
+            assert R.top_word(told.restraint_probs, word, R.BAR_KIND) not in R.DOWN, (row, state)
         edge += abs(float(row[0] + row[1]) - 0.5) < 1e-6
     assert edge >= 800  # those rows really sit on the edge
     belt_classes = belt.BELT_CLASSES
@@ -109,6 +112,8 @@ def test_the_screen_never_reads_more_secure_than_the_backend(gated):
             assert with_state == R.top_word(told.belt_probs, word, R.BELT_KIND) == R.BELT["UNBUCKLED"], (row, state)
         elif gated and with_state in R.BUCKLED:
             assert state == BeltState.BUCKLED, (row, state)
+        if gated:
+            assert R.top_word(told.belt_probs, word, R.BELT_KIND) not in R.BUCKLED, (row, state)
 
 
 # ---------------------------------------------------------------- the same words as the screen

@@ -145,7 +145,23 @@ def test_teammates_file_refused_even_when_moved(clone):
         ("training/train/best.pth", True),
         ("last.ckpt", True),
         ("model.safetensors", True),
+        ("photo.jfif", True),  # what Windows calls a photo saved from a web page
+        ("IMG_0001.CR3", True),
+        ("IMG_0001.nef", True),
+        ("IMG_0001.ARW", True),
+        ("clip.mpg", True),
+        ("clip.MPEG", True),
+        ("00001.m2ts", True),
+        ("clip.3gpp", True),
+        ("consent.odt", True),
+        ("consent.rtf", True),
+        ("weights.h5", True),
+        ("model.pkl", True),
+        ("model.tflite", True),
+        ("server.key", True),
+        ("server.pem", True),
         # ordinary project files still go in
+        ("frontend/vite.config.mts", False),  # so .mts cannot be on the list, although some cameras film .MTS
         ("docs/team/NEW.md", False),
         ("frontend/src/components/bench/New.tsx", False),
         ("frontend/src/components/livecv/new.cases.json", False),
@@ -272,10 +288,17 @@ def test_who_are_you_names_a_python_command_that_exists_on_that_computer(monkeyp
 
 def test_the_docs_never_tell_a_mac_to_run_plain_python():
     # "python scripts/..." fails on a Mac ("command not found"). The .venv's own python, or python3, works.
-    plain = re.compile(r"(?<![\\/\w.])python (scripts[\\/]|-m venv)")
+    plain = re.compile(r"(?<![\\/\w.-])python (?=[\w./\\-])")
+    assert plain.search("with `python training/label_tool/server.py`") and not plain.search("run .venv/bin/python x.py")
     for name in ("AGENTS.md", "README.md", "docs/DEMO_SCRIPT.md", "docs/team/JOSEPH.md", "docs/team/CAM.md", "docs/team/RYAN.md"):
         in_venv = False  # after an "activate" line, until that code block ends, "python" is the .venv's own
         for number, line in enumerate((REPO / name).read_text(encoding="utf-8").splitlines(), 1):
             in_venv = (in_venv or "activate" in line) and not line.startswith("```")
             for found in plain.finditer(line):
                 assert in_venv or "Windows" in line[: found.start()], f"{name}:{number}: {line.strip()}"
+
+
+def test_the_readme_does_not_promise_a_python_that_is_too_new():
+    """ "3.11+" includes 3.15, for which some of the pinned parts do not exist."""
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "3.11+" not in text and "Python environment (3.11 to 3.14;" in text
