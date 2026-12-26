@@ -142,7 +142,8 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    and a list of **DANGEROUS MISTAKES**, with the clip and the second where each one starts. Watch those clips on the demo
    screen, for example `scripts/run_bench.sh --clip day2_setup01_bar-halfway_belt-on`. It plays the clip again and again with
    the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
-   webcam and no running demo. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
+   webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
+   Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
    **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say how often the screen was right.
    You may tell other people that number, always with how many clips and setups it comes from.
 4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
