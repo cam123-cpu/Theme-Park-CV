@@ -363,6 +363,35 @@ def test_more_pictures_later_keep_the_labels_a_person_confirmed(folder, monkeypa
     assert all(many[i]["label"] == "BUCKLED" and many[i]["label_source"] == "human" for i in few)
 
 
+def test_every_clip_gets_the_consent_number_of_its_own_date(folder, monkeypatch, capsys):
+    """Task 11 says to film more on a new day when the test day is not ready yet. Importing day 3 again with the new
+    number also put it on the pictures of the first date, without a word."""
+    answers(monkeypatch)
+    film(3)
+    film(3, setup=2)
+    path = film_day.seats_path(3, 1)
+    first, today = "2026-11-30", json.loads(path.read_text(encoding="utf-8"))["filmed_on"]
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "filmed_on": first}), encoding="utf-8")
+
+    def told(commands):
+        return {(c[c.index("--day") + 1], c[c.index("--consent-ref") + 1]) for c in commands}
+
+    commands = film_day.import_commands(3, None, "mock-seat")
+    assert len(commands) == 22 and told(commands) == {(first, f"consent-{first}"), (today, f"consent-{today}")}
+    ran = []
+    monkeypatch.setattr(film_day.subprocess, "run", lambda c, **k: ran.append(c) or SimpleNamespace(returncode=0))
+    assert film_day.main(["import", "--day", "3"]) == 0 and told(ran) == told(commands)
+
+    ran.clear()
+    capsys.readouterr()
+    assert film_day.main(["import", "--day", "3", "--consent-ref", f"consent-{today}"]) == 1 and not ran
+    err = capsys.readouterr().err
+    assert f"the clips of day 3 are from 2 dates ({first}, {today})" in err and "Leave --consent-ref out" in err
+
+    path.unlink()  # one date left: a number of your own is fine
+    assert told(film_day.import_commands(3, "consent-7", "mock-seat")) == {(today, "consent-7")}
+
+
 def test_phone_pictures_are_on_unless_switched_off(folder, monkeypatch):
     answers(monkeypatch)
     film(1)
@@ -376,7 +405,7 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
     film(3)
     # Phone pictures need the detector and pose model files, which a test computer may not have.
     importer = (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
-    commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer, every=1)
+    commands = film_day.import_commands(3, None, "mock-seat", no_phone="--no-phone" in importer, every=1)
     assert len(commands) == 11
     copy = tmp_path / "repo"
     (copy / "training").mkdir(parents=True)
@@ -397,6 +426,7 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
             for t in ("restraint", "belt")}  # fmt: skip
     assert len(rows["restraint"]) == len(rows["belt"]) == 11 * 2 * 2  # clips x seats x seconds
     assert {r["split"] for t in rows.values() for r in t} == {"test"}
+    assert all(r["consent_ref"] == f"consent-{r['capture_day']}" for t in rows.values() for r in t)
     assert {r["label_source"] for t in rows.values() for r in t} == {"staged", None}  # suggestions, not answers
     assert sum(r["label"] is None for r in rows["belt"]) == 3 * 2 * 2  # phone, no-phone and mixed: labelled by hand
     for shot, (state, belt_state) in want.items():

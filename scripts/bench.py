@@ -398,7 +398,8 @@ def model_report(directory: Path | None = None) -> list[str]:
 # requests: the launcher then waited a minute for an app that had long been up, and said "The app did not start".
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-THE_APP = ("backend/app", "backend/requirements.txt", "config", "frontend/src", "scripts/bench.py")  # what the demo runs
+# What the demo runs. The gate file is in it because its limits decide which words the trained models may use.
+THE_APP = ("backend/app", "backend/requirements.txt", "config", "frontend/src", "scripts/bench.py", "training/eval/gate.json")
 
 
 def fingerprint(data: bytes) -> str:
@@ -440,6 +441,13 @@ def setup_now(seat_map: dict | None) -> dict:
     """What the demo would start with now. A rehearsal is only worth something for the setup it was done with."""
     seats = fingerprint(json.dumps(seat_map, sort_keys=True).encode()) if seat_map else "default halves"
     return {"models": model_fingerprints(), "app": app_fingerprint(), "seats": seats}
+
+
+def closing_is_ctrl_c() -> None:
+    """Closing the Terminal window stops this program like Ctrl+C does, so it still puts everything away first."""
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.default_int_handler)
 
 
 def note_start(port: int, token: str, setup: dict) -> None:
@@ -645,10 +653,7 @@ def main(argv: list[str] | None = None) -> int:
     token = secrets.token_hex(8)
     env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector, **own}
     base = f"http://127.0.0.1:{a.port}"  # not "localhost": a Mac may send that to another program over IPv6
-    # Closing the terminal must also stop the app, or it would keep the camera and the port.
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), signal.default_int_handler)
+    closing_is_ctrl_c()  # or the app would keep the camera and the port
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(a.port),
          "--no-proxy-headers", "--log-level", "warning", "--timeout-graceful-shutdown", "2", "--header", f"X-Bench:{token}"], cwd=REPO / "backend", env=env,

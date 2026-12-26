@@ -91,7 +91,7 @@ def test_the_scripts_take_every_command_the_guides_print():
              for (guide, script, words, _), said in zip(found, ask([f[1:] for f in found]), strict=True) if said]  # fmt: skip
     assert not wrong, "these commands do not work as printed:\n" + "\n".join(wrong)
     whole = [f"{script} {shlex.join(words)}" for _, script, words, whole in found if whole]
-    assert "scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05" in whole and len(whole) >= 20
+    assert "scripts/film_day.py import --day 1" in whole and len(whole) >= 20
 
 
 def test_a_wrong_command_is_found():

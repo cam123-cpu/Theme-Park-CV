@@ -32,8 +32,9 @@ tells you which rows to show, and what is still to do. For example, it says so w
 since you rehearsed. The day before, stop pulling new code and swapping models: every change means rehearsing again.
 
 **After the demo:** press Ctrl+C in every window, then run `python3 scripts/delete_pictures.py`. It deletes the pictures that the
-demo saved, and refuses while a copy of the app is still running. Then delete the backup clip, as the consent form promises:
-`data/footage/backup.mp4`. Only this file, not the folder: the clips of the filming days are in it too.
+demo saved, and refuses while a copy of the app is still running. Then delete the backup clip, as the consent form promises. The
+command names the file, normally `data/footage/backup.mp4`. Only this file, not the folder: the clips of the filming days are in
+it too.
 
 | # | Do | The seat should show | Say |
 |---|---|---|---|

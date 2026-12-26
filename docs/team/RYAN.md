@@ -236,11 +236,11 @@ to an honest NOT READY.
    Desktop and Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
 4. Put the files into `data/footage/` in your project folder and import the whole day with one command:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+.venv/bin/python scripts/film_day.py import --day 1
 ```
-   After `--consent-ref` comes how the numbers on that day's consent forms begin: `consent-` and the date, never a name. The
-   command puts day 1 into `train` and suggests labels from the clip names. A suggestion is not a label: confirm every picture
-   in the label tool.
+   It puts day 1 into `train` and suggests labels from the clip names. A suggestion is not a label: confirm every picture in
+   the label tool. It also writes `consent-` and the filming date beside every picture. So the numbers on the consent forms
+   must begin with the date of that day, like `consent-2027-01-05-01`.
 5. Zip the images for Cam, and open a pull request with the manifests.
 6. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
    so an old zip can still hold an image you excluded later.

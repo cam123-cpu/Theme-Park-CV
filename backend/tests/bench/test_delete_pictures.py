@@ -73,11 +73,11 @@ def test_yes_deletes_the_log_and_the_uploads_and_nothing_else(data, monkeypatch,
     assert "ctd.sqlite3" not in files(data), "looking must not make a new empty log"
 
 
-def test_the_backup_clip_is_named_until_it_is_gone(data, capsys):
+@pytest.mark.parametrize("name", [f"{record.BACKUP}.mp4", f"{record.BACKUP}.part.mp4"])
+def test_the_backup_clip_is_named_until_it_is_gone(data, capsys, name):
     """The consent form says that it is deleted after the demo. This command may also run after a rehearsal, so it only
-    says so."""
-    assert dp.BACKUP == f"{record.BACKUP}.mp4"
-    clip = data / "footage" / dp.BACKUP
+    says so. When the computer went off while it was filmed, half a clip with people in it is left (".part")."""
+    clip = data / "footage" / name
     clip.write_bytes(b"x")
     for _ in range(2):  # also when there is nothing else to delete any more
         assert dp.main(["--yes"]) == 0
@@ -112,10 +112,31 @@ def test_pictures_that_a_crash_left_in_the_wal_file_go_too(data, monkeypatch):
     assert not [f for f in files(data) if f.startswith("ctd.sqlite3")]
 
 
-def test_what_is_left_of_a_log_without_its_main_file_goes_too(data):
+def test_what_is_left_of_a_log_without_its_main_file_goes_too(data, capsys):
     (data / "ctd.sqlite3").rename(data / "ctd.sqlite3-wal")  # after deleting only "ctd.sqlite3" by hand
     assert dp.main(["--yes"]) == 0
     assert not [f for f in files(data) if f.startswith("ctd.sqlite3")]
+    said = capsys.readouterr().out
+    assert "cannot be counted" in said and "0 pictures" not in said
+
+
+@pytest.mark.parametrize("left", ["the rest of the log", "an upload"])
+def test_without_the_main_file_it_does_not_promise_that_every_picture_is_gone(data, capsys, left):
+    """Somebody deleted "ctd.sqlite3" by hand while the app ran. The app goes on showing its pictures, and nothing on the
+    disk tells. It said "0 pictures from 0 runs" and "Deleted."."""
+    (data / "ctd.sqlite3").unlink()
+    if left == "the rest of the log":
+        (data / "ctd.sqlite3-wal").write_bytes(b"newest pictures")
+        (data / "uploads" / UPLOAD).unlink()
+    assert dp.main(["--yes"]) == 0
+    said = capsys.readouterr().out
+    assert f"Deleted. {dp.MAY_STILL_RUN}" in said and "press Ctrl+C in every window" in dp.MAY_STILL_RUN
+    assert not [f for f in files(data) if f.startswith("ctd.sqlite3") or f == f"uploads/{UPLOAD}"]
+
+
+def test_after_a_normal_deletion_there_is_no_such_doubt(data, capsys):
+    assert dp.main(["--yes"]) == 0
+    assert "Deleted.\n" in capsys.readouterr().out
 
 
 def test_a_damaged_log_can_still_be_deleted(data, capsys):

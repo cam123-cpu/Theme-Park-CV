@@ -119,7 +119,7 @@ has none. Bring a jacket or hoodie and a bag to every filming day.
 
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
-.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+.venv/bin/python scripts/film_day.py import --day 1
 ```
 It skips a clip when the `..._seats.json` file of its setup is not next to it, and says so. If `film_day.py` filmed that
 setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, or with a phone (its seat map
