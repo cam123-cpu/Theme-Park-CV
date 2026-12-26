@@ -2,7 +2,7 @@
 # Development mode: backend (uvicorn --reload, :8000) + Vite dev server (:5173) together.
 # Vite proxies /api and /ws to the backend (frontend/vite.config.ts, CTD_BACKEND).
 # Ctrl+C stops both. Env: PORT (backend, default 8000), VITE_PORT (default 5173).
-# Extra arguments go to Vite (e.g. scripts/dev.sh --host).
+# Extra arguments go to Vite (e.g. scripts/dev.sh --open). Only this computer can use it: the app refuses others.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

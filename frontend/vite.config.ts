@@ -10,9 +10,11 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // No changeOrigin: the app must see the address that the browser used. It then refuses everything that did not
+    // come from this computer, also when somebody starts Vite with --host.
     proxy: {
-      "/api": { target: BACKEND, changeOrigin: true },
-      "/ws": { target: BACKEND, ws: true, changeOrigin: true },
+      "/api": { target: BACKEND },
+      "/ws": { target: BACKEND, ws: true },
     },
   },
   build: { outDir: "dist", sourcemap: true },

@@ -187,6 +187,7 @@ threshold without them, and below 200 a single wrong answer is already over its 
 ### Task 8. Filming day 1
 1. Check that everyone signed a consent form. Film from `docs/FILMING.md`.
 2. Copy the videos to the private drive the same day. Do not delete them from the phone until you have checked the copy.
+   Keep the project folder out of Desktop and Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
    If you filmed with `scripts/film_day.py`, copy its `..._seats.json` files from `data/footage/` too, and keep all names as
    they are: Joseph checks the demo with these clips, and the names say what is true in them.
 3. Draw the seats again if the camera moved even a little.

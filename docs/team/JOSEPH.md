@@ -202,12 +202,25 @@ No camera nearby? `scripts/run_bench.sh --sample synthetic_station` plays a samp
 dark stretch. It means the app runs.
 
 ## Pictures the demo keeps
-While it runs, the demo saves small pictures of what the camera saw, with the heads of detected people blurred, in
-`data/ctd.sqlite3` on your computer. A person the detector misses is not blurred. Say this in the consent form. To delete
-them all, together with the event log, stop the demo and run:
+While it runs, the demo saves small pictures of what the camera saw on your computer, in `data/ctd.sqlite3`. The heads of
+the people it finds are blurred. A person it misses is not blurred. A clip that somebody uploads in Demo controls is kept
+too, in `data/uploads`, and is not blurred at all.
+
+**Ask everyone who sits in the demo first.** They are shown live on a screen, and these pictures are kept until you delete
+them. The consent form of the filming days promises the opposite ("not shown in public"), so it does not cover the demo
+until Ryan has added a line for it.
+
+When you stop the demo, Terminal says how many pictures there are. To delete them all, together with the event log and the
+uploads:
 ```bash
-rm data/ctd.sqlite3*
+python3 scripts/delete_pictures.py
 ```
+(Windows: `python scripts\delete_pictures.py`.) It shows what it found and asks first. While a copy of the app still runs,
+also the backup simulator, it deletes nothing and says so: that copy would keep the pictures.
+
+**Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
+your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder
+is fine.
 
 ## Merging (every pull request)
 

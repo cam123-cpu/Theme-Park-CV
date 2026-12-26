@@ -205,7 +205,11 @@ verified result. See the table in the README and
   first appends a signed tombstone (run id, last hash, event count, holds) to the audit anchor log, so a pruned run
   is distinguishable from one deleted behind the system's back. Within a run, routine evidence snapshots beyond 500
   are thinned; snapshots cited by HOLD/FAULT or operator actions are kept, and every prune is recorded in the chain
-  first. Uploaded clips are **not** removed by retention; delete them manually.
+  first. What is deleted is also overwritten in the file (SQLite `secure_delete`). Uploaded clips are **not** removed by
+  retention. `python3 scripts/delete_pictures.py` deletes the whole database and the uploads; it refuses while a copy of the
+  app has the database open. The signed list of runs in the anchor log stays, so `/api/audit/integrity` then reports those runs
+  as missing.
+- **Browser.** Every `/api/` answer is sent with `Cache-Control: no-store`, so the browser keeps no copy of a picture on disk.
 - **Audit key.** `data/keys/audit.key` (or `CTD_AUDIT_KEY_PATH`) and the anchor log
   `data/keys/audit-anchors.jsonl` (`CTD_AUDIT_ANCHOR_PATH`) are git-ignored. Losing the key makes stored runs
   "unverifiable". Anyone holding it can forge audit records, so keep it with tighter permissions than the database.

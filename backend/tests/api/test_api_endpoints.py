@@ -109,6 +109,16 @@ def test_controls_and_faults(client):
     assert client.delete("/api/runs/current/faults").json()["ok"]
 
 
+def test_the_browser_keeps_no_copy_of_pictures_and_live_data(client):
+    """Chrome wrote an opened evidence picture to its own folder, where deleting the demo's data does not reach it."""
+    run_id = client.get("/api/runs/current").json()["run_id"]
+    client.app.state.ctx.db.insert_snapshot("seen", run_id, 1, 1.0, "{}", b"\xff\xd8jpeg")
+    assert client.get(f"/api/runs/{run_id}/snapshots/seen.jpg").content == b"\xff\xd8jpeg"
+    for path in ("snapshots/seen.jpg", "snapshots/seen", "export.json", "report.html", "events", "snapshots/missing"):
+        assert client.get(f"/api/runs/{run_id}/{path}").headers["cache-control"] == "no-store", path
+    assert client.get("/api/health").headers.get_list("cache-control") == ["no-store"]
+
+
 def test_events_snapshots_export_report_verify(client):
     client.post("/api/runs/current/operator-actions", json={"action_type": "CONFIRM_CLEAR"})
     run_id = client.get("/api/runs/current").json()["run_id"]
@@ -161,6 +171,7 @@ def test_mjpeg_404_outside_video_and_streams_in_video(tmp_path, client):
         r = c.post("/api/runs", json={"mode": "VIDEO", "video_source": "sample:clip"})
         assert r.status_code == 201 and r.json()["video_stream_url"] == "/api/video/stream.mjpg"
         s = c.get("/api/video/stream.mjpg?max_frames=1")
+        assert s.headers.get_list("cache-control") == ["no-cache, no-store"]  # its own, and not a second one
         assert s.headers["content-type"].startswith("multipart/x-mixed-replace")
         assert b"--frame" in s.content and b"\xff\xd8" in s.content
 

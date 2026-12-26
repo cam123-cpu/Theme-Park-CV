@@ -586,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
         stderr=subprocess.PIPE)  # fmt: skip
     messages = threading.Thread(target=pass_on, args=(server.stderr, sys.stderr.buffer), daemon=True)
     messages.start()
+    ran = False
     try:
         if not wait_ready(base, server, token):
             messages.join(1)  # so the app's own error comes first
@@ -600,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         url = f"{base}/?view=bench"
         print(f"\nBench demo: {url}\nUnvalidated models. Not a safety decision. Press Ctrl+C to stop.\n", flush=True)
+        ran = True
         if not a.no_browser:
             webbrowser.open(url)
         return server.wait()
@@ -613,6 +615,11 @@ def main(argv: list[str] | None = None) -> int:
             except subprocess.TimeoutExpired:
                 server.kill()
         messages.join(1)
+        if ran:
+            from delete_pictures import saved_line  # the script next to this one
+
+            if saved := saved_line():
+                print(saved, flush=True)
 
 
 if __name__ == "__main__":

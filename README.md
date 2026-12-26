@@ -690,7 +690,7 @@ frontend/            React + TypeScript + Vite dashboard (renders backend state 
                      (vitest), e2e/ (Playwright)
 eval/                run_eval.py, lib/ (harness, metrics, report, cv_bench), labels/, reports/
 scripts/             run_demo.{sh,ps1}, setup.{sh,ps1}, dev.sh, verify_all.{sh,ps1}, smoke_test.py,
-                     download_models.py, gen_demo_geometry.py
+                     download_models.py, delete_pictures.py, gen_demo_geometry.py
 Makefile             setup / demo / dev / test / eval / smoke / lint / models / verify / clean
 models/              downloaded weights (gitignored) + README with SHA-256s
 sample_data/         synthetic_station.mp4 (drawn shapes, no people) + generator

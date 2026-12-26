@@ -8,7 +8,8 @@ also your second backup if the webcam fails.
 **Before:** run `scripts/run_bench.sh`, load your seat map, and rehearse every row twice with the real chairs, light and people.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
-Everyone on camera has signed consent.
+Everyone on camera has signed consent that also covers this: being shown live on a screen, and the small pictures that the
+demo saves on this laptop.
 Plug the laptop in. The demo page keeps its screen on while the page is in front, but a browser may stop doing that on a low
 battery.
 While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
@@ -25,6 +26,9 @@ If the webcam fails on the day, stop the demo and run `scripts/run_bench.sh --cl
 the screen says RECORDED CLIP. Say it too. Put only people in this clip who agree to be shown: the consent form of the filming
 days says that those clips are not shown in public, so never use one of them here. No clip? Keep
 `PORT=8010 scripts/run_demo.sh` running in another window: the simulator is the second backup.
+
+**After the demo:** press Ctrl+C in every window, then run `python3 scripts/delete_pictures.py`. It deletes the pictures that the
+demo saved, and refuses while a copy of the app is still running.
 
 | # | Do | The seat should show | Say |
 |---|---|---|---|
