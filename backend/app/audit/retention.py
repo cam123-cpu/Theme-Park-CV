@@ -57,9 +57,9 @@ def thin_snapshots(run: Any, cap: int = MAX_ROUTINE_SNAPSHOTS_PER_RUN, force: bo
             st.scanned_seq = max(st.scanned_seq, int(c["seq"]))
             if _protects(c):
                 st.protected.add(str(c["snapshot_id"]))
-        order = {s["snapshot_id"]: i for i, s in enumerate(db.list_snapshots(run.run_id))}  # creation order
-        digests = sorted(db.snapshot_digests(run.run_id), key=lambda d: order.get(d["snapshot_id"], 0))
-        routine = [d for d in digests if d["snapshot_id"] not in st.protected]
+        # Ids only, oldest first. This runs every few seconds in the live loop, and a demo day has thousands of
+        # protected pictures: reading them all to find that none has to go froze the screen for seconds.
+        routine = [sid for sid in db.snapshot_ids(run.run_id) if sid not in st.protected]
         doomed = routine[: max(0, len(routine) - cap)]
         if not doomed:
             return []
@@ -68,10 +68,10 @@ def thin_snapshots(run: Any, cap: int = MAX_ROUTINE_SNAPSHOTS_PER_RUN, force: bo
             f"Evidence retention: {len(doomed)} routine snapshot(s) pruned (HOLD/FAULT/operator evidence kept)",
             run.clock.now(),
             source=EvidenceSource.SYSTEM_HEALTH,
-            data={SNAPSHOT_PRUNE_KEY: doomed, "cap": cap},
+            data={SNAPSHOT_PRUNE_KEY: db.snapshot_digests(run.run_id, doomed), "cap": cap},
         )
-        db.delete_snapshots(run.run_id, [d["snapshot_id"] for d in doomed])
-        return [d["snapshot_id"] for d in doomed]
+        db.delete_snapshots(run.run_id, doomed)
+        return doomed
     except Exception:
         log.exception("snapshot thinning failed")
         return []
