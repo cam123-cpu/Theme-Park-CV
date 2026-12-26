@@ -287,7 +287,9 @@ def test_a_seat_that_is_not_sure_about_the_person_still_shows_what_their_hands_h
 
 
 HELPER = Detection("person", 0, 0.8, (60.0, 120.0, 140.0, 355.0))  # stands in front of rider A: the feet are below the seats
-LEANING = Detection("person", 0, 0.8, (100.0, 110.0, 300.0, 300.0))  # rides in C1-R1-S2 and leans over to rider A
+LEANING = Detection("person", 0, 0.8, (100.0, 110.0, 300.0, 300.0))  # rides in C1-R1-S2 and has one hand in rider A's seat
+CLOSE = Detection("person", 0, 0.8, (120.0, 110.0, 310.0, 300.0))  # rides there too, just as close, with both hands at home
+BETWEEN = Detection("person", 0, 0.8, (84.5, 105.0, 192.5, 330.0))  # stands in front of both seats, with the hands in rider A's
 
 
 class HiddenHands(FakePose):
@@ -352,9 +354,41 @@ def test_a_phone_in_the_hands_of_a_helper_counts_at_the_seat_they_reach_into(wat
 
 def test_the_rider_of_the_next_seat_has_a_line_there(watch):
     """People in two chairs overlap all the time: one phone must not light up both seats."""
-    seats = watch([RIDER_A, LEANING], model=LargeHandPicture(0.85))(8)
+    seats = watch([RIDER_A, CLOSE], model=LargeHandPicture(0.85))(8)
     assert seats["C1-R1-S1"].occupant and seats["C1-R1-S2"].occupant
     assert (seats["C1-R1-S1"].readings.phone_score, seats["C1-R1-S2"].readings.phone_score) == (0.1, 0.85)
+
+
+def test_a_hand_in_the_next_seat_counts_there_too(watch):
+    """Whoever stands in front of an empty chair is its rider for the app. With the phone in the other seat, that seat
+    said a plain "No phone detected"."""
+    seats = watch([RIDER_A, LEANING], model=LargeHandPicture(0.85))(8)
+    assert seats["C1-R1-S1"].occupant and seats["C1-R1-S2"].occupant
+    assert (seats["C1-R1-S1"].readings.phone_score, seats["C1-R1-S2"].readings.phone_score) == (0.85, 0.85)
+
+
+def test_a_helper_between_the_seats_counts_where_the_hands_are(watch):
+    pose = HiddenHands()
+    step = watch([RIDER_A, BETWEEN], pose, LargeHandPicture(0.85))
+    assert {k: s.readings.phone_score for k, s in step(8).items() if s.readings.phone_score} == {"C1-R1-S1": 0.85}
+    assert not any(s.readings.phone_hands_unseen for s in step().values())
+    for hidden in (("right_wrist",), ("left_wrist", "right_wrist")):  # it may hold a phone in either seat
+        pose.helper = hidden
+        assert {k for k, s in step(8).items() if s.readings.phone_hands_unseen} == {"C1-R1-S1", "C1-R1-S2"}
+
+
+def test_a_helper_the_detector_misses_for_a_moment_still_counts(watch):
+    people = [RIDER_A, HELPER]
+    step = watch(people, model=LargeHandPicture(0.85))
+    kept = step.source.settings.overlay_kp_max_age
+
+    def told():
+        said = step()["C1-R1-S1"].readings
+        return said.phone_score, said.phone_hands_unseen
+
+    step(8)
+    people.remove(HELPER)
+    assert [told() for _ in range(kept + 2)] == [(0.85, False)] * kept + [(0.1, False)] * 2  # then the helper has really gone
 
 
 def test_the_screen_is_told_when_a_hand_at_the_seat_is_hidden(watch):

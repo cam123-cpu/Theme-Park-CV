@@ -183,6 +183,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{path} already exists. Use another setup number, or delete it first.", file=sys.stderr)
         return 1
 
+    for half in sorted(FOLDER.glob("*.part.mp4")):  # the computer went off, or the window was closed too fast
+        print(f"WARNING: half a clip of people is still there: {half}\nDelete it, unless another window is filming it now.",
+              file=sys.stderr, flush=True)  # fmt: skip
+
     camera, other_camera = which_camera(a.camera)
     if other_camera and not a.setup_clip:
         print(f"WARNING: {other_camera}", file=sys.stderr, flush=True)

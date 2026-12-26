@@ -155,6 +155,8 @@ def film(a: argparse.Namespace) -> int:
             if answer:
                 continue
             if record.main([name, "--seconds", str(a.seconds), "--camera", str(camera), "--setup-clip"]) != 0:
+                if bench.closed.is_set():
+                    return 1
                 continue
             if input("Enter = keep it, r = film it again: ").strip().lower() != "r":
                 break

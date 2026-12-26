@@ -134,11 +134,11 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 
 **When somebody takes back their consent:** Ryan tells you the days and setups, never the name. The same day:
 1. Wait until Ryan says the clips are out of the lists. Then delete every file of those setups in `data/footage/` on your laptop
-   (their names begin with, for example, `day1_setup03_`), and empty the trash.
-2. If the person also sat in the demo, run `scripts/delete_pictures.py`. If they are in the backup clip, delete that too and
-   record a new one.
-3. Stop using the models that were trained with their pictures. Cam sends new ones.
-4. Write "deleted" to Ryan.
+   (their names begin with, for example, `day1_setup03_`).
+2. You do not know who it is, so do this every time: run `scripts/delete_pictures.py`, delete `backup.mp4` and
+   `backup.part.mp4` in `data/footage/`, and record a new backup clip later. Then empty the trash.
+3. For day 1 or 2: stop using the models that were trained with these pictures. Cam sends new ones.
+4. Write "deleted" to Ryan. Then review and merge Ryan's pull request with the new lists: Cam waits for it.
 
 ### Step 3. The people jobs
 - Make a private shared folder for videos, consent forms and model files.
@@ -213,7 +213,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
 | "Maybe a phone" | Cam's phone model thinks it sees one, but is not sure enough for the app to count it (a new model needs 90%). With a phone in the hand: hold it higher and closer, with more light. Without one: a false alarm, tell Cam |
 | "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
-| "No phone detected" with "hands not seen" or "not all hands seen" | A hand is hidden, for example behind the bar or under a jacket, so Cam's phone model could not look at it. It also counts a helper who reaches into the seat. Show both hands, or let the helper step back |
+| "No phone detected" with "hands not seen" or "not all hands seen" | A hand is hidden, for example behind the bar or under a jacket, so Cam's phone model could not look at it. It also counts everybody else with a hand in this seat, like a helper or the rider next to it. Show both hands, or let the helper step back |
 | "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
 | "Not sure" with "the app did not say what it decided" | The page and the app are not the same version. Press Ctrl+C, start the app again and reload the page |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |

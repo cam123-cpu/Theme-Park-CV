@@ -471,8 +471,8 @@ def test_day_3_is_not_called_honest_when_a_clip_was_imported_for_training(day, m
                            f"({clips[0].stem}, {clips[4].stem}).")  # fmt: skip
     assert "Tell Ryan and Cam" in said and "honest number" not in said and C.DAY_3_WITH_GAPS not in said
     clips[1].rename(day / "taken away.mp4")
-    said = check()  # the one warning must not hide the other
-    assert said.startswith("NOT THE HONEST NUMBER: the picture lists name 2 of these 10 clips") and said.endswith(C.DAY_3_WITH_GAPS)
+    said = check()  # "tell nobody else this number" must not be followed by how to tell it
+    assert said.startswith("NOT THE HONEST NUMBER: the picture lists name 2 of these 10 clips") and C.DAY_3_WITH_GAPS not in said
     (day / "taken away.mp4").rename(clips[1])
 
     lists[1].write_text(listed((clips[0], "train"), excluded="wrong split"))  # taken out again: nobody learned from it
@@ -483,6 +483,7 @@ def test_day_3_is_not_called_honest_when_a_clip_was_imported_for_training(day, m
     said = check()
     assert said.startswith("The picture lists on this computer do not name 1 of these 11 clips") and "git fetch origin" in said
     assert "honest number" not in said and "never used for training" not in said
+    assert "Do not tell this number to other people yet" in said and C.DAY_3_WITH_GAPS not in said
 
 
 def test_a_clip_of_day_3_is_found_in_the_list_that_the_real_import_writes():
