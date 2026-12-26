@@ -170,6 +170,7 @@ def test_bad_seat_file_is_not_remembered(monkeypatch, tmp_path, capsys):
     assert bench.main(["--port", "8997", "--no-browser", "--seats", str(bad)]) == 1
     assert "Seat map problem" in capsys.readouterr().err
     assert not (tmp_path / "bench" / "seats.json").exists()
+    assert bench.last_camera() is None  # nothing was shown, so the filming tools have no camera to follow
 
 
 @pytest.mark.parametrize("text", ["", "null", "[" * 100_000, "{", "x" * 200_000])
@@ -215,6 +216,7 @@ def test_another_copy_answering_on_the_port_is_not_ours():
 
 def test_without_a_built_screen_it_says_what_to_install(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(bench, "DASHBOARD", tmp_path / "missing.html")
+    monkeypatch.setattr(bench, "node_version", lambda: "")
     monkeypatch.setattr(bench, "probe", lambda *a, **k: pytest.fail("must stop before the camera"))
     assert bench.main(["--port", "8997"]) == 1
     assert "Install Node" in capsys.readouterr().err
@@ -283,6 +285,20 @@ def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, 
     assert started.get("CTD_DETECTOR") == wanted
     assert started["CTD_CORS_ORIGINS"] == ""  # no other site on this laptop may read the pictures
     assert ("normal one is used" in capsys.readouterr().err) is not downloaded
+
+
+@pytest.mark.parametrize(
+    ("args", "noted"), [(["--camera", "2"], 2), ([], 0), (["--sample", "synthetic_station"], None)]
+)
+def test_a_webcam_start_notes_its_camera_for_the_filming_tools(monkeypatch, tmp_path, args, noted):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: SimpleNamespace(poll=lambda: 1, stderr=io.BytesIO()))
+    assert bench.main(["--port", "8997", "--no-browser", *args]) == 1  # the pretend app stops at once
+    assert bench.last_camera() == noted
 
 
 def test_ctrl_c_during_the_download_is_calm(monkeypatch, tmp_path, capsys):
