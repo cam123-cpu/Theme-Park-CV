@@ -47,6 +47,7 @@ def day(tmp_path, monkeypatch):
     for _ in range(30):
         clip.write(np.zeros((48, 64, 3), np.uint8))
     clip.release()
+    (tmp_path / "footage" / "backup_seats.json").write_text(json.dumps(SEATS))
     return tmp_path
 
 
@@ -171,6 +172,13 @@ def test_the_other_things_to_do(day, capsys, monkeypatch):
     assert [any(word in t for t in todo) for word in ("screen is not built", "no backup clip", "DID NOT LOAD")] == [True] * 3
     (day / "footage" / "backup.mp4").write_bytes(b"not a clip")
     assert any("cannot be played" in t for t in check(capsys)[1])
+
+
+def test_a_backup_clip_without_its_own_seats_is_filmed_again(day, capsys):
+    rehearsal(day)
+    (day / "footage" / "backup_seats.json").unlink()
+    (todo,) = check(capsys)[1]
+    assert "The backup clip has no seats of its own" in todo and "scripts/record.py backup --seconds 90" in todo
 
 
 def test_the_launcher_really_uses_the_words_that_are_looked_for(tmp_path):

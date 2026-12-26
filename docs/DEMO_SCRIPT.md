@@ -57,8 +57,9 @@ The big banner at the top never gives an all-clear here. That is correct: a webc
 
 **If they ask how accurate it is:** give the number from the model card and how many images it came from. You can add what the
 screen itself said on our filmed clips: the last lines of `scripts/check_clips.py --day 3`, for example "right in 118 of 128
-checks, on 22 clips from 2 setups". Always say how many clips and setups. If there is no test on our own footage yet, say
-"we have not measured that yet".
+checks, dangerous in 3, on 22 clips from 2 setups". Dangerous means that it looked fine at some moment while it was not. Always
+say the whole line, and everything it lists under NOT CHECKED. If there is no test on our own footage yet, say "we have not
+measured that yet".
 
 ---
 

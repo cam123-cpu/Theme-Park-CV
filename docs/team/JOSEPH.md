@@ -107,6 +107,11 @@ Before the first clip it looks through the camera once. It prints which camera i
 it refuses to start when the seats do not fit that camera's picture. If you set the camera or the chairs up again since the
 seats were drawn, draw them again first (Step 2): pictures cut with old seat boxes are wasted.
 
+At the start of a new setup it asks who sits there. Press Enter when both chairs have a rider. In setups 06 and 07 of the
+filming guide one chair stays empty: answer 1 or 2 there. Still move the bar and the belt of the empty chair for every clip.
+Without that answer the clip check in Step 4 calls the empty chair a mistake. Wrong answer? Run the same command with
+`--empty 1`, `--empty 2` or `--empty 0` (nobody missing).
+
 **Why the 2 covered clips:** the AI must also see laps where nobody can see the belt or the bar. Without such pictures
 nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
 has none. Bring a jacket or hoodie and a bag to every filming day.
@@ -115,8 +120,9 @@ Ryan then imports the whole day with the right labels filled in, on the computer
 ```bash
 .venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-01
 ```
-It skips clips that were filmed one at a time with `record.py` in a setup that `film_day.py` never started, and says so.
-Import those by hand (`docs/OWN_FOOTAGE.md`).
+It skips a clip when the `..._seats.json` file of its setup is not next to it, and says so. If `film_day.py` filmed that
+setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, import it by hand
+(`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
 the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
 with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed.
@@ -144,8 +150,10 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
-   **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say how often the screen was right.
-   You may tell other people that number, always with how many clips and setups it comes from.
+   **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say in how many checks the screen was
+   right, and in how many it was dangerous (it looked fine while it was not, even if only for a moment). You may tell other
+   people that line, always the whole line. If it lists something under **NOT CHECKED** (a model that did not load, clips that
+   are missing), get that right first, or say it too.
 4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
    and its number):
 ```bash

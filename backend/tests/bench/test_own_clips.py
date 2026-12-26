@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 import bench  # noqa: E402
 
+from app.runtime.errors import RuntimeApiError  # noqa: E402
 from app.runtime.factories import VideoSourcePolicy  # noqa: E402
 from app.vision.overlay import RECORDED_NOTE  # noqa: E402
 from app.vision.pipeline import resolve_source  # noqa: E402
@@ -94,7 +95,11 @@ def test_a_clip_prefers_its_own_seats_then_the_webcams_then_the_default(clips, c
     if "seats.json" in files:
         (clips.bench / "seats.json").write_text(json.dumps(seats(90)), encoding="utf-8")
     assert play("--clip", "backup") == 1
-    assert left_edge(clips) == edge and says in capsys.readouterr().out
+    said = capsys.readouterr()
+    assert left_edge(clips) == edge and says in said.out
+    assert ("WARNING: this clip has no seat map of its own" in said.err) == (edge != 40)
+    if edge != 40:
+        assert "(backup_seats.json next to it)" in said.err
 
 
 @pytest.mark.parametrize("asked", ["day2_setup01_mixed", "day2_setup01_mixed.mp4", "some/folder/day2_setup01_mixed.mp4"])
@@ -156,6 +161,29 @@ def test_the_app_accepts_the_names_of_filming_days(clips, monkeypatch):
         name = shot if shot == "backup" else f"day3_setup10_{shot}"
         put(clips, name)
         assert resolve_source(VideoSourcePolicy().normalize(f"sample:{name}")) == ("file", clips.footage / f"{name}.mp4")
+
+
+def test_seats_named_on_purpose_need_no_warning(clips, capsys):
+    put(clips, "backup")
+    other = clips.footage.parent / "mine.json"
+    other.write_text(json.dumps(seats(60)), encoding="utf-8")
+    assert play("--clip", "backup", "--seats", str(other)) == 1
+    assert left_edge(clips) == 60 and "WARNING" not in capsys.readouterr().err
+
+
+def test_a_demo_with_the_seats_of_one_clip_plays_no_other_clip(clips, monkeypatch):
+    """Demo controls can start any clip by its name. It would play with the seats of the first one."""
+    put(clips, "backup", seats(40))
+    assert play("--clip", "backup") == 1
+    monkeypatch.setenv("CTD_ONLY_SAMPLE", clips.started["CTD_ONLY_SAMPLE"])
+    policy = VideoSourcePolicy()
+    assert policy.normalize("sample:backup") == "sample:backup"
+    with pytest.raises(RuntimeApiError) as refused:
+        policy.normalize("sample:day2_setup01_mixed")
+    assert (refused.value.status, refused.value.code) == (403, "OTHER_CLIP")
+    assert "run scripts/run_bench.sh --clip day2_setup01_mixed" in refused.value.message
+    monkeypatch.delenv("CTD_ONLY_SAMPLE")
+    assert VideoSourcePolicy().normalize("sample:day2_setup01_mixed") == "sample:day2_setup01_mixed"
 
 
 def test_the_screen_looks_for_the_same_word():

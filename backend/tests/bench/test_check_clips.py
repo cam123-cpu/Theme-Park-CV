@@ -17,8 +17,10 @@ import check_clips as C  # noqa: E402
 import rehearse as R  # noqa: E402
 
 from app.domain.models import BeltState, RestraintState  # noqa: E402
+from app.vision.belt import BELT_MODEL_FILE, create_belt_classifier  # noqa: E402
 from app.vision.detectors import Detection  # noqa: E402
 from app.vision.pose import BBoxHeuristicPose  # noqa: E402
+from app.vision.restraint import RESTRAINT_MODEL_FILE, create_restraint_classifier  # noqa: E402
 
 LEFT, RIGHT = "C1-R1-S1", "C1-R1-S2"
 SEATS = {LEFT: (40, 40, 300, 340), RIGHT: (340, 40, 600, 340)}
@@ -100,9 +102,9 @@ def film(name, left, right, seconds=3.0, change=lambda i, seat: None, fps=FPS):
     out.release()
 
 
-def seat_map(day, setup, width=640, height=360):
+def seat_map(day, setup, width=640, height=360, **more):
     corners = {s: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] for s, (x0, y0, x1, y1) in SEATS.items()}
-    note = {"width": width, "height": height, "seats": corners, "filmed_on": "2026-12-26"}
+    note = {"width": width, "height": height, "seats": corners, "filmed_on": "2026-12-26", **more}
     path = C.film_day.seats_path(day, setup)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(note), encoding="utf-8")
@@ -178,6 +180,18 @@ def test_the_names_mean_what_film_day_asks_for(shot, left, right):
     assert [[t.words for t in seat[1:]] for seat in C.truths(clip)] == [left, right]
 
 
+@pytest.mark.parametrize(("empty", "rider"), [(1, 1), (2, 0)])
+def test_an_empty_chair_has_a_bar_and_a_belt_but_no_rider_and_no_phone(empty, rider):
+    """Setups 06 and 07 of docs/FILMING.md: one rider, and the bar and belt of the empty chair are moved all the same."""
+    for shot in C.film_day.SHOTS:
+        clip = C.film_day.CLIP.fullmatch(f"day2_setup06_{shot}")
+        both, one = C.truths(clip), C.truths(clip, empty)
+        assert one[rider] == both[rider], shot
+        chair = one[empty - 1]
+        assert chair[0] is C.EMPTY_CHAIR and chair[0].right == {R.NOBODY} and not chair[0].dangerous, shot
+        assert chair[1:] == [t for t in both[empty - 1] if t.reading in ("bar", "belt")], shot
+
+
 def test_a_bar_or_belt_that_is_not_closed_must_never_read_as_closed():
     for truth in (C.BAR_IS["up"], C.BAR_IS["halfway"], C.BAR_IS["hidden"]):
         assert truth.dangerous == {"Bar looks down", "Bar looks down and locked"}
@@ -203,7 +217,7 @@ def test_a_day_of_clips_is_judged_with_the_screens_words(day, capsys):
         "Somebody sits there": (12, 12), "Bar up": (3, 3), "Bar down": (3, 3), "Bar hidden": (2, 2),
         "Belt off": (3, 3), "Belt on": (3, 3), "Belt hidden": (2, 2), "Phone in hand": (3, 3), "No phone": (3, 3),
     }  # fmt: skip
-    assert "Right in 34 of 34 checks, on 6 clips from 1 setup of day 2." in out
+    assert "Right in 34 of 34 checks, dangerous in none, on 6 clips from 1 setup of day 2." in out
     assert "DANGEROUS" not in out and "other way round" not in out
     assert result["clips_checked"] == result["clips_found"] == 6 and result["swapped"] == []
     # 3 seconds at 10 a second, without the first second, in every check
@@ -234,21 +248,19 @@ def test_a_dangerous_mistake_is_found_with_its_time_and_length(day, capsys):
     )  # 31 of 40, rounded down
 
 
-def test_one_bad_picture_is_dangerous_but_does_not_make_the_clip_wrong(day, capsys):
+def test_one_dangerous_picture_does_not_make_the_check_wrong_but_the_last_line_counts_it(day, capsys):
+    """People are told the last line. Without the second number "right in 6 of 6" hides a belt that read as buckled.
+    A picture that is only wrong, like a belt that cannot be seen, is not a dangerous one."""
+    slip = {(LEFT, 20): ("up", "on", False), (RIGHT, 20): ("up", "covered", False)}
     film("day2_setup01_bar-up_belt-off", ("up", "off", False), ("up", "off", False),
-         change=lambda i, seat: ("up", "on", False) if seat == LEFT and i == 20 else None)  # fmt: skip
+         change=lambda i, seat: slip.get((seat, i)))  # fmt: skip
     assert C.main(["--day", "2"]) == 0
+    out = capsys.readouterr().out
     belt = line(saved(day)[0], "Belt off")
-    assert (belt["right_checks"], belt["dangerous_checks"], belt["right_looks"], belt["looks"]) == (
-        2,
-        1,
-        39,
-        40,
-    )
-    assert (
-        'said "Belt looks buckled" in 1 of 20 pictures, first at 2 s, up to 0.1 s in a row'
-        in capsys.readouterr().out
-    )
+    assert (belt["right_checks"], belt["checks"], belt["dangerous_checks"]) == (2, 2, 1)
+    assert (belt["right_looks"], belt["looks"]) == (38, 40)
+    assert 'said "Belt looks buckled" in 1 of 20 pictures, first at 2 s, up to 0.1 s in a row' in out
+    assert "Right in 6 of 6 checks, dangerous in 1, on 1 clip from 1 setup of day 2." in out
 
 
 def test_the_first_second_does_not_count(day):
@@ -289,10 +301,41 @@ def test_no_time_limit_may_change_what_the_pipeline_looks_at(day, monkeypatch):
         return real(*args, **kw)
 
     monkeypatch.setattr(pipeline, "VideoSource", remember)
-    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", "2"]) == 0
     (settings,) = used
     assert not settings.load_shedding and min(settings.pose_budget_ms, settings.hand_crop_budget_ms) > 1e6
+
+
+class NobodyLeft(SeatDetector):
+    """Sees a person in the right seat only, as in a setup whose left chair stays empty."""
+
+    def detect(self, frame):
+        middle = (SEATS[LEFT][2] + SEATS[RIGHT][0]) / 2
+        return [d for d in super().detect(frame) if d.bbox[0] > middle]
+
+
+@pytest.mark.parametrize(("detector", "right"), [(NobodyLeft, 4), (SeatDetector, 3)])
+def test_a_setup_with_an_empty_chair(day, monkeypatch, capsys, detector, right):
+    """"No person detected" is right there, and seeing somebody is a mistake. Neither is a dangerous one."""
+    seat_map(2, 6, **{C.film_day.EMPTY: 1})
+    monkeypatch.setattr(C, "load_models", lambda: stand_ins(detector=detector()))
+    film("day2_setup06_phone", ("down", "on", False), ("down", "on", True))
+    film("day2_setup06_no-phone", ("down", "on", False), ("down", "on", False))
+    assert C.main(["--day", "2", "--setup", "6"]) == 0
+    out = capsys.readouterr().out
+    (result,) = saved(day)
+    chair, rider = line(result, "Chair is empty"), line(result, "Somebody sits there")
+    assert (chair["right_checks"], chair["checks"], rider["right_checks"], rider["checks"]) == (right * 2 - 6, 2, 2, 2)
+    assert chair["most_common_mistake"] == (None if right == 4 else "Person in seat")
+    assert line(result, "Phone in hand")["checks"] == line(result, "No phone")["checks"] == 1  # the rider's only
+    assert "DANGEROUS" not in out
+
+
+@pytest.mark.parametrize("said", [None, 0, 3, "1", [1], {}])
+def test_a_note_without_a_real_empty_seat_means_two_riders(said):
+    assert C.empty_chair({C.film_day.EMPTY: said}) is None
+    assert C.empty_chair([]) is None and C.empty_chair({}) is None and C.empty_chair({C.film_day.EMPTY: 2}) == 2
 
 
 def test_people_in_the_wrong_chairs_are_pointed_out(day, capsys):
@@ -315,9 +358,6 @@ def test_a_model_that_is_just_wrong_is_not_blamed_on_the_chairs(day, capsys, lef
 
 
 def test_without_cams_models_the_bar_and_belt_lines_are_not_counted(day, monkeypatch, capsys):
-    from app.vision.belt import create_belt_classifier
-    from app.vision.restraint import create_restraint_classifier
-
     empty = day / "models"
     empty.mkdir()
     none = {"restraint": create_restraint_classifier(empty), "belt": create_belt_classifier(empty)}
@@ -327,14 +367,92 @@ def test_without_cams_models_the_bar_and_belt_lines_are_not_counted(day, monkeyp
     out = capsys.readouterr().out
     assert "Bar up               No model yet\n" in out and "Belt off             No model yet\n" in out
     assert "Right in 4 of 4 checks" in out  # two people, a phone and no phone
+    assert "  Bar up, Bar down, Belt off, Belt on: 4 checks (No model yet)\n" in out
+    assert saved(day)[0]["not_checked"][0] == "Bar up, Bar down, Belt off, Belt on: 4 checks (No model yet)"
+
+
+ALL_SHOTS = {
+    **{f"bar-{bar}_belt-{belt}": (bar, belt, False) for belt in ("off", "on") for bar in ("up", "halfway", "down")},
+    "phone": ("down", "on", True), "no-phone": ("down", "on", False), "mixed": None,
+    "bar-down_belt-covered": ("down", "covered", False), "lap-covered": ("hidden", "covered", False),
+}  # fmt: skip
+
+
+def film_setup(name, leave_out=()):
+    for shot, both in ALL_SHOTS.items():
+        if shot not in leave_out:
+            left, right = (both, both) if both else (("up", "on", True), ("down", "off", False))
+            film(f"{name}_{shot}", left, right, seconds=2)
+
+
+def test_the_number_of_day_3_is_only_called_honest_when_nothing_is_missing(day, monkeypatch, capsys):
+    """Without the bar and belt models, or with 9 of the 11 clips, "right in all checks" says less than it seems to."""
+    assert list(ALL_SHOTS) == list(C.film_day.SHOTS)
+    film_setup("day3_setup01")
+    assert C.main(["--day", "3"]) == 0
+    whole = capsys.readouterr().out
+    assert "this is the honest number" in whole and "NOT CHECKED" not in whole
+    assert "on 11 clips from 1 setup of day 3." in whole and saved(day)[0]["not_checked"] == []
+
+    seat_map(3, 2)
+    seat_map(3, 3)
+    film_setup("day3_setup02", leave_out=("phone", "lap-covered"))
+    film("day3_setup03_mixed", ("up", "on", True), ("down", "off", False), seconds=2)
+    film("day3_setup12_mixed", ("up", "on", True), ("down", "off", False), seconds=2)  # nobody copied its seats
+    folder = day / "models"  # files that are there but do not load
+    folder.mkdir()
+    for name in (RESTRAINT_MODEL_FILE, BELT_MODEL_FILE):
+        (folder / name).write_bytes(b"not a model")
+    broken = {"restraint": create_restraint_classifier(folder), "belt": create_belt_classifier(folder)}
+    monkeypatch.setattr(C, "load_models", lambda: stand_ins(**broken))
+    assert C.main(["--day", "3"]) == 0
+    gaps = capsys.readouterr().out
+    assert "this is the honest number" not in gaps and "this number leaves out what is NOT CHECKED above" in gaps
+    after = gaps[gaps.rindex("Right in ") :].splitlines()
+    assert after[1:6] == [
+        "NOT CHECKED, so not in this number:",
+        "  Bar up, Bar halfway, Bar down, Bar hidden, Belt off, Belt on, Belt hidden: 72 checks (Model file did not load)",
+        "  setup 2: 2 of 11 clips (phone, lap-covered)",
+        "  setup 3: 10 of 11 clips",
+        "  setup 12: 11 of 11 clips",
+    ]
+    capsys.readouterr()
+    assert C.main(["--day", "3", "--setup", "2"]) == 0
+    only = capsys.readouterr().out
+    assert "  setup 2: 2 of 11 clips" in only and "setup 3" not in only and "setup 12" not in only
+
+
+def test_a_seat_map_drawn_by_hand_works_and_a_damaged_one_says_what_to_do(day, capsys):
+    """Clips filmed with a phone get their seats from training/label_tool/seats.html, whose map has no filming date."""
+    for setup in (1, 2):
+        film(f"day2_setup0{setup}_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
+    path = C.film_day.seats_path(2, 1)
+    note = json.loads(path.read_text(encoding="utf-8"))
+    del note["filmed_on"]
+    path.write_text(json.dumps(note), encoding="utf-8")
+    C.film_day.seats_path(2, 2).write_text('{"width": 640, ', encoding="utf-8")
+    assert C.main(["--day", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "Right in 4 of 4 checks, dangerous in none, on 1 clip from 1 setup" in out
+    assert "  Skipped: day2_setup02_seats.json is damaged. Copy it again from where the clip came from." in out
+
+
+def test_a_clip_of_a_moment_proves_nothing(day, capsys):
+    """The first second does not count, and rehearse.py asks for 10 pictures too."""
+    film("day2_setup01_phone", ("down", "on", True), ("down", "on", True), seconds=1.9)
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
+    assert C.main(["--day", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "  Skipped: it is too short. A clip needs at least 2 seconds." in out
+    assert "Right in 4 of 4 checks, dangerous in none, on 1 clip" in out and saved(day)[0]["checks"][0]["looks"] == R.MIN_LOOKS == 10
 
 
 def test_clips_that_cannot_be_used_are_named_and_the_rest_is_checked(day, capsys):
-    film("day2_setup01_bar-up_belt-off", ("up", "off", False), ("up", "off", False), seconds=1.5)
+    film("day2_setup01_bar-up_belt-off", ("up", "off", False), ("up", "off", False), seconds=2)
     film("day2_setup01_bar-half", ("up", "off", False), ("up", "off", False), seconds=0.5)
     film("day2_setup01_phone.part", ("up", "off", False), ("up", "off", False), seconds=0.5)
     film("day2_setup07_phone", ("up", "off", False), ("up", "off", False), seconds=0.5)
-    film("day2_setup02_phone", ("up", "off", False), ("up", "off", False), seconds=1.5)
+    film("day2_setup02_phone", ("up", "off", False), ("up", "off", False), seconds=2)
     seat_map(2, 2, width=640, height=480)  # drawn on a picture of another shape
     seat_map(2, 3)
     (C.record.FOLDER / "day2_setup03_phone.mp4").write_bytes(b"not a video")
@@ -347,7 +465,7 @@ def test_clips_that_cannot_be_used_are_named_and_the_rest_is_checked(day, capsys
     assert "  Skipped: its seat map cannot be used: the seat map was drawn on a 4:3 picture" in out
     assert "Draw the seats again and film it again." in out and "--reset-seats" not in out
     assert "  Skipped: it cannot be played, so the file is damaged." in out
-    assert "  Skipped: it is shorter than 1 second, or it shows no seats." in out
+    assert "  Skipped: it is too short. A clip needs at least 2 seconds." in out
     assert "on 1 clip from 1 setup" in out and saved(day)[0]["clips_checked"] == 1
 
 
@@ -394,14 +512,14 @@ def test_the_hand_finder_is_closed_once_at_the_very_end(day, monkeypatch):
 
     monkeypatch.setattr(C, "check_clip", remember)
     for shot in ("phone", "no-phone"):
-        film(f"day2_setup01_{shot}", ("down", "on", False), ("down", "on", False), seconds=1.5)
+        film(f"day2_setup01_{shot}", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", "2"]) == 0
     assert open_before == [0, 0] and pose.closed == 1
 
 
 def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     for shot in ("bar-down_belt-off", "bar-up_belt-off"):
-        film(f"day2_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=1.5)
+        film(f"day2_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=2)
     real, done = C.check_clip, []
 
     def second_time_stops(*args):
@@ -425,18 +543,18 @@ def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     [
         (1, "these numbers look better than the demo will be"),
         (2, "comes from day 3"),
-        (3, "this is the honest number"),
+        (3, "this number leaves out what is NOT CHECKED above"),  # one clip of eleven
     ],
 )
 def test_each_day_says_what_its_number_is_worth(day, capsys, number, says):
-    film(f"day{number}_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
+    film(f"day{number}_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", str(number)]) == 0
     out = capsys.readouterr().out
     assert says in out and "film more setups" in out
 
 
 def test_choosing_models_by_the_final_test_is_pointed_out(day, monkeypatch, capsys):
-    film("day3_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
+    film("day3_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     clock = iter(f"2026122{n}_120000" for n in range(9))
     monkeypatch.setattr(C.time, "strftime", lambda _f: next(clock))
     for sha, sets in (("aaaa", None), ("aaaa", None), ("bbbb", 2), ("cccc", 3)):
@@ -450,17 +568,18 @@ def test_choosing_models_by_the_final_test_is_pointed_out(day, monkeypatch, caps
 
 
 def test_the_result_holds_numbers_and_names_of_clips_only(day):
-    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", "2"]) == 0
     assert [p.suffix for p in (day / "bench").iterdir()] == [".json"]
     assert set(saved(day)[0]) == {
-        "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "swapped", "summary", "checks"
+        "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "not_checked", "swapped", "summary",
+        "checks",
     }  # fmt: skip
 
 
 def test_a_result_that_cannot_be_saved_is_still_printed(day, monkeypatch, capsys):
     (day / "bench").write_text("a file where the folder should be", encoding="utf-8")
-    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", "2"]) == 0
     printed = capsys.readouterr()
     assert "Right in 4 of 4 checks" in printed.out and "Could not save the result to" in printed.err
@@ -474,7 +593,7 @@ def test_a_long_list_of_mistakes_is_cut_with_the_longest_first(capsys):
          "dangerous": {"Bar looks down": n}, "dangerous_looks": n, "first_dangerous_s": 1.0, "longest_dangerous_s": n / 10}
         for n in range(1, 15)
     ]  # fmt: skip
-    lines = C.report(2, rows, C.summary(rows), []).splitlines()
+    lines = C.report(2, rows, C.summary(rows), [], []).splitlines()
     listed = [x for x in lines if x.startswith("  day2_setup")]
     assert len(listed) == C.MOST_LINES == 12
     assert (
@@ -500,7 +619,7 @@ def test_the_longest_stretch_ends_at_a_gap(times, seconds):
 def test_better_phones_needs_the_larger_detector_and_then_uses_it(day, monkeypatch, capsys):
     monkeypatch.setenv("CTD_MODELS_DIR", str(day))
     monkeypatch.setenv("CTD_DETECTOR", "")  # so that it is put back: the command itself sets it
-    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=1.5)
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", "2", "--better-phones"]) == 1
     assert "Start scripts/run_bench.sh --better-phones once" in capsys.readouterr().err
     (day / C.bench.LARGE_DETECTOR).write_bytes(b"x")

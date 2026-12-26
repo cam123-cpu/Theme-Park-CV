@@ -92,6 +92,8 @@ def backup_clip() -> tuple[bool, str]:
         return False, f"There is no backup clip for when the webcam fails. Stop the demo, then run {FILM}"
     if bench.probe(path) is None:
         return False, f"The backup clip cannot be played. Delete {path}, stop the demo, then run {FILM}"
+    if not path.with_name(f"{record.BACKUP}_seats.json").is_file():
+        return False, f"The backup clip has no seats of its own, so its words may be wrong. Delete {path}, stop the demo, then run {FILM}"
     clip = cv2.VideoCapture(str(path))
     seconds = clip.get(cv2.CAP_PROP_FRAME_COUNT) / (clip.get(cv2.CAP_PROP_FPS) or 1)
     clip.release()

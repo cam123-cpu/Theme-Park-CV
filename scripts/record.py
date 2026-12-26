@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import functools
+import json
 import re
 import shutil
 import sys
@@ -113,16 +114,37 @@ def limits():
     return load_ride_config(bench.REPO / "config" / "rides" / "webcam_bench.yaml").config
 
 
-def saved_seats(width: int, height: int) -> dict:
-    """The demo's saved seats, scaled to this camera. Raises ValueError when they do not fit it."""
+def seat_regions(width: int, height: int, seat_map: dict | None) -> dict:
+    """The seats of the demo for this camera picture. No seat map: the default left / right halves."""
     import yaml
 
-    template = yaml.safe_load((bench.REPO / "config" / "rides" / "webcam_bench.yaml").read_text(encoding="utf-8"))
+    template = yaml.safe_load(bench.TEMPLATE.read_text(encoding="utf-8"))
+    config = bench.build_config(template, width, height, seat_map)
+    return next(c for c in config["cameras"] if c["camera_id"] == bench.CAMERA_ID)["seat_regions"]
+
+
+def saved_seats(width: int, height: int) -> dict:
+    """The demo's saved seats, scaled to this camera. Raises ValueError when they do not fit it."""
     try:
-        config = bench.build_config(template, width, height, bench.read_seats(bench.BENCH_DIR / "seats.json"))
+        return seat_regions(width, height, bench.read_seats(bench.BENCH_DIR / "seats.json"))
     except ValueError as e:  # the launcher's advice names an option only the launcher has
         raise ValueError(str(e).replace(bench.RESET_HINT, REDRAW)) from None
-    return next(c for c in config["cameras"] if c["camera_id"] == bench.CAMERA_ID)["seat_regions"]
+
+
+def keep_backup_seats(seats: dict, size: tuple[int, int]) -> None:
+    """The backup clip gets its own copy of the seats: the demo's may be drawn again before the clip is needed."""
+    drawn, own = bench.BENCH_DIR / "seats.json", FOLDER / f"{BACKUP}_seats.json"
+    if seats:
+        shutil.copy2(drawn, own)
+    elif not drawn.is_file():  # the demo runs with the default halves, so the clip was filmed for them
+        own.write_text(json.dumps({"width": size[0], "height": size[1], "seats": seat_regions(*size, None)}), encoding="utf-8")
+    else:
+        own.unlink(missing_ok=True)  # of an older backup clip: with this one its boxes lie in the wrong places
+        print("WARNING: the saved seats do not fit this camera, so this backup has no seats and its words would be wrong. "
+              "Draw the seats again (Step 2 of docs/team/JOSEPH.md), delete this clip and film it again.",
+              file=sys.stderr)  # fmt: skip
+        return
+    print("Try it now: scripts/run_bench.sh --clip backup")
 
 
 def picture_problem(frame, seats: dict) -> str | None:
@@ -218,9 +240,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         cap.release()
     print(f"Saved {path} ({count / FPS:.0f} s, {size[0]}x{size[1]}). Watch it before you film the next one.")
-    if a.name == BACKUP and seats:  # its own copy: the demo's seats may be drawn again before it is needed
-        shutil.copy2(bench.BENCH_DIR / "seats.json", FOLDER / f"{BACKUP}_seats.json")
-        print("Try it now: scripts/run_bench.sh --clip backup")
+    if a.name == BACKUP:
+        keep_backup_seats(seats, size)
     if found:
         print(f"WARNING: {found[0]}. The demo cannot read such a picture. Fix it, delete this clip and film it again.", file=sys.stderr)
     return 0
