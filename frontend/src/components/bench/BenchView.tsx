@@ -13,6 +13,7 @@ import {
   personText,
   phoneReading,
   restraintReading,
+  RECORDED,
   WEBCAM_BACK,
   type BlockedMemory,
   type Reading,
@@ -86,6 +87,9 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
               <Icon name="video" size={28} />
               <p>No picture yet. Waiting for the camera…</p>
             </div>
+          )}
+          {o?.notes.includes(RECORDED) && (
+            <p className="bench-recorded">RECORDED CLIP, not the live camera</p>
           )}
           {/* On the picture, because the picture is what he must look at. It takes no room from the seats. */}
           {!stale && o?.notes.includes(WEBCAM_BACK) && (

@@ -139,9 +139,10 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 ```
    It plays every clip through the demo's own AI and compares the screen's words with the clip's name. "bar-halfway_belt-on"
    already says what is true, so nobody has to label anything. You get a table (for example "Bar halfway: right in 14 of 20")
-   and a list of **DANGEROUS MISTAKES**, with the clip and the second where each one starts. Watch those clips, then send Cam
-   the table and the list. It needs no webcam and no running demo. `--setup 1` checks one setup only. Add `--better-phones`
-   if the demo runs with it.
+   and a list of **DANGEROUS MISTAKES**, with the clip and the second where each one starts. Watch those clips on the demo
+   screen, for example `scripts/run_bench.sh --clip day2_setup01_bar-halfway_belt-on`. It plays the clip again and again with
+   the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
+   webcam and no running demo. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
    **Day 3 only once,** after Cam's final test, when the models are final. Its last lines say how often the screen was right.
    You may tell other people that number, always with how many clips and setups it comes from.
 4. Keep the demo running and rehearse it from a second Terminal window (if the demo runs on another port, add `--port`
@@ -178,6 +179,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | Terminal: "the webcam keeps sending the same picture" | The camera sends one still picture: it is paused or frozen. Check the camera itself (wake it, or unplug it and plug it in), or use another camera with `--camera 1` |
 | Terminal: "it repeats its pictures, and fewer than 5 a second are new" | Give the camera more light, or use another one with `--camera 1`. Until then the screen says "Camera fault" |
 | A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
+| The webcam fails on demo day | Press Ctrl+C and run `scripts/run_bench.sh --clip backup`. Film that clip beforehand (`docs/DEMO_SCRIPT.md`) |
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
 | "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |

@@ -246,6 +246,18 @@ describe("bench screen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("never passes a recorded clip off as the live camera, also when it stops", () => {
+    const readings = { restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" };
+    const push = show(overlay(readings));
+    expect(screen.queryByText(/RECORDED CLIP/)).toBeNull(); // the webcam
+    push({ ...overlay(readings), notes: ["recorded clip"] });
+    expect(screen.getByText("RECORDED CLIP, not the live camera")).toBeInTheDocument();
+    expect(screen.getByText("Bar up")).toBeInTheDocument(); // the readings are real: the AI looks at the clip now
+    act(() => void vi.advanceTimersByTime(20_000)); // no more pictures: the last one stays up, so the label must too
+    expect(screen.getByText(/No live readings/)).toBeInTheDocument();
+    expect(screen.getByText(/RECORDED CLIP/)).toBeInTheDocument();
+  });
+
   it("notices a blocked view that comes and goes between two looks of the screen's timer", () => {
     const readings = { restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" };
     const clear = overlay(readings);

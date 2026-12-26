@@ -16,6 +16,8 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
 
   // Always labelled as a demo, with both chairs and all three readings.
   await expect(page.locator(".bench-banner")).toHaveText("BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION");
+  // This spec plays a clip, and the screen must say so: it may never look like the live camera.
+  await expect(page.locator(".bench-recorded")).toHaveText("RECORDED CLIP, not the live camera");
   for (const id of ["C1-R1-S1", "C1-R1-S2"]) {
     const seat = page.getByRole("region", { name: `Seat ${id}` });
     await expect(seat.locator("dt")).toHaveText(["Lap bar", "Belt", "Phone"], { timeout: 20_000 });

@@ -322,6 +322,7 @@ def test_the_app_starts_normally_after_a_failed_first_open(ride_config, monkeypa
         assert until(lambda: poll() is not None and got[-1].observation.health.status != CameraStatus.FAILED)
         assert src._seen_reconnects == 0 and src._webcam_back is False
         assert "webcam came back" not in src.latest_overlay.notes
+        assert "recorded clip" not in src.latest_overlay.notes  # that note is for files only
     finally:
         src.close()
 

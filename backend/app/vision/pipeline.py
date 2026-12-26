@@ -91,7 +91,14 @@ from .motion import (
     pts_to_keypoints,
     to_coco17,
 )
-from .overlay import WEBCAM_BACK_NOTE, finite, provisional_seat_status, view_problem, with_readings
+from .overlay import (
+    RECORDED_NOTE,
+    WEBCAM_BACK_NOTE,
+    finite,
+    provisional_seat_status,
+    view_problem,
+    with_readings,
+)
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
@@ -1397,6 +1404,8 @@ class VideoSource:
             notes.append("phone check failed")  # the bench screen reads this
         if self._webcam_back:
             notes.append(WEBCAM_BACK_NOTE)  # a Mac can come back on another camera: the bench screen says so
+        if self.kind == "file":
+            notes.append(RECORDED_NOTE)
         notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
         if privacy_text:
             notes.append(privacy_text)

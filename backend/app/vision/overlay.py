@@ -83,6 +83,7 @@ def view_problem(light: float, min_light: float, covered: float, max_covered: fl
 
 
 WEBCAM_BACK_NOTE = "webcam came back"  # the bench screen reads this word (bench/readings.ts)
+RECORDED_NOTE = "recorded clip"  # and this one: a clip must never look like the live camera
 
 
 def seat_readings(

@@ -1,18 +1,28 @@
 # ClearToDispatch: Demo script
 
 **Showing the two-chair webcam demo? Use the bench script right below.** The rest of this page is for the simulator, which is
-also your backup if the webcam fails.
+also your second backup if the webcam fails.
 
 ## Bench demo script (two chairs and a webcam)
 
 **Before:** run `scripts/run_bench.sh`, load your seat map, and rehearse every row twice with the real chairs, light and people.
 Check the background too: with a plain wall over more than about a third of the picture, the app can think the camera is covered. Hang a patterned
 blanket or posters behind the chairs.
-Everyone on camera has signed consent. Keep `PORT=8010 scripts/run_demo.sh` running in another window as the backup.
+Everyone on camera has signed consent.
 While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
 each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the backup: if the bench demo runs on another
 port, add `--port` and its number.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
+
+**Film a backup clip, in case the webcam fails.** Do it after the last good rehearsal, with the same chairs, seats and light.
+Stop the demo (only one program can use the webcam), then do rows 2 to 7 in front of the camera:
+```bash
+.venv/bin/python scripts/record.py backup --seconds 90
+```
+If the webcam fails on the day, stop the demo and run `scripts/run_bench.sh --clip backup`. The same AI reads the clip live, and
+the screen says RECORDED CLIP. Say it too. Put only people in this clip who agree to be shown: the consent form of the filming
+days says that those clips are not shown in public, so never use one of them here. No clip? Keep
+`PORT=8010 scripts/run_demo.sh` running in another window: the simulator is the second backup.
 
 | # | Do | The seat should show | Say |
 |---|---|---|---|

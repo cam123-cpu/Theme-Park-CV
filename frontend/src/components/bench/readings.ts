@@ -50,6 +50,8 @@ const BELT: Kind = {
 export const HAZARD_MIN = 0.5;
 /** A note of the live feed: the webcam was lost and came back, and nobody has begun checks since. */
 export const WEBCAM_BACK = "webcam came back";
+/** A note of the live feed: the pictures come from a file. The screen must never pass a clip off as the live camera. */
+export const RECORDED = "recorded clip";
 
 /** After "Can't see", the view must stay clear this long before readings come back. */
 export const CLEAR_MS = 1000;

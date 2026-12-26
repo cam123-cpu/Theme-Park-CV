@@ -3321,6 +3321,19 @@ img.lcv-video {
   font-size: 13px;
   font-weight: 600;
 }
+.bench-recorded {
+  /* always on the picture while a clip plays, big enough to read from the back of a room */
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--warn);
+  color: #14100a;
+  font-size: 18px;
+  font-weight: 800;
+}
 .bench-note {
   /* beside the reading when it fits, so both seats fit without scrolling */
   color: var(--fg-dim);

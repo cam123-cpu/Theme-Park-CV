@@ -161,3 +161,17 @@ def test_a_phone_lands_on_the_right_seat_and_clears_when_it_is_gone(ride_config)
         src.close()
     assert shown[5] == {"C1-R1-S1"}  # rider A's seat, not rider B's
     assert shown[-1] == set()
+
+
+def test_the_feed_says_when_the_pictures_come_from_a_file(ride_config, test_video, fake_detector):
+    """The bench screen must never pass a clip off as the live camera (test_vision_webcam_reconnect.py: a webcam does
+    not get this note)."""
+    src = VideoSource(ride_config, "platform_cam_1", str(test_video), detector=fake_detector(), enable_pose=False)
+    try:
+        t0 = time.monotonic()
+        while src.latest_overlay is None and time.monotonic() - t0 < 6:
+            src.next_frame(time.time())
+            time.sleep(0.005)
+        assert vision_message(src.latest_overlay)["data"]["notes"].count("recorded clip") == 1
+    finally:
+        src.close()
