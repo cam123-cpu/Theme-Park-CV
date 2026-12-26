@@ -66,6 +66,7 @@ from app.domain.models import (
     RunMode,
     SeatObservation,
     StationState,
+    SystemHealthConfig,
     TrainObservation,
     VisionOverlay,
 )
@@ -91,7 +92,14 @@ from .motion import (
     pts_to_keypoints,
     to_coco17,
 )
-from .overlay import finite, provisional_seat_status, view_problem, with_readings
+from .overlay import (
+    RECORDED_NOTE,
+    WEBCAM_BACK_NOTE,
+    finite,
+    provisional_seat_status,
+    view_problem,
+    with_readings,
+)
 from .paths import sample_data_dir
 from .pose import PoseEstimator, classify_posture, create_pose_estimator
 from .restraint import RestraintClassifier, create_restraint_classifier
@@ -165,6 +173,9 @@ class PipelineSettings:
     # After that, the webcam is opened again this often until it delivers a frame (camera health stays FAILED
     # meanwhile, and checks must be started again afterwards). None = never.
     webcam_reconnect_s: float | None = 2.0
+    # A webcam that sends one and the same picture for this long is not live (a paused phone camera, a virtual
+    # camera showing a still): those pictures stop counting as new, so the camera goes STALE. None = off.
+    webcam_frozen_after_s: float | None = 1.0
     capture_join_timeout_s: float = 3.0
     # Decompression-bomb guard (pen test: an 8000x8000 solid-colour MP4 of 1.4 MB drove
     # RSS to 2.4 GB because max_width downscaling happens only after a full decode).
@@ -176,6 +187,13 @@ class PipelineSettings:
     # FFmpeg decoder threads for file sources (0 = OpenCV default, one per core). Each
     # thread holds its own frame buffers, so a small fixed count bounds decoder memory.
     decode_threads: int = 2
+
+
+FROZEN_TEXT = "the webcam keeps sending the same picture"
+SLOW_TEXT = (
+    "its picture is too slow for this demo: {:.2g} new pictures a second, longest wait {:.2g} s (needed: {:g} a second, no wait "
+    "over {:g} s). Give it more light, close heavy apps, plug it straight into the computer, or use another camera"
+)
 
 
 def resolve_source(source: str) -> tuple[str, Any]:
@@ -211,6 +229,21 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
     return g.std(axis=(1, 3)) < std_threshold
 
 
+def fit_width(frame: np.ndarray, max_width: int) -> np.ndarray:
+    """The picture as the checks get it: never wider than ``max_width``."""
+    h, w = frame.shape[:2]
+    if w <= max_width:
+        return frame
+    scale = max_width / w
+    return cv2.resize(frame, (max_width, int(round(h * scale))), interpolation=cv2.INTER_AREA)
+
+
+def cannot_read(frame: np.ndarray, s: PipelineSettings, health: SystemHealthConfig) -> bool:
+    """True when the checks show no reading at all for this picture: too dark, too bright or covered."""
+    _, light, uniform, _ = picture_quality(fit_width(frame, s.max_width), s)
+    return view_problem(light, health.min_lighting_score, float(uniform.mean()), health.max_global_occlusion) is not None
+
+
 def picture_quality(frame: np.ndarray, s: PipelineSettings) -> tuple[np.ndarray, float, np.ndarray, int]:
     """(small gray picture, light score, grid of near-uniform blocks, block size). scripts/record.py uses it too,
     so a clip is judged by the same rule as the live picture."""
@@ -240,6 +273,10 @@ class _Capture(threading.Thread):
         decode_threads: int = 0,
         reconnect_s: float | None = None,
         give_up_s: float = 2.0,
+        frozen_after_s: float | None = None,
+        min_fps: float = 0.0,
+        stale_after_s: float = float("inf"),
+        cannot_read: Callable[[np.ndarray], bool] = lambda frame: False,
     ) -> None:
         super().__init__(daemon=True, name=f"ctd-capture-{target}")
         self.max_width, self.max_height, self.max_pixels = int(max_width), int(max_height), int(max_pixels)
@@ -252,9 +289,18 @@ class _Capture(threading.Thread):
         self._failed_reads = 0
         self.join_timeout_s = join_timeout_s
         self.reconnect_s = reconnect_s
+        self.frozen_after_s = frozen_after_s
+        self.frozen = False  # a webcam that keeps sending one and the same picture
+        self._same_since: float | None = None
+        self.min_fps, self.stale_after_s, self.cannot_read = min_fps, stale_after_s, cannot_read
+        self._said: dict[str, float] = {}  # when Terminal was told what
+        self._first_wall: float | None = None  # the first picture since this webcam was opened
+        self._new_times: deque[float] = deque()  # when the new pictures of the last seconds came
+        self._had_picture = False  # has any picture arrived since the start?
+        self._refused = False  # the source was refused for good (too big): opening it again cannot help
         self.failed = False  # no working capture (exception or webcam retries exhausted), until a frame arrives again
         self.lost = False  # failed in a way that opening the webcam again may fix
-        self.reconnects = 0  # times a lost webcam came back
+        self.reconnects = 0  # times a webcam that had been working was lost and came back
         self.transient_failures = 0  # webcam reads that failed but recovered
         self._release_lock = threading.Lock()
         self._released = False
@@ -317,6 +363,7 @@ class _Capture(threading.Thread):
             w = h = 0
         if w > 0 and h > 0 and (why := self._oversize(w, h)):
             self.error = f"video source refused: {why} (header)"
+            self._refused = True
             log.warning("capture %s: %s", self.target, self.error)
             cap.release()
             return None
@@ -340,8 +387,14 @@ class _Capture(threading.Thread):
             cap = None
         if cap is None:
             self.opened = False
-            return
-        self._read_until_lost(cap)
+            if self.kind != "webcam" or self.reconnect_s is None or self._refused:
+                return
+            # The launcher's own check had this webcam open a moment ago, and a Mac can refuse the next open
+            # once while it lets go. Giving up here left the screen on "Waiting for the camera" for good.
+            self.failed = self.lost = True
+            log.warning("webcam %s did not open (%s). Trying again every %g s.", self.target, self.error, self.reconnect_s)
+        else:
+            self._read_until_lost(cap)
         while self.lost and self.reconnect_s is not None and not self.stop_event.wait(self.reconnect_s):
             first_error = self.error
             try:
@@ -359,12 +412,24 @@ class _Capture(threading.Thread):
         try:
             self._loop(cap)
         except Exception as e:
-            log.exception("capture thread crashed")
-            self.error = f"capture thread crashed: {type(e).__name__}: {e}"
-            self.failed = True
-            self.lost = self.kind == "webcam"
+            why = f"capture thread crashed: {type(e).__name__}: {e}"
+            if why != self.error:  # a lost webcam is tried again every few seconds: say the same thing once
+                log.exception("capture thread crashed")
+            if self.kind == "webcam":
+                self._webcam_lost(why)
+            else:
+                self.error, self.failed = why, True
         finally:
             self._release()
+
+    def _webcam_lost(self, why: str) -> None:
+        """No pictures any more, and opening the webcam again may help. Terminal says so once per loss, not at
+        every try: JOSEPH.md sends people there when the screen waits for the camera."""
+        first, self.error = not self.lost, why
+        self.failed = self.lost = True
+        if first:
+            again = "" if self.reconnect_s is None else f" Trying again every {self.reconnect_s:g} s."
+            log.warning("webcam %s was lost (%s).%s", self.target, why, again)
 
     def _read_webcam_with_retry(self, cap: cv2.VideoCapture) -> tuple[bool, np.ndarray | None]:
         """Webcams drop the odd read (USB hiccup, driver re-sync): retry before giving up."""
@@ -382,11 +447,71 @@ class _Capture(threading.Thread):
         self._failed_reads = tries + 1
         return ok, frame
 
+    def _repeats(self, frame: np.ndarray, now: float) -> bool:
+        """True when a webcam sends the same picture again, bit for bit. That is not a new picture: a live sensor
+        always has noise. Counting repeats as new made a feed that moves once a second look live at full speed.
+        Left out, the limits further on (how old the newest picture may be, how many there must be a second)
+        judge what the camera really sees, and a camera that doubles its pictures in low light counts at its
+        real speed. After ``frozen_after_s`` of nothing but repeats the feed is called paused or frozen. A picture
+        that the checks cannot read anyway (a covered lens, a closed shutter) still counts, because "Can't see, camera
+        looks covered" helps more than "Camera fault". It is the same rule as on the screen, so no picture can be
+        repeated and still be read."""
+        prev = self.frame
+        same = (
+            self.frozen_after_s is not None
+            and prev is not None
+            and prev.shape == frame.shape
+            and np.array_equal(prev[::8, ::8], frame[::8, ::8])  # a quick look first: live pictures differ here
+            and np.array_equal(prev, frame)
+        )
+        if not same:
+            self._same_since = None
+            if self.frozen:
+                self.frozen = False
+                self._new_times.clear()  # the stop had its own line, and it is not this camera's speed
+                if self.error == FROZEN_TEXT:
+                    self.error = None
+                log.info("webcam %s sends new pictures again", self.target)
+            return False
+        if self.cannot_read(frame):
+            return False
+        if self._same_since is None:
+            self._same_since = now
+        if not self.frozen and now - self._same_since >= self.frozen_after_s:
+            self.frozen = True
+            self.error = FROZEN_TEXT
+            self._say("frozen", now, FROZEN_TEXT)
+        return True
+
+    def _judge_speed(self, now: float) -> None:
+        """For every new picture of a webcam: the line in Terminal that explains a "Camera fault" on the screen while
+        the picture still moves. The first seconds do not count, because many webcams wake up slowly."""
+        if self._first_wall is None:
+            self._first_wall = now
+        if now - self._first_wall < 3.0:
+            return
+        self._new_times.append(now)
+        while now - self._new_times[0] > 10.0:
+            self._new_times.popleft()
+        waits = np.diff(self._new_times)
+        moving = waits[waits < 1.0]  # one long stop is not the camera's speed
+        slow = moving.sum() >= 3.0 and len(moving) < 0.98 * moving.sum() * self.min_fps
+        if slow or (waits > self.stale_after_s).sum() >= 3:
+            self._say("slow", now, SLOW_TEXT.format(len(waits) / waits.sum(), waits.max(), self.min_fps, self.stale_after_s))
+
+    def _say(self, what: str, now: float, text: str) -> None:
+        """A line in Terminal about this webcam, at most once a minute: a feed can stutter every second."""
+        if now - self._said.get(what, float("-inf")) >= 60.0:
+            self._said[what] = now
+            log.warning("webcam %s: %s", self.target, text)
+
     def _loop(self, cap: cv2.VideoCapture) -> None:
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
         self.nominal_fps = float(fps) if 1.0 <= fps <= 240.0 else (30.0 if self.kind == "webcam" else 25.0)
         self.opened = True
         self._delivered = False  # has this opened camera sent a picture yet?
+        self._first_wall = None
+        self._new_times.clear()
         period = 1.0 / self.nominal_fps
         next_due = self.clock()
         while not self.stop_event.is_set():
@@ -404,8 +529,7 @@ class _Capture(threading.Thread):
                     if self.kind == "file":
                         self.ended = True
                     else:
-                        self.error = f"webcam stopped delivering frames ({self._failed_reads} consecutive failed reads)"
-                        self.failed = self.lost = True
+                        self._webcam_lost(f"webcam stopped delivering frames ({self._failed_reads} consecutive failed reads)")
                     break
             # Headers can lie: check every decoded frame too. Drop it (never published to the
             # pipeline) and fail the capture.
@@ -418,18 +542,25 @@ class _Capture(threading.Thread):
                 break
             self._delivered = True
             now = self.clock()
+            if self.kind == "webcam" and self._repeats(frame, now):
+                continue  # not a new picture: after the stale timeout the camera reads STALE
             # Single-slot hand-off: only the newest frame is kept, so frames never accumulate.
             with self.lock:
                 self.frame = frame
                 self.seq += 1
                 self.frame_wall = now
                 if self.lost:
-                    self.reconnects += 1
+                    # Only a webcam that had been working may point somewhere else now. One whose very first
+                    # open failed has shown nothing yet, so there is nothing to start again.
+                    self.reconnects += int(self._had_picture)
                     self.failed = self.lost = False
                     self.error = None
                     self._read_times.clear()
-                    log.info("webcam %s is back", self.target)
+                    log.warning("webcam %s is back", self.target)  # shown in Terminal, like the line that said it was lost
+                self._had_picture = True
                 self._read_times.append(now)
+            if self.kind == "webcam" and self.frozen_after_s is not None:
+                self._judge_speed(now)
             if self.kind == "file":  # pace files at their native rate
                 next_due += period
                 delay = next_due - self.clock()
@@ -515,6 +646,8 @@ class VideoSource:
         self._last_person_count = 0
         self._hand_rr: dict[str, int] = {}
         self._hand_unread: set[str] = set()  # persons whose last hand check failed (not "no phone")
+        self._hand_scores: dict[str, tuple[float, int]] = {}  # person -> the phone model's own score, and when
+        self._phone_model = _phone_model()
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
@@ -527,6 +660,7 @@ class VideoSource:
         self._last_seen_seq = 0
         self._seen_reconnects = 0
         self._loading_restarted = False  # tell the station with the next frame
+        self._webcam_back = False  # the webcam was lost and came back, and nobody has begun checks since
         self.dropped_frames = 0  # LOST: captured frames overwritten before the pipeline ever saw them
         self.skipped_frames = 0  # BUDGET-SKIPPED: frames seen but not processed (max_process_fps)
         self._source_size: tuple[int, int] | None = None
@@ -554,6 +688,8 @@ class VideoSource:
                 kind, target, loop, clock, s.webcam_read_retries, s.webcam_retry_wait_s, s.capture_join_timeout_s,
                 max_width=s.max_source_width, max_height=s.max_source_height, max_pixels=s.max_source_pixels,
                 decode_threads=s.decode_threads, reconnect_s=s.webcam_reconnect_s, give_up_s=s.webcam_give_up_s,
+                frozen_after_s=s.webcam_frozen_after_s, min_fps=config.system_health.min_fps,
+                stale_after_s=self.stale_timeout_s, cannot_read=lambda f: cannot_read(f, s, config.system_health),
             )  # fmt: skip
             self._capture.start()
         self.kind = kind
@@ -585,6 +721,7 @@ class VideoSource:
             # "false detection" to a different, real object.
             self._restart_loading(restart_ids=False)
             self._loading_restarted = True
+            self._webcam_back = True
         self._account_seen(seq)
         if wall - self._last_process_wall < 1.0 / self.settings.max_process_fps:
             return None  # CPU budget: skip, newer frames keep arriving
@@ -604,6 +741,7 @@ class VideoSource:
         action = str(command.get("action_type", "")).strip().upper()
         if ctype.lower() == "begin_checks" or (ctype.lower() == "operator_action" and action == "BEGIN_CHECKS"):
             self._loading_complete = True
+            self._webcam_back = False  # a person looked at the picture and went on
             return {"ok": True, "message": "Loading complete: checks begin on the next frame"}
         if ctype.lower() in ("begin_loading", "reset", "restart"):
             self._restart_loading()
@@ -709,10 +847,8 @@ class VideoSource:
         s = self.settings
         h, w = frame.shape[:2]
         self._source_size = (w, h)
-        if w > s.max_width:
-            scale = s.max_width / w
-            frame = cv2.resize(frame, (s.max_width, int(round(h * scale))), interpolation=cv2.INTER_AREA)
-            h, w = frame.shape[:2]
+        frame = fit_width(frame, s.max_width)
+        h, w = frame.shape[:2]
         if self._calib is None or (self._calib.frame_width, self._calib.frame_height) != (w, h):
             self._calib = CameraCalibration(self.camera, w, h)
         calib = self._calib
@@ -1088,7 +1224,9 @@ class VideoSource:
                 model_ok, privacy[1], len(confirmed), len(fresh_pose),
             )  # fmt: skip
             problem = view_problem(light, hc.min_lighting_score, global_occ, hc.max_global_occlusion)
-            self.latest_overlay = with_readings(overlay, seat_obs, problem)
+            scores = {sid: self._hand_scores.get(pid) for sid, (pid, _) in assigned.items()}
+            fresh = {sid: v[0] for sid, v in scores.items() if v and fid - v[1] <= s.overlay_kp_max_age}
+            self.latest_overlay = with_readings(overlay, seat_obs, problem, self._phone_model, fresh)
         except Exception as e:  # pragma: no cover - the overlay must never take the pipeline down
             log.warning("overlay failed: %s", e)
             self.latest_overlay = None
@@ -1148,18 +1286,22 @@ class VideoSource:
             tc = time.perf_counter()
             self._hand_rr[region[0]] = fid
             unread: set[str] = set()
+            scores: dict[str, float] = {}
             try:
-                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread)
+                out += detect_articles_in_crops(self.detector, frame, [region], unread=unread, scores=scores)
             except Exception as e:
                 log.warning("wrist-crop detection failed: %s", e)
                 unread.add(region[0])
             self._hand_unread.discard(region[0])
             self._hand_unread |= unread
+            self._hand_scores.pop(region[0], None)
+            self._hand_scores.update({pid: (score, fid) for pid, score in scores.items()})
             self.last_hand_crops += 1
             call_ms = (time.perf_counter() - tc) * 1000.0
             self._hand_call_ema = call_ms if not self._hand_call_ema else 0.7 * self._hand_call_ema + 0.3 * call_ms
         live = {t.track_id for t in self.person_tracker.live()}
         self._hand_rr = {k: v for k, v in self._hand_rr.items() if k in live}
+        self._hand_scores = {k: v for k, v in self._hand_scores.items() if k in live}
         self.last_hand_ms = (time.perf_counter() - t0) * 1000.0
         return out
 
@@ -1286,7 +1428,7 @@ class VideoSource:
             )
             for sid, poly in calib.seat_polygons.items()
         ]
-        notes = [f"restraint: {self.restraint.name} (no trained restraint model: UNKNOWN)"]
+        notes = [f"restraint: {self.restraint.name} ({_bar_note(self.restraint.detail())})"]
         if not model_ok:
             notes.append(f"person detector unavailable: {self._model_error() or 'model error'}")
         if not self.pose.available:
@@ -1308,6 +1450,10 @@ class VideoSource:
             notes.append(f"wrist crops: {self.last_hand_crops} small-object detection crop(s) ({self.last_hand_ms:.0f} ms)")
         if self._hand_unread:
             notes.append("phone check failed")  # the bench screen reads this
+        if self._webcam_back:
+            notes.append(WEBCAM_BACK_NOTE)  # a Mac can come back on another camera: the bench screen says so
+        if self.kind == "file":
+            notes.append(RECORDED_NOTE)
         notes.append("motion flags are unevaluated geometric heuristics (confidence <= 0.6)")
         if privacy_text:
             notes.append(privacy_text)
@@ -1405,6 +1551,27 @@ class VideoSource:
         if not total:
             return 1.0, False  # no grid block centre inside the seat: fail safe, treat as occluded
         return inside / total, True
+
+
+def _phone_model() -> dict[str, Any]:
+    """What the bench screen has to know about the phone model: is there one, did it pass its gate, did it load?"""
+    from . import phone_classifier as phones
+
+    model = phones.get_phone_classifier()
+    if model is None:
+        return {"phone_gate": None, "phone_not_loaded": (phones.models_dir() / phones.PHONE_MODEL_FILE).is_file()}
+    passed = getattr(getattr(model, "gate", None), "passed", None) is True
+    return {"phone_gate": "passed" if passed else "not passed", "phone_not_loaded": False}
+
+
+def _bar_note(detail: dict[str, Any]) -> str:
+    """Which lap-bar model is in use, in words, for the notes of the live view."""
+    if detail.get("restraint_model_error"):
+        return "the model file did not load: UNKNOWN"
+    gate = detail.get("restraint_gate")
+    if gate is None:
+        return "no trained restraint model: UNKNOWN"
+    return "it passed its gate" if gate == "passed" else "not validated: it can only make a seat stricter"
 
 
 def _expand(b, frac: float, w: int, h: int) -> tuple[float, float, float, float]:

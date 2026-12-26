@@ -22,7 +22,7 @@ from app.loose_articles.taxonomy import map_detector_label
 
 from .model_table import BY_FILENAME, ModelSpec, allow_unverified, verify_bytes, verify_cached
 from .onnx_guard import load_checked_onnx
-from .paths import SETUP_INSTRUCTIONS, models_dir
+from .paths import SETUP_AGAIN, SETUP_INSTRUCTIONS, models_dir
 
 log = logging.getLogger(__name__)
 
@@ -194,8 +194,8 @@ class UnavailableDetector:
     version = "none"
     available = False
 
-    def __init__(self, reason: str) -> None:
-        self.error = f"{reason}. Setup: {SETUP_INSTRUCTIONS}"
+    def __init__(self, reason: str, setup: str = SETUP_INSTRUCTIONS) -> None:
+        self.error = f"{reason}. Setup: {setup}"
 
     def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
         return []
@@ -328,7 +328,7 @@ def create_detector(directory: Path | None = None, **kwargs) -> Detector:
             spec = BY_FILENAME[c.path.name] if c.problem is None else None  # None: unverified, allowed by env
             det = YoloxOnnxDetector(c.path, name=c.name, version=c.version, spec=spec, **kwargs)
         except ImportError:
-            return UnavailableDetector("onnxruntime is not installed (pip install onnxruntime)")
+            return UnavailableDetector("onnxruntime is not installed", setup=SETUP_AGAIN)
         except Exception as e:  # corrupt file, wrong opset, ...
             log.warning("detector %s failed to load: %s", c.path, e)
             problems.append(f"Failed to load {c.path.name}: {e}")

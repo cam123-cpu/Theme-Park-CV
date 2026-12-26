@@ -76,6 +76,24 @@ test("Live CV canvas renders and layer toggles work (mock)", async ({ page, cons
   );
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+
+  // The two-chair bench has rules for seat shapes (spec 11). They are not this ride's rules: squeeze a seat
+  // tiny here and nothing is refused.
+  const corner = async (n: number) => {
+    const b = (await page.getByRole("button", { name: new RegExp(`^C1-R1-S1 vertex ${n} at `) }).boundingBox())!;
+    return [b.x + b.width / 2, b.y + b.height / 2] as const;
+  };
+  const [x1, y1] = await corner(1);
+  for (const n of [2, 3, 4]) {
+    const [x, y] = await corner(n);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x1 + 3, y1 + 3, { steps: 4 });
+    await page.mouse.up();
+  }
+  await expect(v).toHaveAttribute("aria-label", /vertex 1 at /);
+  await expect(page.locator("#lcv-seat-problem")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Download seats\.json/ })).toBeEnabled();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("button", { name: "Edit seat zones" })).toBeVisible();
 

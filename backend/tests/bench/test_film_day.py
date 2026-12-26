@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -22,7 +26,21 @@ SEATS = {"width": 640, "height": 360, "seats": {"BENCH-S1": [[40, 40], [300, 40]
 
 
 @pytest.fixture
-def folder(tmp_path, monkeypatch):
+def camera(monkeypatch):
+    """A pretend camera for the look film_day.py takes before the first clip: its picture size, who was asked for
+    a picture, and the commands the recorder got."""
+    state = SimpleNamespace(size=(640, 360), asked=[], commands=[])
+
+    def probe(number):
+        state.asked.append(number)
+        return state.size
+
+    monkeypatch.setattr(film_day.bench, "probe", probe)
+    return state
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch, camera):
     """Clips and seat map in a temporary folder, and a pretend recorder that writes a short clip."""
     monkeypatch.setattr(film_day.record, "FOLDER", tmp_path / "footage")
     monkeypatch.setattr(film_day.bench, "BENCH_DIR", tmp_path / "bench")
@@ -32,6 +50,7 @@ def folder(tmp_path, monkeypatch):
 
     def fake_main(argv):
         filmed.append(argv[0])
+        camera.commands.append(list(argv))
         clip(film_day.record.FOLDER / f"{argv[0]}.mp4")
         return 0
 
@@ -39,11 +58,11 @@ def folder(tmp_path, monkeypatch):
     return tmp_path / "footage", filmed
 
 
-def clip(path):
+def clip(path, frames=20):
     path.parent.mkdir(parents=True, exist_ok=True)
     w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (640, 360))
     rng = np.random.default_rng(list(path.name.encode()))
-    for _ in range(20):
+    for _ in range(frames):
         w.write(rng.integers(0, 255, (360, 640, 3), np.uint8))
     w.release()
 
@@ -61,12 +80,14 @@ def test_films_every_mix_of_bar_and_belt_and_carries_on_after_a_stop(folder, mon
     clips, filmed = folder
     answers(monkeypatch, "", "", "", "r", "", "", "q")  # clip 1 kept, clip 2 filmed twice, then stop
     assert film(1) == 0
-    assert filmed == ["day1_setup01_bar-up_belt-off", "day1_setup01_bar-up_belt-on", "day1_setup01_bar-up_belt-on"]
+    assert filmed == ["day1_setup01_bar-up_belt-off", "day1_setup01_bar-halfway_belt-off", "day1_setup01_bar-halfway_belt-off"]
     answers(monkeypatch)
     assert film(1) == 0
-    assert len(filmed) == 3 + 5 and len(list(clips.glob("*.mp4"))) == 7  # only the missing ones
-    states = {tuple(p.stem.split("_")[2:4]) for p in clips.glob("*.mp4")}
-    assert states == {(f"bar-{b}", f"belt-{s}") for b in ("up", "half", "down") for s in ("off", "on")}
+    assert len(filmed) == 3 + 9 and len(list(clips.glob("*.mp4"))) == 11  # only the missing ones
+    states = {tuple(p.stem.split("_")[2:4]) for p in clips.glob("*_belt-*.mp4")}
+    mixes = {(f"bar-{b}", f"belt-{s}") for b in ("up", "halfway", "down") for s in ("off", "on")}
+    assert states == mixes | {("bar-down", "belt-covered")}
+    assert (clips / "day1_setup01_lap-covered.mp4").is_file()
 
 
 def test_two_filming_days_on_one_date_are_refused(folder, monkeypatch, capsys):
@@ -94,6 +115,120 @@ def test_no_seat_map_means_no_filming(folder, monkeypatch, capsys):
     assert film(1) == 1 and "Draw the seats" in capsys.readouterr().err
 
 
+def test_seats_that_do_not_fit_the_camera_stop_a_setup_before_anything_is_filmed_or_kept(folder, camera, monkeypatch, capsys):
+    answers(monkeypatch)
+    camera.size = (640, 480)  # the seats were drawn on a 640x360 picture: another camera, or the wrong number
+    assert film(1) == 1
+    err = capsys.readouterr().err
+    assert "Cannot film: the seat map was drawn on a 16:9 picture, but this camera gives a 4:3 picture (640x480)" in err
+    assert "start the demo with --reset-seats" in err and "run with --reset-seats first" not in err
+    assert folder[1] == [] and not film_day.seats_path(1, 1).exists()  # so setup 1 can still be started properly
+    camera.size = (1280, 720)  # the same shape at another size fits
+    assert film(1) == 0 and len(folder[1]) == 11
+
+
+def test_a_setup_that_was_started_is_not_carried_on_with_a_camera_its_seats_do_not_fit(folder, camera, monkeypatch, capsys):
+    answers(monkeypatch, "", "", "q")
+    assert film(1) == 0 and len(folder[1]) == 1
+    camera.size = (640, 480)
+    answers(monkeypatch)
+    assert film(1) == 1 and "Cannot film: the seat map was drawn on" in capsys.readouterr().err
+    assert len(folder[1]) == 1
+
+
+def test_when_the_seats_do_not_fit_it_also_says_that_this_is_not_the_demos_camera(folder, camera, capsys):
+    film_day.bench.remember_camera(1)
+    camera.size = (640, 480)
+    assert film_day.main(["film", "--day", "1", "--setup", "1", "--camera", "0"]) == 1
+    err = capsys.readouterr().err
+    assert err.index("WARNING: you are filming camera 0, but the demo last used camera 1") < err.index("Cannot film:")
+
+
+def test_a_camera_that_gives_no_picture_stops_a_setup_with_the_camera_help(folder, camera, capsys):
+    camera.size = None
+    assert film(1) == 1
+    err = capsys.readouterr().err
+    assert "Could not get a picture from camera 0" in err and "Is the demo still running?" in err
+    assert folder[1] == [] and not film_day.seats_path(1, 1).exists()
+
+
+def test_the_other_refusals_come_before_the_camera_is_opened(folder, camera, capsys):
+    (film_day.bench.BENCH_DIR / "seats.json").unlink()
+    assert film(1) == 1 and camera.asked == []
+
+
+def test_it_films_the_camera_the_demo_last_used_and_says_which_camera_and_seats(folder, camera, monkeypatch, capsys):
+    film_day.bench.remember_camera(2)
+    answers(monkeypatch, "", "", "q")
+    assert film(1) == 0
+    said = capsys.readouterr()
+    assert camera.asked == [2] and camera.commands[0][1:] == ["--seconds", "20", "--camera", "2", "--setup-clip"]
+    assert "Filming camera 2, picture 640x360." in said.out
+    assert f"Seats: {film_day.bench.BENCH_DIR / 'seats.json'}, drawn " in said.out and "WARNING" not in said.err
+    answers(monkeypatch, "q")
+    assert film_day.main(["film", "--day", "1", "--setup", "1", "--camera", "1"]) == 0 and camera.asked == [2, 1]
+    assert "WARNING: you are filming camera 1, but the demo last used camera 2" in capsys.readouterr().err
+
+
+def test_seats_that_were_not_drawn_today_are_pointed_out_before_the_first_clip(folder, monkeypatch, capsys):
+    drawn = time.time() - 3 * 86400
+    os.utime(film_day.bench.BENCH_DIR / "seats.json", (drawn, drawn))
+    answers(monkeypatch, "q")
+    assert film(1) == 0
+    err = capsys.readouterr().err
+    assert "WARNING: these seats were not drawn today" in err and "use a new --setup number" in err
+
+
+def test_one_clip_filmed_with_record_py_does_not_block_the_days_import(folder, monkeypatch, capsys):
+    answers(monkeypatch)
+    film(1)
+    clip(folder[0] / "day1_setup07_bar-down_belt-off.mp4")  # record.py's own example name: no seat map for setup 7
+    capsys.readouterr()
+    commands = film_day.import_commands(1, "c1", "mock-seat")
+    assert sorted(Path(c[2]).name for c in commands) == sorted(f"day1_setup01_{shot}.mp4" for shot in film_day.SHOTS)
+    out = capsys.readouterr().out
+    assert "Skipped day1_setup07_bar-down_belt-off.mp4: setup 7 has no seat map of its own" in out
+    assert "Import it by hand" in out and "damaged" not in out
+
+
+def test_a_recording_that_was_cut_off_is_not_imported_and_does_not_block_the_rest(folder, monkeypatch, capsys):
+    """Pressing Ctrl+C twice while filming can leave "....part.mp4" behind. No label tool can open such a clip."""
+    answers(monkeypatch)
+    film(1)
+    clip(folder[0] / "day1_setup01_bar-up_belt-off.part.mp4")
+    capsys.readouterr()
+    commands = film_day.import_commands(1, "c1", "mock-seat")
+    assert sorted(Path(c[2]).name for c in commands) == sorted(f"day1_setup01_{shot}.mp4" for shot in film_day.SHOTS)
+    out = capsys.readouterr().out
+    assert "Skipped day1_setup01_bar-up_belt-off.part.mp4: this recording was cut off. Delete it." in out
+    assert "by hand" not in out
+
+
+def test_a_day_of_only_cut_off_recordings_must_be_filmed_again(folder, monkeypatch, capsys):
+    """Before, it said "Delete it" and then "Import them by hand" about the same files."""
+    clip(folder[0] / "day1_setup01_bar-up_belt-off.part.mp4")
+    clip(folder[0] / "day1_setup01_phone.part.mp4")
+    monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
+    assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
+    said = capsys.readouterr()
+    assert said.err == (
+        "Cannot import: every recording of day 1 was cut off (day1_setup01_bar-up_belt-off.part.mp4, "
+        "day1_setup01_phone.part.mp4). Delete them and film again.\n"
+    )
+    assert said.out == ""
+
+
+def test_a_day_of_only_record_py_clips_says_so_instead_of_importing_nothing(folder, monkeypatch, capsys):
+    clip(folder[0] / "day1_setup07_bar-down_belt-off.mp4")
+    clip(folder[0] / "day1_setup01_bar-up.mp4")
+    monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
+    assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
+    said = capsys.readouterr()
+    assert "no clip of day 1 was filmed with film_day.py" in said.err and "docs/OWN_FOOTAGE.md" in said.err
+    assert said.out.count("Skipped ") == 2 and "Imported" not in said.out
+    assert (film_day.bench.REPO / "docs" / "OWN_FOOTAGE.md").is_file()
+
+
 def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monkeypatch, capsys):
     answers(monkeypatch)
     film(1)
@@ -101,6 +236,61 @@ def test_import_refuses_before_it_starts_when_a_seat_map_is_damaged(folder, monk
     monkeypatch.setattr(film_day.subprocess, "run", lambda *a, **k: pytest.fail("must not import"))
     assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
     assert "damaged" in capsys.readouterr().err
+
+
+def test_clips_match_the_printed_filming_guide():
+    """The guide's clips come first, in the guide's order. The two covered clips may be missing from the guide, but once
+    it lists them they must have the same names."""
+    guide = REPO / "docs" / "FILMING.md"
+    if not guide.is_file():
+        pytest.skip("docs/FILMING.md is not merged yet")
+    listed = re.findall(r"^\| \d+ \| `([a-z_-]+)` \|", guide.read_text(encoding="utf-8"), re.M)
+    assert len(listed) >= 9
+    assert listed == list(film_day.SHOTS)[: len(listed)]
+
+
+def test_the_belt_is_hidden_in_two_clips_and_those_never_suggest_buckled_or_closed_under_a_cover():
+    """Without pictures of a belt nobody can see, nobody knows what the AI says then. Their labels say "cannot see",
+    never a guess about what is under the jacket."""
+    assert list(film_day.SHOTS)[9:] == ["bar-down_belt-covered", "lap-covered"]
+    labels = {}
+    for shot in film_day.SHOTS:
+        m = film_day.CLIP.fullmatch(f"day3_setup07_{shot}")
+        assert m, shot  # a clip the tool films but cannot import would be lost work
+        labels[shot] = film_day.suggestion(m)
+    assert labels["bar-down_belt-covered"] == ["--state", "CLOSED_UNVERIFIED", "--belt-state", "no_belt_visible"]
+    assert labels["lap-covered"] == ["--state", "no_restraint_visible", "--belt-state", "no_belt_visible"]
+    assert labels["phone"] == labels["no-phone"] == labels["mixed"] == []  # a person labels these by hand
+    hidden = [shot for shot, given in labels.items() if "no_belt_visible" in given]
+    assert len(hidden) == 2 and all("BUCKLED" not in labels[shot] for shot in hidden)
+
+
+def test_more_pictures_later_keep_the_labels_a_person_confirmed(folder, monkeypatch, tmp_path):
+    """--every 4 first, then --every 1, with Ryan's real import tool on a 9-second clip."""
+    answers(monkeypatch, "", "", "q")
+    film(1)
+    clip(folder[0] / "day1_setup01_bar-up_belt-off.mp4", frames=90)
+    copy = tmp_path / "repo"
+    shutil.copytree(REPO / "training" / "data", copy / "training" / "data", ignore=shutil.ignore_patterns("*.jsonl", "__pycache__"))
+    shutil.copytree(REPO / "backend" / "app", copy / "backend" / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    manifest = copy / "training" / "data" / "belt_manifest.jsonl"
+    no_phone = "--no-phone" in (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
+
+    def run(every):
+        (c,) = film_day.import_commands(1, "c1", "mock-seat", no_phone=no_phone, every=every)
+        c[1] = str(copy / "training" / "data" / "import_footage.py")
+        done = subprocess.run(c, cwd=copy, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-800:]
+        return {r["id"]: r for r in map(json.loads, manifest.read_text().splitlines())}
+
+    few = run(4)
+    assert len(few) == 3 * 2  # seconds 0, 4 and 8, two seats
+    for r in few.values():
+        r.update(label="BUCKLED", label_source="human")  # a person corrected the suggestion
+    manifest.write_text("".join(json.dumps(r) + "\n" for r in few.values()))
+    many = run(1)
+    assert len(many) == 9 * 2 and set(few) <= set(many)
+    assert all(many[i]["label"] == "BUCKLED" and many[i]["label_source"] == "human" for i in few)
 
 
 def test_phone_pictures_are_on_unless_switched_off(folder, monkeypatch):
@@ -116,8 +306,8 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
     film(3)
     # Phone pictures need the detector and pose model files, which a test computer may not have.
     importer = (REPO / "training" / "data" / "import_footage.py").read_text(encoding="utf-8")
-    commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer)
-    assert len(commands) == 7
+    commands = film_day.import_commands(3, "consent-01", "mock-seat", no_phone="--no-phone" in importer, every=1)
+    assert len(commands) == 11
     copy = tmp_path / "repo"
     (copy / "training").mkdir(parents=True)
     shutil.copytree(REPO / "training" / "data", copy / "training" / "data", ignore=shutil.ignore_patterns("*.jsonl", "__pycache__"))
@@ -126,14 +316,21 @@ def test_labels_and_split_come_from_the_file_name_and_the_real_import_tool_takes
         c[1] = str(copy / "training" / "data" / "import_footage.py")
         done = subprocess.run(c, cwd=copy, capture_output=True, text=True)
         assert done.returncode == 0, done.stderr[-800:]
-    want = {("up", "off"): ("OPEN", "UNBUCKLED"), ("half", "on"): ("PARTIAL", "BUCKLED"), ("down", "on"): ("CLOSED_UNVERIFIED", "BUCKLED")}
+    want = {
+        "bar-up_belt-off": ("OPEN", "UNBUCKLED"),
+        "bar-halfway_belt-on": ("PARTIAL", "BUCKLED"),
+        "bar-down_belt-on": ("CLOSED_UNVERIFIED", "BUCKLED"),
+        "bar-down_belt-covered": ("CLOSED_UNVERIFIED", "no_belt_visible"),
+        "lap-covered": ("no_restraint_visible", "no_belt_visible"),
+    }
     rows = {t: [json.loads(x) for x in (copy / "training" / "data" / f"{t}_manifest.jsonl").read_text().splitlines()]
             for t in ("restraint", "belt")}  # fmt: skip
-    assert len(rows["restraint"]) == len(rows["belt"]) == 7 * 2 * 2  # clips x seats x seconds
+    assert len(rows["restraint"]) == len(rows["belt"]) == 11 * 2 * 2  # clips x seats x seconds
     assert {r["split"] for t in rows.values() for r in t} == {"test"}
-    assert {r["label_source"] for t in rows.values() for r in t} == {"staged"}  # suggestions, not answers
-    for (bar, belt), (state, belt_state) in want.items():
-        mp4 = film_day.record.FOLDER / f"day3_setup01_bar-{bar}_belt-{belt}.mp4"
+    assert {r["label_source"] for t in rows.values() for r in t} == {"staged", None}  # suggestions, not answers
+    assert sum(r["label"] is None for r in rows["belt"]) == 3 * 2 * 2  # phone, no-phone and mixed: labelled by hand
+    for shot, (state, belt_state) in want.items():
+        mp4 = film_day.record.FOLDER / f"day3_setup01_{shot}.mp4"
         clip_id = hashlib.sha256(mp4.read_bytes()).hexdigest()[:10]
         assert {r["label"] for r in rows["restraint"] if r["clip_id"] == clip_id} == {state}
         assert {r["label"] for r in rows["belt"] if r["clip_id"] == clip_id} == {belt_state}
