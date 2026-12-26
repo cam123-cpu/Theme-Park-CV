@@ -220,9 +220,10 @@ def two_days(imp, clip, camera):
         w.write(np.full((720, 1280, 3), 60 + 3 * i, np.uint8))
     w.release()
     imp.import_clip(other, camera, **{**META, "day": "2027-01-06", "split": "val"})
-    web = imp.C.make_record(id="web", task="phone", source="open_images", split="train", sha256="0" * 64)
-    own = imp.C.make_record(id="w", task="phone", source="own_footage", split="train", ride_id="mock",
-                            capture_day="2027-01-05", clip_id=imp.C.sha256_bytes(clip.read_bytes())[:10])  # fmt: skip
+    same = dict(split="train", ride_id="mock", capture_day="2027-01-05",
+                clip_id=imp.C.sha256_bytes(clip.read_bytes())[:10])  # fmt: skip
+    web = imp.C.make_record(id="web", task="phone", source="open_images", **same)
+    own = imp.C.make_record(id="w", task="phone", source="own_footage", **same)
     imp.C.write_manifest("phone", [own, web])
     return clip
 
