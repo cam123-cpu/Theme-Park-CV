@@ -35,6 +35,32 @@ def test_storage_round_trip(db):
     assert db.get_run("r1").ended_at == 9.0 and db.get_run("r1").frames == 5
 
 
+def test_digests_of_some_are_the_digests_of_all(db):
+    db.insert_run(_summary("r1", 1.0), {})
+    for i in range(4):
+        db.insert_snapshot(f"s{i}", "r1", i, 9.0 - i, f'{{"a":{i}}}', b"jpg%d" % i if i else None)
+    every = {d["snapshot_id"]: d for d in db.snapshot_digests("r1")}
+    assert list(every) == ["s0", "s1", "s2", "s3"] and every["s0"]["jpeg_sha256"] is None
+    assert db.snapshot_digests("r1", ["s2", "gone", "s0"]) == [every["s2"], every["s0"]]
+    assert db.snapshot_digests("r1", []) == [] == db.snapshot_digests("other")
+    assert db.snapshot_ids("r1") == ["s3", "s2", "s1", "s0"], "oldest first"
+
+
+def test_a_deleted_picture_is_gone_from_the_file(tmp_path):
+    """Not only its row: SQLite normally leaves the bytes in the file until something else needs the space."""
+    d = Database(tmp_path / "x.sqlite3")
+    for run in ("r1", "r2"):
+        d.insert_run(_summary(run, 1.0), {})
+        for i in range(5):
+            d.insert_snapshot(f"{run}-{i}", run, i, float(i), "{}", f"face-{run}-{i} ".encode() * 5000)
+    d.delete_snapshots("r1", ["r1-0"])
+    d.delete_run("r2", reason="retention")
+    d.close()
+    left = (tmp_path / "x.sqlite3").read_bytes()
+    assert b"face-r1-1 " in left and b"face-r1-0 " not in left and b"face-r2-" not in left
+    assert not list(tmp_path.glob("x.sqlite3-*"))
+
+
 def test_storage_file_uses_wal(tmp_path):
     d = Database(tmp_path / "x.sqlite3")
     mode = d._conn.execute("PRAGMA journal_mode").fetchone()[0]

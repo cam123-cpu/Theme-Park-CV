@@ -347,7 +347,11 @@ the exported ONNX through onnxruntime). Full details, data and metrics: `docs/MO
   placeholder, so it is neither a PASS nor an overridable degraded reading. Raw class probabilities are in
   `detail.restraint_probs`, the gate status in `detail.restraint_gate` / `restraint_gate_reason`. Phone: a
   positive on a wrist crop where the detector found no phone adds one "cell phone" box (`class_id` -1, the crop
-  box) at confidence ≤ 0.6; it never removes or lowers a detector box.
+  box) at confidence ≤ 0.6; it never removes or lowers a detector box. It gives its raw score for every wrist crop,
+  also where the detector found a phone. The bench screen shows that score (display only, no check reads it): from
+  0.5 up it says "Maybe a phone". It is the highest score of the hands at the seat: its rider's, and those of everybody
+  else who reaches into it, like a helper at the lap bar. (The riders of the other seats have a line there.) When the
+  model has not looked at both hands of all these people in the last few pictures, the small print says so.
 * A rebuilt model gets a new sha256 → not the pinned file → ungated until re-evaluated and re-pinned.
 
 ## 2. Models and licenses
@@ -393,7 +397,7 @@ occupancy or a posture capped at 0.6, up to 2 per cycle. The station still holds
 
 ## 4. Offline behaviour
 * No weights → `UnavailableDetector`: no detections, `health.model_available=false`, error text with
-  `python scripts/download_models.py`. The domain raises `model.health` FAULT. Seats are reported with
+  `.venv/bin/python scripts/download_models.py`. The domain raises `model.health` FAULT. Seats are reported with
   confidence 0.0, never as a confident EMPTY.
 * No `onnxruntime`, corrupt / truncated / unpinned ONNX file → same path (after trying the next verified model),
   with the reason in `error`. Seats are UNKNOWN and the annotated frame is fully pixelated.
