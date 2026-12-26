@@ -136,9 +136,13 @@ def test_real_video_begin_checks_and_latest_jpeg(loaded_config, db):
 
     from app.config.loader import REPO_ROOT
     from app.runtime.clock import RunClock
+    from app.vision.detectors import find_detector_model
 
     if not (REPO_ROOT / "sample_data" / "synthetic_station.mp4").is_file():
         pytest.skip("sample clip missing")
+    if find_detector_model() is None:
+        # Without a people detector the station rightly stays in FAULT, so it never reaches the LOADING this test needs.
+        pytest.skip("people detector model not downloaded (scripts/setup.sh gets it)")
     m = RunManager(loaded_config, db, factory=DefaultRunFactory(), clock_factory=lambda s: RunClock(speed=s),
                    loop_enabled=False)
     m.start_run(RunRequest(mode=RunMode.VIDEO, video_source="sample:synthetic_station"))
