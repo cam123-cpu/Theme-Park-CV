@@ -29,6 +29,12 @@ def python_command() -> str:
 #: The command that fetches the models on this computer. It is shown on the dashboard when a model is missing.
 DOWNLOAD_COMMAND = f"{python_command()} scripts/download_models.py"
 
+#: What to do when a package of the project is missing: setup installs everything into .venv. Never a bare ``pip``:
+#: a Mac may have none, and another Python's pip installs in the wrong place.
+SETUP_AGAIN = (
+    "run scripts/setup.sh again from the repo root (Windows: scripts\\setup.ps1), then restart the app"
+)
+
 SETUP_INSTRUCTIONS = (
     f"{DOWNLOAD_COMMAND}  (from the repo root; fetches YOLOX-Nano ONNX into models/; "
     "add --all for YOLOX-S and the MediaPipe pose model)"

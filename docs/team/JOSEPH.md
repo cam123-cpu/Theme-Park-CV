@@ -70,6 +70,11 @@ It picks the seat map you downloaded last and prints when it was drawn, so check
 If your Mac asks whether Terminal may access the Downloads folder, say yes (**Allow**, or **OK** on an older Mac).
 It remembers the seats. Do this again whenever the camera moves.
 
+**Then check the camera itself, once.** Leave both chairs empty for a minute, with the light you will have at the demo,
+and watch the screen. It must never say **FAULT, Camera fault**. If it does and Terminal says "the webcam keeps sending the
+same picture" or "it repeats its pictures", this camera sends too few new pictures while nothing moves. Give it more light,
+or use another camera with `--camera 1`.
+
 ### Phones: try the larger detector
 ```bash
 scripts/run_bench.sh --better-phones
@@ -156,9 +161,10 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "two seats cover the same place" | Both boxes are on one chair. Do Step 2 again and draw one box around each chair |
 | The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The filming tools then film that camera too. Draw the seats again |
 | Filming says "you are filming camera 0, but the demo last used camera 1" | You gave `--camera` yourself. Leave it out to film the demo's camera |
-| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, Terminal says why: see the next two rows |
-| Terminal: "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |
+| "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, look at Terminal: see the next two rows |
+| Terminal: "webcam 0 was lost ..." or "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself, and Terminal says "webcam 0 is back" when it works. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |
 | Terminal: "the webcam keeps sending the same picture" | The camera sends one still picture: it is paused or frozen. Check the camera itself (wake it, or unplug it and plug it in), or use another camera with `--camera 1` |
+| Terminal: "it repeats its pictures, and fewer than 5 a second are new" | Give the camera more light, or use another one with `--camera 1`. Until then the screen says "Camera fault" |
 | A yellow line on the picture: "The webcam was lost and came back" | Look at the picture. Is it the right camera (a Mac can switch to the built-in one), and does it still point at the seats? Then click Begin checks. The line goes away |
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
 | "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |

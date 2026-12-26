@@ -11,13 +11,14 @@ import pytest
 
 from app.runtime.factories import VISION_SETUP_INSTRUCTIONS
 from app.vision import paths
-from app.vision.detectors import UnavailableDetector
+from app.vision.detectors import UnavailableDetector, create_detector
 from app.vision.pose import POSE_MODEL_FILE, create_pose_estimator
 from app.vision.status import vision_status
 
 REPO = Path(__file__).resolve().parents[3]
 # `python` or `python3` as a command of its own: not the end of a path such as .venv/bin/python
 BARE_PYTHON = re.compile(r"(?<![\w./\\-])python3?(?![\w.])")
+BARE_PIP = re.compile(r"(?<![\w./\\-])pip3?(?![\w.])")
 
 
 @pytest.mark.parametrize(
@@ -57,6 +58,19 @@ def test_the_hints_name_the_download_command_for_this_computer(tmp_path):
     pose = create_pose_estimator(directory=tmp_path)
     assert pose.available is False
     assert pose.error == f"{POSE_MODEL_FILE} not found in {tmp_path} ({paths.DOWNLOAD_COMMAND} --all)"
+
+
+def test_a_missing_onnxruntime_sends_you_to_setup_and_not_to_a_bare_pip(tmp_path, monkeypatch):
+    """`pip install onnxruntime` fails on a Mac without pip, or installs next to another Python."""
+    (tmp_path / "yolox_nano.onnx").write_bytes(b"not needed: the import comes first")
+    monkeypatch.setenv("CTD_ALLOW_UNVERIFIED_MODELS", "1")
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)  # as if it were not installed
+    detector = create_detector(directory=tmp_path)
+    assert detector.available is False
+    assert detector.error == f"onnxruntime is not installed. Setup: {paths.SETUP_AGAIN}"
+    assert "scripts/setup.sh" in detector.error and "setup.ps1" in detector.error
+    assert not BARE_PIP.search(detector.error) and "download_models" not in detector.error
+    assert BARE_PIP.search("onnxruntime is not installed (pip install onnxruntime)")  # the check itself works
 
 
 def test_the_readme_gives_the_same_command():
