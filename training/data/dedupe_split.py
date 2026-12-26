@@ -16,7 +16,11 @@
   filming day in import_footage.py, and this script never changes, clears or de-duplicates it.
 
 Re-runnable: a record's split only changes if its group changes. Usage:
-    .venv/Scripts/python training/data/dedupe_split.py
+    .venv/bin/python training/data/dedupe_split.py [--drop-missing]
+
+It needs the public pictures on this computer. If one is missing it stops and writes nothing, because it would mark
+every missing picture as gone and empty the lists. --drop-missing does that on purpose: only after rebuilding the
+public pictures, for the few that are no longer online.
 """
 
 from __future__ import annotations
@@ -41,6 +45,12 @@ def _popcount64(x: np.ndarray) -> np.ndarray:
 
 def _pct(key: str) -> int:
     return int(hashlib.sha1(key.encode()).hexdigest()[:8], 16) % 100
+
+
+def missing_files(task: str) -> int:
+    """Public pictures in use that are not on this computer."""
+    return sum(1 for r in read_manifest(task)
+               if r["source"] != "own_footage" and not r.get("excluded") and not (REPO / r["path"]).is_file())  # fmt: skip
 
 
 def process(task: str, dup_dist: int, group_dist: int) -> None:
@@ -148,10 +158,17 @@ def main() -> None:
     ap.add_argument("--task", choices=["restraint", "phone", "both"], default="both")
     ap.add_argument("--dup-dist", type=int, default=6)
     ap.add_argument("--group-dist", type=int, default=10)
+    ap.add_argument("--drop-missing", action="store_true", help="mark pictures that are not on this computer as gone")
     a = ap.parse_args()
-    for t in ("restraint", "phone"):
-        if a.task in (t, "both"):
-            process(t, a.dup_dist, a.group_dist)
+    tasks = [t for t in ("restraint", "phone") if a.task in (t, "both")]
+    missing = {t: n for t in tasks if (n := missing_files(t))}
+    if missing and not a.drop_missing:
+        raise SystemExit("Stopped, nothing was changed. Public pictures that are not on this computer: "
+                         + ", ".join(f"{t} {n}" for t, n in missing.items())
+                         + ". Rebuild them first (docs/TRAINING_DATA.md). Use --drop-missing only if they are no longer "
+                         "online: it takes them out of the lists.")  # fmt: skip
+    for t in tasks:
+        process(t, a.dup_dist, a.group_dist)
 
 
 if __name__ == "__main__":

@@ -89,3 +89,18 @@ def test_consent_form_is_a_blank_template(text):
     assert "18 or older" in form and "Signature: ____" in form and "Printed name: ____" in form
     assert "consent-____-__-__-__" in form
     assert "Never put a signed form" in form
+
+
+def test_we_film_with_the_webcam_of_the_demo_and_import_the_whole_day(text):
+    """The models must learn from the demo's camera, and the clip check needs film_day.py's names and seat maps."""
+    assert "Film with the demo's webcam on Joseph's laptop, not with a phone" in text.split("## Camera position", 1)[0]
+    after = text.split("## The same day, after filming", 1)[1].split("\n### ", 1)[0]
+    assert "scripts/film_day.py import --day 1 --consent-ref consent-" in after and "_seats.json" in after
+    assert "import_footage.py" not in after and "import_footage.py" in text.split("### Emergency only", 1)[1]
+
+
+def test_the_consent_form_asks_about_the_live_demo(text):
+    form = " ".join(text.split("## Consent form", 1)[1].replace("\n>", " ").split())
+    for needed in ("Live demo:", "your face can be seen", "backup clip", "not blurred", "deleted after the demo",
+                   "[ ] **Yes**", "[ ] **No**"):  # fmt: skip
+        assert needed in form

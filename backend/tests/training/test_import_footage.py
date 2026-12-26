@@ -33,9 +33,9 @@ def clip(tmp_path):
     """4 s, 1280x720, 10 fps; left half blue, right half red."""
     p = tmp_path / "clip.mp4"
     w = cv2.VideoWriter(str(p), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
-    frame = np.zeros((720, 1280, 3), np.uint8)
-    frame[:, :550], frame[:, 550:] = (255, 0, 0), (0, 0, 255)
-    for _ in range(40):
+    for i in range(40):  # a little darker every frame: no two pictures are exact copies
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        frame[:, :550], frame[:, 550:] = (255 - i, 0, 0), (0, 0, 255 - i)
         w.write(frame)
     w.release()
     return p
@@ -171,3 +171,129 @@ def test_wrong_aspect_ratio_refused(imp, clip, camera):
     camera = camera.model_copy(update={"height": 960})
     with pytest.raises(SystemExit, match="aspect"):
         imp.import_clip(clip, camera, **META)
+
+
+def test_an_exact_copy_of_a_listed_picture_is_left_out(imp, clip, camera, capsys):
+    """A camera that stood still gives the same picture twice; Cam's training refuses such a list."""
+    still = clip.with_name("still.mp4")
+    w = cv2.VideoWriter(str(still), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
+    for _ in range(40):
+        w.write(np.zeros((720, 1280, 3), np.uint8))
+    w.release()
+    recs = imp.import_clip(still, camera, **META)
+    for task in ("restraint", "belt"):
+        rows = imp.C.read_manifest(task)
+        assert len({r["sha256"] for r in rows}) == len(rows) == len(recs[task]) == 1
+    assert "7 pictures left out: exact copies" in capsys.readouterr().out
+    imp.import_clip(still, camera, **META)  # again: the listed one stays, nothing is added
+    assert len(imp.C.read_manifest("restraint")) == 1
+
+
+def test_a_copy_of_an_excluded_picture_does_not_come_back(imp, clip, camera):
+    imp.import_clip(clip, camera, **META)
+    rows = imp.C.read_manifest("restraint")
+    gone = rows[0]
+    gone.update(excluded="human_excluded", id="another_clip", clip_id="0000000000")
+    imp.C.write_manifest("restraint", [gone])
+    imp.C.write_manifest("belt", [])
+    imp.import_clip(clip.rename(clip.with_name("again.mp4")), camera, **META)
+    live = [r for t in ("restraint", "belt") for r in imp.C.read_manifest(t) if "excluded" not in r]
+    assert live and gone["sha256"] not in {r["sha256"] for r in live}
+
+
+# --- undo_import.py
+
+
+@pytest.fixture
+def undo(imp, monkeypatch):
+    monkeypatch.delitem(sys.modules, "undo_import", raising=False)
+    yield importlib.import_module("undo_import")
+    sys.modules.pop("undo_import", None)
+
+
+@pytest.fixture
+def two_days(imp, clip, camera):
+    imp.import_clip(clip, camera, **META)
+    other = clip.with_name("other_day.mp4")
+    w = cv2.VideoWriter(str(other), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
+    for i in range(20):
+        w.write(np.full((720, 1280, 3), 60 + 3 * i, np.uint8))
+    w.release()
+    imp.import_clip(other, camera, **{**META, "day": "2027-01-06", "split": "val"})
+    web = imp.C.make_record(id="web", task="phone", source="open_images", split="train", sha256="0" * 64)
+    own = imp.C.make_record(id="w", task="phone", source="own_footage", split="train", ride_id="mock",
+                            capture_day="2027-01-05", clip_id=imp.C.sha256_bytes(clip.read_bytes())[:10])  # fmt: skip
+    imp.C.write_manifest("phone", [own, web])
+    return clip
+
+
+@pytest.mark.parametrize("how", ["day", "clip id", "clip file"])
+def test_undo_takes_one_day_or_clip_out_of_all_three_lists(imp, undo, two_days, camera, capsys, how):
+    clip_id = imp.C.sha256_bytes(two_days.read_bytes())[:10]
+    args = {"day": ["--day", "2027-01-05"], "clip id": ["--clip", clip_id], "clip file": ["--clip", str(two_days)]}
+    assert undo.main([*args[how], "--yes"]) == 0
+    for task in ("restraint", "belt"):
+        assert {r["capture_day"] for r in imp.C.read_manifest(task)} == {"2027-01-06"}
+    assert [r["id"] for r in imp.C.read_manifest("phone")] == ["web"]  # public pictures are never touched
+    imp.import_clip(two_days, camera, **{**META, "split": "test"})  # and now the right split is accepted
+
+
+def test_undo_asks_first_and_shows_what_a_person_did(imp, undo, two_days, monkeypatch, capsys):
+    rows = imp.C.read_manifest("restraint")
+    rows[0].update(label="OPEN", label_source="human")
+    rows[1]["excluded"] = "human_excluded"
+    imp.C.write_manifest("restraint", rows)
+    before = {t: imp.C.read_manifest(t) for t in undo.TASKS}
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    assert undo.main(["--day", "2027-01-05"]) == 1
+    out = capsys.readouterr().out
+    assert "restraint: 8 pictures, 1 of them labelled by a person" in out
+    assert "Exclude them again" in out and f"seat {rows[1]['seat_id']} (human_excluded)" in out
+    assert {t: imp.C.read_manifest(t) for t in undo.TASKS} == before
+
+
+def test_undo_refuses_a_day_with_two_rides_and_a_day_that_is_not_there(imp, undo, two_days, capsys):
+    rows = imp.C.read_manifest("belt")
+    rows[0]["ride_id"] = "other"
+    imp.C.write_manifest("belt", rows)
+    before = imp.C.read_manifest("belt")
+    assert undo.main(["--day", "2027-01-05", "--yes"]) == 1 and "--ride" in capsys.readouterr().err
+    assert undo.main(["--day", "2030-01-01", "--yes"]) == 1 and "Nothing found" in capsys.readouterr().err
+    assert imp.C.read_manifest("belt") == before
+    assert undo.main(["--day", "2027-01-05", "--ride", "other", "--yes"]) == 0
+    assert len(imp.C.read_manifest("belt")) == len(before) - 1
+
+
+def test_the_errors_name_the_undo_command(imp, undo, clip, camera):
+    imp.import_clip(clip, camera, **META)
+    with pytest.raises(SystemExit, match=r"undo_import.py --day 2027-01-05 --ride mock"):
+        imp.import_clip(clip, camera, **{**META, "split": "test"})
+    with pytest.raises(SystemExit) as e:
+        imp.import_clip(clip, camera, **{**META, "day": "2027-01-06"})
+    assert undo.main([*str(e.value).split("undo_import.py ")[1].split(), "--yes"]) == 0  # the printed command works
+    assert imp.C.read_manifest("restraint") == []
+
+
+# --- dedupe_split.py on a computer without the public pictures
+
+
+@pytest.mark.parametrize("drop", [False, True])
+def test_dedupe_changes_nothing_when_public_pictures_are_missing(imp, tmp_path, monkeypatch, capsys, drop):
+    dd = importlib.import_module("dedupe_split")
+    monkeypatch.setattr(dd, "REPO", tmp_path)
+    cv2.imwrite(str(tmp_path / "here.png"), np.random.default_rng(0).integers(0, 255, (64, 64, 3), np.uint8))
+    for task in ("restraint", "phone"):  # the phone list is complete, the bar list is not
+        imp.C.write_manifest(task, [
+            imp.C.make_record(id=f"{i}", path=p, task=task, source="wikimedia_commons", split="train", label=None)
+            for i, p in enumerate(["here.png", "gone.png" if task == "restraint" else "here.png"])])  # fmt: skip
+    files = [tmp_path / f"{t}_manifest.jsonl" for t in ("restraint", "phone")]
+    before = [f.read_bytes() for f in files]
+    monkeypatch.setattr(sys, "argv", ["dedupe_split.py", *(["--drop-missing"] if drop else [])])
+    if not drop:
+        with pytest.raises(SystemExit, match=r"nothing was changed.*restraint 1\."):
+            dd.main()
+        assert [f.read_bytes() for f in files] == before
+        return
+    dd.main()
+    assert [r.get("excluded") for r in imp.C.read_manifest("restraint")] == [None, "missing_file"]
+    dd.main()  # a picture that is already marked does not stop it again

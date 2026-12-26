@@ -1,7 +1,11 @@
-# Train on your own footage
+# Import your own footage, clip by clip
 
-The loop: film, map seats, import, label, train, check. Windows users: replace `.venv/bin/python` with
-`.venv\Scripts\python` in every command. Rules on consent and class definitions: [DATA_LABELING_GUIDE.md](DATA_LABELING_GUIDE.md).
+**A whole filming day** that was filmed with `scripts/film_day.py` is imported with one command, `scripts/film_day.py import`
+(task 8 in [team/RYAN.md](team/RYAN.md)). This page is for single clips: filmed with a phone in an emergency, or with
+`scripts/record.py`.
+
+Windows users: replace `.venv/bin/python` with `.venv\Scripts\python` in every command. What to film, and the consent form:
+[FILMING.md](FILMING.md). What each label means: [DATA_LABELING_GUIDE.md](DATA_LABELING_GUIDE.md).
 
 ## 1. Film
 
@@ -14,7 +18,8 @@ The loop: film, map seats, import, label, train, check. Windows users: replace `
 ## 2. Map the seats
 
 Open `training/label_tool/seats.html` in a browser, choose the clip, click the 4 corners of each seat and download
-`seats.json`. Redo this whenever the camera moves.
+`seats.json`. Redo this whenever the camera moves. Draw each seat around the chair and the
+upper body: the middle of the rider must lie inside. The legs may hang below it.
 
 ## 3. Import
 
@@ -27,7 +32,25 @@ Open `training/label_tool/seats.html` in a browser, choose the clip, click the 4
 `no_belt_visible`) does the same for the belt. Leave them out for mixed footage.
 
 Each seat picture is saved once and listed in two files, `restraint_manifest.jsonl` and `belt_manifest.jsonl`, so the bar and
-the belt are labelled separately.
+the belt are labelled separately. The import also cuts a picture around the hands of each rider for the phone AI
+(`phone_manifest.jsonl`). It warns when it saw people but cut no such picture.
+
+An exact copy of a picture that is already listed is left out, and the import prints how many.
+
+### Wrong date, split or seat map? Undo the import
+
+This takes one day, or one clip, out of all three lists. It shows what goes and asks first. Labels that a person confirmed for
+those pictures go too:
+
+```bash
+.venv/bin/python training/data/undo_import.py --day 2027-01-05 --ride mock-seat
+```
+
+```bash
+.venv/bin/python training/data/undo_import.py --clip open.mp4
+```
+
+Then import again the right way. If it prints pictures that a person had excluded, exclude them again.
 
 ## 4. Label
 
@@ -36,35 +59,24 @@ the belt are labelled separately.
 ```
 
 Open http://127.0.0.1:8765, set Source to `own_footage`. Label the `restraint` task, then switch Task to `belt` and label the
-same pictures again. The top line shows how many are done and how many are left. `Enter` accepts the suggestion; number keys correct it; `0`
+same pictures again, then `phone`. The top line shows how many are done and how many are left. `Enter` accepts the suggestion; number keys correct it; `0`
 means unsure. `x` excludes a picture for both the bar and the belt. **Only confirmed crops are used for training.** Have one person own the manifest at a time: it is a single
 file, and two people labelling on separate branches will conflict.
 
-## 5. Train
-
-Once, to create the training environment (about 1.5 GB):
+## 5. Check, and hand over to Cam
 
 ```bash
-python3 -m venv training/.venv && training/.venv/bin/pip install -r training/requirements.txt
+.venv/bin/python training/data/check_data.py
 ```
 
-Then:
+It says READY, or NOT READY with every reason. Then make the zip of the pictures for Cam and put it on the private drive:
 
 ```bash
-training/.venv/bin/python training/synth/restraint_synth.py --n 20000 --seed 1 --out data/synth/restraint/r1
-training/.venv/bin/python training/train/train_restraint.py --name own1 --synth data/synth/restraint/r1 --real
-training/.venv/bin/python training/eval/eval_restraint.py --model data/runs/own1/restraint_classifier.onnx --name own1
+.venv/bin/python training/data/zip_images.py
 ```
 
-The number that matters is **false_secure**: open or partly closed bars the model called closed. It must be near zero.
-Never tune the model on the `test` day.
-
-## 6. Use it in the app
-
-Copy the `.onnx` file into `models/`. The app may then report bars as open, but it will not certify a bar as closed until
-the gate passes: at least 200 human-labelled OPEN/PARTIAL test crops, false-secure at most 0.5 %, and the file's hash
-pinned in `backend/app/vision/model_table.py`. Do not bypass the gate.
-
-Not covered by this importer: phones and loose articles (the general detector handles those today) and gates.
+The labels go to Cam through a pull request with the three lists in `training/data/`. Cam trains with
+`training/train/train_all.py` (tasks 9 to 12 in [team/CAM.md](team/CAM.md)). Do not train or test here: running a test on day 3
+by accident uses up our only honest score.
 
 Crops and videos stay out of git (`data/` is ignored). Share them through private storage, never this repository.

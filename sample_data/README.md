@@ -2,7 +2,7 @@
 
 ## `synthetic_station.mp4` (generated, ~1.4 MB)
 
-Created by `python sample_data/generate_synthetic_clip.py` (deterministic, seed 7; 640x360, 15 fps, 8 s).
+Created by `.venv/bin/python sample_data/generate_synthetic_clip.py` (deterministic, seed 7; 640x360, 15 fps, 8 s).
 It is drawn entirely with OpenCV primitives: a textured platform, a train car whose four seat bays
 match the `platform_cam_1` calibration in `config/rides/demo_coaster.yaml`, abstract
 rectangle-and-circle shapes sliding into two seats, a dark square moving across the platform floor, and a

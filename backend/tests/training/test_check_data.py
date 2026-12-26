@@ -237,3 +237,16 @@ def test_the_check_never_changes_the_manifests(cd, tmp_path, capsys):
     run(cd, tmp_path, capsys)
     after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.glob("*_manifest.jsonl")}
     assert before == after and sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == sorted(before)
+
+
+def test_not_ready_when_a_picture_is_listed_twice(cd, tmp_path):
+    s = ready_set()
+    s["belt"][0]["sha256"], s["belt"][5]["sha256"] = "a" * 64, "A" * 64
+    write(tmp_path, s)
+    r = reasons(cd, tmp_path)
+    assert r["restraint"] == r["phone"] == []
+    assert len(r["belt"]) == 1 and "1 pictures are listed twice" in r["belt"][0] and s["belt"][5]["id"] in r["belt"][0]
+    s["belt"][5]["excluded"] = "human_excluded"  # settled by a person
+    s["belt"].append(rec("belt", 999, "UNBUCKLED", "test"))
+    write(tmp_path, s)
+    assert reasons(cd, tmp_path)["belt"] == []

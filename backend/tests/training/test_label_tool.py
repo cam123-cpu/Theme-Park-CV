@@ -63,8 +63,10 @@ def tool(tmp_path, monkeypatch):
 
     clip, seats = tmp_path / "clip.mp4", tmp_path / "seats.json"
     w = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 10, (640, 360))
-    for _ in range(40):
-        w.write(np.full((360, 640, 3), 90, np.uint8))
+    for i in range(40):  # every picture is different: exact copies are not listed
+        frame = np.full((360, 640, 3), 60 + 2 * i, np.uint8)
+        frame[:, 300:] += 90
+        w.write(frame)
     w.release()
     box = [[50, 50], [250, 50], [250, 250], [50, 250]]
     seats.write_text(json.dumps({"width": 640, "height": 360, "seats": {"S1": box, "S2": [[x + 300, y] for x, y in box]}}))

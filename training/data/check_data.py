@@ -8,7 +8,8 @@ For each task (restraint = lap bar, belt, phone) it prints:
   1. our own images per label and split, and how many a person confirmed
   2. the filming days, clips and cameras in each split
   3. images listed in the manifest but missing on disk
-  4. READY, or NOT READY with every reason
+  4. pictures listed twice (Cam's training refuses such a list)
+  5. READY, or NOT READY with every reason
 
 What counts:
   * Only our own footage (source "own_footage"). Internet pictures are also in the manifests; they are
@@ -17,8 +18,8 @@ What counts:
     "ai_assisted" do not: a safety gate needs a person (docs/team/CONTRACTS.md, section 1).
   * A record with an "excluded" key never counts, whatever its value.
 
-READY needs a train, a val and a test day with confirmed images, no day in two splits, none of our own
-images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. Fewer than the numbers in
+READY needs a train, a val and a test day with confirmed images, no day in two splits, no picture listed twice,
+none of our own images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. Fewer than the numbers in
 TEST_DAY_WARN_BELOW gives a WARNING but can still be READY. A missing or unreadable
 manifest is NOT READY. Exit code 0 only when every task is READY.
 """
@@ -122,6 +123,15 @@ def missing_on_disk(recs: list[dict], root: Path) -> tuple[list[str], int]:
     return sorted(set(own)), other
 
 
+def listed_twice(recs: list[dict]) -> list[list[str]]:
+    """Ids of records (not excluded, any source) that hold the very same picture."""
+    ids: dict[str, list[str]] = defaultdict(list)
+    for r in recs:
+        if not is_excluded(r) and r.get("sha256"):
+            ids[str(r["sha256"]).lower()].append(str(r.get("id")))
+    return [i for i in ids.values() if len(i) > 1]
+
+
 def check_task(
     task: str, recs: list[dict], problem: str | None, leaks: dict[str, list[str]], root: Path
 ) -> dict:
@@ -163,6 +173,10 @@ def check_task(
         have = sum(confirmed.get((lab, "test"), 0) for lab in labels)
         if 0 < have < enough:  # 0 is already a reason above
             warnings.append(f"the test day has {have} confirmed {what}; aim for {enough}: {why}")
+
+    if twice := listed_twice(recs):
+        reasons.append(f"{len(twice)} pictures are listed twice, for example {' and '.join(twice[0][:2])}. "
+                       "Exclude the extra ones with x in the label tool")  # fmt: skip
 
     missing_own, missing_other = missing_on_disk(recs, root)
     if missing_own:

@@ -46,7 +46,7 @@ P=.venv/Scripts/python
 $P training/data/extract_clips.py                       # needs sample_data/cc_*.mp4 (scripts/fetch_clips.py)
 $P training/data/fetch_open_images.py all               # streams ~8 GB of CSVs (nothing stored), fetches ~1.8 GB of images
 $P training/data/fetch_commons.py all --interval 1.5    # ~1,400 thumbnails at <= 1 request / 1.5 s; honours 429 Retry-After
-$P training/data/dedupe_split.py                        # phash, near-duplicate exclusion, groups, splits
+$P training/data/dedupe_split.py                        # phash, near-duplicate exclusion, groups, splits (see below)
 $P training/data/stats.py                               # counts
 ```
 
@@ -111,6 +111,9 @@ For restraint, map the labels onto the 5-score training contract of `training/sy
   hand or person box is too small are dropped.
 
 ### Splits (`dedupe_split.py`)
+
+It needs the public pictures on your computer. If any is missing it stops and changes nothing. After a rebuild, a few may no
+longer be online: only then run it with `--drop-missing`, which takes them out of the lists.
 
 1. Each crop gets a 64-bit DCT perceptual hash. Within a task, crops within 6 bits of a kept crop
    are excluded as near-duplicates (`near_duplicate_of:<id>`). Labelled and human-verified crops
@@ -304,5 +307,5 @@ phone distinct parent images/clips by source: {'clip': 7, 'open_images': 4019}
   appended to `training/data/human_label_log.jsonl`. The server listens on 127.0.0.1 only and
   serves only images listed in a manifest under `data/train/`.
 
-After a labelling session, re-run `training/data/dedupe_split.py` (splits are stable) and
-`training/data/stats.py`.
+After a labelling session, run `training/data/stats.py` for the new counts. Do not run `dedupe_split.py` then: it is only for
+rebuilding the public pictures.

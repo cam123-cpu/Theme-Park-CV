@@ -15,9 +15,9 @@ The consent form at the end is printed separately, one per person.
 - [ ] **No plain wall behind the chairs.** The app can mistake a plain wall for a covered camera. Hang a patterned
       blanket or posters behind the chairs **before** drawing the seats, and leave them there all day.
 - [ ] Bring a **jacket or hoodie and a bag for each seat**, every filming day. Clips 10 and 11 need them.
-- [ ] Phone camera: 1080p, landscape, Settings > Camera > Formats > **Most Compatible**, no zoom, Do Not Disturb on.
-      Tap and hold the screen to **lock focus and exposure** (AE/AF LOCK).
-- [ ] Film a 5-second **test clip**: both bars and both buckles are fully in the picture with the bar up and down.
+- [ ] **Film with the demo's webcam on Joseph's laptop, not with a phone.** The AI must learn from the camera of the demo.
+      Joseph starts `scripts/film_day.py`. It says what to do in every clip, names it and keeps the seat map beside it.
+- [ ] Look at one **test picture** through the webcam: both bars and both buckles are fully in the picture with the bar up and down.
 
 ## Camera position
 
@@ -36,12 +36,12 @@ The consent form at the end is printed separately, one per person.
 ```
 
 High and in front, angled down, the same distance from both seats. Behind the chairs: a patterned blanket or posters,
-never a plain wall. Never move the tripod during a day.
-If it moves even a little, redraw the seats with `training/label_tool/seats.html` before importing.
+never a plain wall. Never move the camera during a day.
+If it moves even a little, stop. Joseph draws the seats again, and you go on with a **new setup number**.
 
 ## The 11 clips of every setup
 
-Get into the position first, then press record, wait 2 seconds, hold for **20 seconds**, stop. Small natural movement is
+Get into the position first, then start the clip and hold still for **20 seconds**. Small natural movement is
 good (talking, shifting, looking around). Both seats show the same thing unless the clip says otherwise.
 
 | # | File ends with | Lap bar | Belt | Hands |
@@ -96,13 +96,33 @@ private drive.
 
 `day<1-3>_setup<01-10>_<clip>.mp4`, for example `day1_setup03_bar-up_belt-off.mp4`, `day2_setup10_phone.mp4`,
 `day3_setup06_mixed.mp4`. Only lowercase letters, digits, `-` and `_`. **Never a person's name**, in a file name or anywhere
-else. Rename each clip right after filming it, and tick it off on the paper log.
+else. `film_day.py` gives these names by itself. Never change them: they say what is true in the clip.
 
 ## The same day, after filming
 
-1. Copy every clip to the private drive. Check the copy plays before deleting anything from the phone.
-2. Import each clip with its day's split. Clips 1 to 6, 10 and 11 can carry a suggestion; clips 7 to 9 are
-   labelled by hand:
+1. Copy the day's files from `data/footage/` on Joseph's laptop to the private drive: the clips **and** the `..._seats.json`
+   files, with their names unchanged. Do not delete anything from the laptop until you have checked that the copy plays.
+2. On Ryan's computer, put the files into `data/footage/` in the project folder. Keep the project folder out of Desktop and
+   Documents: a Mac can copy those two to iCloud by itself, with our clips in them.
+3. Import the whole day with one command. It puts day 1 into `train`, day 2 into `val` and day 3 into `test`, and suggests
+   labels from the clip names. For day 3 add `--every 2`, which takes twice as many pictures:
+
+```bash
+.venv/bin/python scripts/film_day.py import --day 1 --consent-ref consent-2027-01-05
+```
+
+4. A suggestion is not a label: a person confirms every picture in the label tool (`docs/OWN_FOOTAGE.md`, step 4).
+5. Run `training/data/check_data.py`, then `training/data/zip_images.py` for Cam's zip, and open a pull request with the lists.
+
+### Emergency only: the webcam or the laptop fails
+
+Film with a phone: 1080p, landscape, Settings > Camera > Formats > **Most Compatible**, no zoom, Do Not Disturb on. Tap and
+hold the screen to **lock focus and exposure** (AE/AF LOCK). Press record, wait 2 seconds, hold for 20 seconds, stop. Give each
+clip its name from this page right away.
+
+Draw exactly our two seats in `training/label_tool/seats.html`, seat 1 first, and save the file beside the clips as
+`day1_setup01_seats.json` (with the right numbers). Draw them again if the phone moved. Then import clip by clip with the day's
+split. Clips 1 to 6, 10 and 11 can carry a suggestion; clips 7 to 9 are labelled by hand:
 
 | File ends with | `--state` | `--belt-state` |
 |---|---|---|
@@ -116,12 +136,10 @@ else. Rename each clip right after filming it, and tick it off on the paper log.
 | `phone`, `no-phone`, `mixed` | none | none |
 
 ```bash
-.venv/bin/python training/data/import_footage.py day1_setup03_bar-down_belt-off.mp4 --seats seats.json \
+.venv/bin/python training/data/import_footage.py day1_setup03_bar-down_belt-off.mp4 --seats day1_setup03_seats.json \
   --ride mock-seat --day 2027-01-05 --camera cam1 --split train --consent-ref consent-2027-01-05 \
   --state CLOSED_UNVERIFIED --belt-state UNBUCKLED --start 2 --end 22
 ```
-
-A suggestion is not a label: a person confirms every picture in the label tool (`docs/OWN_FOOTAGE.md`, step 4).
 
 ---
 
@@ -137,14 +155,21 @@ Keep signed forms on the private drive only. Never put a signed form, a scan of 
 > rider is holding a phone. We will film you sitting in a mock ride seat (two chairs, a padded bar and a belt).
 >
 > - **What is recorded:** video of you in the seat. Your face and clothes may be visible.
-> - **What it is used for:** only to train and test this safety-check software. It is not published, not shown in public,
->   and not used to identify you. No face recognition is used.
+> - **What it is used for:** only to train and test this safety-check software. It is not published, and not used to
+>   identify you. No face recognition is used. It is not shown in public, except in the live demo if you say yes below.
 > - **Where it is kept:** a private drive that only the project team can open. The public code repository never contains
 >   the video, pictures of you, or your name.
 > - **How long:** until the end of the project, then deleted. You can ask for your video to be deleted at any time by
 >   giving your Consent ID to the team.
 > - **Your safety:** you are never locked in. You can push the bar up and unbuckle yourself at any time.
 > - **Taking part is voluntary.** You can stop filming at any moment without giving a reason.
+>
+> **Live demo:** you are shown live on a screen to the people in the room. The demo saves small pictures on the presenter's
+> laptop. Heads are blurred when the software finds you. If it misses you, your face can be seen. We also record one backup
+> clip of about 90 seconds, not blurred. It is shown only if the camera fails. The pictures and the clip are deleted after the
+> demo.
+>
+> [ ] **Yes**, I agree to the live demo.   [ ] **No**, film me for training only. (Tick one. No is fine.)
 >
 > I confirm that I am **18 or older**, I have read the above, and I agree to be filmed.
 >

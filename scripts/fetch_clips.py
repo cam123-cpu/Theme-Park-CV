@@ -1,10 +1,10 @@
 """Download, verify and prepare the openly licensed demo clips listed in data/clips/manifest.json.
 
-    python scripts/fetch_clips.py                 # download missing originals, verify, build derived clips
-    python scripts/fetch_clips.py --only cc_ttd_prestage
-    python scripts/fetch_clips.py --check         # verify what is present; download nothing
-    python scripts/fetch_clips.py --no-process    # originals only (no trimming/transcoding)
-    python scripts/fetch_clips.py --pin           # record sha256/size of downloaded originals in the manifest
+    .venv/bin/python scripts/fetch_clips.py                 # download missing originals, verify, build derived clips
+    .venv/bin/python scripts/fetch_clips.py --only cc_ttd_prestage
+    .venv/bin/python scripts/fetch_clips.py --check         # verify what is present; download nothing
+    .venv/bin/python scripts/fetch_clips.py --no-process    # originals only (no trimming/transcoding)
+    .venv/bin/python scripts/fetch_clips.py --pin           # record sha256/size of downloaded originals in the manifest
 
 What it does, per clip:
   1. Downloads the ORIGINAL file (never YouTube; only the hosts in ALLOWED_HOSTS) into

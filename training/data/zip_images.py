@@ -8,10 +8,10 @@ manifests say: each file is stored under its manifest path (data/train/...).
 
 What goes in:
   * Only our own footage (source "own_footage"), from the restraint, belt and phone manifests.
-  * Never an excluded picture: a picture excluded in any manifest is left out.
+  * Never an excluded picture, nor the phone picture cut out of an excluded seat picture.
   * A picture listed in more than one manifest (the bar and the belt share each seat crop) goes in once.
 
-It refuses, and writes nothing, if any listed image is missing, does not match its sha256, or lies outside
+It refuses, and writes nothing, if a seat picture is excluded in the bar or the belt list only, if any listed image is missing, does not match its sha256, or lies outside
 data/train/, and if the zip would land where git could commit it. It only reads the manifests.
 """
 
@@ -81,6 +81,18 @@ def collect(manifest_dir: Path) -> tuple[dict[str, str | None], Counter, set[str
             continue
         own[task] = [r for r in recs if r.get("source") == OWN]
         excluded |= {r.get("path") for r in own[task] if "excluded" in r and isinstance(r.get("path"), str)}
+    # Someone took back their consent, but one list does not know it yet: a person must settle that first.
+    out_of = {t: {r.get("path"): "excluded" in r for r in own.get(t, [])} for t in ("restraint", "belt")}
+    if half := sorted(str(p) for p, x in out_of["restraint"].items() if out_of["belt"].get(p, x) != x):
+        raise Refused(listing("pictures are excluded in the bar or the belt list only", half)
+                      + "\nOpen the label tool, find each one in the list where it is not excluded, and press x.")  # fmt: skip
+    gone_seats = {r.get("id") for t in ("restraint", "belt") for r in own.get(t, []) if "excluded" in r}
+    cut_from_gone = [r for r in own.get("phone", []) if "excluded" not in r and r.get("seat_crop_id") in gone_seats]
+    if cut_from_gone:
+        excluded |= {r["path"] for r in cut_from_gone if isinstance(r.get("path"), str)}
+        notes.append(f"{len(cut_from_gone)} phone pictures left out, because their seat picture is excluded. Press x on "
+                     "them in the phone list too, or Cam's training calls them missing:")  # fmt: skip
+        notes += [f"  {r.get('id')}" for r in cut_from_gone]
     for task, recs in own.items():
         for r in recs:
             path = r.get("path")

@@ -108,17 +108,35 @@ def test_only_our_own_footage(zi, src, capsys):
         assert all("/own/" in n for n in z.namelist())
 
 
-@pytest.mark.parametrize("where", ["restraint", "belt"])
-def test_an_excluded_picture_is_never_included(zi, src, capsys, where):
-    sets = seat_crops(src, 3)
-    for s in sets.values():
-        s[1].pop("excluded", None)
-    sets[where][1]["excluded"] = "child_subject"  # excluded in one list only: still left out
+def test_an_excluded_picture_is_never_included(zi, src, capsys):
+    sets = seat_crops(src, 3, excluded={1})
     write(src, sets)
     code, out, _ = zip_it(zi, src, capsys)
     assert code == 0 and "2 images in" in out and "1 excluded pictures left out" in out
     with zipfile.ZipFile(src / "data/handoff/own.zip") as z:
         assert sets["restraint"][1]["path"] not in z.namelist()
+
+
+@pytest.mark.parametrize("where", ["restraint", "belt"])
+def test_stops_when_a_picture_is_excluded_in_one_list_only(zi, src, capsys, where):
+    sets = seat_crops(src, 3)
+    sets[where][1]["excluded"] = "child_subject"
+    write(src, sets)
+    code, _, err = zip_it(zi, src, capsys)
+    assert code == 1 and "bar or the belt list only" in err and sets[where][1]["path"] in err and "press x" in err
+    assert not (src / "data/handoff").exists()
+
+
+def test_the_phone_picture_of_an_excluded_seat_is_left_out(zi, src, capsys):
+    sets = seat_crops(src, 2, excluded={1})
+    sets["phone"] = [rec(src, "phone", f"data/train/phone/own/mock_2027-01-05/own_{i}_wrist.png", label="phone",
+                         seat_crop_id=f"own_{i}") for i in range(2)]  # fmt: skip
+    write(src, sets)
+    code, out, _ = zip_it(zi, src, capsys)
+    assert code == 0 and "2 excluded pictures left out" in out
+    assert "1 phone pictures left out, because their seat picture is excluded" in out and "own_1_wrist" in out
+    with zipfile.ZipFile(src / "data/handoff/own.zip") as z:
+        assert sorted(Path(n).name for n in z.namelist()) == ["own_0.png", "own_0_wrist.png"]
 
 
 def test_a_missing_excluded_picture_does_not_block(zi, src, capsys):
