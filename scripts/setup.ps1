@@ -2,7 +2,7 @@
 .SYNOPSIS
   ClearToDispatch setup (Windows PowerShell 5.1 / PowerShell 7). Idempotent; fast on re-runs.
 .DESCRIPTION
-  1. create .venv if missing (Python >= 3.11)
+  1. create .venv if missing (it needs Python 3.11 to 3.14)
   2. pip install backend/requirements.lock with --require-hashes (Python 3.11 or CTD_NO_LOCK=1:
      loose backend/requirements.txt) when it changed (hash stamp in .venv)
   3. npm ci/install in frontend/ when package-lock.json changed
