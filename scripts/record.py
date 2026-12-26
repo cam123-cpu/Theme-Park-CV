@@ -219,4 +219,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:  # Ctrl+C while it opens the camera or lets it go, so it does not say what was saved
+        print("\nStopped.", file=sys.stderr)
+        raise SystemExit(130) from None

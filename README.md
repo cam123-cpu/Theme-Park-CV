@@ -114,7 +114,7 @@ Useful environment variables: `PORT` (default 8000), `HOST` (bash) / `CTD_HOST` 
 ### Manual steps
 
 ```bash
-# 1. Python environment (3.11+; developed on 3.13)
+# 1. Python environment (3.11 to 3.14; developed on 3.13)
 python3 -m venv .venv                  # Windows: python -m venv .venv
 # Windows:  .venv\Scripts\activate      POSIX:  source .venv/bin/activate
 pip install --require-hashes -r backend/requirements.lock   # Python 3.12+; exact pins + hashes
@@ -237,7 +237,7 @@ sha256 and allows a certifying output only with at least 200 human-labelled real
 200 OPEN/PARTIAL, and a false-secure rate of at most 0.5%. Every label today is AI-assisted, so the gate is closed.
 Until it opens, the restraint model can only *add* a HOLD (OPEN/PARTIAL, confidence capped at 0.6) and otherwise
 reports UNKNOWN; the phone model can only add evidence. Rebuild with `training/train/build_models.py`; confirm labels
-with `python training/label_tool/server.py`.
+with `.venv/bin/python training/label_tool/server.py` (Windows: `.venv\Scripts\python`).
 
 ## Scenarios
 

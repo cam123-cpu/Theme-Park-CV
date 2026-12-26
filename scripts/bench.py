@@ -254,7 +254,7 @@ def newest_download(folder: Path | None = None) -> Path:
     except PermissionError:  # a Mac asks once whether the terminal may read Downloads, and "Don't Allow" ends here
         raise ValueError(
             f"this computer does not let {camera_app()} read {folder}. Mac: System Settings > Privacy & Security > "
-            f"Files and Folders, switch on Downloads for {camera_app()}. Or name the file: --seats path/to/seats.json"
+            f"Files & Folders, switch on Downloads for {camera_app()}. Or name the file: --seats path/to/seats.json"
         ) from None
     except FileNotFoundError:
         raise ValueError(f"there is no folder {folder}. Name the file: --seats path/to/seats.json") from None
@@ -571,4 +571,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:  # Ctrl+C before the app runs, while it waits for the camera, say
+        print("\nStopped.", file=sys.stderr)
+        raise SystemExit(130) from None

@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import runpy
 import socket
 import subprocess
 import sys
@@ -185,7 +186,7 @@ def test_a_mac_that_keeps_the_terminal_out_of_downloads_gets_the_switch_to_flip(
     with pytest.raises(ValueError) as told:
         bench.newest_download(Locked(tmp_path))
     text = str(told.value)
-    assert "does not let" in text and "Files and Folders, switch on Downloads" in text
+    assert "does not let" in text and "Files & Folders, switch on Downloads" in text
     assert "--seats path/to/seats.json" in text and "Errno" not in text
 
 
@@ -304,3 +305,32 @@ def test_the_launcher_refuses_a_downloaded_map_with_both_seats_on_one_chair(monk
         in capsys.readouterr().err
     )
     assert saved.read_text(encoding="utf-8") == before  # and the map that worked is kept
+
+
+@pytest.mark.parametrize(("script", "args"), [("bench.py", START), ("record.py", ["day1_setup01_bar-up"])])
+def test_ctrl_c_while_the_camera_is_being_opened_ends_without_a_wall_of_code(
+    monkeypatch, capsys, script, args
+):
+    """ "Still waiting for the first picture from the camera ..." is just when a person gives up and presses Ctrl+C."""
+
+    class Waiting:
+        def __init__(self, *_a):
+            pass
+
+        def isOpened(self):  # noqa: N802
+            return True
+
+        def read(self):
+            raise KeyboardInterrupt
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr("cv2.VideoCapture", Waiting)
+    monkeypatch.setattr(sys, "argv", [script, *args])
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))  # as when it is started from Terminal
+    monkeypatch.delitem(sys.modules, "bench", raising=False)
+    with pytest.raises(BaseException) as ended:  # a KeyboardInterrupt would stop the whole test run here
+        runpy.run_path(str(REPO / "scripts" / script), run_name="__main__")
+    assert ended.type is SystemExit and ended.value.code == 130, repr(ended.value)
+    assert capsys.readouterr().err.endswith("\nStopped.\n")

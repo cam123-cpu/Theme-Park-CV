@@ -158,6 +158,9 @@ def import_commands(day: int, consent_ref: str, ride: str, no_phone: bool = Fals
         raise ValueError(f"there are no clips of day {day} in {record.FOLDER}")
     out = []
     for path in found:
+        if path.name.endswith(".part.mp4"):  # Ctrl+C pressed twice, or the computer went off
+            print(f"Skipped {path.name}: this recording was cut off. Delete it.")
+            continue
         m = CLIP.fullmatch(path.stem)
         if not m:
             print(f"Skipped {path.name}: it was not filmed with film_day.py, so import it by hand.")

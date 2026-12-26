@@ -59,11 +59,16 @@ def test_a_seat_exactly_on_the_size_limit_is_judged_the_same_on_every_python():
     """Python 3.12 made sum() more exact than adding one number after the other, which is how the editor adds. On
     such a seat the two would land on different sides of the limit, so the launcher adds as the editor does."""
     on_the_limit = [(566.4, 56.6), (566.4, 380.6), (558.4, 380.6), (558.4, 56.6)]
-    terms = [on_the_limit[i - 1][0] * on_the_limit[i][1] - on_the_limit[i][0] * on_the_limit[i - 1][1] for i in range(4)]
+    terms = [
+        on_the_limit[i - 1][0] * on_the_limit[i][1] - on_the_limit[i][0] * on_the_limit[i - 1][1]
+        for i in range(4)
+    ]
     one_by_one = 0.0
     for term in terms:
         one_by_one += term
-    assert abs(one_by_one) / 2 == bench.MIN_SEAT_SHARE * 960 * 540  # exactly on the limit: this is what the editor gets
+    assert (
+        abs(one_by_one) / 2 == bench.MIN_SEAT_SHARE * 960 * 540
+    )  # exactly on the limit: this is what the editor gets
     bench.check_shape(on_the_limit, 960.0, 540.0)  # taken
     just_under = [(566.4, 56.6), (566.4, 380.5), (558.4, 380.5), (558.4, 56.6)]
     with pytest.raises(ValueError, match="a seat is too small"):
