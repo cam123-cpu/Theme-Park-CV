@@ -35,7 +35,7 @@ from app.domain.models import Keypoint, Posture
 
 from .calibration import BoxT, box_area, box_polygon_intersection, point_in_polygon, polygon_bounds
 from .model_table import BY_FILENAME, ModelSpec, allow_unverified, verify_bytes, verify_cached
-from .paths import models_dir
+from .paths import DOWNLOAD_COMMAND, models_dir
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +140,7 @@ def create_pose_estimator(directory: Path | None = None, enable: bool = True) ->
         return BBoxHeuristicPose("pose disabled")
     path = (directory or models_dir()) / POSE_MODEL_FILE
     if not path.is_file():
-        return BBoxHeuristicPose(f"{POSE_MODEL_FILE} not found in {path.parent} (python scripts/download_models.py --all)")
+        return BBoxHeuristicPose(f"{POSE_MODEL_FILE} not found in {path.parent} ({DOWNLOAD_COMMAND} --all)")
     problem = verify_cached(path, BY_FILENAME[POSE_MODEL_FILE])
     if problem is not None and not allow_unverified():
         return BBoxHeuristicPose(f"{POSE_MODEL_FILE} failed verification ({problem}); re-run download_models.py --all")
