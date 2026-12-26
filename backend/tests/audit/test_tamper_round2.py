@@ -84,10 +84,23 @@ def clone(base_dir: Path, tmp_path: Path, name: str) -> Path:
     return dst / DB_NAME
 
 
+_OPENED: list[sqlite3.Connection] = []
+
+
 def raw(path: Path) -> sqlite3.Connection:
     c = sqlite3.connect(str(path))
     c.row_factory = sqlite3.Row
+    _OPENED.append(c)  # closed after the test by _close_raw_connections
     return c
+
+
+@pytest.fixture(autouse=True)
+def _close_raw_connections():
+    """Close what raw() opened. A connection nobody closes stays open until Python's garbage collector runs,
+    at a random later moment, and only then SQLite rewrites the database file and removes its helper files."""
+    yield
+    while _OPENED:
+        _OPENED.pop().close()
 
 
 def events(c, run_id):

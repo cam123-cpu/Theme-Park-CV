@@ -13,6 +13,8 @@ import {
   personText,
   phoneReading,
   restraintReading,
+  RECORDED,
+  WEBCAM_BACK,
   type BlockedMemory,
   type Reading,
 } from "./readings";
@@ -20,14 +22,22 @@ import {
 export const BENCH_BANNER = "BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION";
 const REFRESH_MS = 200;
 
+/** Two places, rounded down: 0.996 shows as 0.99, and only a full 1 shows as 1.00. */
+export const shownScore = (score: number) => (Math.floor(score * 100 + 1e-9) / 100).toFixed(2);
+
 function Row({ label, r }: { label: string; r: Reading }) {
   return (
     <div className={`bench-row bench-${r.tone}`}>
       <dt>{label}</dt>
       <dd>
         <span className="bench-text">{r.text}</span>
-        {r.score !== null && <span className="bench-score tnum">{Math.round(r.score * 100)}%</span>}
-        {r.note && <span className="bench-note">{r.note}</span>}
+        {(r.note || r.score !== null) && (
+          <span className="bench-small">
+            {r.note && <span className="bench-note">{r.note}</span>}
+            {/* A raw model score, not a chance of being right: no percent sign, and never rounded up. */}
+            {r.score !== null && <span className="bench-score tnum">score {shownScore(r.score)}</span>}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -78,11 +88,23 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
               <p>No picture yet. Waiting for the camera…</p>
             </div>
           )}
+          {o?.notes.includes(RECORDED) && (
+            <p className="bench-recorded">RECORDED CLIP, not the live camera</p>
+          )}
+          {/* On the picture, because the picture is what he must look at. It takes no room from the seats. */}
+          {!stale && o?.notes.includes(WEBCAM_BACK) && (
+            <p className="bench-warn" role="alert">
+              The webcam was lost and came back. Check that it is the right camera and that it still points at
+              the seats. Then press Begin checks.
+            </p>
+          )}
         </div>
         <div className="bench-seats">
           {stale || !o ? (
             <p className="bench-wait" role="status">
-              No live readings. Waiting for the camera…
+              {snapshot.paused
+                ? "Paused. Press Play in Demo controls."
+                : "No live readings. Waiting for the camera…"}
             </p>
           ) : o.seats.length === 0 ? (
             <p className="bench-wait">No seats are mapped for this camera.</p>
