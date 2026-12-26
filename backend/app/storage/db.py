@@ -1,7 +1,8 @@
 """SQLite persistence for runs, audit events and evidence snapshots (stdlib sqlite3).
 
 Default file: ``data/ctd.sqlite3`` under the repo root; override with ``CTD_DB_PATH``
-(``:memory:`` is supported for tests). One connection guarded by a lock; WAL for files.
+(``:memory:`` is supported for tests). One connection guarded by a lock; WAL for files. The audit
+check of a whole run reads through a second connection (``one_moment``), so the live loop goes on.
 
 Audit integrity (ARCHITECTURE §9): the audit key and the append-only anchor log live outside
 this database (``app.audit.keys``: ``<db dir>/keys/`` by default). ``insert_run`` anchors a
@@ -15,6 +16,7 @@ removing lines from the end of the anchor log is detectable.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -23,6 +25,8 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -107,7 +111,17 @@ def default_db_path() -> str:
     return env if env else str(REPO_ROOT / "data" / "ctd.sqlite3")
 
 
+def _digest(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "snapshot_id": row["snapshot_id"],
+        "sha256": hashlib.sha256(str(row["json"]).encode("utf-8")).hexdigest(),
+        "jpeg_sha256": hashlib.sha256(bytes(row["jpeg"])).hexdigest() if row["jpeg"] is not None else None,
+    }
+
+
 class Database:
+    _wal = False  # whether the file is really in WAL mode, where a reader and a writer never wait for each other
+
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = str(path) if path is not None else default_db_path()
         if self.path != ":memory:":
@@ -125,8 +139,11 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             if self.path != ":memory:":
-                self._conn.execute("PRAGMA journal_mode=WAL")
+                mode = self._conn.execute("PRAGMA journal_mode=WAL").fetchone()  # some network drives cannot do it
+                self._wal = str(mode[0]).lower() == "wal"
                 self._conn.execute("PRAGMA synchronous=NORMAL")
+            # A deleted picture shows people: overwrite it in the file, instead of only marking its space as free.
+            self._conn.execute("PRAGMA secure_delete=ON")
             self._conn.executescript(SCHEMA)
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
             # Tail anchor (M3): the last seq/hash the runtime appended, so truncation of the
@@ -143,6 +160,43 @@ class Database:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    @contextmanager
+    def one_moment(self) -> Iterator[Database]:
+        """This database as it is right now, only for reading. What the live loop saves or deletes meanwhile stays out of it.
+
+        The audit check reads every picture of a run, which takes seconds after some hours. Behind the one lock, the
+        live picture stood still for that long. One lock per picture is no way out: a picture that the clean-up
+        deleted between two looks was then reported as tampering. So this opens a second connection."""
+        reader = self._second_connection() if self._wal else None
+        if reader is None:
+            with self._lock:
+                yield self
+            return
+        moment = copy.copy(self)
+        moment._conn, moment._lock, moment._wal = reader, threading.RLock(), False
+        try:
+            yield moment
+        finally:
+            reader.close()
+
+    def _second_connection(self) -> sqlite3.Connection | None:
+        """A connection that keeps seeing the database as it is now. None if the file cannot be opened again, because
+        somebody moved it away while the app runs: the first connection still has it."""
+        conn = None
+        try:
+            # "rw": never makes a new, empty file
+            conn = sqlite3.connect(f"{Path(self.path).absolute().as_uri()}?mode=rw", uri=True, check_same_thread=False, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+            conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone()  # the moment is the first look, not the BEGIN
+            return conn
+        except (sqlite3.Error, ValueError) as e:
+            log.warning("could not open %s a second time (%s): the live picture may stand still during this check", self.path, e)
+            if conn is not None:
+                conn.close()
+            return None
 
     # -- audit key / anchor log ---------------------------------------------
     def audit_key(self) -> AuditKey:
@@ -579,20 +633,24 @@ class Database:
             hashlib.sha256(bytes(row["jpeg"])).hexdigest() if row["jpeg"] is not None else None,
         )
 
-    def snapshot_digests(self, run_id: str) -> list[dict[str, Any]]:
-        """Recomputed content hashes of every stored snapshot of a run."""
+    def snapshot_ids(self, run_id: str) -> list[str]:
+        """Ids of the stored snapshots of a run, oldest first. Does not read the pictures."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT snapshot_id, json, jpeg FROM snapshots WHERE run_id=? ORDER BY snapshot_id", (run_id,)
+                "SELECT snapshot_id FROM snapshots WHERE run_id=? ORDER BY created_at, snapshot_id", (run_id,)
             ).fetchall()
-        return [
-            {
-                "snapshot_id": r["snapshot_id"],
-                "sha256": hashlib.sha256(str(r["json"]).encode("utf-8")).hexdigest(),
-                "jpeg_sha256": hashlib.sha256(bytes(r["jpeg"])).hexdigest() if r["jpeg"] is not None else None,
-            }
-            for r in rows
-        ]
+        return [r["snapshot_id"] for r in rows]
+
+    def snapshot_digests(self, run_id: str, snapshot_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        """Recomputed content hashes of the stored snapshots of a run: of all, or only of ``snapshot_ids``.
+
+        Hashed one by one while reading: the pictures of a whole day do not fit in memory."""
+        sql = "SELECT snapshot_id, json, jpeg FROM snapshots WHERE run_id=?"
+        with self._lock:
+            if snapshot_ids is None:
+                return [_digest(r) for r in self._conn.execute(f"{sql} ORDER BY snapshot_id", (run_id,))]
+            found = (self._conn.execute(f"{sql} AND snapshot_id=?", (run_id, i)).fetchone() for i in snapshot_ids)
+            return [_digest(r) for r in found if r is not None]
 
     def delete_snapshots(self, run_id: str, snapshot_ids: list[str]) -> int:
         """Delete snapshot rows (callers must first record the removal in the audit chain)."""

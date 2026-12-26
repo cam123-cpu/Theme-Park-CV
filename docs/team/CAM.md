@@ -22,11 +22,12 @@ that sounds too good.
 Paste this into Claude Code, opened in an empty folder:
 
 > I'm Cam and I'm a beginner. Download https://github.com/cam123-cpu/Theme-Park-CV into this folder. Check that my computer has
-> Git, Python 3.12 or 3.13, and Node, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
+> Git, Python 3.13 (3.12 or 3.14 also work; 3.15 is too new) and Node 22.12 or newer, and help me install anything missing. Help me sign in to GitHub so I can push. Then read
 > AGENTS.md, docs/team/CAM.md and docs/team/CONTRACTS.md, and do the First steps for me. Explain everything in
 > simple English and stop after each task.
 
-What your agent runs (on Windows, type `python` instead of `python3`, and `scripts\setup.ps1` instead of `scripts/setup.sh`):
+What your agent runs (on Windows, type `python` instead of `python3`, and `scripts\setup.ps1` instead of `scripts/setup.sh`;
+wherever this file says `.venv/bin/`, type `.venv\Scripts\`):
 ```bash
 git clone https://github.com/cam123-cpu/Theme-Park-CV.git
 ```
@@ -45,7 +46,10 @@ git switch -c cam/task-1-belt-plug origin/main
 ```bash
 python3 -m venv training/.venv && training/.venv/bin/pip install -r training/requirements.txt
 ```
-**Check your Mac first:** Apple menu > About This Mac. You need macOS 15 or newer (update it if it is older) and an M chip. "Processor: Intel" cannot install the
+On Windows the last one is two lines: `python -m venv training\.venv`, then
+`training\.venv\Scripts\pip install -r training\requirements.txt`.
+
+**On a Mac, check it first:** Apple menu > About This Mac. You need macOS 15 or newer (update it if it is older) and an M chip. "Processor: Intel" cannot install the
 training versions, so tell Joseph before you go on: you will need another computer for training.
 
 The last one is the training environment (about 1.5 GB). If its pinned versions do not install on your computer, stop and tell
@@ -72,7 +76,7 @@ merged yet, make the new branch from your previous branch instead of origin/main
 | Stage | Tasks | When |
 |---|---|---|
 | A. Build the tools on fake data | 1 to 4 | days 1 to 5 |
-| B. Make them better while you wait for footage | 5 to 8 | any spare time before footage |
+| B. Make them better while you wait for footage | 14 first, then 5 to 8 | any spare time before footage |
 | C. Train on real footage | 9 to 12 | from the first filming day |
 | D. After the demo | 13 | later |
 
@@ -159,41 +163,141 @@ Contact sheets of real people go on the private drive, never on GitHub.
 a replacement for each risky one. Write it in the model cards.
 **Done when:** each has yes, no or "ask a lawyer". Your agent must not guess: unclear means "ask a lawyer".
 
+### Task 14. Close the gaps a review found (new on 2026-12-26; do this before task 9)
+**Why:** as it is now, the first real training stops before it starts, the final test cannot finish, and some numbers can look
+better than they are.
+**What to do:** one small pull request per point, titled "Task 14, point 1: ..." and so on. The task is done when all ten are
+merged.
+1. **One line for Ryan (5 minutes, today).** Add a dataset row with the exact words `own footage, consented` to
+   `docs/MODEL_CARD_licences.md`. Without it, a test fails on Ryan's first pull request with real labels.
+2. **Draw the practice pictures with one command.** `train_all.py` needs five drawn sets (in `recipe.json`: r1, r2 and r3 for
+   the lap bar, t3_b1 and t2_b2 for the belt), and nothing says how to make them. Set r3 cannot be made at all: its
+   `real_texture` needs photo textures from clips, and all our demo clips are test clips. Take `real_texture` out of r3, and
+   add `train_all.py --draw`, which draws every set that is not there yet. Expect about half an hour (estimated from drawing
+   300 pictures of each kind).
+3. **Count our own pictures and the public ones separately.** Today one public picture that is no longer online stops the
+   whole training and sends you to Ryan's zip, which never holds it. Three programs stop: the check of `train_all.py`, each
+   trainer (`require_files`), and the safety gate of task 12 (`require_gate_data`). All three read the count of `load_real()` in
+   `training/train/common.py`, so change it there: leave a public picture that cannot be fetched out, and print how many. What
+   must still stop everywhere: a missing picture of our own, and a missing `val` or `test` picture whose label a person
+   confirmed. `test_files()` in `training/train/data_checks.py` counts missing test pictures by itself, so change it there too.
+   One test expects "phone: 1 missing" for a public picture: adapt it, do not delete it. `dedupe_split.py` may mark pictures on your computer, but never commit a change to Ryan's lists in
+   `training/data/`.
+4. **Let the final test finish.** Ryan's day 3 changes the lists. `--resume <run> --final-test` then scores `val` a second time
+   under the same report name and stops with "choose another --name". Do not score `val` again for finished models. The
+   report of the final test has the same problem when day 3 changes afterwards (somebody takes back their consent): a second
+   final test on other pictures must save its report under a new name and keep the old one.
+5. **Say PASSED or NOT PASSED.** With `--write-gate` only `eval_belt.py` prints it. Make it the last line of all three. For
+   the lap bar also print "recognised N of M closed bars". Refuse when N is 0 (a model that never says closed passes today),
+   and when no limit worked on `val` (today it writes the limit 0.9999 and "passed").
+6. **Keep the test day closed.** Without `--split`, `eval_restraint.py` and `eval_phone.py` score the test day. Make `val` the
+   default, as in `eval_belt.py`.
+7. **Score phones at the limit the app uses.** The table uses the model's own limit, such as 0.5. The app uses 0.9 for every
+   phone model that is not in `model_table.py` yet, so the table can say "0 missed" about phones that the app drops. Show both.
+8. **Do not cut the bar out of the picture.** In `training/train/common.py`, `augment()` can cut away up to 40% of a lap-bar
+   picture and keep its label. Give the lap-bar trainer its own version without the crop, as `augment_belt` in
+   `train_belt.py` is for the belt. A milder crop is not enough: its random shape still cuts one side. Compare on `val`.
+9. **End with the files to send.** Let `train_all.py` end with the paths of the three `.onnx` files for Joseph.
+10. **Three lines in `models/README.md`:** a Mac has no plain `python` (write `.venv/bin/python scripts/...`); a lap-bar model
+   may also have 5 classes; and a lap-bar, belt or phone model that is not in `model_table.py` is used, but can only make a
+   seat stricter. It is not "treated as missing".
+
+**Done when:** in a fresh clone with the public pictures rebuilt, and one public `train` and one public `test` picture (not
+confirmed by a person) deleted, `train_all.py --draw` and then `train_all.py --check-only` end with "Ready to train: restraint,
+belt, phone", and neither a trainer nor a gate command of task 12 stops because of those two; with one of our own pictures
+missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. Joseph
+also has a list of smaller points from earlier reviews. Ask for it.
+
 ## Stage C: real footage
 
 **Getting the images:** Ryan's labels arrive through GitHub. The images do **not**: Ryan puts a zip on the private drive.
-Unzip it in the project folder so the files land in `data/train/`. Then run `train_all.py` and check that 0 are missing.
+1. Wait until Ryan's pull request with the labels is merged, then pick it up: `git fetch origin && git merge origin/main`.
+   The check in step 4 only counts images that your labels list. With old labels it says "0 missing" without the new images.
+   If git says that files in `training/data/` "would be overwritten by merge": `dedupe_split.py` changed Ryan's lists on your
+   computer. Run `git checkout -- training/data` (it undoes only that), merge, and run `dedupe_split.py` again.
+2. Keep the zip in `data/handoff/` or outside the project. It holds pictures of people, and this repo is public.
+3. Each zip holds every image of ours that may still be used. So delete the folders `data/train/restraint/own` and
+   `data/train/phone/own` and your older copy of the zip, then unzip in the project folder so the files land in
+   `data/train/`. If you only unzip over the old folders, pictures that were taken out since then stay on your computer.
+4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
+   Until task 14 is done, that count includes the public pictures of task 5, which are not in Ryan's zip.
+   `training/data/check_data.py` counts ours alone ("Missing on disk: 0 of our images"). After point 2 of task 14 (or if you
+   still have the drawn pictures in `data/synth/belt/t3_b1`), `--tasks belt` trains the belt without any public pictures.
+
+**Before the first real training (new on 2026-12-25):** your pull request 44 must be merged. Its trainers write down which
+pictures a model has seen (`seen.json`). A model trained without that list can never get a gate, so it would have to be
+trained again. For the same reason, train without `--init`, or use `--init` only with a model whose run folder has a
+`seen.json`.
 
 ### Task 9. First real training
 **Needs:** Ryan's day 1 (`train`) and day 2 (`val`), labelled. Do not wait for day 3.
 1. Run `train_all.py` and look at the `val` results.
 2. Run your mistakes tool on `val` and look at every dangerous mistake.
 3. Send Ryan a short list of what to film more of, for example "10 more halfway bars with hands on them".
-4. Put the `.onnx` files on the private drive for Joseph to try on the bench screen.
+4. Put the three model files on the private drive for Joseph to try on the bench screen. `train_all.py` prints the name of its
+   run, like `t4_20270110_153000`. With that name in place of `<run>`, the files are:
+   `data/runs/<run>_r3_hardneg/restraint_classifier.onnx`, `data/runs/<run>_belt/belt_classifier.onnx` and
+   `data/runs/<run>_phone/phone_classifier.onnx`. The other folders hold earlier steps (after a stop, the name can end in `_try2`). Joseph also plays the clips of day 2
+   through the demo with them (`scripts/check_clips.py`) and sends you a table and the dangerous mistakes, each with the clip
+   and the second where it starts.
 
 **Done when:** Joseph's screen shows readings from a model trained on our own seats.
 
 ### Task 10. Improve it
 Repeat: look at the mistakes, change **one** thing, retrain, compare on `val`. Try in this order: fix wrong labels (Ryan), more
 real images, more varied images, then training settings. Stop after about five rounds or when `val` stops improving.
+Ask Ryan to finish fixing `val` labels before you train the final models. If a `val` picture or label changes after that,
+the final test and the gate step refuse the run, and you must train again.
 **Done when:** you have picked one final model per task and written why.
 
 ### Task 11. The final test, once
 **Why:** day 3 is the only honest score. If you tune after seeing it, it is no longer honest.
 1. Ask Ryan for day 3 and for `check_data.py` to say READY.
-2. Run `train_all.py --final-test` one time, with your final models.
+2. Run `train_all.py --resume <run> --final-test` one time. `<run>` is the name of the run you chose, like
+   `t4_20270110_153000`, without anything behind it.
+   Without `--resume` it trains new models and tests those, not the ones you chose.
+   If the models you chose come from different runs, run it once per run and name only what you chose from that run, for example
+   `--resume <run A> --final-test --tasks restraint` and `--resume <run B> --final-test --tasks belt phone`. Otherwise day 3 is
+   also used up for models you did not choose.
 3. Write the real numbers in the model cards, good or bad, with image counts.
 
 **Done when:** the numbers are in a pull request. If you change a model after this, we need a new test day.
 
+**When Ryan writes that somebody took back their consent:**
+1. The same day, delete `data/train/restraint/own`, `data/train/phone/own`, every older zip and copies of what was in it, every
+   contact sheet (the folders `data/runs/t6_...` and the ones you put on the private drive) and the `.parity.npz` files beside
+   the models: they hold small copies of `val` pictures. For day 1 or 2 also delete the training runs and models that used
+   those pictures. Empty the trash. Then write "deleted" to Ryan.
+2. Wait until Ryan's pull request with the new lists is merged. Then do steps 1 to 4 of "Getting the images" again.
+3. **If it was day 1 or 2:** train again and send Joseph the new models. If the final test was already done, its numbers and the
+   safety gate belong to the deleted models: we need a new test day, and tasks 11 and 12 again.
+   **If it was only day 3:** do not train again. The final test and the gate must be done again, on what is left if
+   `check_data.py` still says READY, or on a new test day. Give the gate a new name then, such as `--name gate_restraint_2`: the
+   tools never overwrite a report about other pictures. Do not delete old reports to get around that.
+
 ### Task 12. The safety gate
 **Why:** the app will not say "closed" or "buckled" until a model earns it.
-1. Run each eval script with `--write-gate`. It fills in `gate.json`. **Never edit `gate.json` by hand.**
+1. Run these three, with the name of your final run in place of `<run>` (it can be another run in each line). They fill in
+   `gate.json`. **Never edit it by hand.**
+```bash
+training/.venv/bin/python training/eval/eval_restraint.py --model data/runs/<run>_r3_hardneg/restraint_classifier.onnx --name gate_restraint --split test --write-gate
+```
+```bash
+training/.venv/bin/python training/eval/eval_belt.py --model data/runs/<run>_belt/belt_classifier.onnx --name gate_belt --split test --write-gate
+```
+```bash
+training/.venv/bin/python training/eval/eval_phone.py --model data/runs/<run>_phone/phone_classifier.onnx --name gate_phone --split test --write-gate
+```
+   Until task 14 is done, only the belt prints whether it passed. For the other two, ask your agent to read `gate.json` to
+   you, and check in the table of task 11 that the lap-bar model recognised closed bars at all.
 2. If a gate passes, add the file's size and hash to `model_table.py` and tell Joseph in the pull request: this one needs an
    extra careful review.
 3. If it fails, say so. The demo still works: the bench screen shows raw readings either way.
+4. Put the three final model files on the private drive, also when a gate failed, and tell Joseph that they are final. Joseph
+   then plays the clips of day 3 through the demo, one time, and that number is the one we tell people. It must be the same
+   files and the same limits as at the demo, so Joseph waits until your pull request of step 2 is merged, if there is one.
 
-**Done when:** the model cards say passed or not passed for each model, with the numbers.
+**Done when:** the model cards say passed or not passed for each model, with the numbers, and Joseph has the final files.
 
 ## Stage D: after the demo
 
