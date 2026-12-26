@@ -28,11 +28,16 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Quiet) {
     } catch { return $false }
 }
 
+# Every pinned package exists for Python 3.11 to 3.14 and for no other. An older one cannot install them, and neither
+# can a newer one: there is no onnxruntime for 3.15 yet, and 3.15 is what the big button on python.org gives.
+$PyFits = 'import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 14) else 1)'
+$PyNeed = 'It needs Python 3.11 to 3.14 (3.13 is best; 3.15 is too new). Get 3.13 from python.org/downloads/windows (not the big button, which gives the newest), or set $env:PYTHON.'
+
 function Find-BasePython {
-    $check = 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+    $check = $PyFits
     $cands = @()
     if ($env:PYTHON) { $cands += , @($env:PYTHON) }
-    $cands += , @('py', '-3.13'); $cands += , @('py', '-3.12'); $cands += , @('py', '-3.11')
+    $cands += , @('py', '-3.13'); $cands += , @('py', '-3.12'); $cands += , @('py', '-3.14'); $cands += , @('py', '-3.11')
     $cands += , @('python'); $cands += , @('python3'); $cands += , @('py', '-3')
     foreach ($c in $cands) {
         $exe = $c[0]; $pre = @($c | Select-Object -Skip 1)
@@ -44,9 +49,13 @@ function Find-BasePython {
 
 function Initialize-Venv {
     $py = Get-VenvPython
-    if ($py) { return $py }
+    if ($py) {
+        if (Invoke-Native $py @('-c', $PyFits) -Quiet) { return $py }
+        # Made with a Python this project cannot use (3.15, say): nothing installs into it.
+        Stop-WithError "The .venv folder here was made with a Python this project cannot use. Delete the .venv folder, then run this again. $PyNeed"
+    }
     $base = Find-BasePython
-    if (-not $base) { Stop-WithError 'Python >= 3.11 not found. Install it from python.org or set $env:PYTHON.' }
+    if (-not $base) { Stop-WithError "No Python here that this project can use. $PyNeed" }
     Write-Info "creating virtualenv in .venv (using: $($base -join ' '))"
     $exe = $base[0]; $pre = @($base | Select-Object -Skip 1)
     if (-not (Invoke-Native $exe ($pre + @('-m', 'venv', $VenvDir)))) { Stop-WithError 'failed to create .venv' }
@@ -91,15 +100,38 @@ function Install-BackendDeps([string]$Py) {
 
 function Test-Npm { return [bool](Get-Command npm -ErrorAction SilentlyContinue) }
 
+# The build tool (Vite) runs on Node "^20.19.0 || >=22.12.0"; an older Node installs with warnings and then fails to
+# build with an error that names the wrong fix. Same rule as node_version_fits in _common.sh.
+$NodeNeed = 'Node 22.12 or newer (nodejs.org)'
+$script:NodeTold = $false
+function Test-NodeVersionFits([string]$Version) {
+    if ($Version -notmatch '^v?(\d+)\.(\d+)') { return $false }
+    $major = [int]$Matches[1]; $minor = [int]$Matches[2]
+    return (($major -gt 22) -or (($major -eq 22) -and ($minor -ge 12)) -or (($major -eq 20) -and ($minor -ge 19)))
+}
+# Says once, with the fix, that this Node cannot build the screen.
+function Test-NodeReady {
+    $have = ''
+    try { $have = [string](& node --version) } catch { $have = '' }
+    if (Test-NodeVersionFits $have) { return $true }
+    if (-not $script:NodeTold) {
+        if ($have) { Write-Warn "Node $have is too old to build the screen. It needs $NodeNeed. Install it, then run this again." }
+        else { Write-Warn "There is no Node here. The screen needs $NodeNeed. Install it, then run this again." }
+    }
+    $script:NodeTold = $true
+    return $false
+}
+
 function Install-FrontendDeps {
     if (-not (Test-Path -LiteralPath (Join-Path $FrontendDir 'package.json'))) { Write-Warn 'frontend/package.json not found; skipping frontend'; return $false }
-    if (-not (Test-Npm)) { Write-Warn 'npm not found (install Node.js >= 20 for the dashboard)'; return $false }
+    if (-not (Test-Npm)) { Write-Warn "npm not found. The screen needs $NodeNeed. Install it, then run this again."; return $false }
     $lock = Join-Path $FrontendDir 'package-lock.json'
     $marker = Join-Path $FrontendDir 'node_modules\.package-lock.json'
     if ((Test-Path -LiteralPath $marker) -and (-not (Test-Path -LiteralPath $lock) -or
             (Get-Item -LiteralPath $lock).LastWriteTimeUtc -le (Get-Item -LiteralPath $marker).LastWriteTimeUtc)) {
         Write-Info 'frontend dependencies up to date'; return $true
     }
+    if (-not (Test-NodeReady)) { return $false }
     Write-Info 'installing frontend dependencies'
     Push-Location -LiteralPath $FrontendDir
     try {
@@ -131,6 +163,7 @@ function Build-Frontend([switch]$Force) {
     if (-not (Test-Path -LiteralPath (Join-Path $FrontendDir 'package.json'))) { return $false }
     if (-not (Test-Npm)) { return $false }
     if (-not $Force -and -not (Test-FrontendBuildStale)) { Write-Info 'frontend build up to date (frontend/dist)'; return $true }
+    if (-not (Test-NodeReady)) { return $false }
     Write-Info 'building frontend (npm run build)'
     Push-Location -LiteralPath $FrontendDir
     try { return (Invoke-Native 'npm' @('run', 'build')) } finally { Pop-Location }

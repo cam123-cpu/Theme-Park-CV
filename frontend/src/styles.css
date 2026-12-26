@@ -2802,6 +2802,35 @@ b {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Seat editing on the bench. A seat the launcher would refuse, and the next step after a download, must be
+   readable in full. So the buttons keep the first row, and the text below them always has room for two lines
+   (enough for every text in a window of 1000 px). Nothing moves when a note appears: not the buttons (a note that
+   pushed them sideways put another button under the second click of a double click), and not the picture under a
+   corner that is being dragged. */
+.lcv-toolbar-note {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.lcv-toolbar-note .lcv-edit-hint {
+  order: 1;
+  flex: 1 1 100%;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 2.6em; /* two lines */
+  line-height: 1.3;
+  white-space: normal;
+  overflow: visible;
+}
+.lcv-edit-hint svg {
+  flex: none; /* a long text must not squash the icon */
+}
+.lcv-edit-problem {
+  color: var(--warn);
+  font-weight: 600;
+}
+.lcv-edit-next {
+  color: var(--ok);
+}
 .lcv-viewport {
   position: relative;
   flex: 1;
@@ -3215,7 +3244,7 @@ img.lcv-video {
   padding: 12px;
 }
 .bench-seat {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r);
   background: var(--surface-2);
   border: 1px solid var(--hair-2);
@@ -3223,7 +3252,7 @@ img.lcv-video {
 .bench-seat h3 {
   display: flex;
   justify-content: space-between;
-  margin: 0 0 6px;
+  margin: 0 0 3px;
   font-size: 14px;
 }
 .bench-seat h3 span {
@@ -3238,7 +3267,7 @@ img.lcv-video {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 8px;
-  padding: 5px 0;
+  padding: 2px 0;
   border-top: 1px solid var(--hair);
 }
 .bench-row dt {
@@ -3265,11 +3294,66 @@ img.lcv-video {
 .bench-none .bench-text {
   color: var(--fg-dim);
 }
-.bench-score {
-  color: var(--fg-dim);
+.bench-small {
+  /* the note and the score stay together: beside the reading when they fit, else both on the next line */
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
 }
-.bench-note {
-  flex-basis: 100%;
+.bench-score {
+  /* small and grey like the note: a raw score must not read as "98% sure" */
   color: var(--fg-dim);
   font-size: 11px;
+}
+.bench-warn {
+  /* across the top of the picture box: it takes no room from the seats, so both still fit without scrolling */
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
+}
+.bench-recorded {
+  /* always on the picture while a clip plays, big enough to read from the back of a room */
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--warn);
+  color: #14100a;
+  font-size: 18px;
+  font-weight: 800;
+}
+.bench-note {
+  /* beside the reading when it fits, so both seats fit without scrolling */
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+@media (max-height: 780px) {
+  /* a laptop window, less the browser's own bars */
+  .bench-seats {
+    gap: 4px;
+  }
+  .bench-seat {
+    padding: 4px 10px;
+  }
+  .bench-seat h3 {
+    margin: 0;
+  }
+  .bench-row {
+    padding: 0;
+  }
+  .bench-text {
+    font-size: 14px;
+  }
 }
