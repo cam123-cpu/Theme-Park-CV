@@ -295,7 +295,7 @@ def test_it_films_the_camera_the_demo_last_used_and_says_which_camera_and_seats(
     answers(monkeypatch, "", "", "", "q")
     assert film(1) == 0
     said = capsys.readouterr()
-    assert camera.asked == [2] and camera.commands[0][1:] == ["--seconds", "20", "--camera", "2", "--setup-clip"]
+    assert camera.asked == [2] and camera.commands[0][1:] == ["--seconds", "20", "--camera", "2", "--setup-clip", "640x360"]
     assert "Filming camera 2, picture 640x360." in said.out
     assert f"Seats: {film_day.bench.BENCH_DIR / 'seats.json'}, drawn " in said.out and "WARNING" not in said.err
     answers(monkeypatch, "q")

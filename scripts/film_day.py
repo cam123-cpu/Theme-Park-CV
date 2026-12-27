@@ -194,7 +194,8 @@ def film(a: argparse.Namespace) -> int:
                 break
             if answer:
                 continue
-            if record.main([name, "--seconds", str(a.seconds), "--camera", str(camera), "--setup-clip"]) != 0:
+            if record.main([name, "--seconds", str(a.seconds), "--camera", str(camera),
+                            "--setup-clip", "x".join(map(str, picture[0]))]) != 0:
                 if bench.closed.is_set():
                     return 1
                 continue

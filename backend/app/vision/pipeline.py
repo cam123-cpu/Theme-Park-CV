@@ -740,7 +740,8 @@ class VideoSource:
                 reason = "source ended (loop disabled)" if cap.ended else (cap.error or "no new frames")
                 return self._health_only(now, wall, CameraStatus.STALE, reason)
             return None
-        if cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
+        new_size = cap.kind == "webcam" and self._source_size not in (None, (frame.shape[1], frame.shape[0]))
+        if new_size or cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
             self._seen_reconnects = cap.reconnects
             # The article engine still remembers the old ids: reusing one would hand a dismissed
             # "false detection" to a different, real object.
@@ -900,13 +901,16 @@ class VideoSource:
         self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
         # Crowded scene: extra tiled pass at ~1.8x resolution (adds boxes only; augment.py).
         self.last_tile_ms, self.last_tiled = 0.0, False
+        blur_extra: list[Detection] = []  # people of the tiled pass, also those the merge takes for a part of somebody else
         tiled = s.tiled_inference == "on" or (
             s.tiled_inference == "auto" and self._last_person_count >= s.tile_min_persons and self.shed_level == 0
         )
         if model_ok and tiled:
             t1 = time.perf_counter()
             try:
-                dets = merge_detections(dets, tiled_detect(self.detector, frame, s.tile_cols))
+                found = tiled_detect(self.detector, frame, s.tile_cols)
+                blur_extra = [d for d in found if d.label == "person"]
+                dets = merge_detections(dets, found)
                 self.last_tiled = True
             except Exception as e:
                 log.warning("tiled detection failed: %s", e)
@@ -1222,7 +1226,7 @@ class VideoSource:
         # Blur placement uses only keypoints from a pose that ran on THIS frame; cached (shifted)
         # keypoints could put the blur next to the face, so those tracks get the box-top region.
         blur_kps = {tid: [k for k in pts_to_keypoints(pts) if k.confidence > 0.0] for tid, pts in fresh_pose.items()}
-        blur_boxes = self._blur_boxes(dets, blur_kps) if face_blur and model_ok else []
+        blur_boxes = self._blur_boxes(dets + blur_extra, blur_kps) if face_blur and model_ok else []
         full_frame_privacy = face_blur and not model_ok
         privacy = apply_privacy(frame, blur_boxes, face_blur, full_frame_privacy)
         self._latest_privacy = (fid, privacy[0])  # graphics-free blurred frame (annotate=0)
@@ -1584,7 +1588,8 @@ class VideoSource:
     def _blur_boxes(self, dets: list[Detection], annot_kps: dict[str, list[Keypoint]]) -> list[AnnotationBox]:
         """Regions to obscure: every LIVE person track (including tracks not re-detected this
         frame: at their last bbox AND at their Kalman-predicted box, up to max_age frames) plus
-        raw person detections down to ``blur_person_min_conf`` that do not duplicate a track.
+        raw person detections down to ``blur_person_min_conf`` that do not duplicate a track matched
+        in this frame. A lost track stands where the person WAS, so it never stands in for a detection.
         Used for blur only."""
         live = self.person_tracker.live()
         out = [
@@ -1598,7 +1603,7 @@ class VideoSource:
         ]
         raw = [d for d in dets if d.label == "person" and d.confidence >= self.settings.blur_person_min_conf]
         if raw:
-            trk = np.array([t.bbox for t in live], dtype=np.float32).reshape(-1, 4)
+            trk = np.array([t.bbox for t in live if t.time_since_update == 0], dtype=np.float32).reshape(-1, 4)
             ious = iou_matrix(np.array([d.bbox for d in raw], dtype=np.float32), trk)
             for i, d in enumerate(raw):
                 if ious.shape[1] == 0 or float(ious[i].max()) < 0.5:

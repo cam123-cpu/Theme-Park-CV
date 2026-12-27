@@ -328,6 +328,34 @@ def test_the_app_starts_normally_after_a_failed_first_open(ride_config, monkeypa
         src.close()
 
 
+def test_a_new_picture_size_starts_the_checks_again(ride_config, monkeypatch, fake_detector):
+    """A virtual camera can switch to another camera without ever closing. The seats may be somewhere else then."""
+    cam = ScriptedWebcam([True])
+    monkeypatch.setattr(_Capture, "_make_capture", cam.make)
+    settings = PipelineSettings(max_process_fps=200.0, webcam_read_retries=0, webcam_reconnect_s=0.01)
+    src = VideoSource(ride_config, "platform_cam_1", "webcam:0", detector=fake_detector(), settings=settings, enable_pose=False)  # fmt: skip
+    events = []
+
+    def poll():
+        f = src.next_frame(time.time())
+        events.extend(f.events if f else [])
+        return f
+
+    try:
+        assert until(poll)
+        src.apply_control({"type": "begin_checks"}, 0.0)
+        shown = cam.pictures
+        assert until(lambda: poll() and cam.pictures > shown + 5) and src.loading_complete and not events
+        cam.shape = (96, 128, 3)
+        assert until(lambda: poll() and events)
+        assert [e["type"] for e in events] == ["loading_restarted"] and not src.loading_complete
+        src.apply_control({"type": "begin_checks"}, 0.0)
+        shown = cam.pictures
+        assert until(lambda: poll() and cam.pictures > shown + 5) and src.loading_complete and len(events) == 1
+    finally:
+        src.close()
+
+
 # ---------------------------------------------------------------- one and the same picture, again and again
 
 

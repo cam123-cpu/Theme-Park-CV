@@ -77,9 +77,11 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) 
     """Writes `seconds` of video at a steady FPS. Returns (pictures, size). Leaves no file behind when it fails.
     `look(picture, second)` sees one picture a second, before the video file makes it smoother."""
     import cv2
+    import numpy as np
 
     part = path.with_name(path.stem + ".part.mp4")
     writer, size, count = None, None, 0
+    before, changed = None, 0.0  # the last picture that was different, and when it came
     done = False
     try:
         start = last_ok = clock()
@@ -96,6 +98,10 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) 
             last_ok = now
             if size and size != (frame.shape[1], frame.shape[0]):  # the video file would leave these out without a word
                 raise RuntimeError("the picture changed its size. Do not turn the camera while it films")
+            if before is None or not np.array_equal(before, frame):  # a live camera always has noise
+                before, changed = frame, now
+            elif now - changed > 1 and readable(frame):
+                raise RuntimeError("the camera keeps sending the same picture. Is it paused?")
             if writer is None:
                 size = (frame.shape[1], frame.shape[0])
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +127,13 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) 
         else:
             part.unlink(missing_ok=True)
     return count, size
+
+
+def readable(frame) -> bool:
+    """False for a dark or covered picture, which may well stay the same: the backup clip covers the camera on purpose."""
+    from app.vision.pipeline import PipelineSettings, cannot_read
+
+    return not cannot_read(frame, PipelineSettings(), limits().system_health)
 
 
 @functools.cache
@@ -188,7 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--camera", type=int, choices=range(10), metavar="0-9", help="default: the camera the demo last used")
     ap.add_argument("--wait", type=int, default=5, help="seconds to get ready")
     # film_day.py films a whole setup: it says which camera and seats once, and its clips must fit the setup's seat map.
-    ap.add_argument("--setup-clip", action="store_true", help=argparse.SUPPRESS)
+    # The value is the size of the picture when the setup started, like 1280x720.
+    ap.add_argument("--setup-clip", metavar="SIZE", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if not NAME.fullmatch(a.name):
         ap.error("the name must look like day1_setup03_bar-up (small letters, numbers and dashes)")
@@ -211,6 +225,10 @@ def main(argv: list[str] | None = None) -> int:
         size = bench.first_picture(cap)
         if size is None:
             print(no_picture_help(camera), file=sys.stderr)
+            return 1
+        if a.setup_clip and a.setup_clip != f"{size[0]}x{size[1]}":
+            print(f"Not filmed: the camera gives a {size[0]}x{size[1]} picture now, but this setup started with {a.setup_clip}. "
+                  "Is it still the same camera?", file=sys.stderr)  # fmt: skip
             return 1
         if not a.setup_clip:
             print(f"Filming camera {camera}, picture {size[0]}x{size[1]}.", flush=True)

@@ -76,6 +76,40 @@ def test_a_picture_that_changes_its_size_stops_the_recording(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def busy_picture(light=120):
+    pattern = (np.indices((480, 640)).sum(0) // 16 % 2 * 60 - 30) * (light / 120)
+    return np.repeat(np.clip(light + pattern, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+
+
+class Still(Camera):
+    """Sends one and the same picture, like a paused phone camera. The reads themselves are fast."""
+
+    def __init__(self, picture, until=1e9):
+        super().__init__()
+        self.picture, self.until = picture, until
+
+    def read(self):
+        super().read()
+        picture = self.picture.copy()
+        if self.now > self.until:
+            picture[0, 0] = self.reads % 255
+        return True, picture
+
+
+def test_a_camera_that_keeps_sending_the_same_picture_is_not_filmed(tmp_path):
+    """Two clips with different names showed the same moment, so one of them got a wrong label."""
+    cam = Still(busy_picture())
+    with pytest.raises(RuntimeError, match="keeps sending the same picture"):
+        record.record(cam, tmp_path / "clip.mp4", 4, cam.clock)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("cam", [Still(np.zeros((480, 640, 3), np.uint8)), Still(busy_picture(), until=0.8)],
+                         ids=["covered camera", "short hiccup"])  # fmt: skip
+def test_a_covered_camera_or_a_short_hiccup_is_still_filmed(tmp_path, cam):
+    assert record.record(cam, tmp_path / "clip.mp4", 4, cam.clock)[0] == 40
+
+
 @pytest.mark.parametrize("left", [0, 2000])
 def test_a_clip_that_was_not_written_completely_is_never_called_saved(tmp_path, monkeypatch, left):
     """A full disk: OpenCV writes less than it was given, and says nothing."""
@@ -124,7 +158,7 @@ class Camera:
                 Path.unlink = again
                 os.kill(os.getpid(), closed)
         time.sleep(0.02)
-        return True, np.random.default_rng(1).integers(60, 190, (360, 640, 3), np.uint8)
+        return True, np.random.default_rng().integers(60, 190, (360, 640, 3), np.uint8)
     def release(self):
         print("camera released", flush=True)
 
@@ -205,18 +239,15 @@ def test_ctrl_c_during_the_countdown_is_calm(tmp_path, monkeypatch, capsys):
     assert "Nothing was saved" in capsys.readouterr().err and cam.released and list(tmp_path.iterdir()) == []
 
 
-def busy_picture(light=120):
-    pattern = (np.indices((480, 640)).sum(0) // 16 % 2 * 60 - 30) * (light / 120)
-    return np.repeat(np.clip(light + pattern, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
-
-
 def film(monkeypatch, tmp_path, capsys, picture_at, seats=None, name="day1_setup01_bar-up"):
     """Runs the real command on pretend pictures. Returns the WARNING lines."""
 
     class Scene(Camera):
         def read(self):
             super().read()
-            return True, picture_at(self.now)
+            picture = picture_at(self.now).copy()
+            picture[0, 0] = self.reads % 255  # a live camera never sends the same picture twice
+            return True, picture
 
     cam = Scene()
     (tmp_path / "bench").mkdir()
@@ -335,7 +366,7 @@ def test_it_says_which_seats_it_uses_and_warns_when_they_were_not_drawn_today(tm
 
 def test_a_clip_of_a_whole_setup_is_not_filmed_when_the_seats_do_not_fit_the_camera(tmp_path, monkeypatch, capsys):
     start(monkeypatch, tmp_path, seats={**FITS, "width": 480, "height": 640})  # drawn on an upright picture
-    assert record.main([*ONE_CLIP, "--setup-clip"]) == 1
+    assert record.main([*ONE_CLIP, "--setup-clip", "64x48"]) == 1
     err = capsys.readouterr().err
     assert "Not filmed: the seat map was drawn on a 3:4 picture, but this camera gives a 4:3 picture (64x48)" in err
     assert "Step 2 of docs/team/JOSEPH.md" in err and "run with --reset-seats first" not in err
@@ -345,9 +376,18 @@ def test_a_clip_of_a_whole_setup_is_not_filmed_when_the_seats_do_not_fit_the_cam
     assert "cannot be imported with this seat map" in err and "run with --reset-seats first" not in err
 
 
+def test_a_clip_of_a_whole_setup_is_not_filmed_with_a_camera_of_another_size(tmp_path, monkeypatch, capsys):
+    """The phone camera dropped out and the laptop's own camera took its number: same shape, other view."""
+    start(monkeypatch, tmp_path, seats=FITS)
+    assert record.main([*ONE_CLIP, "--setup-clip", "128x96"]) == 1
+    err = capsys.readouterr().err
+    assert "Not filmed: the camera gives a 64x48 picture now, but this setup started with 128x96" in err
+    assert not list(tmp_path.glob("*.mp4"))
+
+
 def test_a_clip_of_a_whole_setup_leaves_the_camera_and_seat_lines_to_film_day(tmp_path, monkeypatch, capsys):
     opened = start(monkeypatch, tmp_path, seats=FITS, demo_note='{"camera": 3}')
-    assert record.main([*ONE_CLIP, "--camera", "1", "--setup-clip"]) == 0 and opened == [1]
+    assert record.main([*ONE_CLIP, "--camera", "1", "--setup-clip", "64x48"]) == 0 and opened == [1]
     said = capsys.readouterr()
     assert "Filming camera" not in said.out and "Seats:" not in said.out and "you are filming" not in said.err
 
