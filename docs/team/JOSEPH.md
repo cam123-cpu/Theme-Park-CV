@@ -117,6 +117,10 @@ Without that answer the clip check in Step 4 calls the empty chair a mistake. Wr
 nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
 has none. Bring a jacket or hoodie and a bag to every filming day.
 
+After the phone clip and the no-phone clip it looks for the hands, which takes a few seconds, and says in how many pictures
+it found them for each seat. If it prints **WARNING**, press `r` and film the clip again with head, shoulders and both hands
+in the picture. The phone model learns only from pictures of hands, and at the import it is too late: everybody has gone home.
+
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
 .venv/bin/python scripts/film_day.py import --day 1

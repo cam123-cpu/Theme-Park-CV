@@ -55,6 +55,7 @@ def folder(tmp_path, monkeypatch, camera):
         return 0
 
     monkeypatch.setattr(film_day.record, "main", fake_main)
+    monkeypatch.setattr(film_day, "hands_line", lambda path, empty: f"(hands of {path.stem}, empty {empty})")
     return tmp_path / "footage", filmed
 
 
@@ -88,6 +89,93 @@ def test_films_every_mix_of_bar_and_belt_and_carries_on_after_a_stop(folder, mon
     mixes = {(f"bar-{b}", f"belt-{s}") for b in ("up", "halfway", "down") for s in ("off", "on")}
     assert states == mixes | {("bar-down", "belt-covered")}
     assert (clips / "day1_setup01_lap-covered.mp4").is_file()
+
+
+def test_the_hands_are_looked_at_right_after_each_phone_clip(folder, monkeypatch, capsys):
+    """The import only noticed clips without hands when everybody had gone home."""
+    answers(monkeypatch, "2")  # seat 2 stays empty
+    assert film(1) == 0
+    said = [x for x in capsys.readouterr().out.splitlines() if x.startswith("(hands")]
+    assert said == ["(hands of day1_setup01_phone, empty 2)", "(hands of day1_setup01_no-phone, empty 2)"]
+
+
+HANDS_LINE = film_day.hands_line  # the real one: the fixture above puts a stand-in there
+
+
+def hands(monkeypatch, empty=None, stdout=b"", raises=None):
+    ran = []
+
+    def run(command, **kw):
+        ran.append((command, kw))
+        if raises:
+            raise raises
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
+
+    monkeypatch.setattr(film_day.subprocess, "run", run)
+    line = HANDS_LINE(film_day.record.FOLDER / "day2_setup07_phone.mp4", empty)
+    ((command, kw),) = ran
+    assert [Path(c).name for c in command[1:]] == ["hands_in_clip.py", "day2_setup07_phone.mp4", "day2_setup07_seats.json"]
+    assert kw["timeout"] == film_day.HANDS_WAIT_S
+    return line
+
+
+@pytest.mark.parametrize(
+    ("counts", "empty", "few"),
+    [((10, 5), None, None), ((10, 4), None, "seat 2"), ((0, 10), None, "seat 1"), ((0, 0), None, "seat 1 and 2"),
+     ((10, 0), 2, None), ((0, 10), 1, None), ((4, 0), 2, "seat 1")],
+)  # fmt: skip
+def test_too_few_hands_are_named_per_seat_but_never_for_the_empty_chair(folder, monkeypatch, counts, empty, few):
+    said = json.dumps({"looks": 10, "seats": dict(zip(("a", "b"), counts, strict=True))}).encode()
+    line = hands(monkeypatch, empty, b"start-up chatter\n" + said + b"\n")
+    for n, k in enumerate(counts, 1):
+        assert (f"seat {n} in {k} of 10 pictures" in line) is (n != empty)
+    assert line.startswith("WARNING: ") is bool(few)
+    assert few is None or f"too few for {few}: the phone model learns nothing without hands. Film it again (r)" in line
+
+
+@pytest.mark.parametrize(
+    ("stdout", "raises", "why"),
+    [
+        (b'{"error": "pose is not available (no model)"}', None, "pose is not available (no model)"),
+        (b"", None, "the hand finder stopped"),
+        (b"Segmentation fault", None, "the hand finder stopped"),
+        (b"[1, 2]", None, "the hand finder stopped"),
+        (b'{"looks": 10}', None, "the hand finder stopped"),
+        (b"", OSError("no such file"), "the hand finder stopped"),
+        (b"", subprocess.TimeoutExpired("x", 60), "it took too long"),
+    ],
+)
+def test_a_hand_check_that_fails_says_so_and_never_stops_the_filming(folder, monkeypatch, stdout, raises, why):
+    """It must not sound as if the hands were fine, and not as if they were missing."""
+    assert hands(monkeypatch, None, stdout, raises) == f"The hands were not checked: {why}. Look at the clip yourself."
+
+
+@pytest.mark.parametrize("later_version", [False, True])
+def test_the_hands_are_counted_with_the_imports_own_code(folder, later_version):
+    """In its own process, as film_day.py runs it: training/data has a "common" module that other tests have too."""
+    clip(film_day.record.FOLDER / "day1_setup01_phone.mp4", frames=100)  # 10 seconds: a look at 0, 2, 4, 6 and 8 s
+    seats = film_day.record.FOLDER / "day1_setup01_seats.json"
+    seats.write_text(json.dumps(SEATS), encoding="utf-8")
+    code = f"""
+import sys; sys.path.insert(0, "scripts")
+import hands_in_clip, import_footage as importer
+looks = []
+def wrist_crops(frame, calib, detector, pose):
+    assert (detector, pose) == ("detector", "pose") and list(calib.seat_polygons) == ["BENCH-S1", "BENCH-S2"]
+    looks.append(1)
+    found = {{"BENCH-S1": (0, 0, 9, 9)}} | ({{"BENCH-S2": (0, 0, 9, 9)}} if len(looks) == 3 else {{}})
+    return (found, 2) if {later_version} else found
+importer.wrist_crops, importer.phone_tools = wrist_crops, lambda: ("detector", "pose", None)
+hands_in_clip.main(sys.argv[1:])
+importer.phone_tools = lambda: (None, None, "pose is not available")
+hands_in_clip.main(sys.argv[1:])
+"""
+    args = [sys.executable, "-c", code, str(film_day.record.FOLDER / "day1_setup01_phone.mp4"), str(seats)]
+    done = subprocess.run(args, cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-800:]
+    counted, missing = map(json.loads, done.stdout.splitlines())
+    assert counted == {"looks": 5, "seats": {"BENCH-S1": 5, "BENCH-S2": 1}}
+    assert missing == {"error": "pose is not available"}
 
 
 def test_two_filming_days_on_one_date_are_refused(folder, monkeypatch, capsys):
