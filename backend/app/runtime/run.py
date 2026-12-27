@@ -43,6 +43,10 @@ Publisher = Callable[[dict[str, Any]], None]
 TRANSIENT_FAULTS = ("tick", "action")
 TICK_ERROR_REPORT_INTERVAL_S = 10.0
 TAIL_ANCHOR_INTERVAL_S = 1.0
+DISK_FULL = {
+    "title": "The computer's disk is full — verification unavailable",
+    "action": "Free up space on this computer. The checks come back by themselves once the event log can be saved again.",
+}
 VISION_MAX_HZ = 15.0  # VIDEO mode: max rate of {"type": "vision"} overlay messages
 
 
@@ -395,6 +399,7 @@ class Run:
             policy_version=self.config.policy_version,
             first=not already,
             explanation=f"Runtime error — verification unavailable: {message}",
+            **(DISK_FULL if "disk is full" in message else {}),  # SQLite's own words
         )
 
     def force_fault(

@@ -128,6 +128,8 @@ def main() -> int:
     built = bench.DASHBOARD.is_file()
     say(built, "The screen is built" if built else "The screen is not built yet. Go online and run scripts/run_bench.sh once")
     say(*backup_clip())
+    enough, left = bench.disk_space()
+    say(enough, left if enough else f"Only {left}. When the disk is full the demo stops checking and says FAULT. Free up some space")
     models = bench.model_report()
     if broken := [m.strip() for m in models if "DID NOT LOAD" in m or "MODEL MISSING" in m]:
         say(False, broken[0])

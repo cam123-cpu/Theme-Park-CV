@@ -28,6 +28,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -53,6 +54,7 @@ MIN_SEAT_SHARE = 0.005  # of the picture
 MAX_SEAT_OVERLAP = 0.5  # of the smaller seat: more than this, and both boxes are on one chair
 MAX_SEAT_CORNERS = 50
 SHAPES = {"16:9": 16 / 9, "4:3": 4 / 3, "16:10": 16 / 10, "3:2": 3 / 2, "1:1": 1.0, "9:16": 9 / 16, "3:4": 3 / 4}
+LOW_DISK_GB = 5  # a scene that is on HOLD all the time saves up to about 1 GB of pictures an hour
 RESET_HINT = " (run with --reset-seats first)"  # the filming tools, which have no such option, swap this for their own
 DASHBOARD = REPO / "frontend" / "dist" / "index.html"
 CAMERA_HELP = (
@@ -446,6 +448,18 @@ def setup_now(seat_map: dict | None) -> dict:
 closed = threading.Event()  # the window was closed: nobody can answer a question any more
 
 
+def disk_space() -> tuple[bool, str]:
+    """(whether there is enough for a long demo, how much is left) on the disk that the event log is saved to. When that
+    one is full, the app cannot keep its log, so it stops checking and says FAULT."""
+    from delete_pictures import database  # the script next to this one
+
+    folder = database().parent
+    while not folder.is_dir():  # before the first start it is not there yet
+        folder = folder.parent
+    left = shutil.disk_usage(folder).free / 1e9
+    return left >= LOW_DISK_GB, f"{left:.1f} GB of disk space left"
+
+
 def closing_is_ctrl_c() -> None:
     """Closing the Terminal window stops this program like Ctrl+C does, so it still puts everything away first. Only the
     first signal does: a window that closes often sends two, and the second one would stop the putting away.
@@ -660,6 +674,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Could not get the larger detector, so the normal one is used. Go online and try again.", file=sys.stderr)
 
     print("Trained models:", *model_report(), sep="\n", flush=True)
+    enough, left = disk_space()
+    if not enough:
+        print(f"WARNING: only {left}. When the disk is full the demo stops checking and says FAULT. Free up some space.",
+              file=sys.stderr, flush=True)  # fmt: skip
     # Now, not later: the app reads the models when it starts, and a file that is replaced after that is not in the demo.
     setup = None if a.sample else {**setup_now(seat_map), "camera": a.camera, "better_phones": bool(detector)}
 
