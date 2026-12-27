@@ -159,12 +159,14 @@ class PipelineSettings:
     # Load shedding (stay real-time instead of falling behind): when the smoothed per-frame
     # processing time exceeds shed_high_frac of the frame period (1 / max_process_fps), the
     # optional work is dropped step by step (level 1: no tiled pass, 1 wrist crop; 2: no
-    # wrist crops, pose 1 crop; 3: pose every other frame); it is restored below shed_low_frac.
+    # wrist crops, pose 1 crop; 3: pose every other frame); it is restored below shed_low_frac. That must not be
+    # much lower: at 0.5, one busy moment ended the look at the hands for good on a computer that had time for it.
     # Detection, tracking, seats, blur and the observation are never shed. If even level 3 is
     # too slow the camera health says "processing too slow" (and the freshness rule FAULTs).
     load_shedding: bool = True
     shed_high_frac: float = 0.85
-    shed_low_frac: float = 0.5
+    shed_low_frac: float = 0.7
+    shed_retry_frames: int = 20  # doubled, up to 8 times this, while the restored work turns out not to fit
     shed_target_fps: float = 10.0  # budget = 1 / min(max_process_fps, this)
     open_timeout_s: float = 5.0
     jpeg_quality: int = 75
@@ -672,6 +674,8 @@ class VideoSource:
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
+        self._shed_restored = False  # was the last change a step back up?
+        self._shed_wait = self.settings.shed_retry_frames
         self._pose_call_ema = 0.0
         self._hand_call_ema = 0.0
         self._calib: CameraCalibration | None = None
@@ -1267,11 +1271,13 @@ class VideoSource:
         period = self._frame_budget_ms()
         since = fid - self._shed_changed_fid
         if self._proc_ema > s.shed_high_frac * period and self.shed_level < 3 and since >= 3:
+            did_not_fit = self._shed_restored and since < 2 * s.shed_retry_frames
+            self._shed_wait = min(2 * self._shed_wait, 8 * s.shed_retry_frames) if did_not_fit else s.shed_retry_frames
             self.shed_level += 1
-            self._shed_changed_fid = fid
-        elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= 20:
+            self._shed_changed_fid, self._shed_restored = fid, False
+        elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= self._shed_wait:
             self.shed_level -= 1
-            self._shed_changed_fid = fid
+            self._shed_changed_fid, self._shed_restored = fid, True
 
     def _frame_budget_ms(self) -> float:
         """Per-frame time budget: the processing period, but never shorter than 1 / shed_target_fps."""

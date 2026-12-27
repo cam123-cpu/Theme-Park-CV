@@ -339,6 +339,42 @@ def test_load_shedding_drops_optional_work_not_detection(ride_config):
         vs.close()
 
 
+def shed_levels(vs, costs: list[float], pictures: int, first: float) -> list[int]:
+    """The level after each picture, if a picture takes ``costs[level]`` ms and the very first ones ``first`` ms."""
+    out = []
+    for fid in range(1, pictures + 1):
+        vs.last_process_ms = first if fid <= 10 else costs[vs.shed_level]
+        vs._update_shedding(fid)
+        out.append(vs.shed_level)
+    return out
+
+
+def test_the_look_at_the_hands_comes_back_after_a_busy_start(ride_config):
+    """Two people in the chairs on an ordinary laptop: everything fits (80 ms of 100), but the start was slow. Without
+    the hands it still takes 62 ms. The app used to wait for less than 50, so it never looked at the hands again."""
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
+    try:
+        levels = shed_levels(vs, [82, 78, 62, 50], 200, first=200)
+        assert max(levels) == 3 and levels[-1] == 1  # 1: still looks at the hands
+        assert levels.index(1, levels.index(3)) <= 80  # within 10 seconds, at 8 pictures a second
+        assert set(levels[80:]) == {1}  # and it stays
+    finally:
+        vs.close()
+
+
+def test_work_that_does_not_fit_is_tried_less_and_less_often(ride_config):
+    """Otherwise the screen would switch between a reading and "hand check paused" every few seconds."""
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
+    try:
+        levels = shed_levels(vs, [130, 110, 62, 50], 900, first=200)
+        tries = [i for i in range(1, len(levels)) if (levels[i - 1], levels[i]) == (2, 1)]
+        waits = [b - a for a, b in zip(tries, tries[1:], strict=False)]
+        assert len(waits) >= 4 and waits[1] > 1.5 * waits[0] and waits == sorted(waits) and 160 <= waits[-1] <= 180
+        assert levels.count(1) / len(levels) < 0.1
+    finally:
+        vs.close()
+
+
 def test_processing_too_slow_is_stated_in_health(ride_config):
     class SlowDetector(FakeDetector):
         def detect(self, frame_bgr):
