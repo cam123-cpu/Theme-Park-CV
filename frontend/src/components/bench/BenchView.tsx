@@ -24,6 +24,16 @@ import {
 
 export const BENCH_BANNER = "BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION";
 const REFRESH_MS = 200;
+const BIG_KEY = "ctd.bench.big";
+
+/** Remembered for this browser tab only, so a reload during the demo does not change the screen. */
+function readBig(): boolean {
+  try {
+    return window.sessionStorage.getItem(BIG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** Two places, rounded down: 0.996 shows as 0.99, and only a full 1 shows as 1.00. */
 export const shownScore = (score: number) => (Math.floor(score * 100 + 1e-9) / 100).toFixed(2);
@@ -54,6 +64,15 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
   }));
   const picture = useLivePicture(snapshot);
   useScreenOn();
+  const [big, setBig] = useState(readBig);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(BIG_KEY, big ? "1" : "0");
+    } catch {
+      /* storage unavailable: a reload goes back to the normal view */
+    }
+  }, [big]);
+  const open = snapshot.blocking_reasons.length;
   const blocked = useRef<BlockedMemory>(new Map());
 
   // Every overlay counts for "Can't see", also the ones that arrive between two looks of the timer below.
@@ -71,10 +90,22 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
 
   const { o, stale } = view;
   return (
-    <div className="bench">
-      <div className="bench-banner" role="note">
-        {BENCH_BANNER}
+    // "bench-big" also hides the station's own list and seat strip (styles.css). The decision above always stays.
+    <div className={`bench ${big ? "bench-big" : ""}`}>
+      <div className="bench-top">
+        <div className="bench-banner" role="note">
+          {BENCH_BANNER}
+        </div>
+        <button type="button" className="btn" onClick={() => setBig((b) => !b)}>
+          {big ? "Normal view" : "Big picture"}
+        </button>
       </div>
+      {/* Never hidden without a word: how many reasons there are not to dispatch, and where the list is. */}
+      {big && open > 0 && (
+        <p className="bench-open" role="note">
+          {open === 1 ? "1 thing needs" : `${open} things need`} attention at this station. For the list, press Normal view.
+        </p>
+      )}
       <div className="bench-body">
         <div className={`bench-video ${stale || !o || picture.frozen ? "is-stale" : ""}`}>
           {picture.src ? (

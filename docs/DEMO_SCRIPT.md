@@ -17,6 +17,9 @@ each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the
 port, add `--port` and its number.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
 
+**Showing it to people?** Press **Big picture**, next to the yellow banner. The picture and the two seats get larger, and the
+station's own list makes room for them. How many things are still open stays on the screen. Press **Normal view** for the list.
+
 **Film a backup clip, in case the webcam fails.** Do it after the last good rehearsal, with the same chairs, seats and light.
 Stop the demo (only one program can use the webcam), then do rows 2 to 7 in front of the camera:
 ```bash

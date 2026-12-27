@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readySnapshot } from "../../fixtures/snapshots";
 import type { StationSnapshot } from "../../lib/contracts";
@@ -269,6 +269,31 @@ describe("bench screen", () => {
     push(o);
     return push;
   }
+
+  it("Big picture: off until pressed, counts what the hidden list holds, and stays on after a reload", () => {
+    window.sessionStorage.clear();
+    const reason = (check_id: string) => ({ ...readySnapshot, check_id }) as unknown;
+    const reasons = (n: number) =>
+      ({ blocking_reasons: Array.from({ length: n }, (_, i) => reason(`c${i}`)) }) as Partial<StationSnapshot>;
+    const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    const isBig = () => document.querySelector(".bench-big") !== null; // styles.css hides the list for this class
+    show(overlay({}), reasons(3));
+    expect(isBig()).toBe(false);
+    expect(screen.queryByText(/attention at this station/)).toBeNull();
+    press("Big picture");
+    expect(isBig()).toBe(true);
+    expect(screen.getByText(/^3 things need attention at this station/)).toBeInTheDocument();
+    expect(screen.getByText(BENCH_BANNER)).toBeInTheDocument();
+    cleanup(); // a reload of the page
+    show(overlay({}), reasons(1));
+    expect(isBig()).toBe(true);
+    expect(screen.getByText(/^1 thing needs attention/)).toBeInTheDocument();
+    press("Normal view");
+    expect(isBig()).toBe(false);
+    cleanup();
+    show(overlay({}), reasons(1));
+    expect(isBig()).toBe(false);
+  });
 
   it("calls the seats Seat 1 and Seat 2, like the picture and the filming tool, with the id next to it", () => {
     const names = ["C1-R1-S1", "C1-R1-S12", "C2-R1-S1", "C1-R2-S1", "C1-R1-S", "A"].map(seatName);

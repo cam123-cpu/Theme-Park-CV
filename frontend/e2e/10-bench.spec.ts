@@ -50,6 +50,43 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
   }
   await page.setViewportSize(size);
 
+  // Big picture gives the station list's room to the picture and the seats. It never hides how much is open, the
+  // decision, or whether a button press was refused, and both seats still fit.
+  const list = page.getByRole("list", { name: "Blocking reasons in priority order" });
+  const big = page.getByRole("button", { name: "Big picture" });
+  const wide = () => page.locator(".bench-video").evaluate((e) => e.clientWidth);
+  await expect(list).toBeVisible();
+  const before = await wide();
+  await big.click();
+  await expect(list).toBeHidden();
+  await expect(page.locator("#seats")).toBeHidden();
+  expect(await wide()).toBeGreaterThan(before * 1.2);
+  await expect(page.locator(".bench-open")).toHaveText(/^\d+ things? needs? attention at this station/);
+  await expect(page.locator(".bench-banner")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".bench-recorded")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: /Confirm all clear/ })).toBeInViewport({ ratio: 1 });
+  // Begin checks comes from the hidden list's panel. It stays, and so does the answer to pressing it.
+  const begin = page.getByRole("button", { name: "Begin checks" });
+  await expect(begin).toBeInViewport({ ratio: 1 });
+  await begin.click();
+  const answer = page.locator(".attention .feedback");
+  await expect(answer).toHaveText(/(ACCEPTED|REJECTED) · /);
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  await expect(list).toBeHidden(); // also in the next state
+  await expect(page.getByLabel("Override", { exact: true })).toBeHidden();
+  for (const height of [680, 800, 900]) {
+    await page.setViewportSize({ width: 1280, height });
+    const hidden = () => page.locator(".bench-seats").evaluate((e) => e.scrollHeight - e.clientHeight);
+    await expect.poll(hidden, `hidden pixels at 1280x${height}, big`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize(size);
+  await page.getByRole("button", { name: "Live CV" }).click(); // other views always have the list
+  await expect(list).toBeVisible();
+  await page.getByRole("button", { name: "Bench demo" }).click();
+  await expect(list).toBeHidden();
+  await page.getByRole("button", { name: "Normal view" }).click();
+  await expect(list).toBeVisible();
+
   // The picture is shown and keeps changing.
   const video = page.locator(".bench-video");
   const img = page.getByRole("img", { name: "Annotated camera stream" });
