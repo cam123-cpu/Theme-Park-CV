@@ -1,6 +1,7 @@
 """The rehearsal helper: does it say what the bench screen says, and judge the live readings honestly?"""
 
 import hashlib
+import itertools
 import json
 import re
 import sys
@@ -525,7 +526,7 @@ def test_a_run_saves_numbers_only_and_stops_with_q(run, tmp_path):
     assert (saved["seats_judged"], saved["seats_not_judged"]) == ([A], [B])
     assert f"That is for {A} only. NOT judged: {B}." in out
     assert set(saved) == {"show_share", "min_rounds", "seats_judged", "seats_not_judged", "models", "models_at_start",
-                          "setup", "demo_rows", "rows"}  # no pictures, no names  # fmt: skip
+                          "setup", "demo_rows", "rows", "hands_paused"}  # no pictures, no names  # fmt: skip
 
 
 def test_a_model_replaced_while_rehearsing_is_called_out(run, tmp_path):
@@ -588,6 +589,30 @@ def test_auto_needs_no_keys_and_two_good_rounds_make_a_row_ready(run, monkeypatc
     assert saved["models"] == {} and "Model files in this computer's models folder now: none." in out
     assert "NOT judged" not in out and saved["seats_judged"] == [A, B]
     assert "Round 2 of 2, step 1 of 1" in out
+
+
+IN_HAND = {"track_id": "P-1", "kind": "person", "flags": ["phone_in_hand"], "seat_id": A, "bbox": [1, 1, 9, 9]}
+
+
+@pytest.mark.parametrize("note, tracks, said", [
+    ("load shedding level 2/3 (processing 92 ms/frame): no wrist crops", [], True),
+    ("load shedding level 1/3 (processing 87 ms/frame): fewer crops", [], False),  # level 1 still looks at the hands
+    ("load shedding level 2/3 (processing 92 ms/frame): no wrist crops", [IN_HAND], False),
+])  # fmt: skip
+def test_a_phone_missed_on_a_slow_computer_is_not_blamed_on_the_model(run, feed, note, tracks, said):
+    """Slow: the app stops looking closely at the hands. Joseph should fix the laptop then, not ask Cam for a new model."""
+
+    def play(send, since):
+        for n in itertools.count(1):
+            send({**overlay(n), "notes": [note] if n % 2 else [], "tracks": tracks})
+            time.sleep(0.02)
+
+    feed["play"] = play
+    code, saved, out, _ = run("--seat", A, "--rounds", "1", keys=["s"] * R.PHONE_UP + ["", "q"])
+    phone = line(saved["rows"], R.PHONE_UP, "phone")
+    assert code == 0 and (phone["verdict"] == R.DO_NOT) == (not tracks)
+    assert ("too slow in" in out) == said and ("scripts/speed.py" in out) == said
+    assert saved["hands_paused"] == pytest.approx(0.5 if "level 2" in note else 0, abs=0.05)
 
 
 def test_no_app_a_wrong_seat_or_no_camera_is_explained(run, feed):
