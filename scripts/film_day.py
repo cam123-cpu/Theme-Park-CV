@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
+import io
 import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import bench
@@ -224,6 +227,29 @@ def import_commands(day: int, consent_ref: str | None, ride: str, no_phone: bool
     return out
 
 
+def hands_found(commands: list[list[str]]) -> str:
+    """How many hand pictures the phone model gets from these clips. They are cut by themselves, only where the tool sees
+    somebody's hands: a phone clip can give none, and nobody would notice before the training."""
+    listed = bench.REPO / "training" / "data" / "phone_manifest.jsonl"
+    lines = listed.read_text(encoding="utf-8").splitlines() if listed.is_file() else []
+    found = Counter((r.get("clip_id"), r.get("seat_id")) for r in (json.loads(x) for x in lines if x.strip()))
+    total, none = 0, []
+    for command in commands:
+        clip, note = Path(command[2]), read_note(Path(command[command.index("--seats") + 1]))
+        clip_id = hashlib.sha256(clip.read_bytes()).hexdigest()[:10]  # as import_footage.py names a clip
+        seats = {n: found[clip_id, seat] for n, seat in enumerate(note["seats"], 1)}
+        total += sum(seats.values())
+        if clip.stem.endswith("phone"):  # the phone and the no-phone clip: hands are what they are for
+            none += [f"{clip.name}, seat {n}" for n, k in seats.items() if not k and n != note.get(EMPTY)]
+    said = f"Hand pictures for the phone model: {total}."
+    if none:
+        said += ("\nWARNING: no hands were found here, so the phone model learns nothing from it:\n  " + "\n  ".join(none)
+                 + ("\nFilm a phone clip again with a new --setup number: head, shoulders and both hands in the picture." if total
+                    else "\nNot one clip gave any. If it says NO PHONE above, install pose first (it says how) and run this again."
+                    " Otherwise film the phone clips again: head, shoulders and both hands in the picture."))  # fmt: skip
+    return said
+
+
 def import_day(a: argparse.Namespace) -> int:
     try:
         commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone, a.every)
@@ -232,11 +258,15 @@ def import_day(a: argparse.Namespace) -> int:
         return 1
     for n, command in enumerate(commands, 1):
         print(f"{n}/{len(commands)} {Path(command[2]).name}", flush=True)
-        if subprocess.run(command, cwd=bench.REPO).returncode != 0:
+        done = subprocess.run(command, cwd=bench.REPO, stderr=subprocess.PIPE)
+        bench.pass_on(io.BytesIO(done.stderr), sys.stderr.buffer)  # without the hand finder's start-up chatter
+        if done.returncode != 0:
             print("Stopped at this clip. Fix it and run the same command again: nothing is imported twice.", file=sys.stderr)
             return 1
     print(f"Imported {len(commands)} clips into '{SPLIT[a.day]}'. The labels are only suggestions: a person must confirm "
           "every picture with training/label_tool/server.py.")  # fmt: skip
+    if not a.no_phone:
+        print(hands_found(commands))
     return 0
 
 

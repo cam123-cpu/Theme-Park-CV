@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from app.config import load_ride_config
 from app.vision.calibration import CameraCalibration
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "scripts"))  # bench.py imports the scripts next to it
 _spec = importlib.util.spec_from_file_location("ctd_bench", REPO / "scripts" / "bench.py")
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)

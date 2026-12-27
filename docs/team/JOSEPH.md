@@ -125,7 +125,8 @@ It skips a clip when the `..._seats.json` file of its setup is not next to it, a
 setup, copy the file from the shared folder. If the clip was filmed on its own with `record.py`, or with a phone (its seat map
 was drawn by hand and has no date), import it by hand (`docs/OWN_FOOTAGE.md`).
 Those labels are only suggestions. A person must still confirm every picture in the label tool, once for the bar and once for
-the belt. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
+the belt. At the end it says how many hand pictures the phone model gets, and warns when a phone clip gave none: film that
+one again. It takes one picture every 4 seconds, about 1,100 per full day (10 setups, 2 seats). If Cam needs more, run it again
 with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed. The new pictures come from
 every clip that is still in the folder, so a clip of somebody who took back their consent must be deleted first (below).
 

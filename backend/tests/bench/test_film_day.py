@@ -379,7 +379,7 @@ def test_every_clip_gets_the_consent_number_of_its_own_date(folder, monkeypatch,
     commands = film_day.import_commands(3, None, "mock-seat")
     assert len(commands) == 22 and told(commands) == {(first, f"consent-{first}"), (today, f"consent-{today}")}
     ran = []
-    monkeypatch.setattr(film_day.subprocess, "run", lambda c, **k: ran.append(c) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(film_day.subprocess, "run", lambda c, **k: ran.append(c) or SimpleNamespace(returncode=0, stderr=b""))
     assert film_day.main(["import", "--day", "3"]) == 0 and told(ran) == told(commands)
 
     ran.clear()
@@ -390,6 +390,59 @@ def test_every_clip_gets_the_consent_number_of_its_own_date(folder, monkeypatch,
 
     path.unlink()  # one date left: a number of your own is fine
     assert told(film_day.import_commands(3, "consent-7", "mock-seat")) == {(today, "consent-7")}
+
+
+def day_with_hands(monkeypatch, tmp_path, rows, empty=None):
+    """Imports a filmed day with a pretend import tool that leaves these hand pictures: (clip, seat, how many)."""
+    answers(monkeypatch, "" if empty is None else str(empty))
+    film(1)
+    monkeypatch.setattr(film_day.bench, "REPO", tmp_path / "repo")
+    listed = tmp_path / "repo" / "training" / "data" / "phone_manifest.jsonl"
+    listed.parent.mkdir(parents=True)
+    lines = ['{"id": "a public picture"}', ""]
+    for shot, seat, n in rows:
+        mp4 = film_day.record.FOLDER / f"day1_setup01_{shot}.mp4"
+        lines += [json.dumps({"clip_id": hashlib.sha256(mp4.read_bytes()).hexdigest()[:10], "seat_id": seat})] * n
+    listed.write_text("\n".join(lines), encoding="utf-8")
+    noise = b"WARNING: [model_load.cc:462] Sparsity tensors may not yet be fully supported.\nWARNING: seats are small\n"
+    monkeypatch.setattr(film_day.subprocess, "run", lambda c, **k: SimpleNamespace(returncode=0, stderr=noise))
+
+
+ALL_HANDS = [(shot, seat, 3) for shot in ("phone", "no-phone") for seat in ("BENCH-S1", "BENCH-S2")]
+
+
+def test_the_import_counts_the_hand_pictures_and_hides_only_the_chatter(folder, monkeypatch, tmp_path, capsys):
+    day_with_hands(monkeypatch, tmp_path, [*ALL_HANDS, ("mixed", "BENCH-S1", 2)])
+    assert film_day.main(["import", "--day", "1"]) == 0
+    said = capsys.readouterr()
+    assert "Hand pictures for the phone model: 14." in said.out and "WARNING" not in said.out
+    assert "Sparsity" not in said.err and said.err.count("seats are small") == 11  # what a person must read stays
+
+
+def test_a_phone_clip_without_hands_is_named_with_its_seat(folder, monkeypatch, tmp_path, capsys):
+    """The import said "Imported 24 clips" when the phone clips had given nothing: a lost filming day."""
+    day_with_hands(monkeypatch, tmp_path, [r for r in ALL_HANDS if r[:2] != ("phone", "BENCH-S2")])
+    assert film_day.main(["import", "--day", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "Hand pictures for the phone model: 9." in out and "new --setup number" in out
+    assert re.findall(r"^  (.*)$", out.split("WARNING")[1], re.M) == ["day1_setup01_phone.mp4, seat 2"]
+
+
+def test_no_hands_at_all_points_to_a_missing_pose_model_first(folder, monkeypatch, tmp_path, capsys):
+    day_with_hands(monkeypatch, tmp_path, [])
+    assert film_day.main(["import", "--day", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "model: 0." in out and "install pose first" in out and "new --setup number" not in out
+    assert out.count("phone.mp4, seat") == 4
+    assert film_day.main(["import", "--day", "1", "--no-phone"]) == 0  # skipped on purpose: nothing to say
+    assert "Hand pictures" not in capsys.readouterr().out
+
+
+def test_an_empty_seat_needs_no_hands(folder, monkeypatch, tmp_path, capsys):
+    day_with_hands(monkeypatch, tmp_path, [r for r in ALL_HANDS if r[1] == "BENCH-S1"], empty=2)
+    assert film_day.main(["import", "--day", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "model: 6." in out and "WARNING" not in out
 
 
 def test_phone_pictures_are_on_unless_switched_off(folder, monkeypatch):
