@@ -17,6 +17,9 @@ each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the
 port, add `--port` and its number.
 **Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
 
+**Showing it to people?** Press **Big picture**, next to the yellow banner. The picture and the two seats get larger, and the
+station's own list makes room for them. How many things are still open stays on the screen. Press **Normal view** for the list.
+
 **Film a backup clip, in case the webcam fails.** Do it after the last good rehearsal, with the same chairs, seats and light.
 Stop the demo (only one program can use the webcam), then do rows 2 to 7 in front of the camera:
 ```bash
@@ -43,7 +46,7 @@ it too.
 | 3 | Bar up, then halfway | Bar up, Bar halfway | "It spots a bar that is not down." |
 | 4 | Bar down | Bar looks down | "It says *looks* down. The operator and the ride's own sensors still decide." |
 | 5 | Belt off, then on | Belt off, Belt looks buckled | "Same for the belt." |
-| 6 | Hold up a phone, then put it away | Phone in hand, Phone seen or Maybe a phone, then No phone detected | "Loose items matter on a ride." |
+| 6 | Hold up a phone, then put it away | Phone in hand, Phone seen, Phone seen a moment ago or Maybe a phone, then No phone detected | "Loose items matter on a ride." |
 | 7 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
 | 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
 

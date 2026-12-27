@@ -10,6 +10,7 @@ import {
   articleClassLabel,
   articleWhere,
   humanizeText,
+  seatWords,
   isInTransit,
   isTrainAway,
 } from "../lib/status";
@@ -59,12 +60,14 @@ function ArticleActions({
   article,
   blocked,
   busy,
+  words,
   onAct,
   onFalseDetection,
 }: {
   article: LooseArticleTrack;
   blocked: string | null;
   busy: boolean;
+  words(text: string): string;
   onAct(type: "GUEST_SECURED_ITEM" | "OPERATOR_REMOVED_ITEM"): void;
   onFalseDetection(): void;
 }) {
@@ -92,7 +95,7 @@ function ArticleActions({
           {articleClassLabel(article.article_class)} ·{" "}
           {isInTransit(article) ? <strong className="txt-warn">IN TRANSIT</strong> : articleWhere(article)}
           {" · "}
-          {article.seat_id ?? (article.candidate_seats.join(" / ") || "no seat")}
+          {words(article.seat_id ?? (article.candidate_seats.join(" / ") || "no seat"))}
         </span>
         <span className={`mini-status tone-${sm.tone}`}>
           <Icon name={sm.icon} size={11} /> {sm.label}
@@ -226,6 +229,7 @@ export function AttentionPanel() {
   const overrideTarget = unknownChecks.find((c) => c.check_id === overrideId) ?? unknownChecks[0] ?? null;
   const overrideFeedback = feedback && feedback.label === "Override" ? feedback : null;
   const checkById = new Map(snapshot.checks.map((c) => [c.check_id, c]));
+  const words = (text: string) => seatWords(humanizeText(text), snapshot.seats);
   const selectedCheck = sel?.checkId ?? (sel?.kind === "check" ? sel.id : null);
 
   const articleActions = article ? (
@@ -233,6 +237,7 @@ export function AttentionPanel() {
       article={article}
       blocked={blocked}
       busy={busy !== null}
+      words={(text) => seatWords(text, snapshot.seats)}
       onAct={(t) => void act(t, article.track_id)}
       onFalseDetection={() => setModal({ kind: "false-detection", track: article })}
     />
@@ -282,7 +287,7 @@ export function AttentionPanel() {
                             <Icon name={meta.icon} size={13} strokeWidth={2.4} />
                             {meta.label}
                           </span>
-                          <span className="reason-title">{humanizeText(r.title)}</span>
+                          <span className="reason-title">{words(r.title)}</span>
                           <span className="reason-rank tnum">#{r.rank}</span>
                         </>
                       ) : (
@@ -294,9 +299,9 @@ export function AttentionPanel() {
                             </span>
                             <span className="reason-rank tnum">#{r.rank}</span>
                           </span>
-                          <span className="reason-title">{humanizeText(r.title)}</span>
+                          <span className="reason-title">{words(r.title)}</span>
                           <span className="reason-action">
-                            <Icon name="arrow" size={12} /> {humanizeText(r.recommended_action)}
+                            <Icon name="arrow" size={12} /> {words(r.recommended_action)}
                           </span>
                           <span className="reason-src tnum" title={src.description}>
                             {src.label.toLowerCase()} · conf {formatConf(r.confidence)}
@@ -415,7 +420,7 @@ export function AttentionPanel() {
         <ReasonModal
           variant="false-detection"
           title="Confirm false detection"
-          subject={`${modal.track.track_id} — ${modal.track.article_class} at ${modal.track.seat_id ?? "no seat"} (conf ${formatConf(modal.track.confidence)})`}
+          subject={`${modal.track.track_id} — ${modal.track.article_class} at ${seatWords(modal.track.seat_id ?? "no seat", snapshot.seats)} (conf ${formatConf(modal.track.confidence)})`}
           confirmLabel="Confirm false detection"
           onClose={() => setModal(null)}
           onSubmit={(reason) => act("FALSE_DETECTION_CONFIRMED", modal.track.track_id, reason)}

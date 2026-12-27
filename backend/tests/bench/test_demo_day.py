@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -172,6 +173,22 @@ def test_the_other_things_to_do(day, capsys, monkeypatch):
     assert [any(word in t for t in todo) for word in ("screen is not built", "no backup clip", "DID NOT LOAD")] == [True] * 3
     (day / "footage" / "backup.mp4").write_bytes(b"not a clip")
     assert any("cannot be played" in t for t in check(capsys)[1])
+
+
+def test_little_disk_space_is_something_to_do(day, capsys, monkeypatch):
+    rehearsal(day)
+    asked = []
+    usage = lambda free: lambda folder: asked.append(Path(folder)) or shutil._ntuple_diskusage(10**12, 0, free)  # noqa: E731
+    monkeypatch.setattr(bench.shutil, "disk_usage", usage(80 * 10**9))
+    assert demo_day.main() == 0
+    assert "OK     80.0 GB of disk space left." in capsys.readouterr().out
+    monkeypatch.setattr(bench.shutil, "disk_usage", usage(int(1.2 * 10**9)))
+    assert demo_day.main() == 1
+    assert "TO DO  Only 1.2 GB of disk space left. When the disk is full the demo stops checking" in capsys.readouterr().out
+    # The disk of the event log counts, and that folder may not exist yet.
+    monkeypatch.setenv("CTD_DB_PATH", str(day / "not" / "there" / "ctd.sqlite3"))
+    bench.disk_space()
+    assert set(asked) == {day}
 
 
 def test_a_backup_clip_without_its_own_seats_is_filmed_again(day, capsys):

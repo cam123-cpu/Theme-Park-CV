@@ -39,6 +39,7 @@ from rehearse import (
     NO_PHONE,
     NOT_LOADED,
     NOT_SURE,
+    PHONE_JUST,
     PHONE_SEEN,
 )
 
@@ -70,7 +71,7 @@ BELT_IS = {
     "on": Truth("Belt on", "belt", BUCKLED, set()),
     "covered": Truth("Belt hidden", "belt", {BELT["NOT_VISIBLE"], NOT_SURE}, BUCKLED),
 }
-PHONE = Truth("Phone in hand", "phone", {IN_HAND, PHONE_SEEN, MAYBE_PHONE}, {NO_PHONE})
+PHONE = Truth("Phone in hand", "phone", {IN_HAND, PHONE_SEEN, PHONE_JUST, MAYBE_PHONE}, {NO_PHONE})
 HANDS_EMPTY = Truth("No phone", "phone", {NO_PHONE}, set())
 IN_ORDER = [t.words for t in (SOMEBODY, EMPTY_CHAIR, *BAR_IS.values(), *BELT_IS.values(), PHONE, HANDS_EMPTY)]
 

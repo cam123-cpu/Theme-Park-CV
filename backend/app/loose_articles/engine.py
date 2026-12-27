@@ -744,7 +744,7 @@ class LooseArticleEngineImpl:
             f"Operator confirmed false detection ('{st.false_reason}') at t={st.false_at:.1f}; "
             f"original evidence retained (first seen t={tr.first_seen:.1f}, "
             f"{tr.persistence_frames - st.suppressed_detections} frames before confirmation, "
-            f"peak confidence {st.peak_conf:.2f}, {len(tr.history)} transitions); "
+            f"peak confidence {st.peak_conf:.2f}, {st.transitions} transitions); "
             f"{st.suppressed_detections} further detections suppressed"
         )
 

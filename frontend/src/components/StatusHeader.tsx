@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useApp, useAppState } from "../lib/AppContext";
 import type { StationSnapshot } from "../lib/contracts";
 import { selectionForReason } from "../lib/highlight";
-import { DECISION_META, STATION_STATE_META, humanizeText } from "../lib/status";
+import { DECISION_META, STATION_STATE_META, humanizeText, seatWords } from "../lib/status";
 import { Icon } from "./Icon";
 import { useOperatorActions } from "./useActions";
 import { useNewHold } from "./useHoldPulse";
@@ -65,7 +65,7 @@ export function StateBlock({
           </div>
         )}
       </div>
-      <p className="state-reason">{humanizeText(snapshot.state_reason)}</p>
+      <p className="state-reason">{seatWords(humanizeText(snapshot.state_reason), snapshot.seats)}</p>
       <div className="state-meta tnum">
         <span>
           Decision <strong>{d.label}</strong>

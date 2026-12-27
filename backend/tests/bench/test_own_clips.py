@@ -71,6 +71,7 @@ def test_a_clip_plays_with_the_seats_of_its_filming_setup_and_without_the_webcam
     assert play("--clip", "day2_setup01_mixed") == 1  # the pretend app stops at once
     assert left_edge(clips) == 40
     assert clips.started["CTD_SAMPLE_DATA_DIR"] == str(clips.footage) and clips.started["CTD_ALLOW_WEBCAM"] == "0"
+    assert clips.started["CTD_PLAIN_PICTURE"] == "1"  # "Seat 1" on the picture, and no technical lines
     out = capsys.readouterr().out
     assert "Seats: day2_setup01_seats.json." in out
     assert "This is a recording" in out and "not shown in public" in out

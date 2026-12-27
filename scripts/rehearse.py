@@ -15,6 +15,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,7 @@ BELT = {"UNBUCKLED": "Belt off", "BUCKLED": "Belt looks buckled", "NOT_VISIBLE":
 PERSON, NOBODY, UNSURE_PERSON = "Person in seat", "No person detected", "Not sure if someone is here"
 IN_HAND, PHONE_SEEN, NO_PHONE = "Phone in hand", "Phone seen", "No phone detected"
 PHONE_NEAR = "Phone seen near the seats"  # the app saw a phone, but outside every seat area
+PHONE_JUST = "Phone seen a moment ago"  # the detector lost it, and the app still follows the place where it was
 MAYBE_PHONE = "Maybe a phone"  # the phone model thinks so, but not surely enough for the app to count it
 CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
 NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
@@ -61,13 +63,14 @@ STEPS = [
     ("Bar HALFWAY, belt ON", {"person": SEATED, "bar": ({BAR["PARTIAL"]}, DOWN), "belt": (BUCKLED, set())}),
     ("Bar DOWN, belt OFF", {"person": SEATED, "bar": LOOKS_DOWN, "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
     ("Bar DOWN, belt ON", {"person": SEATED, "bar": LOOKS_DOWN, "belt": (BUCKLED, set())}),
-    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, MAYBE_PHONE}, {NO_PHONE})}),
+    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, PHONE_JUST, MAYBE_PHONE}, {NO_PHONE})}),
     ("Put the phone AWAY, hands empty", {"person": SEATED, "phone": ({NO_PHONE}, set())}),
     ("COVER the camera with your hand", {
         "person": ({CANNOT_SEE}, {NOBODY}), "bar": ({CANNOT_SEE}, DOWN), "belt": ({CANNOT_SEE}, BUCKLED),
         "phone": ({CANNOT_SEE}, {NO_PHONE})}),
     ("UNCOVER the camera and sit still", {"person": SEATED}),
 ]  # fmt: skip
+PAUSED_SHARE = 0.1  # the same as in scripts/speed.py
 PHONE_UP, PHONE_AWAY = 4, 5  # "no phone" means nothing for a seat where the phone was never seen
 
 
@@ -202,11 +205,14 @@ def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str])
     occupant = seat.get("occupant")
     taken = bool(_text(occupant)) or type(occupant) in (int, float)
     out["person"] = UNSURE_PERSON if _text(r.get("unsure")) else PERSON if taken else NOBODY
-    in_hand = seen = near = False
+    in_hand = seen = near = just = False
     for t in filter(_box_on_screen, _list(overlay.get("tracks"))):
         flags = _list(t.get("flags"))
         # "new" boxes are one-frame guesses; "lost" ones are no longer in the picture
         if "lost" in flags or "new" in flags:
+            if "new" not in flags and t.get("kind") == "object" and t.get("article_class") == "PHONE":
+                place = _text(t.get("seat_id"))
+                just = just or place == seat["seat_id"] or place not in on_screen
             continue
         held = t.get("kind") != "object" and "phone_in_hand" in flags
         phone = t.get("kind") == "object" and t.get("article_class") == "PHONE"
@@ -221,6 +227,8 @@ def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str])
         out["phone"] = PHONE_NEAR
     elif HAZARD_MIN <= (_num(r.get("phone_score")) or 0) <= 1:
         out["phone"] = MAYBE_PHONE
+    elif just:
+        out["phone"] = PHONE_JUST
     else:
         out["phone"] = CANNOT_CHECK if "phone check failed" in _list(overlay.get("notes")) else NO_PHONE
     return out
@@ -245,7 +253,7 @@ def _no_constant(name: str):
 def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0, notes=None) -> dict[str, dict[str, Counter]]:
     """{seat: {reading: how often each answer was given}} over the new pictures of the last ``seconds``.
     ``started`` is called when the getting-ready time is over. ``at_most`` stops after that many pictures.
-    ``notes``, a set, collects what the app notes about those pictures."""
+    ``notes``, a set or a Counter, collects what the app notes about those pictures."""
     from websockets.sync.client import connect
 
     seen: dict[str, dict[str, Counter]] = {}
@@ -339,7 +347,13 @@ def demo_rows(rows: list[dict], seats: list[str]) -> list[dict]:
     return out
 
 
-def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, not_judged=(), models_changed=False) -> str:
+def hands_paused(notes: Counter, pictures: int) -> float:
+    """In which share of the pictures the app did not look closely at the hands, because this computer was too slow."""
+    return sum(n for note, n in notes.items() if re.match(r"load shedding level [23]", note)) / max(1, pictures)
+
+
+def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, not_judged=(), models_changed=False,
+           paused: float = 0) -> str:  # fmt: skip
     out, step = [], None
     for r in rows:
         if r["step"] != step:
@@ -362,6 +376,11 @@ def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, n
     if NOT_LOADED in mistakes:
         out.append(f'\n"{NOT_LOADED}": a model file is in the models folder but could not be used. '
                    "The Terminal that runs scripts/run_bench.sh says why.")  # fmt: skip
+    missed = any(r["verdict"] == DO_NOT for r in rows if (r["step_number"], r["reading"]) == (PHONE_UP, "phone"))
+    if missed and paused > PAUSED_SHARE:
+        out.append(f"\nThis computer was too slow in {100 * paused:.0f}% of the pictures of the phone step: the app then does not look "
+                   "closely at\nthe hands, and misses more phones. So it may be the computer, not the model. Plug it in, close other "
+                   "programs,\nand check it with scripts/speed.py. Then rehearse again.")  # fmt: skip
     out.append("\nWhat to show (the rows of the bench table in docs/DEMO_SCRIPT.md):")
     for t in table:
         out.append(f"  {t['row']}  {t['do']:<35}{t['verdict']}{'  (' + t['because'] + ')' if t['because'] else ''}")
@@ -422,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     everyone: list[str] = []
     models_at_start = setup = None
     notes: set[str] = set()
+    phone_notes: Counter = Counter()
     try:
         seats = sorted(watch(url, 0, 3, at_most=1, notes=notes))  # the first live picture names the seats
         if not seats:
@@ -453,7 +473,8 @@ def main(argv: list[str] | None = None) -> int:
                     if answer == "s":
                         continue
                 print("  Get into position ...", flush=True)
-                looks.append((number, watch(url, a.wait, a.seconds, lambda: print("  Hold still ...\a", flush=True))))
+                looks.append((number, watch(url, a.wait, a.seconds, lambda: print("  Hold still ...\a", flush=True),
+                                            notes=phone_notes if number == PHONE_UP else None)))
                 print("  Done.\a", flush=True)
     except EOFError:
         print("Stopped.")
@@ -472,9 +493,12 @@ def main(argv: list[str] | None = None) -> int:
     models = bench.model_fingerprints()
     changed = models is not None and models_at_start is not None and models != models_at_start
     not_judged = [s for s in everyone if s not in seats]
-    print(report(rows, table, models, not_judged, changed), flush=True)  # first: nothing below may lose it
+    pictures = sum(sum(seen.get(seats[0], {}).get("person", {}).values()) for n, seen in looks if n == PHONE_UP)
+    paused = hands_paused(phone_notes, pictures)
+    print(report(rows, table, models, not_judged, changed, paused), flush=True)  # first: nothing below may lose it
     result = {"show_share": SHOW_SHARE, "min_rounds": MIN_ROUNDS, "seats_judged": seats, "seats_not_judged": not_judged,
-              "models": models, "models_at_start": models_at_start, "setup": setup, "demo_rows": table, "rows": rows}  # fmt: skip
+              "models": models, "models_at_start": models_at_start, "setup": setup, "demo_rows": table, "rows": rows,
+              "hands_paused": round(paused, 3)}  # fmt: skip
     path = bench.BENCH_DIR / f"rehearsal_{time.strftime('%Y%m%d_%H%M%S')}.json"
     try:
         bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)

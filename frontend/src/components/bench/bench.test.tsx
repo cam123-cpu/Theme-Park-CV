@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readySnapshot } from "../../fixtures/snapshots";
 import type { StationSnapshot } from "../../lib/contracts";
@@ -6,7 +6,7 @@ import { VisionStore, normalizeOverlay } from "../../lib/vision";
 import { makeStore, renderApp } from "../../test/helpers";
 import { StationView } from "../StationView";
 import { BENCH_BANNER, BenchView, shownScore } from "./BenchView";
-import { CLEAR_MS, beltReading, holdBlocked, personText, phoneReading, restraintReading } from "./readings";
+import { CLEAR_MS, beltReading, holdBlocked, personText, phoneReading, restraintReading, seatName } from "./readings";
 
 const poly = [[0, 0], [10, 0], [10, 10]];
 function overlay(readings: unknown, tracks: unknown[] = [], pose: string | null = "mediapipe", seats = ["A"]) {
@@ -120,9 +120,20 @@ describe("bench readings", () => {
     expect(two([loose, phone])).toEqual(["Phone seen", near]);
     expect(two([{ ...rider, seat_id: null }])).toEqual([near, near]); // a hand with a phone, in no seat area
     expect(at([{ ...phone, seat_id: "B" }]).text).toBe(near); // seat B is not on this screen
-    expect(at([{ ...loose, flags: ["lost"] }]).text).toBe("No phone detected");
+    // Lost, but the app still follows the place where it was: not "no phone", and not a phone that is there now.
+    const gone = { ...phone, flags: ["lost"] };
+    const ago = "Phone seen a moment ago";
+    const note = "the app has lost sight of it";
+    expect(at([gone])).toEqual({ text: ago, tone: "alert", score: null, note });
+    expect(two([gone])).toEqual([ago, "No phone detected"]);
+    expect(two([{ ...gone, seat_id: null }])).toEqual([ago, ago]); // it was in no seat area
+    expect(at([{ ...gone, seat_id: "B" }]).text).toBe(ago); // seat B is not on this screen
+    expect(at([gone, { ...phone, track_id: "O-2" }]).text).toBe("Phone seen"); // seen now wins
+    expect(at([gone, { ...loose, track_id: "O-2" }]).text).toBe(near);
+    expect(at([{ ...gone, flags: ["new", "lost"] }]).text).toBe("No phone detected"); // it was only a guess
+    expect(at([{ ...gone, article_class: "BAG" }]).text).toBe("No phone detected");
+    expect(at([{ ...rider, flags: ["phone_in_hand", "lost"] }]).text).toBe("No phone detected");
     expect(at([{ ...loose, flags: ["new"] }]).text).toBe("No phone detected");
-    expect(at([{ ...phone, flags: ["lost"] }]).text).toBe("No phone detected");
     expect(at([{ ...phone, flags: ["new"] }]).text).toBe("No phone detected");
     expect(at([], null).note).toContain("pose model not installed");
     const slow = { ...overlay(undefined), notes: ["load shedding level 2/3 (processing 300 ms/frame): x"] };
@@ -132,6 +143,8 @@ describe("bench readings", () => {
     expect(phoneReading(off.seats[0], off).text).toBe("Can't check");
     const failed = { ...overlay({}), notes: ["phone check failed"] };
     expect(phoneReading(failed.seats[0], failed).text).toBe("Can't check");
+    const failedAfter = { ...overlay({}, [gone]), notes: ["phone check failed"] };
+    expect(phoneReading(failedAfter.seats[0], failedAfter).text).toBe(ago);
     const seen = { ...overlay({}, [phone]), notes: ["phone check failed"] };
     expect(phoneReading(seen.seats[0], seen).text).toBe("Phone seen"); // a phone that was seen still counts
   });
@@ -148,6 +161,8 @@ describe("bench readings", () => {
     expect(at(own(0.85, "passed"))).toEqual({ ...maybe, note: "not sure enough to count as a phone" });
     const none = { text: "No phone detected", tone: "none", score: null, note: undefined };
     expect(at(own(0.4999))).toEqual(none);
+    expect(at(own(0.85), [{ ...phone, flags: ["lost"] }])).toEqual(maybe); // what it thinks now comes first
+    expect(at(own(0.4999), [{ ...phone, flags: ["lost"] }]).text).toBe("Phone seen a moment ago");
     // no score: the phone model has not seen this person's hands, so only the general detector was looking
     const unseen = { ...none, note: "hands not seen: only the general detector is looking" };
     for (const nothing of [null, 7, Number.NaN]) expect(at(own(nothing))).toEqual(unseen);
@@ -254,6 +269,41 @@ describe("bench screen", () => {
     push(o);
     return push;
   }
+
+  it("Big picture: off until pressed, counts what the hidden list holds, and stays on after a reload", () => {
+    window.sessionStorage.clear();
+    const reason = (check_id: string) => ({ ...readySnapshot, check_id }) as unknown;
+    const reasons = (n: number) =>
+      ({ blocking_reasons: Array.from({ length: n }, (_, i) => reason(`c${i}`)) }) as Partial<StationSnapshot>;
+    const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    const isBig = () => document.querySelector(".bench-big") !== null; // styles.css hides the list for this class
+    show(overlay({}), reasons(3));
+    expect(isBig()).toBe(false);
+    expect(screen.queryByText(/attention at this station/)).toBeNull();
+    press("Big picture");
+    expect(isBig()).toBe(true);
+    expect(screen.getByText(/^3 things need attention at this station/)).toBeInTheDocument();
+    expect(screen.getByText(BENCH_BANNER)).toBeInTheDocument();
+    cleanup(); // a reload of the page
+    show(overlay({}), reasons(1));
+    expect(isBig()).toBe(true);
+    expect(screen.getByText(/^1 thing needs attention/)).toBeInTheDocument();
+    press("Normal view");
+    expect(isBig()).toBe(false);
+    cleanup();
+    show(overlay({}), reasons(1));
+    expect(isBig()).toBe(false);
+  });
+
+  it("calls the seats Seat 1 and Seat 2, like the picture and the filming tool, with the id next to it", () => {
+    const names = ["C1-R1-S1", "C1-R1-S12", "C2-R1-S1", "C1-R2-S1", "C1-R1-S", "A"].map(seatName);
+    expect(names).toEqual(["Seat 1", "Seat 12", "Seat C2-R1-S1", "Seat C1-R2-S1", "Seat C1-R1-S", "Seat A"]);
+    show(overlay({ restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" }, [], "mediapipe", ["C1-R1-S1", "C1-R1-S2"]));
+    for (const n of [1, 2]) {
+      const seat = screen.getByRole("region", { name: `Seat ${n}` });
+      expect(within(seat).getByText(`C1-R1-S${n}`)).toBeInTheDocument();
+    }
+  });
 
   it("shows a raw score as a score, not as a percent, and never rounds it up", () => {
     const shown = ["0.996", "1", "0.29", "0.58", "0", "0.6"].map((n) => shownScore(Number(n)));

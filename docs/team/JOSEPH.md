@@ -85,6 +85,13 @@ hand, the screen showed the phone in 52% of looks instead of 4%. That is one cli
 says **FAULT, Camera fault**, first check that the camera is plugged in. If it is, your computer is too slow for it: run
 without `--better-phones`.
 
+**Is your computer fast enough?** Keep the demo running, let two people sit down, and run this in a second Terminal window:
+```bash
+.venv/bin/python scripts/speed.py
+```
+After 15 seconds it says FAST ENOUGH, ONLY JUST or TOO SLOW, and what to do. Do it once without `--better-phones` and once
+with it.
+
 ### Filming with the demo's webcam
 Best training pictures come from the camera and seat map the demo itself uses. Stop the demo, then for each clip:
 ```bash
@@ -116,6 +123,10 @@ Without that answer the clip check in Step 4 calls the empty chair a mistake. Wr
 **Why the 2 covered clips:** the AI must also see laps where nobody can see the belt or the bar. Without such pictures
 nobody knows what it says then, and Cam's belt gate (pull requests 35 to 38) gives a model no threshold when the test day
 has none. Bring a jacket or hoodie and a bag to every filming day.
+
+After the phone clip and the no-phone clip it looks for the hands, which takes a few seconds, and says in how many pictures
+it found them for each seat. If it prints **WARNING**, press `r` and film the clip again with head, shoulders and both hands
+in the picture. The phone model learns only from pictures of hands, and at the import it is too late: everybody has gone home.
 
 Ryan then imports the whole day with the right labels filled in, on the computer that has the clips:
 ```bash
@@ -191,7 +202,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 ```
    It says in one screen which rows to show, which to leave out, and what is still to do. It compares the demo with the one
    you rehearsed. If a model, the seat map, the camera or the app has changed since, it says which, and asks you to rehearse
-   again. It also looks for the backup clip. It changes nothing, so run it as often as you like.
+   again. It also looks for the backup clip and for free disk space. It changes nothing, so run it as often as you like.
 
 ## If something goes wrong
 
@@ -201,6 +212,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Port 8000 is busy" | Close the other copy, or add the `--port` number it suggests |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
 | "two seats cover the same place" | Both boxes are on one chair. Do Step 2 again and draw one box around each chair |
+| "The computer's disk is full", or a warning about disk space at the start | Free up some space, 5 GB or more. The checks come back by themselves. Pictures of old demos: stop the demo, then `python3 scripts/delete_pictures.py` |
 | The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The filming tools then film that camera too. Draw the seats again |
 | Filming says "you are filming camera 0, but the demo last used camera 1" | You gave `--camera` yourself. Leave it out to film the demo's camera |
 | "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, look at Terminal: see the next two rows |
@@ -212,6 +224,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
 | "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" or "phone model did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
+| "Phone seen a moment ago" | The app saw a phone and lost sight of it, which happens often while it is still in the hand. It stays for up to a few seconds: the slower the computer, the longer. Hold the phone still, with the screen to the camera |
 | "Maybe a phone" | Cam's phone model thinks it sees one, but is not sure enough for the app to count it (a new model needs 90%). With a phone in the hand: hold it higher and closer, with more light. Without one: a false alarm, tell Cam |
 | "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
 | "No phone detected" with "hands not seen" or "not all hands seen" | A hand is hidden, for example behind the bar or under a jacket, so Cam's phone model could not look at it. It also counts everybody else with a hand in this seat, like a helper or the rider next to it. Show both hands, or let the helper step back |

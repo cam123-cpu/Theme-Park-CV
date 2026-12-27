@@ -37,7 +37,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -159,15 +159,20 @@ class PipelineSettings:
     # Load shedding (stay real-time instead of falling behind): when the smoothed per-frame
     # processing time exceeds shed_high_frac of the frame period (1 / max_process_fps), the
     # optional work is dropped step by step (level 1: no tiled pass, 1 wrist crop; 2: no
-    # wrist crops, pose 1 crop; 3: pose every other frame); it is restored below shed_low_frac.
+    # wrist crops, pose 1 crop; 3: pose every other frame); it is restored below shed_low_frac. That must not be
+    # much lower: at 0.5, one busy moment ended the look at the hands for good on a computer that had time for it.
     # Detection, tracking, seats, blur and the observation are never shed. If even level 3 is
     # too slow the camera health says "processing too slow" (and the freshness rule FAULTs).
     load_shedding: bool = True
     shed_high_frac: float = 0.85
-    shed_low_frac: float = 0.5
+    shed_low_frac: float = 0.7
+    shed_retry_frames: int = 20  # doubled, up to 8 times this, while the restored work turns out not to fit
     shed_target_fps: float = 10.0  # budget = 1 / min(max_process_fps, this)
     open_timeout_s: float = 5.0
     jpeg_quality: int = 75
+    # The bench demo's picture is for an audience: "Seat 1" at the chairs and no technical lines over the people.
+    # Warnings stay on it, and the readings, ids and states are on the screen next to it. Display only.
+    plain_picture: bool = field(default_factory=lambda: os.environ.get("CTD_PLAIN_PICTURE") == "1")
     occlusion_block_px: int = 10
     occlusion_std_threshold: float = 2.0
     # Raw person detections at or above this score are blurred (privacy only; never tracked).
@@ -233,6 +238,12 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
         return np.zeros((1, 1), bool)
     g = gray_small[: gh * block, : gw * block].astype(np.float32).reshape(gh, block, gw, block)
     return g.std(axis=(1, 3)) < std_threshold
+
+
+def bench_seat_name(seat_id: str) -> str:
+    """ "Seat 1" for C1-R1-S1: the words of the filming tool and of the bench screen (seatName in readings.ts)."""
+    number = seat_id.removeprefix("C1-R1-S")
+    return f"Seat {number}" if number != seat_id and number.isdigit() else f"Seat {seat_id}"
 
 
 def fit_width(frame: np.ndarray, max_width: int) -> np.ndarray:
@@ -663,6 +674,8 @@ class VideoSource:
         self.shed_level = 0
         self._proc_ema: float | None = None
         self._shed_changed_fid = 0
+        self._shed_restored = False  # was the last change a step back up?
+        self._shed_wait = self.settings.shed_retry_frames
         self._pose_call_ema = 0.0
         self._hand_call_ema = 0.0
         self._calib: CameraCalibration | None = None
@@ -1213,6 +1226,8 @@ class VideoSource:
             f"light {light:.2f} | occlusion {global_occ:.2f} | {'CHECKING' if self._loading_complete else 'LOADING'}",
             "train: not observed by this camera (UNKNOWN)",
         ]
+        if s.plain_picture:
+            hud = hud[:1] if not model_ok else []
         if calib_mismatch:
             hud.append("CALIBRATION MISMATCH - seats unverifiable")
         try:
@@ -1220,6 +1235,7 @@ class VideoSource:
                 frame, calib, boxes, seat_states=seat_states, hud_lines=hud,
                 face_blur=face_blur, quality=s.jpeg_quality,
                 blur_boxes=blur_boxes, full_frame_privacy=full_frame_privacy, privacy=privacy,
+                seat_tags={sid: bench_seat_name(sid) for sid in self.camera.seat_regions} if s.plain_picture else None,
             )  # fmt: skip
         except Exception as e:  # pragma: no cover - annotation must never take the pipeline down
             log.warning("annotation failed: %s", e)
@@ -1255,11 +1271,13 @@ class VideoSource:
         period = self._frame_budget_ms()
         since = fid - self._shed_changed_fid
         if self._proc_ema > s.shed_high_frac * period and self.shed_level < 3 and since >= 3:
+            did_not_fit = self._shed_restored and since < 2 * s.shed_retry_frames
+            self._shed_wait = min(2 * self._shed_wait, 8 * s.shed_retry_frames) if did_not_fit else s.shed_retry_frames
             self.shed_level += 1
-            self._shed_changed_fid = fid
-        elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= 20:
+            self._shed_changed_fid, self._shed_restored = fid, False
+        elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= self._shed_wait:
             self.shed_level -= 1
-            self._shed_changed_fid = fid
+            self._shed_changed_fid, self._shed_restored = fid, True
 
     def _frame_budget_ms(self) -> float:
         """Per-frame time budget: the processing period, but never shorter than 1 / shed_target_fps."""

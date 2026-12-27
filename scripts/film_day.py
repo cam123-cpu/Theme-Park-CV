@@ -46,6 +46,7 @@ SHOTS = {
     "bar-down_belt-covered": "Bar DOWN and in view. Belt HIDDEN: pull a jacket or hoodie over the whole belt, strap and buckle",
     "lap-covered": "Lap HIDDEN: lay a jacket or a bag over the lap, so that it covers the bar and the whole belt",
 }
+HANDS_WAIT_S = 60  # the hand finder needs a few seconds; nobody should wait longer between two clips
 EMPTY = "empty_seat"  # in the note of a setup: the seat (1 or 2) without a rider, or null
 CLIP = re.compile(
     r"day([1-3])_setup(\d+)_(?:bar-(up|halfway|down)_belt-(off|on|covered)|(lap-covered)|phone|no-phone|mixed)"
@@ -112,6 +113,30 @@ def start_setup(day: int, setup: int, today: str, camera_fits=lambda: None, empt
     return note[EMPTY]
 
 
+def hands_line(clip: Path, empty: int | None) -> str:
+    """What to say about the hands in a clip that was just filmed. The phone model learns only from hand pictures, and
+    the import is too late to notice: then everybody has gone home. It never stops the filming, whatever goes wrong."""
+    m = CLIP.fullmatch(clip.stem)
+    tool = [sys.executable, str(bench.REPO / "scripts" / "hands_in_clip.py"), str(clip), str(seats_path(int(m[1]), int(m[2])))]
+    print("Looking for the hands in this clip ...", flush=True)
+    try:
+        done = subprocess.run(tool, cwd=bench.REPO, capture_output=True, timeout=HANDS_WAIT_S)
+        said = json.loads(done.stdout.splitlines()[-1])
+        if "error" in said:
+            return f"The hands were not checked: {said['error']}. Look at the clip yourself."
+        looks, counts = said["looks"], list(said["seats"].values())
+    except subprocess.TimeoutExpired:
+        return "The hands were not checked: it took too long. Look at the clip yourself."
+    except (OSError, ValueError, IndexError, KeyError, TypeError, AttributeError):
+        return "The hands were not checked: the hand finder stopped. Look at the clip yourself."
+    seats = [(n, k) for n, k in enumerate(counts, 1) if n != empty]
+    line = "Hands seen: " + ", ".join(f"seat {n} in {k} of {looks} pictures" for n, k in seats) + "."
+    if few := [str(n) for n, k in seats if 2 * k < looks]:
+        line = (f"WARNING: {line}\nThat is too few for seat {' and '.join(few)}: the phone model learns nothing without hands. "
+                "Film it again (r) with head, shoulders and both hands in the picture.")  # fmt: skip
+    return line
+
+
 def film(a: argparse.Namespace) -> int:
     camera, other_camera = record.which_camera(a.camera)
     if other_camera:  # said first: it is the likely reason when the seats do not fit
@@ -161,6 +186,8 @@ def film(a: argparse.Namespace) -> int:
                 if bench.closed.is_set():
                     return 1
                 continue
+            if shot in ("phone", "no-phone"):
+                print(hands_line(path, empty), flush=True)
             if input("Enter = keep it, r = film it again: ").strip().lower() != "r":
                 break
             path.unlink()  # the clip this loop just made

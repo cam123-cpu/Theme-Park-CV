@@ -247,6 +247,10 @@ export function ArticleDetail({ t }: { t: LooseArticleTrack }) {
       )}
       {t.needs_human_confirmation && <p className="txt-warn">Needs human confirmation.</p>}
       <div className="sub-h">Transition history</div>
+      {/* an object's first step has no "from"; without it, older steps were left out to keep the live messages small */}
+      {t.history.length > 0 && t.history[0].from_status != null && (
+        <div className="muted">Older steps are in the event log.</div>
+      )}
       {t.history.length === 0 ? (
         <div className="muted">No transitions recorded.</div>
       ) : (

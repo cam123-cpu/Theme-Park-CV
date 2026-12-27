@@ -55,6 +55,9 @@ async function body(page: Page, request: APIRequestContext, testInfo: TestInfo) 
   const reset = page.getByRole("button", { name: "Reset" });
   const corner = (seat: string, n: number) => page.getByRole("button", { name: new RegExp(`^${seat} vertex ${n} at `) });
   const centre = async (seat: string, n: number) => {
+    // At 1000 px the page is wider than the window, and a click on a button at the right can scroll it sideways.
+    // Always measure and drag from the same place, or the mouse misses the corner.
+    await page.evaluate(() => window.scrollTo(0, 0));
     const b = (await corner(seat, n).boundingBox())!;
     return [b.x + b.width / 2, b.y + b.height / 2] as const;
   };

@@ -14,6 +14,7 @@ from app.domain.models import (
     Severity,
 )
 from app.loose_articles import LooseArticleEngineImpl
+from app.loose_articles.tracker import TRANSITION_HISTORY_CAP
 
 L = ArticleLocation
 S = ArticleTrackStatus
@@ -227,6 +228,24 @@ def test_phone_hand_to_bin_unsecured_to_secured_then_recheck_to_cleared(run, rid
     hist = tr.history
     assert hist[0].from_status is None and hist[0].to_status == S.HOLD
     assert hist[-1].to_status == S.CLEARED
+
+
+def test_a_flickering_object_keeps_a_short_history_and_loses_no_step(run):
+    """Seen, gone, seen, gone...: the live record stays small, the event log gets every step, the count stays right."""
+    logged = []
+    for _ in range(40):
+        run.step([phone_in_hand()])
+        run.step([])
+        logged += [t for _, t in run.engine.drain_transitions()]
+    tr = run.track()
+    assert len(logged) > 60
+    assert len(tr.history) == TRANSITION_HISTORY_CAP
+    assert tr.history == logged[-TRANSITION_HISTORY_CAP:]  # the newest ones
+    assert len(tr.model_dump_json()) < 12_000
+    assert run.engine.apply_operator_action(
+        act(OperatorActionType.FALSE_DETECTION_CONFIRMED, tr.track_id, "reflection on lap bar, no phone"), 1.0
+    ).accepted
+    assert f"{len(logged)} transitions" in run.engine.tracks()[0].explanation
 
 
 def test_location_transitions_hand_lap_bin_recorded(run):

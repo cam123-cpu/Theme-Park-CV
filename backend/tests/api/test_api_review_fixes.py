@@ -294,6 +294,30 @@ def test_m1_db_persistence_failure_degrades_faults_and_recovers_without_gaps(man
     assert any("Audit persistence recovered" in e.summary for e in run.audit.events)
 
 
+@pytest.mark.parametrize("words, named", [("database or disk is full", True), ("disk I/O error", False)])
+def test_a_full_disk_is_named_in_the_fault_and_the_checks_come_back(manager, factory, db, words, named):
+    """The person at the screen has to know what to do: "runtime error" does not say that the disk is full."""
+    manager.start_run(RunRequest())
+    _step(manager, n=2)
+    real = db.append_event
+
+    def full(ev):
+        raise sqlite3.OperationalError(words)
+
+    db.append_event = full
+    factory.evaluator.decision = DispatchDecision.HOLD  # something new to write down
+    _step(manager, n=2)
+    result = manager.run.last_result
+    assert result.decision == DispatchDecision.FAULT
+    top = result.blocking_reasons[0]
+    assert ("disk is full" in top.title) == named
+    assert ("Free up space" in top.recommended_action) == named
+    db.append_event = real
+    _step(manager, n=3)
+    assert manager.run.last_result.decision == DispatchDecision.HOLD
+    assert not manager.run.runtime_faults
+
+
 def test_m1_verify_notes_gap_while_persistence_lags(tmp_path):
     with _client(tmp_path) as c:
         m = _manual(c)

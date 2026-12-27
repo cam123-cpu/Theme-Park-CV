@@ -55,10 +55,10 @@ def runtime_fault_result(
     title: str = "Runtime error — verification unavailable",
     explanation: str = "Runtime error — verification unavailable",
     rule_id: str = "runtime.fault",
+    action: str = "Treat the station as unverified. Restart the run; report the error to engineering.",
 ) -> EvaluationResult:
     """A FAULT result with one synthetic blocking SYSTEM_HEALTH check (fail-safe)."""
     frame_id = frame_id if frame_id is not None else 0
-    action = "Treat the station as unverified. Restart the run; report the error to engineering."
     check = StationCheck(
         check_id=check_id,
         name=name,

@@ -55,6 +55,9 @@ export const RECORDED = "recorded clip";
 /** What every view that shows such a picture says on it. */
 export const RECORDED_LABEL = "RECORDED CLIP, not the live camera";
 
+/** "Seat 1" for C1-R1-S1: the words of the filming tool and on the picture (bench_seat_name in pipeline.py). */
+export const seatName = (id: string) => `Seat ${/^C1-R1-S(\d+)$/.exec(id)?.[1] ?? id}`;
+
 /** After "Can't see", the view must stay clear this long before readings come back. */
 export const CLEAR_MS = 1000;
 
@@ -194,6 +197,11 @@ export function phoneReading(
       score: own,
       note: s.readings?.phone_gate === "passed" ? "not sure enough to count as a phone" : "unvalidated model",
     };
+  // The detector often loses a phone that is still in the hand for some pictures. While the app still follows the
+  // place where it was (at most ten pictures), "No phone detected" would be wrong and "Phone seen" too much.
+  const lost = (t: OverlayTrack) => t.flags.includes("lost") && !t.flags.includes("new");
+  if (o.tracks.some((t) => isPhone(t) && lost(t) && (t.seat_id === s.seat_id || !t.seat_id || !shown.has(t.seat_id))))
+    return { text: "Phone seen a moment ago", tone: "alert", score: null, note: "the app has lost sight of it" };
   // The app does not say which rider's hands it could not read, so no seat may claim "no phone".
   if (o.notes.includes("phone check failed"))
     return { text: "Can't check", tone: "none", score: null, note: "phone check failed: look for phones yourself" };
