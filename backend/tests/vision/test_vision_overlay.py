@@ -354,3 +354,57 @@ def test_processing_too_slow_is_stated_in_health(ride_config):
         assert "processing too slow" in (h.error or "") and h.status.value in ("DEGRADED", "STALE", "FAILED")
     finally:
         vs.close()
+
+
+# ---------------------------------------------------------------- the picture of the bench demo
+
+
+def words_on_the_picture(monkeypatch, ride_config, detector, frame=None, **settings):
+    from app.vision import annotation
+
+    drawn = []
+    put = annotation._put
+    vs = offline(ride_config, detector, **settings)
+    with monkeypatch.context() as m:
+        m.setattr(annotation, "_put", lambda img, text, *a, **kw: drawn.append(text) or put(img, text, *a, **kw))
+        try:
+            vs._process(textured_frame(seed=0) if frame is None else frame, 0.0, 0.0, time.monotonic())
+        finally:
+            vs.close()
+    return drawn
+
+
+def test_the_bench_picture_says_seat_1_and_has_no_technical_lines(monkeypatch, ride_config):
+    """An audience looks at it. The lines lay over the faces, and "C1-R1-S1 UNKNOWN (...)" ran into the next seat."""
+    normal = words_on_the_picture(monkeypatch, ride_config, FakeDetector(ALL), plain_picture=False)
+    assert any("infer " in w for w in normal) and any(w.startswith("C1-R1-S1 ") for w in normal)
+    plain = words_on_the_picture(monkeypatch, ride_config, FakeDetector(ALL), plain_picture=True)
+    assert "Seat 1" in plain and "Seat 2" in plain
+    assert not [w for w in plain if "infer " in w or "pose:" in w or "light " in w or "train:" in w or w.startswith("C1-R1-S")]
+    assert "MODEL INFERENCE - decision support only" in plain  # what it must always say
+    people = [w for w in normal if " person " in w]
+    assert people and people == [w for w in plain if " person " in w]
+
+
+def test_the_bench_picture_keeps_its_warnings(monkeypatch, ride_config):
+    broken = words_on_the_picture(monkeypatch, ride_config, UnavailableDetector("no model"), plain_picture=True)
+    assert [w for w in broken if w.endswith(" UNAVAILABLE")]
+    square = textured_frame(seed=0)[:, :360]  # another shape than the seats were drawn for
+    moved = words_on_the_picture(monkeypatch, ride_config, FakeDetector(ALL), square, plain_picture=True)
+    assert "CALIBRATION MISMATCH - seats unverifiable" in moved
+
+
+@pytest.mark.parametrize(("value", "plain"), [("1", True), ("0", False), (None, False)])
+def test_only_the_bench_launcher_switches_the_plain_picture_on(monkeypatch, value, plain):
+    if value is None:
+        monkeypatch.delenv("CTD_PLAIN_PICTURE", raising=False)
+    else:
+        monkeypatch.setenv("CTD_PLAIN_PICTURE", value)
+    assert PipelineSettings().plain_picture is plain
+
+
+def test_other_seats_keep_their_whole_id():
+    from app.vision.pipeline import bench_seat_name
+
+    names = [bench_seat_name(i) for i in ("C1-R1-S1", "C1-R1-S12", "C2-R1-S1", "C1-R2-S1", "C1-R1-S", "A")]
+    assert names == ["Seat 1", "Seat 12", "Seat C2-R1-S1", "Seat C1-R2-S1", "Seat C1-R1-S", "Seat A"]

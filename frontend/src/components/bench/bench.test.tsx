@@ -6,7 +6,7 @@ import { VisionStore, normalizeOverlay } from "../../lib/vision";
 import { makeStore, renderApp } from "../../test/helpers";
 import { StationView } from "../StationView";
 import { BENCH_BANNER, BenchView, shownScore } from "./BenchView";
-import { CLEAR_MS, beltReading, holdBlocked, personText, phoneReading, restraintReading } from "./readings";
+import { CLEAR_MS, beltReading, holdBlocked, personText, phoneReading, restraintReading, seatName } from "./readings";
 
 const poly = [[0, 0], [10, 0], [10, 10]];
 function overlay(readings: unknown, tracks: unknown[] = [], pose: string | null = "mediapipe", seats = ["A"]) {
@@ -254,6 +254,16 @@ describe("bench screen", () => {
     push(o);
     return push;
   }
+
+  it("calls the seats Seat 1 and Seat 2, like the picture and the filming tool, with the id next to it", () => {
+    const names = ["C1-R1-S1", "C1-R1-S12", "C2-R1-S1", "C1-R2-S1", "C1-R1-S", "A"].map(seatName);
+    expect(names).toEqual(["Seat 1", "Seat 12", "Seat C2-R1-S1", "Seat C1-R2-S1", "Seat C1-R1-S", "Seat A"]);
+    show(overlay({ restraint_probs: { OPEN: 0.9 }, restraint_gate: "not passed" }, [], "mediapipe", ["C1-R1-S1", "C1-R1-S2"]));
+    for (const n of [1, 2]) {
+      const seat = screen.getByRole("region", { name: `Seat ${n}` });
+      expect(within(seat).getByText(`C1-R1-S${n}`)).toBeInTheDocument();
+    }
+  });
 
   it("shows a raw score as a score, not as a percent, and never rounds it up", () => {
     const shown = ["0.996", "1", "0.29", "0.58", "0", "0.6"].map((n) => shownScore(Number(n)));

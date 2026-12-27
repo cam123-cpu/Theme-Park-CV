@@ -198,8 +198,11 @@ def render_annotated(
     blur_boxes: list[AnnotationBox] | None = None,
     full_frame_privacy: bool = False,
     privacy: tuple[np.ndarray, str] | None = None,
+    seat_tags: dict[str, str] | None = None,
 ) -> np.ndarray:
     """Render the evidence frame.
+
+    ``seat_tags``: what to write at each seat instead of its id and state (the bench demo's "Seat 1").
 
     ``blur_boxes``: person regions to obscure (not drawn). If None, the person boxes in
     ``boxes`` are used. ``full_frame_privacy``: with face_blur on, pixelate the whole frame
@@ -231,7 +234,7 @@ def render_annotated(
             state = seat_states.get(sid, "UNKNOWN")
             color = state_color(state)
             cv2.polylines(img, [poly.round().astype(np.int32)], True, color, 2, cv2.LINE_AA)
-            _put(img, f"{sid} {state}", (poly[:, 0].min() + 3, poly[:, 1].min() + 18), color, 0.45)
+            _put(img, (seat_tags or {}).get(sid) or f"{sid} {state}", (poly[:, 0].min() + 3, poly[:, 1].min() + 18), color, 0.45)
 
     for b in boxes:
         color = COLORS["person"] if b.kind == "person" else COLORS["object"]

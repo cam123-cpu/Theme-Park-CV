@@ -55,6 +55,9 @@ export const RECORDED = "recorded clip";
 /** What every view that shows such a picture says on it. */
 export const RECORDED_LABEL = "RECORDED CLIP, not the live camera";
 
+/** "Seat 1" for C1-R1-S1: the words of the filming tool and on the picture (bench_seat_name in pipeline.py). */
+export const seatName = (id: string) => `Seat ${/^C1-R1-S(\d+)$/.exec(id)?.[1] ?? id}`;
+
 /** After "Can't see", the view must stay clear this long before readings come back. */
 export const CLEAR_MS = 1000;
 

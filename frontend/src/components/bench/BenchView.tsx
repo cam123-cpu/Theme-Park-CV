@@ -14,6 +14,7 @@ import {
   personText,
   phoneReading,
   restraintReading,
+  seatName,
   RECORDED,
   RECORDED_LABEL,
   WEBCAM_BACK,
@@ -111,9 +112,11 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
             <p className="bench-wait">No seats are mapped for this camera.</p>
           ) : (
             o.seats.map((s) => (
-              <section key={s.seat_id} className="bench-seat" aria-label={`Seat ${s.seat_id}`}>
+              <section key={s.seat_id} className="bench-seat" aria-label={seatName(s.seat_id)}>
                 <h3>
-                  {s.seat_id}
+                  <b>
+                    {seatName(s.seat_id)} <small>{s.seat_id}</small>
+                  </b>
                   <span>{personText(s, o)}</span>
                 </h3>
                 <dl>

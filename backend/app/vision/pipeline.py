@@ -37,7 +37,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -168,6 +168,9 @@ class PipelineSettings:
     shed_target_fps: float = 10.0  # budget = 1 / min(max_process_fps, this)
     open_timeout_s: float = 5.0
     jpeg_quality: int = 75
+    # The bench demo's picture is for an audience: "Seat 1" at the chairs and no technical lines over the people.
+    # Warnings stay on it, and the readings, ids and states are on the screen next to it. Display only.
+    plain_picture: bool = field(default_factory=lambda: os.environ.get("CTD_PLAIN_PICTURE") == "1")
     occlusion_block_px: int = 10
     occlusion_std_threshold: float = 2.0
     # Raw person detections at or above this score are blurred (privacy only; never tracked).
@@ -233,6 +236,12 @@ def uniform_block_map(gray_small: np.ndarray, block: int = 10, std_threshold: fl
         return np.zeros((1, 1), bool)
     g = gray_small[: gh * block, : gw * block].astype(np.float32).reshape(gh, block, gw, block)
     return g.std(axis=(1, 3)) < std_threshold
+
+
+def bench_seat_name(seat_id: str) -> str:
+    """ "Seat 1" for C1-R1-S1: the words of the filming tool and of the bench screen (seatName in readings.ts)."""
+    number = seat_id.removeprefix("C1-R1-S")
+    return f"Seat {number}" if number != seat_id and number.isdigit() else f"Seat {seat_id}"
 
 
 def fit_width(frame: np.ndarray, max_width: int) -> np.ndarray:
@@ -1213,6 +1222,8 @@ class VideoSource:
             f"light {light:.2f} | occlusion {global_occ:.2f} | {'CHECKING' if self._loading_complete else 'LOADING'}",
             "train: not observed by this camera (UNKNOWN)",
         ]
+        if s.plain_picture:
+            hud = hud[:1] if not model_ok else []
         if calib_mismatch:
             hud.append("CALIBRATION MISMATCH - seats unverifiable")
         try:
@@ -1220,6 +1231,7 @@ class VideoSource:
                 frame, calib, boxes, seat_states=seat_states, hud_lines=hud,
                 face_blur=face_blur, quality=s.jpeg_quality,
                 blur_boxes=blur_boxes, full_frame_privacy=full_frame_privacy, privacy=privacy,
+                seat_tags={sid: bench_seat_name(sid) for sid in self.camera.seat_regions} if s.plain_picture else None,
             )  # fmt: skip
         except Exception as e:  # pragma: no cover - annotation must never take the pipeline down
             log.warning("annotation failed: %s", e)

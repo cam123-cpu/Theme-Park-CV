@@ -664,7 +664,7 @@ def main(argv: list[str] | None = None) -> int:
     setup = None if a.sample else {**setup_now(seat_map), "camera": a.camera, "better_phones": bool(detector)}
 
     token = secrets.token_hex(8)
-    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector, **own}
+    env = {**os.environ, "CTD_RIDE_CONFIG": str(path), "CTD_AUTOSTART": "0", "CTD_CORS_ORIGINS": "", "CTD_PLAIN_PICTURE": "1", "CTD_ALLOW_WEBCAM": "0" if a.sample else "1", **detector, **own}
     base = f"http://127.0.0.1:{a.port}"  # not "localhost": a Mac may send that to another program over IPv6
     closing_is_ctrl_c()  # or the app would keep the camera and the port
     server = subprocess.Popen(
