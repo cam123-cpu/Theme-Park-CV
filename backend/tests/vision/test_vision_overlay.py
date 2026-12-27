@@ -386,6 +386,29 @@ def test_the_bench_picture_says_seat_1_and_has_no_technical_lines(monkeypatch, r
     assert people and people == [w for w in plain if " person " in w]
 
 
+def test_the_bench_picture_never_paints_a_seat_in_the_colour_of_its_state(ride_config):
+    """An occupied seat is green on the station picture, with its state in words. Without them green looks like "safe"."""
+    from app.vision.annotation import render_annotated, state_color
+    from app.vision.calibration import CameraCalibration
+
+    calib = CameraCalibration(ride_config.camera("platform_cam_1"), 640, 360)
+    tags = {sid: "Seat" for sid in calib.seat_polygons}
+    frame = np.full((360, 640, 3), 90, np.uint8)
+
+    def picture(state, **kw):
+        return render_annotated(frame, calib, [], dict.fromkeys(calib.seat_polygons, state), face_blur=False, **kw)
+
+    def has(img, color):
+        return bool((img == np.array(color, np.uint8)).all(axis=2).any())
+
+    states = ("OCCUPIED", "EMPTY", "UNKNOWN")
+    assert has(picture("OCCUPIED"), state_color("OCCUPIED"))  # the station picture keeps its colours
+    assert not np.array_equal(picture("OCCUPIED"), picture("UNKNOWN"))
+    plain = [picture(s, seat_tags=tags) for s in states]
+    assert np.array_equal(plain[0], plain[1]) and np.array_equal(plain[0], plain[2])
+    assert not has(plain[0], state_color("OCCUPIED"))
+
+
 def test_the_bench_picture_keeps_its_warnings(monkeypatch, ride_config):
     broken = words_on_the_picture(monkeypatch, ride_config, UnavailableDetector("no model"), plain_picture=True)
     assert [w for w in broken if w.endswith(" UNAVAILABLE")]

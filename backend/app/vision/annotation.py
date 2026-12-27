@@ -36,6 +36,7 @@ COLORS = {
     "object": (40, 40, 230),
     "zone": (180, 120, 200),
     "RESTRICTED": (0, 0, 220),
+    "neutral": (240, 240, 240),
 }
 #: Full-frame privacy pixelation: the frame is reduced to this many pixels across.
 FULL_FRAME_PIXELS_ACROSS = 24
@@ -203,6 +204,7 @@ def render_annotated(
     """Render the evidence frame.
 
     ``seat_tags``: what to write at each seat instead of its id and state (the bench demo's "Seat 1").
+    Those seats get one neutral colour: green for "somebody sits here" would look like "safe" without the words.
 
     ``blur_boxes``: person regions to obscure (not drawn). If None, the person boxes in
     ``boxes`` are used. ``full_frame_privacy``: with face_blur on, pixelate the whole frame
@@ -221,7 +223,7 @@ def render_annotated(
         overlay = img.copy()
         for sid, poly in calibration.seat_polygons.items():
             state = seat_states.get(sid, "UNKNOWN")
-            cv2.fillPoly(overlay, [poly.round().astype(np.int32)], state_color(state))
+            cv2.fillPoly(overlay, [poly.round().astype(np.int32)], COLORS["neutral"] if seat_tags else state_color(state))
         img = cv2.addWeighted(overlay, 0.18, img, 0.82, 0)
         for z in calibration.zones:
             color = COLORS["RESTRICTED"] if z.zone_type.value == "RESTRICTED" else COLORS["zone"]
@@ -232,7 +234,7 @@ def render_annotated(
             _put(img, gid, (poly[:, 0].min(), poly[:, 1].min()), (0, 200, 255), 0.4)
         for sid, poly in calibration.seat_polygons.items():
             state = seat_states.get(sid, "UNKNOWN")
-            color = state_color(state)
+            color = COLORS["neutral"] if seat_tags else state_color(state)
             cv2.polylines(img, [poly.round().astype(np.int32)], True, color, 2, cv2.LINE_AA)
             _put(img, (seat_tags or {}).get(sid) or f"{sid} {state}", (poly[:, 0].min() + 3, poly[:, 1].min() + 18), color, 0.45)
 
