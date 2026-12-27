@@ -110,16 +110,6 @@ def backup_clip() -> tuple[bool, str]:
     return True, f"Backup clip: {seconds:.0f} seconds, filmed {day_time(path.stat().st_mtime)}"
 
 
-def screen_built() -> tuple[bool, str]:
-    """Whether the screen is there and made from the code of now. When a build fails, the demo goes on with the old screen."""
-    if not bench.DASHBOARD.is_file():
-        return False, "The screen is not built yet. Go online and run scripts/run_bench.sh once"
-    built = bench.DASHBOARD.stat().st_mtime
-    if any(p.is_file() and p.stat().st_mtime > built for p in (bench.REPO / "frontend" / "src").rglob("*")):
-        return False, "The screen is older than its code. Go online, run scripts/run_bench.sh once, and see that it builds the screen"
-    return True, "The screen is built"
-
-
 def large_detector_ready() -> bool:
     from app.vision.detectors import detector_candidates
 
@@ -154,7 +144,7 @@ def main() -> int:
         for port, setup in running().items():
             if changed := different(count[0]["setup"], setup):
                 say(False, f"The demo that runs now (port {port}) was started differently: {changed}. Stop it, and start it as below")
-    say(*screen_built())
+    say(*bench.screen_built())
     say(*backup_clip())
     enough, left = bench.disk_space()
     say(enough, left if enough else f"Only {left}. When the disk is full the demo stops checking and says FAULT. Free up some space")

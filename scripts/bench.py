@@ -274,6 +274,20 @@ def remember_camera(index: int) -> None:
         pass  # only a convenience: filming then asks for camera 0, and says so
 
 
+def screen_built() -> tuple[bool, str]:
+    """Whether the screen is there and made from the code of now. When a build fails, the demo goes on with the old screen.
+    The list is the one of frontend_build_stale in scripts/_common.sh."""
+    if not DASHBOARD.is_file():
+        return False, "The screen is not built yet. Go online and run scripts/run_bench.sh once"
+    built = DASHBOARD.stat().st_mtime
+    parts = ("src", "public", "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "tsconfig.app.json")
+    for part in parts:
+        start = REPO / "frontend" / part
+        if any(p.stat().st_mtime > built for p in [start, *start.rglob("*")] if p.is_file()):
+            return False, "The screen is older than its code. Go online, run scripts/run_bench.sh once, and see that it builds the screen"
+    return True, "The screen is built"
+
+
 def last_camera() -> int | None:
     """The webcam number the demo last ran with, or None when it never did (or the note cannot be read)."""
     path = BENCH_DIR / "camera.json"
@@ -568,7 +582,7 @@ def no_screen_text(node: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="run_bench", description="Bench demo: a webcam pointed at two chairs.")
-    ap.add_argument("--camera", type=int, default=0, choices=range(10), metavar="0-9")
+    ap.add_argument("--camera", type=int, choices=range(10), metavar="0-9", help="default: the camera you used last, or 0")
     recorded = ap.add_mutually_exclusive_group()
     recorded.add_argument("--sample", help="play a sample clip instead of a webcam")
     recorded.add_argument("--clip", metavar="NAME", help="play one of our own clips from data/footage, with the seats it was filmed with")
@@ -608,6 +622,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         # Only this clip: the seats below are its own, and another clip would play with them (Demo controls can start one).
         own = {"CTD_SAMPLE_DATA_DIR": str(FOOTAGE), "CTD_ONLY_SAMPLE": a.sample}
+    if a.camera is None:  # the command the screen gives after drawing the seats has no number in it
+        a.camera = last_camera() or 0
+        if a.camera and not a.sample:
+            print(f"Camera {a.camera}, the one you used last. For the first camera, add --camera 0.", flush=True)
     source = f"sample:{a.sample}" if a.sample else f"webcam:{a.camera}"
     allow = "" if a.sample else " (if your computer asks for camera access, allow it)"
     print(f"Checking {source} ...{allow}", flush=True)
@@ -641,7 +659,7 @@ def main(argv: list[str] | None = None) -> int:
         if seat_file and seat_map is None:
             raise ValueError(f"{seat_file} is empty. Download it again")
         cfg = build_config(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), *size, seat_map)
-        path = BENCH_DIR / "webcam_bench.yaml"
+        path = BENCH_DIR / f"webcam_bench_{a.port}.yaml"  # a second demo on another port must not get these seats
         path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
         load_ride_config(path)  # the app's own checks, before anything starts
     except (OSError, ValueError, ConfigError) as e:
@@ -714,10 +732,13 @@ def main(argv: list[str] | None = None) -> int:
         if setup:
             note_start(a.port, token, setup)
         url = f"{base}/?view=bench"
+        built, why = screen_built()
+        if not built and not a.no_browser:
+            print(f"\nWARNING: {why}. Until then the screen may leave out new warnings.", file=sys.stderr, flush=True)
         print(f"\nBench demo: {url}\nUnvalidated models. Not a safety decision. Press Ctrl+C to stop.\n", flush=True)
         ran = True
         if not a.no_browser:
-            webbrowser.open(url)
+            webbrowser.open(f"{url}&start={token[:6]}")  # a new address each time: the browser may still keep an old screen
         return server.wait()
     except KeyboardInterrupt:
         return 0

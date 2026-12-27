@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import ssl
+import urllib.error
 
 import pytest
 
@@ -57,3 +59,36 @@ def test_download_within_cap_still_verified(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="failed verification"):  # right size, wrong hash
         dm.download(spec, tmp_path)
     assert not any(tmp_path.iterdir())
+
+
+def test_a_download_that_is_cut_off_says_so_and_not_that_the_pin_is_wrong(tmp_path, monkeypatch):
+    dm = _dm()
+    spec = _spec(dm)
+    monkeypatch.setattr(dm.urllib.request, "urlopen", lambda req, timeout: _Resp(b"a" * 400, str(spec.size)))
+    with pytest.raises(RuntimeError, match="cut off.*run it again") as e:
+        dm.download(spec, tmp_path, allow_unpinned=True)
+    assert "pin" not in str(e.value) and not any(tmp_path.iterdir())
+
+
+NO_CERTIFICATES = urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get local issuer certificate"))
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_a_python_without_certificates_uses_those_of_pip(tmp_path, monkeypatch, works):
+    """Python from python.org on a Mac. Before, it asked if you were offline."""
+    dm = _dm()
+    spec = _spec(dm)
+    contexts = []
+
+    def urlopen(req, timeout, context=None):
+        contexts.append(context)
+        if context is None or not works:
+            raise NO_CERTIFICATES
+        return _Resp(b"a" * spec.size, str(spec.size))
+
+    monkeypatch.setattr(dm.urllib.request, "urlopen", urlopen)
+    with pytest.raises(RuntimeError, match="failed verification" if works else "Install Certificates.command") as e:
+        dm.download(spec, tmp_path)
+    assert "offline" not in str(e.value) and not any(tmp_path.iterdir())
+    assert contexts[0] is None and len(contexts) == 2
+    assert contexts[1].verify_mode == ssl.CERT_REQUIRED and contexts[1].check_hostname and contexts[1].get_ca_certs()

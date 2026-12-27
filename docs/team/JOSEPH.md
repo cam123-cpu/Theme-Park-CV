@@ -208,12 +208,12 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 
 | You see | Do this |
 |---|---|
-| "Could not get a picture from camera 0" | Follow the steps it prints, or add `--camera 1` |
+| "Could not get a picture from camera 0" (or another number) | Follow the steps it prints, or add `--camera 1` (or `--camera 0`) |
 | "Port 8000 is busy" | Close the other copy, or add the `--port` number it suggests |
 | "the seat map was drawn on a ... picture" | The camera changed. Run with `--reset-seats`, then draw again |
 | "two seats cover the same place" | Both boxes are on one chair. Do Step 2 again and draw one box around each chair |
 | "The computer's disk is full", or a warning about disk space at the start | Free up some space, 5 GB or more. The checks come back by themselves. Pictures of old demos: stop the demo, then `python3 scripts/delete_pictures.py` |
-| The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The filming tools then film that camera too. Draw the seats again |
+| The picture is from the wrong camera (the laptop's own, or your iPhone) | Stop, and start the demo with `--camera 1` (then 2). The next starts and the filming tools use that camera too, until you give another number. Draw the seats again |
 | Filming says "you are filming camera 0, but the demo last used camera 1" | You gave `--camera` yourself. Leave it out to film the demo's camera |
 | "No live readings. Waiting for the camera" | Plug the webcam back in. It comes back by itself in a few seconds. If it does not, look at Terminal: see the next two rows |
 | Terminal: "webcam 0 was lost ..." or "webcam 0 did not open ... Trying again every 2 s." | It tries again by itself, and Terminal says "webcam 0 is back" when it works. If it stays, close other apps that use the camera (Zoom, FaceTime, Photo Booth), then press Ctrl+C and start again |

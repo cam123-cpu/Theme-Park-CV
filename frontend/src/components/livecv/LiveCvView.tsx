@@ -55,6 +55,8 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, Polygon> | null>(null);
+  /** The run and the picture size the draft was drawn for: on another picture its corners are somewhere else. */
+  const [draftFor, setDraftFor] = useState("");
   const [yaml, setYaml] = useState<string | null>(null);
   /** The seats that were downloaded last: any later change makes a new object, so the "next step" note goes away. */
   const [downloadedDraft, setDownloadedDraft] = useState<Record<string, Polygon> | null>(null);
@@ -289,8 +291,16 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
     return camera?.seat_regions ?? {};
   }, [vision, camera]);
 
+  const pictureSize = () =>
+    vision.latest
+      ? `${vision.latest.width}x${vision.latest.height}`
+      : `${dimsRef.current.w}x${dimsRef.current.h}`;
+  const freshDraft = () => {
+    setDraft(clonePolygons(sourcePolygons()));
+    setDraftFor(`${runId} ${pictureSize()}`);
+  };
   const startEdit = () => {
-    if (!draft) setDraft(clonePolygons(sourcePolygons()));
+    if (!draft || draftFor !== `${runId} ${pictureSize()}`) freshDraft();
     setEditing(true);
     setSelected(null);
   };
@@ -309,6 +319,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
 
   const downloadSeats = () => {
     if (!draft) return;
+    if (!draftFor.endsWith(` ${pictureSize()}`)) return freshDraft(); // another camera since the drawing began
     const text = seatsJson(draft, { width: dimsRef.current.w, height: dimsRef.current.h });
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = document.createElement("a");
@@ -366,7 +377,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
               downloaded={downloaded}
               onCopyYaml={onBench ? undefined : () => void copyYaml()}
               onDownload={downloadSeats}
-              onReset={() => setDraft(clonePolygons(sourcePolygons()))}
+              onReset={freshDraft}
               onDone={() => setEditing(false)}
             />
           )}

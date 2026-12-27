@@ -199,6 +199,7 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
     if not index.is_file():
         return
     root = dist.resolve()
+    fresh = {"Cache-Control": "no-cache"}
 
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(full_path: str) -> Any:
@@ -206,8 +207,10 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
             raise RuntimeApiError(404, "NOT_FOUND", f"No route for /{full_path}")
         candidate = (root / full_path).resolve()
         if full_path and candidate.is_file() and candidate.is_relative_to(root):
-            return FileResponse(candidate)
-        return FileResponse(index)
+            # The files in assets/ have a hash in their name. Every other one is asked for again at each visit:
+            # after an update the browser went on showing the old screen without asking.
+            return FileResponse(candidate, headers=None if full_path.startswith("assets/") else fresh)
+        return FileResponse(index, headers=fresh)
 
 
 _app: FastAPI | None = None

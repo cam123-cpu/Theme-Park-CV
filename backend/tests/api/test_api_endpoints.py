@@ -244,6 +244,19 @@ def test_spa_fallback_serves_frontend(tmp_path):
         _err(c.get("/api/does-not-exist"), 404)
 
 
+def test_the_browser_asks_for_a_new_screen_at_every_visit(tmp_path):
+    """After an update Chrome went on showing the old screen, without asking the new app for it."""
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    for name in ("index.html", "logo.svg", "assets/a-1f2e.js"):
+        (dist / name).write_text("x", encoding="utf-8")
+    settings = AppSettings(db_path=":memory:", autostart=False, factory=FakeFactory(), frontend_dist=dist)
+    with TestClient(create_app(settings)) as c:
+        for page in ("/", "/?view=bench", "/index.html", "/runs/abc", "/logo.svg"):
+            assert c.get(page).headers.get("cache-control") == "no-cache", page
+        assert "cache-control" not in c.get("/assets/a-1f2e.js").headers  # its name changes with its content
+
+
 def test_cors_allows_vite_dev_origin(client):
     r = client.options("/api/health", headers={"Origin": "http://localhost:5173",
                                                "Access-Control-Request-Method": "GET"})

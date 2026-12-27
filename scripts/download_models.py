@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -64,6 +65,21 @@ class DownloadTooLarge(RuntimeError):
     pass
 
 
+def open_url(req, timeout: float):
+    """Python from python.org on a Mac has no certificates of its own until somebody installs them. Then the ones pip
+    uses are tried (certifi, part of our setup). The site is always checked."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+        try:
+            import certifi
+        except ImportError:
+            raise e from None
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where()))
+
+
 def download(spec, dest_dir: Path, timeout: float = 60.0, allow_unpinned: bool = False) -> None:
     dest = dest_dir / spec.filename
     part = dest.with_suffix(dest.suffix + ".part")
@@ -71,7 +87,7 @@ def download(spec, dest_dir: Path, timeout: float = 60.0, allow_unpinned: bool =
     cap = max_download_bytes(spec)
     print(f"  downloading {spec.url}")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as out:
+        with open_url(req, timeout) as resp, part.open("wb") as out:
             headers = getattr(resp, "headers", None)
             declared = headers.get("Content-Length") if headers is not None else None
             if declared is not None and declared.strip().isdigit() and int(declared) > cap:
@@ -79,6 +95,7 @@ def download(spec, dest_dir: Path, timeout: float = 60.0, allow_unpinned: bool =
                     f"server declares {int(declared)} bytes for {spec.filename}; expected {spec.size} "
                     f"(cap {cap}). Aborted before downloading."
                 )
+            whole = int(declared) if declared is not None and declared.strip().isdigit() else 0
             done = 0
             while True:
                 chunk = resp.read(min(1 << 16, cap + 1 - done))
@@ -93,14 +110,20 @@ def download(spec, dest_dir: Path, timeout: float = 60.0, allow_unpinned: bool =
                 pct = 100.0 * done / spec.size
                 print(f"\r  {done / 1e6:6.1f} / {spec.size / 1e6:.1f} MB ({pct:5.1f}%)", end="", flush=True)
         print()
+        if done < whole:
+            raise OSError(f"it was cut off after {done / 1e6:.1f} of {whole / 1e6:.1f} MB")
     except DownloadTooLarge as e:
         print()
         part.unlink(missing_ok=True)
         raise RuntimeError(f"{e} Nothing was written.") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         part.unlink(missing_ok=True)
+        advice = "Are you offline? If not, run it again."
+        if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+            advice = ("Python could not check that this is the real site. On a Mac, open Applications > Python 3 and run "
+                      "Install Certificates.command. On a school or office network, try another one.")  # fmt: skip
         raise RuntimeError(
-            f"could not download {spec.filename}: {e}. Are you offline? You can also copy the file "
+            f"could not download {spec.filename}: {e}. {advice} You can also copy the file "
             f"manually into {dest_dir} (expected sha256 {spec.sha256})."
         ) from e
     problem = verify(part, spec)

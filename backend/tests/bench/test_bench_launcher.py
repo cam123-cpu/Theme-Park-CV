@@ -295,17 +295,73 @@ def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, 
 
 
 @pytest.mark.parametrize(
-    ("args", "noted"), [(["--camera", "2"], 2), ([], 0), (["--sample", "synthetic_station"], None)]
-)
-def test_a_webcam_start_notes_its_camera_for_the_filming_tools(monkeypatch, tmp_path, args, noted):
+    ("before", "args", "noted"),
+    [(None, ["--camera", "2"], 2), (None, [], 0), (None, ["--sample", "synthetic_station"], None),
+     (1, [], 1), (1, ["--camera", "0"], 0), (1, ["--sample", "synthetic_station"], 1)],
+)  # fmt: skip
+def test_a_webcam_start_notes_its_camera_for_the_filming_tools(monkeypatch, tmp_path, capsys, before, args, noted):
+    """Without --camera it is the one of last time: the command the screen gives after drawing the seats has no number,
+    and seats drawn on camera 1 were put on the picture of camera 0."""
     from types import SimpleNamespace
 
     monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    if before is not None:
+        bench.remember_camera(before)
     monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
     monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
     monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: SimpleNamespace(poll=lambda: 1, stderr=io.BytesIO()))
     assert bench.main(["--port", "8997", "--no-browser", *args]) == 1  # the pretend app stops at once
     assert bench.last_camera() == noted
+    assert ("Camera 1, the one you used last" in capsys.readouterr().out) is (before == 1 and not args)
+
+
+def test_two_demos_do_not_share_their_seats(monkeypatch, tmp_path):
+    """The second one overwrote the file before the app of the first one had read it."""
+    from types import SimpleNamespace
+
+    used = []
+
+    def popen(_cmd, env, **_kw):
+        used.append(Path(env["CTD_RIDE_CONFIG"]))
+        return SimpleNamespace(poll=lambda: 1, stderr=io.BytesIO())
+
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "Popen", popen)
+    for port in ("8996", "8997"):
+        bench.main(["--port", port, "--no-browser"])
+    assert len(set(used)) == 2 and all(p.is_file() for p in used)
+
+
+@pytest.mark.parametrize("changed", [None, "src/deep/App.tsx", "package-lock.json"])
+def test_a_screen_that_is_older_than_its_code_is_named_right_above_the_address(monkeypatch, tmp_path, capsys, changed):
+    """Without internet the new screen is not built, and the demo started with the old one as if nothing was wrong."""
+    from types import SimpleNamespace
+
+    (tmp_path / "bench").mkdir()
+    (tmp_path / "frontend" / "src" / "deep").mkdir(parents=True)
+    for name in ("index.html", "src/deep/App.tsx", "package-lock.json"):
+        (tmp_path / "frontend" / name).write_text("x")
+        os.utime(tmp_path / "frontend" / name, (1000, 1000))
+    (tmp_path / "built.html").write_text("x")
+    os.utime(tmp_path / "built.html", (2000, 2000))
+    if changed:
+        os.utime(tmp_path / "frontend" / changed, (3000, 3000))
+    monkeypatch.setattr(bench, "REPO", tmp_path)
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path / "bench")
+    monkeypatch.setattr(bench, "DASHBOARD", tmp_path / "built.html")
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    app = SimpleNamespace(poll=lambda: 0, wait=lambda *a: 0, stderr=io.BytesIO())
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: app)
+    monkeypatch.setattr(bench, "wait_ready", lambda *a, **k: True)
+    monkeypatch.setattr(bench, "start_video", lambda *a: None)
+    pages = []
+    monkeypatch.setattr(bench.webbrowser, "open", pages.append)
+    assert bench.main(["--port", "8997"]) == bench.main(["--port", "8997"]) == 0
+    assert all(p.startswith("http://127.0.0.1:8997/?view=bench&start=") for p in pages) and len(set(pages)) == 2
+    assert ("WARNING: The screen is older than its code" in capsys.readouterr().err) is bool(changed)
 
 
 @pytest.mark.parametrize(
