@@ -24,6 +24,9 @@ station's own list makes room for them. How many things are still open stays on 
 80% (Cmd and minus on a Mac, Ctrl and minus on Windows) until you see both seats and the **Normal view** button. Try it on
 the real projector before the audience comes.
 
+**No internet at the venue?** The demo runs without it. But start it once at home after every update (`git pull`): that
+first start may have to download something.
+
 **Film a backup clip, in case the webcam fails.** Do it after the last good rehearsal, with the same chairs, seats and light.
 Stop the demo (only one program can use the webcam), then do rows 2 to 7 in front of the camera:
 ```bash
