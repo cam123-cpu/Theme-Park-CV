@@ -3413,13 +3413,13 @@ img.lcv-video {
   color: var(--fg-dim);
   font-size: 11px;
 }
-@media (max-height: 780px) {
+@media (max-height: 800px) {
   /* a laptop window, less the browser's own bars */
   .bench-seats {
     gap: 4px;
   }
   .bench-seat {
-    padding: 4px 10px;
+    padding: 2px 10px;
   }
   .bench-seat h3 {
     margin: 0;
@@ -3431,7 +3431,38 @@ img.lcv-video {
     font-size: 14px;
   }
 }
+/* Big picture: as large as both seats fit without scrolling, also with the longest texts (e2e/10-bench.spec.ts). */
+.bench-big .bench-seat h3 b {
+  font-size: 17px;
+}
+.bench-big .bench-seat h3 span,
+.bench-big .bench-row dt {
+  font-size: 13px;
+}
+.bench-big .bench-text {
+  font-size: 17px;
+}
+.bench-big .bench-note,
+.bench-big .bench-score {
+  font-size: 11px;
+}
 @media (min-height: 781px) {
+  .bench-big .bench-seat h3 b {
+    font-size: 19px;
+  }
+  .bench-big .bench-seat h3 span,
+  .bench-big .bench-row dt {
+    font-size: 14px;
+  }
+  .bench-big .bench-text {
+    font-size: 19px;
+  }
+  .bench-big .bench-note,
+  .bench-big .bench-score {
+    font-size: 12px;
+  }
+}
+@media (min-height: 880px) {
   .bench-big .bench-seat h3 b {
     font-size: 22px;
   }
@@ -3445,5 +3476,24 @@ img.lcv-video {
   .bench-big .bench-note,
   .bench-big .bench-score {
     font-size: 13px;
+  }
+}
+@media (min-height: 1000px) and (min-width: 1700px) {
+  .bench-big .bench-row {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+  .bench-big .bench-seat h3 b {
+    font-size: 30px;
+  }
+  .bench-big .bench-seat h3 span,
+  .bench-big .bench-row dt {
+    font-size: 20px;
+  }
+  .bench-big .bench-text {
+    font-size: 30px;
+  }
+  .bench-big .bench-note,
+  .bench-big .bench-score {
+    font-size: 16px;
   }
 }
