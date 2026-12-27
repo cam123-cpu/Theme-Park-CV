@@ -269,6 +269,9 @@ def test_somebody_who_walks_past_gets_no_line_about_the_camera():
     row = {"clip": "day2_setup01_phone", "looks": 20, "cannot_see": {"seat blocked from view": 2}}
     assert C.cannot_see([row]) == []
     assert len(C.cannot_see([row, {**row, "cannot_see": {"seat blocked from view": 3}}])) == 1
+    # two reasons that spoil the check only together: the bigger one is named
+    (line,) = C.cannot_see([{**row, "cannot_see": {"camera looks covered": 1, "seat blocked from view": 2}}])
+    assert "in 1 of 1 clips: seat blocked from view." in line
 
 
 def test_a_dangerous_mistake_is_found_with_its_time_and_length(day, capsys):

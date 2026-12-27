@@ -346,9 +346,9 @@ def cannot_see(rows: list[dict]) -> list[str]:
     """Why the screen said "Can't see", when that alone made a check wrong. No training helps against it."""
     clips: dict[str, set[str]] = {}
     for r in rows:
-        for reason, n in r["cannot_see"].items():
-            if r["looks"] - n < RIGHT_SHARE * r["looks"]:  # somebody who walks past is not worth a line
-                clips.setdefault(reason, set()).add(r["clip"])
+        why = r["cannot_see"]
+        if r["looks"] - sum(why.values()) < RIGHT_SHARE * r["looks"]:  # somebody who walks past is not worth a line
+            clips.setdefault(max(why, key=why.get), set()).add(r["clip"])
     total = len({r["clip"] for r in rows})
     return [f"\nThe app refused to judge in {len(names)} of {total} clips: {reason}. That is the camera, the seat map or the "
             f"room, not the models. First: {min(names)}" for reason, names in sorted(clips.items(), key=lambda c: -len(c[1]))]  # fmt: skip
