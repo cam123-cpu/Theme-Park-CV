@@ -144,24 +144,37 @@ test("bench screen: both seats fit without scrolling, also with the longest text
   });
   expect(run.status(), await run.text()).toBe(201);
   // There are no trained models in the repo, so this writes their readings into the live messages.
-  const readings = {
+  type Json = Record<string, unknown>;
+  const notSure = {
     restraint_probs: { CLOSED: 0.62, LOCKED: 0.02, OPEN: 0.2, PARTIAL: 0.1, UNKNOWN: 0.06 },
     restraint_gate: "passed",
     restraint_state: "UNKNOWN",
     belt_probs: { BUCKLED: 0.61, UNBUCKLED: 0.3, NOT_VISIBLE: 0.09 },
     belt_gate: "passed",
     belt_state: null,
-    phone_score: 0.85,
     phone_gate: "passed",
     blocked: null,
     unsure: "x",
   };
-  type Json = Record<string, unknown>;
+  const notLoaded = { restraint_probs: null, restraint_not_loaded: true, belt_probs: null, belt_not_loaded: true };
+  const plainWall = "camera looks covered, or the wall behind is too plain";
+  // [readings, a text that must then be on both seats: without it this would measure nothing]. "blocked" comes last:
+  // the screen keeps "Can't see" for a second after it is over.
+  const cases: [Json, string, number][] = [
+    [{ ...notSure, phone_score: 0.85 }, "not sure enough to count as a phone", 2],
+    [{ ...notSure, phone_score: 0.1, phone_hands_unseen: true }, "not all hands seen: only the general detector looks", 2],
+    [{ ...notSure, ...notLoaded, phone_score: null, phone_gate: null, phone_not_loaded: true }, "phone model did not load", 2],
+    [{ blocked: plainWall }, plainWall, 6],
+  ];
+  let readings: Json = cases[0][0];
   const change = (o: unknown): void => {
     if (!o || typeof o !== "object") return;
     const m = o as Json;
-    if (Array.isArray(m.seats) && Array.isArray(m.tracks) && m.model)
-      for (const s of m.seats as Json[]) s.readings = { ...(s.readings as Json), ...readings };
+    if (Array.isArray(m.seats) && Array.isArray(m.tracks) && m.model) {
+      for (const s of m.seats as Json[]) s.readings = { ...(s.readings as Json), blocked: null, ...readings };
+      // A slow test computer pauses the hand check, and then the screen gives that reason instead.
+      m.notes = (m.notes as string[]).filter((n) => !n.startsWith("load shedding"));
+    }
     Object.values(m).forEach(change);
   };
   await page.routeWebSocket(/\/ws\//, (ws) => {
@@ -175,22 +188,27 @@ test("bench screen: both seats fit without scrolling, also with the longest text
   });
   await page.goto(`${bench}/?view=bench`);
   const seats = page.locator(".bench-seats");
-  for (const view of ["normal", "big"]) {
-    if (view === "big") await page.getByRole("button", { name: "Big picture" }).click();
-    const sizes = [[1280, 680], [1280, 720], [1440, 790], [1280, 880], [1440, 900], [1280, 1000], [1700, 1000], [1920, 1080]];
-    for (const [width, height] of sizes) {
-      await page.setViewportSize({ width, height });
-      // The long texts must really be there, else this measures nothing.
-      await expect(seats.getByText("not sure enough to count as a phone")).toHaveCount(2);
-      const hidden = () => seats.evaluate((e) => Math.max(e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth));
-      const label = seats.locator("dt").first(); // "Lap bar" stays on one line
-      const lines = () => label.evaluate((e) => {
-        const r = document.createRange();
-        r.selectNodeContents(e);
-        return r.getClientRects().length;
-      });
-      expect(await lines(), `lines of "Lap bar", ${view} view at ${width}x${height}`).toBe(1);
-      await expect.poll(hidden, `hidden pixels, ${view} view at ${width}x${height}`).toBeLessThanOrEqual(0);
+  const sizes = [[1280, 680], [1280, 720], [1440, 790], [1512, 860], [1280, 880], [1440, 900], [1280, 1000], [1700, 1000], [1920, 1080]];
+  for (const [now, text, times] of cases) {
+    readings = now;
+    await expect(seats.getByText(text)).toHaveCount(times);
+    for (const view of ["Normal view", "Big picture"]) {
+      const button = page.getByRole("button", { name: view });
+      if (await button.isVisible()) await button.click(); // the button names the other view
+      for (const [width, height] of sizes) {
+        const where = `"${text}", ${view} at ${width}x${height}`;
+        await page.setViewportSize({ width, height });
+        await expect(seats.getByText(text)).toHaveCount(times);
+        // "Lap bar" stays on one line.
+        const lines = await seats.locator("dt").first().evaluate((e) => {
+          const r = document.createRange();
+          r.selectNodeContents(e);
+          return r.getClientRects().length;
+        });
+        expect(lines, `lines of "Lap bar", ${where}`).toBe(1);
+        const hidden = () => seats.evaluate((e) => Math.max(e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth));
+        await expect.poll(hidden, `hidden pixels, ${where}`).toBeLessThanOrEqual(0);
+      }
     }
   }
 });

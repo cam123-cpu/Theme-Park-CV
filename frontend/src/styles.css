@@ -3413,7 +3413,7 @@ img.lcv-video {
   color: var(--fg-dim);
   font-size: 11px;
 }
-@media (max-height: 800px) {
+@media (max-height: 880px) {
   /* a laptop window, less the browser's own bars */
   .bench-seats {
     gap: 4px;
@@ -3426,12 +3426,16 @@ img.lcv-video {
   }
   .bench-row {
     padding: 0;
+    line-height: 1.2;
   }
   .bench-text {
     font-size: 14px;
   }
 }
 /* Big picture: as large as both seats fit without scrolling, also with the longest texts (e2e/10-bench.spec.ts). */
+.bench-big .bench-row {
+  line-height: 1.2;
+}
 .bench-big .bench-seat h3 b {
   font-size: 17px;
 }
