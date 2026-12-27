@@ -315,7 +315,8 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
     a.href = url;
     a.download = "seats.json";
     a.click();
-    URL.revokeObjectURL(url);
+    // Not at once: a browser may still have to pick the file up, and then nothing would be downloaded.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
     setDownloadedDraft(draft);
   };
 
