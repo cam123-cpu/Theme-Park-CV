@@ -72,7 +72,8 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
       /* storage unavailable: a reload goes back to the normal view */
     }
   }, [big]);
-  const open = snapshot.blocking_reasons.length;
+  // Warnings that wait are a list of their own, and Big picture hides that one too.
+  const open = snapshot.blocking_reasons.length + snapshot.pending_warnings.length;
   const blocked = useRef<BlockedMemory>(new Map());
 
   // Every overlay counts for "Can't see", also the ones that arrive between two looks of the timer below.
@@ -100,7 +101,7 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
           {big ? "Normal view" : "Big picture"}
         </button>
       </div>
-      {/* Never hidden without a word: how many reasons there are not to dispatch, and where the list is. */}
+      {/* Never hidden without a word: how many reasons and waiting warnings there are, and where the list is. */}
       {big && open > 0 && (
         <p className="bench-open" role="note">
           {open === 1 ? "1 thing needs" : `${open} things need`} attention at this station. For the list, press Normal view.

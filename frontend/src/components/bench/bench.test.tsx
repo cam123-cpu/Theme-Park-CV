@@ -295,6 +295,16 @@ describe("bench screen", () => {
     expect(isBig()).toBe(false);
   });
 
+  it("Big picture: counts the warnings that wait too, because their list is hidden as well", () => {
+    window.sessionStorage.setItem("ctd.bench.big", "1");
+    show(overlay({}), { blocking_reasons: [], pending_warnings: ["article:LA-1", "posture:A"] });
+    expect(screen.getByText(/^2 things need attention at this station/)).toBeInTheDocument();
+    cleanup();
+    show(overlay({}), { blocking_reasons: [], pending_warnings: [] });
+    expect(screen.queryByText(/attention at this station/)).toBeNull();
+    window.sessionStorage.clear();
+  });
+
   it("calls the seats Seat 1 and Seat 2, like the picture and the filming tool, with the id next to it", () => {
     const names = ["C1-R1-S1", "C1-R1-S12", "C2-R1-S1", "C1-R2-S1", "C1-R1-S", "A"].map(seatName);
     expect(names).toEqual(["Seat 1", "Seat 12", "Seat C2-R1-S1", "Seat C1-R2-S1", "Seat C1-R1-S", "Seat A"]);

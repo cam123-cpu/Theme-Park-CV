@@ -1271,8 +1271,11 @@ class VideoSource:
         period = self._frame_budget_ms()
         since = fid - self._shed_changed_fid
         if self._proc_ema > s.shed_high_frac * period and self.shed_level < 3 and since >= 3:
-            did_not_fit = self._shed_restored and since < 2 * s.shed_retry_frames
-            self._shed_wait = min(2 * self._shed_wait, 8 * s.shed_retry_frames) if did_not_fit else s.shed_retry_frames
+            soon = since < 2 * s.shed_retry_frames
+            if soon and self._shed_restored:  # the work that came back did not fit
+                self._shed_wait = min(2 * self._shed_wait, 8 * s.shed_retry_frames)
+            elif not soon:  # one more step right after such a try is still the same try: it keeps the longer wait
+                self._shed_wait = s.shed_retry_frames
             self.shed_level += 1
             self._shed_changed_fid, self._shed_restored = fid, False
         elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= self._shed_wait:

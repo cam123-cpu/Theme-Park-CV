@@ -102,8 +102,13 @@ def test_the_hands_are_looked_at_right_after_each_phone_clip(folder, monkeypatch
 HANDS_LINE = film_day.hands_line  # the real one: the fixture above puts a stand-in there
 
 
-def hands(monkeypatch, empty=None, stdout=b"", raises=None):
+def hands(monkeypatch, empty=None, stdout=b"", raises=None, order="ab"):
+    """``order``: the seats a (left chair) and b (right chair) as the seat map lists them."""
     ran = []
+    chairs = dict(zip("ab", SEATS["seats"].values(), strict=True))
+    note = film_day.seats_path(2, 7)
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(json.dumps({**SEATS, "seats": {n: chairs[n] for n in order}, "filmed_on": "2026-12-26"}), encoding="utf-8")
 
     def run(command, **kw):
         ran.append((command, kw))
@@ -131,6 +136,21 @@ def test_too_few_hands_are_named_per_seat_but_never_for_the_empty_chair(folder, 
         assert (f"seat {n} in {k} of 10 pictures" in line) is (n != empty)
     assert line.startswith("WARNING: ") is bool(few)
     assert few is None or f"too few for {few}: the phone model learns nothing without hands. Film it again (r)" in line
+
+
+@pytest.mark.parametrize("order", ["ab", "ba"])
+def test_seat_1_is_the_left_chair_whatever_the_seat_map_lists_first(folder, monkeypatch, order):
+    """The person on the right shows no hands. With the seats mixed up, the empty chair was blamed, every time."""
+    said = json.dumps({"looks": 10, "seats": {n: {"a": 3, "b": 9}[n] for n in order}}).encode()
+    line = hands(monkeypatch, None, said, order=order)
+    assert "seat 1 in 3 of 10 pictures, seat 2 in 9 of 10" in line and "too few for seat 1:" in line
+    assert "WARNING" not in hands(monkeypatch, 1, said, order=order)
+
+
+def test_the_rides_own_seat_names_count_more_than_the_place(folder):
+    left, right = SEATS["seats"].values()
+    assert film_day.seat_order({"C1-R1-S2": left, "C1-R1-S1": right}) == ["C1-R1-S1", "C1-R1-S2"]  # as the demo does
+    assert film_day.seat_order({"x": right, "y": left}) == ["y", "x"]
 
 
 @pytest.mark.parametrize(
@@ -533,6 +553,15 @@ def test_a_phone_clip_without_hands_is_named_with_its_seat(folder, monkeypatch, 
     out = capsys.readouterr().out
     assert "Hand pictures for the phone model: 9." in out and "new --setup number" in out
     assert re.findall(r"^  (.*)$", out.split("WARNING")[1], re.M) == ["day1_setup01_phone.mp4, seat 2"]
+
+
+def test_the_import_names_the_chair_as_the_demo_does_too(folder, monkeypatch, tmp_path, capsys):
+    day_with_hands(monkeypatch, tmp_path, [r for r in ALL_HANDS if r[:2] != ("phone", "BENCH-S2")])
+    note = film_day.seats_path(1, 1)
+    old = json.loads(note.read_text(encoding="utf-8"))
+    note.write_text(json.dumps({**old, "seats": dict(reversed(old["seats"].items()))}), encoding="utf-8")
+    assert film_day.main(["import", "--day", "1"]) == 0
+    assert "day1_setup01_phone.mp4, seat 2" in capsys.readouterr().out
 
 
 def test_no_hands_at_all_points_to_a_missing_pose_model_first(folder, monkeypatch, tmp_path, capsys):
