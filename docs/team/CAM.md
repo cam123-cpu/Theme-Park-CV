@@ -290,8 +290,12 @@ training/.venv/bin/python training/eval/eval_phone.py --model data/runs/<run>_ph
 ```
    Until task 14 is done, only the belt prints whether it passed. For the other two, ask your agent to read `gate.json` to
    you, and check in the table of task 11 that the lap-bar model recognised closed bars at all.
-2. If a gate passes, add the file's size and hash to `model_table.py` and tell Joseph in the pull request: this one needs an
-   extra careful review.
+2. **A passed gate is not yet proof.** It counts pictures, and all our test pictures come from one filming day with a few
+   people. In a rehearsal, models trained for two minutes on cartoons passed the gates for the bar and the belt that way.
+   Write next to the result how many test days it stands on (`n_human_groups` in `gate.json`) and how many of the closed
+   bars and buckled belts the model accepted at all.
+   Add the file's size and hash to `model_table.py` only after Joseph said yes in writing: from then on the app says
+   "closed" and "buckled". Without it the demo works the same and shows raw readings.
 3. If it fails, say so. The demo still works: the bench screen shows raw readings either way.
 4. Put the three final model files on the private drive, also when a gate failed, and tell Joseph that they are final. Joseph
    then plays the clips of day 3 through the demo, one time, and that number is the one we tell people. It must be the same

@@ -204,8 +204,9 @@ def load_models() -> dict:
             "restraint": create_restraint_classifier(), "belt": create_belt_classifier()}  # fmt: skip
 
 
-def looks(path: Path, seats: dict, models: dict) -> Iterator[tuple[float, dict[str, dict[str, str]]]]:
-    """(seconds since the start, {seat: {reading: what the screen says}}) for every picture of a clip."""
+def looks(path: Path, seats: dict, models: dict, why: list | None = None) -> Iterator[tuple[float, dict[str, dict[str, str]]]]:
+    """(seconds since the start, {seat: {reading: what the screen says}}) for every picture of a clip.
+    ``why`` collects (seconds, seat, reason) for every picture in which the app refused to judge a seat."""
     import cv2
 
     from app.vision.overlay import vision_message
@@ -235,6 +236,8 @@ def looks(path: Path, seats: dict, models: dict) -> Iterator[tuple[float, dict[s
                 overlay = source.latest_overlay
                 said = rehearse.look(vision_message(overlay)["data"], memory, now * 1000) if overlay else None
                 if said is not None:
+                    if why is not None:
+                        why += [(now, seat, held[0]) for seat, held in memory.items() if now * 1000 < held[1]]
                     yield now, said
             ok, frame = video.read()
             number += 1
@@ -263,7 +266,8 @@ def empty_chair(seats) -> int | None:
 
 def check_clip(path: Path, clip: re.Match, seats: dict, models: dict) -> list[dict]:
     """One line per seat and thing that is true in this clip."""
-    said = [(t, words) for t, words in looks(path, seats, models) if t >= SKIP_S]
+    why: list[tuple[float, str, str]] = []
+    said = [(t, words) for t, words in looks(path, seats, models, why) if t >= SKIP_S]
     if len(said) < MIN_LOOKS:
         raise ValueError(f"it is too short. A clip needs at least {SKIP_S + MIN_LOOKS / record.FPS:g} seconds")
     names = sorted({seat for _, words in said for seat in words})
@@ -281,6 +285,7 @@ def check_clip(path: Path, clip: re.Match, seats: dict, models: dict) -> list[di
                 "wrong": dict(Counter({w: n for w, n in count.items() if w not in truth.right}).most_common()),
                 "dangerous": {w: count[w] for w in sorted(truth.dangerous) if count[w]}, "dangerous_looks": len(bad),
                 "first_dangerous_s": round(bad[0], 1) if bad else None, "longest_dangerous_s": longest(bad),
+                "cannot_see": dict(Counter(reason for t, s, reason in why if s == seat and t >= SKIP_S)),
             })  # fmt: skip
     return out
 
@@ -337,6 +342,18 @@ def not_checked(rows: list[dict], table: list[dict], setups: list[int]) -> list[
     return out
 
 
+def cannot_see(rows: list[dict]) -> list[str]:
+    """Why the screen said "Can't see", when that alone made a check wrong. No training helps against it."""
+    clips: dict[str, set[str]] = {}
+    for r in rows:
+        for reason, n in r["cannot_see"].items():
+            if r["looks"] - n < RIGHT_SHARE * r["looks"]:  # somebody who walks past is not worth a line
+                clips.setdefault(reason, set()).add(r["clip"])
+    total = len({r["clip"] for r in rows})
+    return [f"\nThe app refused to judge in {len(names)} of {total} clips: {reason}. That is the camera, the seat map or the "
+            f"room, not the models. First: {min(names)}" for reason, names in sorted(clips.items(), key=lambda c: -len(c[1]))]  # fmt: skip
+
+
 def report(day: int, rows: list[dict], table: list[dict], swapped: list[str], gaps: list[str], worth: str) -> str:
     setups = len({r["setup"] for r in rows})
     out = [f"\n{'What is true':<21}{'Right in':<16}{'Pictures':<10}{'Dangerous in':<14}Most common mistake"]
@@ -358,6 +375,7 @@ def report(day: int, rows: list[dict], table: list[dict], swapped: list[str], ga
                        f"pictures, first at {r['first_dangerous_s']:g} s, up to {r['longest_dangerous_s']:g} s in a row")  # fmt: skip
         if len(bad_rows) > MOST_LINES:
             out.append(f"  ... and {len(bad_rows) - MOST_LINES} more. All of them are in the saved file.")
+    out += cannot_see(rows)
     for name in swapped:
         out.append(f"\n{name}: the two seats read exactly the other way round. Watch the clip. If the people sat in the "
                    "wrong chairs, film it again: the bar must be UP in seat 1 (C1-R1-S1).")  # fmt: skip

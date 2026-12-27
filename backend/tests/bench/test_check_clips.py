@@ -248,6 +248,29 @@ def test_a_day_of_clips_is_judged_with_the_screens_words(day, capsys):
     assert {c["looks"] for c in result["checks"]} == {20}
 
 
+def test_the_table_says_why_the_screen_could_not_see(day, capsys):
+    """A plain wall made every line "Can't see", and nothing said that the wall was the reason and not the models."""
+    film("day2_setup01_bar-up_belt-off", ("up", "off", False), ("up", "off", False))
+    film("day2_setup01_bar-down_belt-on", ("down", "on", False), ("down", "on", False))
+    plain = cv2.VideoWriter(str(C.record.FOLDER / "day2_setup01_bar-down_belt-off.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), FPS,
+                            (640, 360))  # fmt: skip
+    for _ in range(30):
+        plain.write(np.full((360, 640, 3), 120, np.uint8))
+    plain.release()
+    assert C.main(["--day", "2"]) == 0
+    (why,) = [x for x in capsys.readouterr().out.splitlines() if "refused to judge" in x]
+    assert "in 1 of 3 clips: camera looks covered, or the wall behind is too plain." in why
+    assert why.endswith("not the models. First: day2_setup01_bar-down_belt-off")
+    by_clip = {c["clip"]: c["cannot_see"] for c in saved(day)[0]["checks"]}
+    assert list(by_clip["day2_setup01_bar-down_belt-off"].values()) == [20] and by_clip["day2_setup01_bar-up_belt-off"] == {}
+
+
+def test_somebody_who_walks_past_gets_no_line_about_the_camera():
+    row = {"clip": "day2_setup01_phone", "looks": 20, "cannot_see": {"seat blocked from view": 2}}
+    assert C.cannot_see([row]) == []
+    assert len(C.cannot_see([row, {**row, "cannot_see": {"seat blocked from view": 3}}])) == 1
+
+
 def test_a_dangerous_mistake_is_found_with_its_time_and_length(day, capsys):
     """The right seat reads "down" from 1.5 to 2.4 s while the bar is halfway: the clip is wrong, and it says when."""
 
@@ -707,7 +730,8 @@ def test_a_long_list_of_mistakes_is_cut_with_the_longest_first(capsys):
     rows = [
         {"clip": f"day2_setup{n:02d}_bar-up_belt-off", "setup": n, "seat": LEFT, "truth": "Bar up", "reading": "bar",
          "looks": 20, "right": 20 - n, "answers": {"Bar up": 20 - n, "Bar looks down": n}, "wrong": {"Bar looks down": n},
-         "dangerous": {"Bar looks down": n}, "dangerous_looks": n, "first_dangerous_s": 1.0, "longest_dangerous_s": n / 10}
+         "dangerous": {"Bar looks down": n}, "dangerous_looks": n, "first_dangerous_s": 1.0, "longest_dangerous_s": n / 10,
+         "cannot_see": {}}
         for n in range(1, 15)
     ]  # fmt: skip
     lines = C.report(2, rows, C.summary(rows), [], [], C.ABOUT_THE_DAY[2]).splitlines()
