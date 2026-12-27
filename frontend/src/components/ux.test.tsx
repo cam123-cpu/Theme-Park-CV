@@ -1,10 +1,10 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MOCK_EVENTS } from "../fixtures/events";
 import { buildSnapshot, holdLapBarSnapshot, holdPhoneSnapshot, readySnapshot } from "../fixtures/snapshots";
 import type { AuditEvent } from "../lib/contracts";
 import { evidenceForCheck, stabilityText } from "../lib/format";
-import { articleWhere, humanizeText, isInTransit, simPhaseLabel } from "../lib/status";
+import { articleWhere, humanizeText, isInTransit, seatWords, simPhaseLabel } from "../lib/status";
 import { makeStore, renderApp, spyApi } from "../test/helpers";
 import { ExportArea } from "./ControlBar";
 import { AttentionPanel } from "./AttentionPanel";
@@ -36,6 +36,38 @@ describe("presentation helpers", () => {
       "Unattributed phone in load platform near storage bins",
     );
     expect(humanizeText("Lap bar open — C2-R1-S2")).toBe("Lap bar open — C2-R1-S2");
+  });
+
+  it("names the seat of a loose item like the rest of the two-chair screen", () => {
+    const item = holdPhoneSnapshot.articles[0];
+    const seat = holdPhoneSnapshot.seats[0];
+    const snap = (ids: string[]) => ({
+      ...holdPhoneSnapshot,
+      seats: ids.map((seat_id) => ({ ...seat, seat_id })),
+      articles: [{ ...item, seat_id: "C1-R1-S2", status: "HOLD" as const, blocks_dispatch: true }],
+      blocking_reasons: [],
+    });
+    const box = () => screen.getByRole("group", { name: "Loose article actions" });
+    const bench = snap(["C1-R1-S1", "C1-R1-S2"]);
+    renderApp(<AttentionPanel />, makeStore(bench));
+    expect(box()).toHaveTextContent("· Seat 2");
+    expect(box()).not.toHaveTextContent("C1-R1-S2");
+    cleanup();
+    const ride = snap(["C1-R1-S1", "C1-R1-S2", "C2-R1-S1"]);
+    renderApp(<AttentionPanel />, makeStore(ride));
+    expect(box()).toHaveTextContent("· C1-R1-S2");
+  });
+
+  it("says Seat 2 for C1-R1-S2 only when the ride is one row, and never inside a check's name", () => {
+    const row = [{ seat_id: "C1-R1-S1" }, { seat_id: "C1-R1-S2" }];
+    expect(seatWords("HOLD — Unsecured phone — C1-R1-S2 (+12 more)", row)).toBe("HOLD — Unsecured phone — Seat 2 (+12 more)");
+    expect(seatWords("Look at seat C1-R1-S1 and confirm", row)).toBe("Look at Seat 1 and confirm");
+    expect(seatWords("C1-R1-S1, C1-R1-S12.", row)).toBe("Seat 1, Seat 12.");
+    for (const same of ["seat.C1-R1-S2.restraint reads UNKNOWN", "C1-R1-S2.restraint", "C2-R1-S2", "XC1-R1-S2", "C1-R1-S2b"])
+      expect(seatWords(same, row)).toBe(same);
+    // Another row or car, or no seats at all: "Seat 2" could be anywhere.
+    for (const seats of [[...row, { seat_id: "C1-R2-S1" }], [...row, { seat_id: "C2-R1-S1" }], []])
+      expect(seatWords("Lap bar open — C1-R1-S2", seats)).toBe("Lap bar open — C1-R1-S2");
   });
 
   it("labels sim phases and in-transit articles", () => {

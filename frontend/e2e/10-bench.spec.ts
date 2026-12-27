@@ -72,6 +72,9 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
   const answer = page.locator(".attention .feedback");
   await expect(answer).toHaveText(/(ACCEPTED|REJECTED) · /);
   await expect(answer).toBeInViewport({ ratio: 1 });
+  // The big line names the seats like the picture does.
+  await expect(page.locator(".state-reason")).toContainText(/HOLD|verif/i);
+  await expect(page.locator(".state-reason")).not.toContainText("C1-R1-");
   await expect(list).toBeHidden(); // also in the next state
   await expect(page.getByLabel("Override", { exact: true })).toBeHidden();
   for (const height of [680, 800, 900]) {
@@ -86,6 +89,8 @@ test("bench screen: live picture and seats, a frozen or lost picture is never sh
   await expect(list).toBeHidden();
   await page.getByRole("button", { name: "Normal view" }).click();
   await expect(list).toBeVisible();
+  await expect(list).toContainText("Seat 1");
+  await expect(list).not.toContainText("C1-R1-");
 
   // The picture is shown and keeps changing.
   const video = page.locator(".bench-video");
