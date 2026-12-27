@@ -725,6 +725,19 @@ def test_a_clip_started_halfway_ends_the_rehearsal(run, feed, monkeypatch):
     assert "plays a recorded clip now" in err and saved["demo_rows"][0]["verdict"] == R.AGAIN  # one round counted
 
 
+@pytest.mark.parametrize("silent", [1, 9])
+def test_one_slow_answer_at_the_end_does_not_cost_the_rehearsal(run, monkeypatch, silent):
+    one_step(monkeypatch)
+    setup = {"camera": 0, "models": {}}
+    answers = [setup, *[None] * silent]
+    monkeypatch.setattr(R.bench, "started_with", lambda port: answers.pop(0) if answers else setup)
+    real = R.time.sleep
+    monkeypatch.setattr(R.time, "sleep", lambda s: real(min(s, 0.05)))
+    _, saved, _, err = run("--auto", "--rounds", "1")
+    assert saved["setup"] == (setup if silent == 1 else None)
+    assert ("does not answer any more" in err) is (silent == 9) and "restarted" not in err
+
+
 def test_another_setup_at_the_end_counts_as_unknown(run, monkeypatch):
     one_step(monkeypatch)
     setups = [{"camera": 0, "models": {}}, {"camera": 3, "models": {}}]

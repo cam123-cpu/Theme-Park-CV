@@ -75,6 +75,13 @@ def check(capsys):
     return out, todo
 
 
+def test_the_start_command_names_the_camera_also_when_another_one_was_tried_since(day, capsys):
+    """Without a number the demo takes the camera of last time, so the command opened the wrong one."""
+    rehearsal(day, camera=0)
+    bench.remember_camera(1)
+    assert "Start it as you rehearsed it: scripts/run_bench.sh --camera 0\n" in check(capsys)[0]
+
+
 def test_everything_rehearsed_and_nothing_changed(day, capsys, monkeypatch):
     monkeypatch.setattr(demo_day, "large_detector_ready", lambda: True)
     rehearsal(day, camera=2, better_phones=True)

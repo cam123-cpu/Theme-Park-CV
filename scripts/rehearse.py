@@ -524,10 +524,15 @@ def main(argv: list[str] | None = None) -> int:
         print("Nothing was rehearsed.")
         return 0
     rows = judge(looks, seats, silent)
-    if not lost and setup != bench.started_with(a.port):
-        print("WARNING: the demo was restarted in another way during this rehearsal, so it is not clear what was rehearsed. "
-              "Rehearse again.", file=sys.stderr)  # fmt: skip
-        setup = None
+    if not lost:
+        for wait in (0, 1, 2):  # one slow answer must not cost the whole rehearsal
+            time.sleep(wait)
+            if (now := bench.started_with(a.port)) is not None or setup is None:
+                break
+        if setup != now:
+            why = "the app does not answer any more" if now is None else "the demo was restarted in another way during this rehearsal"
+            print(f"WARNING: {why}, so it is not clear what was rehearsed. Rehearse again.", file=sys.stderr)
+            setup = None
     if came_back:
         print("WARNING: the webcam was gone and came back. Look at the picture: is it still the right camera? If not, restart "
               "scripts/run_bench.sh and rehearse again.", file=sys.stderr)  # fmt: skip

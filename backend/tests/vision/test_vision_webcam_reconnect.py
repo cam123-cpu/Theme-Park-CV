@@ -328,6 +328,30 @@ def test_the_app_starts_normally_after_a_failed_first_open(ride_config, monkeypa
         src.close()
 
 
+@pytest.mark.parametrize("settle_s", [60.0, 0.0])
+def test_a_camera_that_finds_its_size_after_the_first_pictures_did_not_come_back(ride_config, monkeypatch, fake_detector, settle_s):
+    """It was announced as "Webcam is back" right after the start. Later on, the same change is worth a warning."""
+    monkeypatch.setattr("app.vision.pipeline.SETTLE_S", settle_s)
+    cam = ScriptedWebcam([True])
+    monkeypatch.setattr(_Capture, "_make_capture", cam.make)
+    settings = PipelineSettings(max_process_fps=200.0, webcam_read_retries=0, webcam_reconnect_s=0.01)
+    src = VideoSource(ride_config, "platform_cam_1", "webcam:0", detector=fake_detector(), settings=settings, enable_pose=False)  # fmt: skip
+    events = []
+
+    def poll():
+        f = src.next_frame(time.time())
+        events.extend(f.events if f else [])
+        return f
+
+    try:
+        assert until(poll)
+        cam.shape = (96, 128, 3)
+        assert until(lambda: poll() and src._source_size == (128, 96))
+        assert bool(events) is src._webcam_back is (settle_s == 0.0)
+    finally:
+        src.close()
+
+
 def test_a_new_picture_size_starts_the_checks_again(ride_config, monkeypatch, fake_detector):
     """A virtual camera can switch to another camera without ever closing. The seats may be somewhere else then."""
     cam = ScriptedWebcam([True])

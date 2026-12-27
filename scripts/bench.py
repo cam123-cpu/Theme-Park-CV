@@ -1,7 +1,7 @@
 """Bench demo launcher: point a webcam at two chairs and open the bench screen. Run it through
 scripts/run_bench.sh (Mac, Linux) or scripts\\run_bench.ps1 (Windows), which set everything up first.
 
-    scripts/run_bench.sh                               # webcam 0
+    scripts/run_bench.sh                               # the webcam of last time (the first time: 0)
     scripts/run_bench.sh --camera 1                    # another webcam
     scripts/run_bench.sh --seats                       # use (and remember) the seat map you downloaded last
     scripts/run_bench.sh --seats path/to/seats.json    # or a certain one

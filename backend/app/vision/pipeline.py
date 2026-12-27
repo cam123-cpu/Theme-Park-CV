@@ -121,6 +121,9 @@ SIM_ONLY_COMMANDS = {
 }  # fmt: skip
 
 
+SETTLE_S = 3.0  # a webcam may change the size of its picture this long after its first one without a word
+
+
 @dataclass
 class PipelineSettings:
     max_process_fps: float = 10.0
@@ -692,6 +695,8 @@ class VideoSource:
         self._processed_walls: deque[float] = deque(maxlen=20)
         self._last_process_wall = -1e9
         self._last_new_frame_wall: float | None = None
+        self._first_frame_wall: float | None = None
+        self._last_seat: dict[str, str] = {}  # track id -> the seat it was in when it was last seen
         self._last_frame_timestamp: float | None = None
         self._last_health_emit_wall = -1e9
         self._started_wall = clock()
@@ -741,7 +746,12 @@ class VideoSource:
                 return self._health_only(now, wall, CameraStatus.STALE, reason)
             return None
         new_size = cap.kind == "webcam" and self._source_size not in (None, (frame.shape[1], frame.shape[0]))
-        if new_size or cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
+        if self._first_frame_wall is None:
+            self._first_frame_wall = wall
+        reconnected = cap.reconnects != self._seen_reconnects
+        if new_size and not reconnected and not self._loading_complete and wall - self._first_frame_wall < SETTLE_S:
+            self._restart_loading(restart_ids=False)  # some cameras find their size only after the first pictures
+        elif new_size or reconnected:  # it may point somewhere else now: nothing carries over
             self._seen_reconnects = cap.reconnects
             # The article engine still remembers the old ids: reusing one would hand a dismissed
             # "false detection" to a different, real object.
@@ -959,6 +969,8 @@ class VideoSource:
         assigned_ids = {pid for pid, _ in assigned.values()}
         seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
         occ_min = self.config.confidence.occupancy_min_conf
+        live = {t.track_id for t in self.person_tracker.live()}
+        self._last_seat = {pid: sid for pid, sid in self._last_seat.items() if pid in live and pid not in by_id} | seat_of
 
         # --- pose: seated riders first, then other confirmed persons round-robin, time-budgeted
         fresh_pose = self._run_pose(frame, confirmed, [p for p, _ in assigned.values()], assigned_ids, fid, frame_ts)
@@ -1081,9 +1093,11 @@ class VideoSource:
                     and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
                 # The detector missed somebody for a moment, and the tracker still follows them: that seat is not empty.
+                # Not the seat next to it, when they only reached into that one.
                 just_lost = [
                     t for t in self.person_tracker.live()
-                    if t.confirmed and t.time_since_update > 0 and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
+                    if t.confirmed and t.time_since_update > 0 and self._last_seat.get(t.track_id, sid) == sid
+                    and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
                 if doubtful or just_lost:
                     detail["reason"] = (

@@ -5,6 +5,7 @@ import type { Api } from "../../lib/api";
 import { AppProvider, useApp } from "../../lib/AppContext";
 import { normalizeOverlay, type VisionStore } from "../../lib/vision";
 import { LiveCvView } from "./LiveCvView";
+import { STARTED_OVER } from "./SeatEditBar";
 
 const box = (x: number, y: number, w: number, h: number) => [
   [x, y],
@@ -78,12 +79,19 @@ describe("a seat drawing", () => {
     expect(firstCorner()).toContain("at 90, 20");
   });
 
-  it("is not saved for a picture that changed its size in the meantime", async () => {
+  it.each([
+    ["for a picture that changed its size", "run-1", 640, 480],
+    ["after the demo was started again", "run-2", 960, 540],
+  ])("is not saved %s while the editor was open, and the bar says so", async (_, run, width, height) => {
     URL.createObjectURL = vi.fn(() => "blob:x");
-    await draw();
-    await push(640, 480, 10);
+    const rerender = await draw();
+    rerender(page(run));
+    await push(width, height, 10);
     fireEvent.click(screen.getByText(/Download seats.json/));
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(firstCorner()).toContain("at 10, 20");
+    expect(screen.getByRole("alert").textContent).toContain(STARTED_OVER);
+    fireEvent.keyDown(screen.getByLabelText(/^C1-R1-S1 vertex 1 at/), { key: "ArrowRight" });
+    expect(screen.queryByRole("alert")).toBeNull(); // the new drawing has begun
   });
 });

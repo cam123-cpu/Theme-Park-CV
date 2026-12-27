@@ -170,7 +170,8 @@ def main() -> int:
         if others := count[0]["other_seats"]:
             print(f"  Only {', '.join(count[0]['seats'])} was rehearsed. Leave {', '.join(others)} empty.")
         setup = count[0]["setup"]
-        options = (f" --camera {setup['camera']}" if setup["camera"] else "") + (" --better-phones" if setup["better_phones"] else "")
+        # Always with the number: without it the demo takes the camera of last time, and that may be another one by now.
+        options = f" --camera {setup['camera']}" + (" --better-phones" if setup["better_phones"] else "")
         print(f"\nStart it as you rehearsed it: scripts/run_bench.sh{options}")
         print(f"If the webcam fails:          scripts/run_bench.sh --clip {record.BACKUP}")
     if saved := delete_pictures.saved_line():
