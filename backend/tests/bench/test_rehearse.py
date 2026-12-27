@@ -19,7 +19,7 @@ A, B = "C1-R1-S1", "C1-R1-S2"
 SCREEN = REPO / "frontend" / "src" / "components" / "bench"
 CASES = json.loads((SCREEN / "readings.cases.json").read_text(encoding="utf-8"))["cases"]
 WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.MAYBE_PHONE, R.NO_PHONE,
-         R.PHONE_NEAR, R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_LOADED, R.NOT_SURE,
+         R.PHONE_NEAR, R.PHONE_JUST, R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_LOADED, R.NOT_SURE,
          R.NO_READING}  # fmt: skip
 SIT, HALFWAY, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = 0, 1, R.PHONE_UP, R.PHONE_AWAY, 6, 7
 SIZE = {"width": 100, "height": 100}  # the screen ignores a message without a picture size

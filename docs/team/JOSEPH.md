@@ -212,6 +212,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "Paused. Press Play in Demo controls." | Someone pressed Pause. Open Demo controls and press Play |
 | "IS THERE BUT DID NOT LOAD" in Terminal, or "Model file did not load" or "phone model did not load" on the screen | Get the latest `main`. If it stays, send Cam the Terminal line and ask for that model again |
 | "Phone seen near the seats" | The app saw a phone, but outside both seat areas. Hold it in front of you. If it stays, do Step 2 again and make the seat boxes larger |
+| "Phone seen a moment ago" | The app saw a phone and lost sight of it, which happens often while it is still in the hand. It stays for about a second. Hold the phone still, with the screen to the camera |
 | "Maybe a phone" | Cam's phone model thinks it sees one, but is not sure enough for the app to count it (a new model needs 90%). With a phone in the hand: hold it higher and closer, with more light. Without one: a false alarm, tell Cam |
 | "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
 | "No phone detected" with "hands not seen" or "not all hands seen" | A hand is hidden, for example behind the bar or under a jacket, so Cam's phone model could not look at it. It also counts everybody else with a hand in this seat, like a helper or the rider next to it. Show both hands, or let the helper step back |

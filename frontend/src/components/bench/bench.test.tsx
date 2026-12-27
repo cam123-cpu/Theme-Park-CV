@@ -120,9 +120,20 @@ describe("bench readings", () => {
     expect(two([loose, phone])).toEqual(["Phone seen", near]);
     expect(two([{ ...rider, seat_id: null }])).toEqual([near, near]); // a hand with a phone, in no seat area
     expect(at([{ ...phone, seat_id: "B" }]).text).toBe(near); // seat B is not on this screen
-    expect(at([{ ...loose, flags: ["lost"] }]).text).toBe("No phone detected");
+    // Lost, but the app still follows the place where it was: not "no phone", and not a phone that is there now.
+    const gone = { ...phone, flags: ["lost"] };
+    const ago = "Phone seen a moment ago";
+    const note = "the app has lost sight of it";
+    expect(at([gone])).toEqual({ text: ago, tone: "alert", score: null, note });
+    expect(two([gone])).toEqual([ago, "No phone detected"]);
+    expect(two([{ ...gone, seat_id: null }])).toEqual([ago, ago]); // it was in no seat area
+    expect(at([{ ...gone, seat_id: "B" }]).text).toBe(ago); // seat B is not on this screen
+    expect(at([gone, { ...phone, track_id: "O-2" }]).text).toBe("Phone seen"); // seen now wins
+    expect(at([gone, { ...loose, track_id: "O-2" }]).text).toBe(near);
+    expect(at([{ ...gone, flags: ["new", "lost"] }]).text).toBe("No phone detected"); // it was only a guess
+    expect(at([{ ...gone, article_class: "BAG" }]).text).toBe("No phone detected");
+    expect(at([{ ...rider, flags: ["phone_in_hand", "lost"] }]).text).toBe("No phone detected");
     expect(at([{ ...loose, flags: ["new"] }]).text).toBe("No phone detected");
-    expect(at([{ ...phone, flags: ["lost"] }]).text).toBe("No phone detected");
     expect(at([{ ...phone, flags: ["new"] }]).text).toBe("No phone detected");
     expect(at([], null).note).toContain("pose model not installed");
     const slow = { ...overlay(undefined), notes: ["load shedding level 2/3 (processing 300 ms/frame): x"] };
@@ -132,6 +143,8 @@ describe("bench readings", () => {
     expect(phoneReading(off.seats[0], off).text).toBe("Can't check");
     const failed = { ...overlay({}), notes: ["phone check failed"] };
     expect(phoneReading(failed.seats[0], failed).text).toBe("Can't check");
+    const failedAfter = { ...overlay({}, [gone]), notes: ["phone check failed"] };
+    expect(phoneReading(failedAfter.seats[0], failedAfter).text).toBe(ago);
     const seen = { ...overlay({}, [phone]), notes: ["phone check failed"] };
     expect(phoneReading(seen.seats[0], seen).text).toBe("Phone seen"); // a phone that was seen still counts
   });
@@ -148,6 +161,8 @@ describe("bench readings", () => {
     expect(at(own(0.85, "passed"))).toEqual({ ...maybe, note: "not sure enough to count as a phone" });
     const none = { text: "No phone detected", tone: "none", score: null, note: undefined };
     expect(at(own(0.4999))).toEqual(none);
+    expect(at(own(0.85), [{ ...phone, flags: ["lost"] }])).toEqual(maybe); // what it thinks now comes first
+    expect(at(own(0.4999), [{ ...phone, flags: ["lost"] }]).text).toBe("Phone seen a moment ago");
     // no score: the phone model has not seen this person's hands, so only the general detector was looking
     const unseen = { ...none, note: "hands not seen: only the general detector is looking" };
     for (const nothing of [null, 7, Number.NaN]) expect(at(own(nothing))).toEqual(unseen);

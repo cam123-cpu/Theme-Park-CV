@@ -36,6 +36,7 @@ BELT = {"UNBUCKLED": "Belt off", "BUCKLED": "Belt looks buckled", "NOT_VISIBLE":
 PERSON, NOBODY, UNSURE_PERSON = "Person in seat", "No person detected", "Not sure if someone is here"
 IN_HAND, PHONE_SEEN, NO_PHONE = "Phone in hand", "Phone seen", "No phone detected"
 PHONE_NEAR = "Phone seen near the seats"  # the app saw a phone, but outside every seat area
+PHONE_JUST = "Phone seen a moment ago"  # the detector lost it, and the app still follows the place where it was
 MAYBE_PHONE = "Maybe a phone"  # the phone model thinks so, but not surely enough for the app to count it
 CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
 NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
@@ -61,7 +62,7 @@ STEPS = [
     ("Bar HALFWAY, belt ON", {"person": SEATED, "bar": ({BAR["PARTIAL"]}, DOWN), "belt": (BUCKLED, set())}),
     ("Bar DOWN, belt OFF", {"person": SEATED, "bar": LOOKS_DOWN, "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
     ("Bar DOWN, belt ON", {"person": SEATED, "bar": LOOKS_DOWN, "belt": (BUCKLED, set())}),
-    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, MAYBE_PHONE}, {NO_PHONE})}),
+    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, PHONE_JUST, MAYBE_PHONE}, {NO_PHONE})}),
     ("Put the phone AWAY, hands empty", {"person": SEATED, "phone": ({NO_PHONE}, set())}),
     ("COVER the camera with your hand", {
         "person": ({CANNOT_SEE}, {NOBODY}), "bar": ({CANNOT_SEE}, DOWN), "belt": ({CANNOT_SEE}, BUCKLED),
@@ -202,11 +203,14 @@ def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str])
     occupant = seat.get("occupant")
     taken = bool(_text(occupant)) or type(occupant) in (int, float)
     out["person"] = UNSURE_PERSON if _text(r.get("unsure")) else PERSON if taken else NOBODY
-    in_hand = seen = near = False
+    in_hand = seen = near = just = False
     for t in filter(_box_on_screen, _list(overlay.get("tracks"))):
         flags = _list(t.get("flags"))
         # "new" boxes are one-frame guesses; "lost" ones are no longer in the picture
         if "lost" in flags or "new" in flags:
+            if "new" not in flags and t.get("kind") == "object" and t.get("article_class") == "PHONE":
+                place = _text(t.get("seat_id"))
+                just = just or place == seat["seat_id"] or place not in on_screen
             continue
         held = t.get("kind") != "object" and "phone_in_hand" in flags
         phone = t.get("kind") == "object" and t.get("article_class") == "PHONE"
@@ -221,6 +225,8 @@ def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str])
         out["phone"] = PHONE_NEAR
     elif HAZARD_MIN <= (_num(r.get("phone_score")) or 0) <= 1:
         out["phone"] = MAYBE_PHONE
+    elif just:
+        out["phone"] = PHONE_JUST
     else:
         out["phone"] = CANNOT_CHECK if "phone check failed" in _list(overlay.get("notes")) else NO_PHONE
     return out
