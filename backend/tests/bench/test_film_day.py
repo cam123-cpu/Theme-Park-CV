@@ -256,6 +256,25 @@ def test_a_day_of_only_record_py_clips_says_so_instead_of_importing_nothing(fold
     assert (film_day.bench.REPO / "docs" / "OWN_FOOTAGE.md").is_file()
 
 
+def test_the_import_of_a_day_stops_at_the_first_clip_that_fails(folder, monkeypatch, capfd):
+    """Going on would end with "Imported 11 clips" although one is missing in the lists."""
+    answers(monkeypatch)
+    film(1)
+    ran = []
+
+    def third_one_fails(command, **_):
+        ran.append(Path(command[2]).name)
+        return SimpleNamespace(returncode=int(len(ran) == 3), stderr=b"the video is damaged\n" if len(ran) == 3 else b"")
+
+    monkeypatch.setattr(film_day.subprocess, "run", third_one_fails)
+    capfd.readouterr()
+    assert film_day.main(["import", "--day", "1", "--consent-ref", "c1"]) == 1
+    said = capfd.readouterr()
+    assert len(ran) == 3 and ran[-1] in said.out
+    assert "the video is damaged" in said.err and "run the same command again" in said.err
+    assert "Imported" not in said.out and "Hand pictures" not in said.out
+
+
 def by_hand(setup: int) -> None:
     """The seat map of this setup as training/label_tool/seats.html saves it: without a filming date."""
     path = film_day.seats_path(1, setup)

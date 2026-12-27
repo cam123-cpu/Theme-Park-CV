@@ -299,7 +299,8 @@ not enough: the clip would still be there, and the next import would cut new pic
 3. Delete the clips themselves (all files that begin with, for example, `day1_setup03_`): from the private drive, from
    `data/footage/` on Joseph's laptop and on every other computer that has them, and from phones. Also delete the 1-minute
    test clip and the temporary project copy of task 6 (you can do that for everybody as soon as task 6 is done). Empty the trash
-   there too.
+   there too. **Do not import that day again before every one of these clips is gone from your computer:** the next import would
+   bring the pictures back, and nothing would warn you.
 4. Make a new zip, replace the old one on the private drive, and delete older copies. Open a pull request with the lists.
 5. Tell Cam and Joseph the days and setups, never the name. Their own steps are in CAM.md (after task 11) and JOSEPH.md. Cam
    also deletes the contact sheets on the private drive. Look there yourself: no old zip and no sheet may be left.
