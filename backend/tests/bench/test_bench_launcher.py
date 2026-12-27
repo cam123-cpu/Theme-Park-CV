@@ -84,10 +84,15 @@ def test_no_camera_gives_help_and_starts_nothing(monkeypatch, tmp_path, capsys):
     assert "Privacy & Security > Camera" in capsys.readouterr().err
 
 
-def test_model_report_says_missing_or_refused(tmp_path):
-    *lines, people = bench.model_report(tmp_path)
-    assert all("no model yet" in line for line in lines) and "nobody will be seen" in people
-    (tmp_path / "yolox_nano.onnx").write_bytes(b"x")  # the people finder is there: no warning about it
+def test_model_report_says_missing_or_refused(tmp_path, monkeypatch):
+    *lines, people, hands = bench.model_report(tmp_path)
+    assert all("no model yet" in line for line in lines) and "nobody will be seen" in people and "misses more phones" in hands
+    for name in ("yolox_nano.onnx", "pose_landmarker_lite.task"):  # cut off while downloading: as good as not there
+        (tmp_path / name).write_bytes(b"x")
+    assert bench.model_report(tmp_path)[3:] == [people, hands]
+    monkeypatch.setattr("app.vision.model_table.verify", lambda path, spec: None)  # the real files: no warning about them
+    for name in ("yolox_nano.onnx", "pose_landmarker_lite.task"):
+        (tmp_path / name).write_bytes(b"the real one")
     for name in ("restraint", "belt", "phone"):
         (tmp_path / f"{name}_classifier.onnx").write_bytes(b"not a model")
     lines = bench.model_report(tmp_path)

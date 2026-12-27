@@ -368,9 +368,11 @@ def build_config(template: dict, width: int, height: int, seat_map: dict | None 
 def model_report(directory: Path | None = None) -> list[str]:
     """One line per trained model: ready, not there yet, or there but refused (and why)."""
     from app.vision.belt import BELT_MODEL_FILE, create_belt_classifier
-    from app.vision.detectors import DETECTOR_MODELS
+    from app.vision.detectors import detector_candidates
+    from app.vision.model_table import BY_FILENAME, allow_unverified, verify_cached
     from app.vision.paths import models_dir
     from app.vision.phone_classifier import PHONE_MODEL_FILE, get_phone_classifier
+    from app.vision.pose import POSE_MODEL_FILE
     from app.vision.restraint import RESTRAINT_MODEL_FILE, create_restraint_classifier
 
     folder = directory or models_dir()
@@ -391,8 +393,13 @@ def model_report(directory: Path | None = None) -> list[str]:
         detail = model.detail() if model is not None else {}
         why = next((str(v) for k, v in detail.items() if k.endswith("_error")), "")
         lines.append(f"  {label}: {file} IS THERE BUT DID NOT LOAD. {why or 'Get the latest main, then ask Cam to export it again.'}")
-    if not any((folder / f).is_file() for f in DETECTOR_MODELS):
-        lines.append("  People: MODEL MISSING, so nobody will be seen. Go online and run this again to download it")
+    again = "or its file is damaged. Go online and start the demo again to download it"
+    if not any(c.usable for c in detector_candidates(folder)):
+        lines.append(f"  People: MODEL MISSING, so nobody will be seen, {again}")
+    if verify_cached(folder / POSE_MODEL_FILE, BY_FILENAME[POSE_MODEL_FILE]) and not (
+        allow_unverified() and (folder / POSE_MODEL_FILE).is_file()
+    ):
+        lines.append(f"  Hands: MODEL MISSING, so the app takes no close look at the hands and misses more phones, {again}")
     return lines
 
 
@@ -401,7 +408,7 @@ def model_report(directory: Path | None = None) -> list[str]:
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 # What the demo runs. The gate file is in it because its limits decide which words the trained models may use.
-THE_APP = ("backend/app", "backend/requirements.txt", "config", "frontend/src", "scripts/bench.py", "training/eval/gate.json")
+THE_APP = ("backend/app", "backend/requirements.txt", "config", "frontend/src", "frontend/dist", "scripts/bench.py", "training/eval/gate.json")
 
 
 def fingerprint(data: bytes) -> str:

@@ -510,3 +510,34 @@ def test_auto_tiling_turns_on_for_crowds_only(ride_config):
         assert len([t for t in vs.latest_overlay.tracks if t.kind == "person"]) == 6
     finally:
         vs.close()
+
+
+def test_a_seat_is_not_called_empty_while_the_app_still_follows_the_rider(ride_config):
+    """The detector misses a seated person for a moment. The seat said "No person detected" for those pictures, while the
+    same message still held that person's track. When the tracker gives them up, the seat is empty again."""
+    here = [True]
+
+    class People:
+        name, version, available, error = "people", "test", True, None
+
+        def detect(self, img):
+            return [RIDER_A] if here[0] and img.shape[1] >= FULL_W else []
+
+    vs = VideoSource(ride_config, "platform_cam_1", "sample:..", detector=People(), pose=FakePose(),
+                     settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+    try:
+        def look(i):
+            obs = vs._process(textured_frame(), i / 10, i / 10, time.monotonic()).observation
+            seat = next(s for s in vs.latest_overlay.seats if s.seat_id == "C1-R1-S1")
+            return next(s for s in obs.seats if s.seat_id == "C1-R1-S1").occupancy.value, seat.readings.unsure
+
+        assert [look(i) for i in range(5)][-1] == ("OCCUPIED", None)
+        here[0] = False
+        for i in range(5, 5 + vs.settings.track_max_age):
+            occupancy, unsure = look(i)
+            assert occupancy == "UNKNOWN" and "a moment ago" in unsure
+        assert look(5 + vs.settings.track_max_age) == ("EMPTY", None)
+        here[0] = True
+        assert [look(i) for i in range(30, 34)][-1] == ("OCCUPIED", None)
+    finally:
+        vs.close()

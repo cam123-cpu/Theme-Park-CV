@@ -38,7 +38,8 @@ MAY_STILL_RUN = (
 
 # The app runs in backend/, so that is where a path in these two settings starts, unless it is a full one.
 def database() -> Path:
-    return REPO / "backend" / (os.environ.get("CTD_DB_PATH") or REPO / "data" / "ctd.sqlite3")
+    db = REPO / "backend" / (os.environ.get("CTD_DB_PATH") or REPO / "data" / "ctd.sqlite3")
+    return db.resolve() if db.is_symlink() else db  # deleting a link would leave the pictures where they are
 
 
 def upload_folder() -> Path:
@@ -94,14 +95,20 @@ def in_folder(folder: Path) -> tuple[list[Path], list[Path]]:
 
 def saved_line() -> str | None:
     """For the launcher, when the demo stops: what is on this computer now. None when there is nothing."""
-    db = database()
+    db, damaged = database(), False
     try:
-        pictures = count(db)[0] if db.is_file() else 0
+        try:
+            pictures = count(db)[0] if db.is_file() else 0
+        except sqlite3.OperationalError:  # in use, or no log of the app: nothing can be said about it
+            pictures = 0
+        except sqlite3.DatabaseError:
+            pictures, damaged = 0, True
         uploads = in_folder(upload_folder())[0]
-        kept = size([*(parts(db) if pictures else ()), *uploads])
-    except (sqlite3.Error, OSError):
+        kept = size([*(parts(db) if pictures or damaged else ()), *uploads])
+    except OSError:
         return None
     what = [f"{some(pictures, 'picture')} of what the camera saw"] if pictures else []
+    what += ["pictures in a damaged event log, which cannot be counted"] if damaged else []
     what += [f"{some(len(uploads), 'uploaded clip')}, not blurred"] if uploads else []
     return f"Saved on this computer: {' and '.join(what)} ({kept}). To delete them: {COMMAND}" if what else None
 

@@ -1076,10 +1076,17 @@ class VideoSource:
                     if (not t.confirmed or t.track_id not in assigned_ids)
                     and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
-                if doubtful:
-                    detail["reason"] = "unconfirmed or non-seated person overlaps seat"
+                # The detector missed somebody for a moment, and the tracker still follows them: that seat is not empty.
+                just_lost = [
+                    t for t in self.person_tracker.live()
+                    if t.confirmed and t.time_since_update > 0 and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
+                ]  # fmt: skip
+                if doubtful or just_lost:
+                    detail["reason"] = (
+                        "unconfirmed or non-seated person overlaps seat" if doubtful else "a person was seen here a moment ago"
+                    )
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
-                    seat_states[sid] = "UNKNOWN (person overlaps seat)"
+                    seat_states[sid] = "UNKNOWN (person overlaps seat)" if doubtful else "UNKNOWN (person lost a moment ago)"
                 else:
                     detail["empty_reason"] = "no person detected in seat region"
                     seat_obs.append(

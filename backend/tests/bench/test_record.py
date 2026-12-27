@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -57,6 +58,42 @@ def test_a_clip_keeps_real_time_on_fast_and_slow_cameras(tmp_path, fps):
 def test_a_broken_recording_is_thrown_away(tmp_path, monkeypatch, cam, why):
     monkeypatch.setattr(record.time, "sleep", lambda s: None)
     with pytest.raises(RuntimeError, match=why):
+        record.record(cam, tmp_path / "clip.mp4", 4, cam.clock)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_picture_that_changes_its_size_stops_the_recording(tmp_path):
+    """The video file kept only the first second, and the recorder said that all four were saved."""
+
+    class Turned(Camera):
+        def read(self):
+            ok, frame = super().read()
+            return ok, frame if self.now < 1 else frame.transpose(1, 0, 2)
+
+    cam = Turned()
+    with pytest.raises(RuntimeError, match="changed its size"):
+        record.record(cam, tmp_path / "clip.mp4", 4, cam.clock)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("left", [0, 2000])
+def test_a_clip_that_was_not_written_completely_is_never_called_saved(tmp_path, monkeypatch, left):
+    """A full disk: OpenCV writes less than it was given, and says nothing."""
+    real = cv2.VideoWriter
+
+    def writer(name, *a):
+        video = real(name, *a)
+
+        def release():
+            if video.isOpened():
+                video.release()
+                Path(name).write_bytes(Path(name).read_bytes()[:left])
+
+        return SimpleNamespace(isOpened=lambda: True, write=video.write, release=release)
+
+    monkeypatch.setattr(cv2, "VideoWriter", writer)
+    cam = Camera()
+    with pytest.raises(RuntimeError, match="not complete. Is the disk full"):
         record.record(cam, tmp_path / "clip.mp4", 4, cam.clock)
     assert list(tmp_path.iterdir()) == []
 

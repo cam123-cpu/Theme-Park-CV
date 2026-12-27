@@ -62,6 +62,17 @@ def seats_line() -> tuple[str, str | None]:
     )
 
 
+def pictures_in(path: Path) -> int:
+    """How many pictures this video says it has. 0 when it cannot be played."""
+    import cv2
+
+    video = cv2.VideoCapture(str(path))
+    try:
+        return int(video.get(cv2.CAP_PROP_FRAME_COUNT)) if video.read()[0] else 0
+    finally:
+        video.release()
+
+
 def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) -> tuple[int, tuple[int, int]]:
     """Writes `seconds` of video at a steady FPS. Returns (pictures, size). Leaves no file behind when it fails.
     `look(picture, second)` sees one picture a second, before the video file makes it smoother."""
@@ -83,6 +94,8 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) 
             if now - last_ok > 1:
                 raise RuntimeError("the picture froze for more than a second")
             last_ok = now
+            if size and size != (frame.shape[1], frame.shape[0]):  # the video file would leave these out without a word
+                raise RuntimeError("the picture changed its size. Do not turn the camera while it films")
             if writer is None:
                 size = (frame.shape[1], frame.shape[0])
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +109,9 @@ def record(cap, path: Path, seconds: float, clock=time.monotonic, *, look=None) 
                 if look and count % FPS == 0:
                     look(frame, count // FPS)
                 count += 1
+        writer.release()
+        if pictures_in(part) < count:  # OpenCV says nothing when the disk is full
+            raise RuntimeError("the video file is not complete. Is the disk full?")
         done = True
     finally:
         if writer is not None:

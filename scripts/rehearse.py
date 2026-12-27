@@ -26,6 +26,7 @@ import bench
 
 SHOW_SHARE = 0.9  # ready when at least this share of looks is right in every round, and no look is dangerous
 MIN_LOOKS = 10  # fewer new pictures than this in one step proves nothing
+STALE_S = 1.5  # after this long without a new picture the screen takes the readings away (OVERLAY_STALE_MS in vision.ts)
 MIN_ROUNDS = 2  # the demo script says: rehearse every row twice
 CLEAR_MS = 1000  # as on the screen: after "Can't see", the view must stay clear this long before readings come back
 READINGS = ("person", "bar", "belt", "phone")
@@ -42,6 +43,7 @@ MAYBE_PHONE = "Maybe a phone"  # the phone model thinks so, but not surely enoug
 CANNOT_SEE, CANNOT_CHECK, CANNOT_CHECK_PEOPLE = "Can't see", "Can't check", "Can't check for people"
 NO_MODEL, NOT_SURE, NO_READING = "No model yet", "Not sure", "No reading on this frame"
 NOT_LOADED = "Model file did not load"  # the file is in the models folder but could not be loaded
+CAME_BACK = "webcam came back"  # the app's note after the webcam was gone: it may be another camera now
 RECORDED = "recorded clip"  # the app's note when the pictures come from a file: nobody can rehearse in front of that
 # The classes that mean "not secured" win when together they reach HAZARD_MIN, whichever single class scores highest:
 # the backend's own rule (decide() in backend/app/vision/restraint.py and belt.py). Scores arrive rounded to four
@@ -97,7 +99,7 @@ FEW, NOTHING, DO_NOT = "TOO FEW PICTURES", "PROVES NOTHING", "DO NOT SHOW"
 WORST_FIRST = [DO_NOT, NOTHING, FEW, NO_MODEL_YET, NOT_DONE, AGAIN, SHOW]
 WHY = {
     AGAIN: "right once: rehearse it a second time",
-    FEW: "the app sent too few new pictures: is the camera still working?",
+    FEW: "the app sent too few new pictures, or none for a while: is the camera still working?",
     NOTHING: "the phone was not reliably seen in the step before",
 }
 
@@ -250,17 +252,21 @@ def _no_constant(name: str):
     raise ValueError(name)
 
 
-def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0, notes=None) -> dict[str, dict[str, Counter]]:
+def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 0, notes=None, seen=None,
+          silent=None) -> dict[str, dict[str, Counter]]:  # fmt: skip
     """{seat: {reading: how often each answer was given}} over the new pictures of the last ``seconds``.
     ``started`` is called when the getting-ready time is over. ``at_most`` stops after that many pictures.
-    ``notes``, a set or a Counter, collects what the app notes about those pictures."""
+    ``notes``, a set or a Counter, collects what the app notes about those pictures. ``seen`` is the dictionary to count
+    in, for a caller that needs what was seen even when this breaks off. ``silent`` is called when no new picture came for
+    STALE_S, also at the start or at the end."""
     from websockets.sync.client import connect
 
-    seen: dict[str, dict[str, Counter]] = {}
+    seen = {} if seen is None else seen
     memory: dict[str, tuple[str, float]] = {}
     last = object()  # no picture yet: also a first message without a frame number is a new picture
     counted = 0
     start = time.monotonic()
+    newest, longest = start + wait_s, 0.0
     # A new connection per step, so nothing old is waiting in it. No queue limit: with one, leaving while pictures
     # are still waiting blocks for close_timeout. No proxy: the app is on this computer, and a proxy setting in the
     # terminal would send the connection somewhere else.
@@ -284,6 +290,7 @@ def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 
             if started:
                 started()
                 started = None
+            newest, longest = now, max(longest, now - newest)
             if notes is not None:
                 notes.update(n for n in _list(overlay.get("notes")) if isinstance(n, str))
             for seat, words in said.items():
@@ -291,17 +298,27 @@ def watch(url: str, wait_s: float, seconds: float, started=None, at_most: int = 
                     seen.setdefault(seat, {}).setdefault(reading, Counter())[answer] += 1
             counted += 1
             if counted == at_most:
-                break
+                return seen
+    if silent and max(longest, start + wait_s + seconds - newest) > STALE_S:
+        silent()
     return seen
 
 
-def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
-    """One line per step, reading and seat, over all rounds. The worst round counts."""
+def looked_fine(number: int, seen: dict, seats: list[str]) -> bool:
+    """Whether one of these answers in this step is a dangerous one."""
+    wanted = STEPS[number][1].items()
+    return any(seen.get(seat, {}).get(reading, {}).get(word) for seat in seats for reading, (_, bad) in wanted for word in bad)
+
+
+def judge(looks: list[tuple[int, dict]], seats: list[str], silent=()) -> list[dict]:
+    """One line per step, reading and seat, over all rounds. The worst round counts. ``silent``: the places in ``looks``
+    of the rounds in which the pictures stopped for a while. What the screen showed before that proves nothing."""
     rows = []
     for number, (words, wanted) in enumerate(STEPS):
         for reading, (right, dangerous) in wanted.items():
             for seat in seats:
                 rounds = [seen.get(seat, {}).get(reading, Counter()) for n, seen in looks if n == number]
+                stopped = any(looks[i][0] == number for i in silent)
                 if not rounds:
                     continue
                 total = sum(rounds, Counter())
@@ -314,7 +331,7 @@ def judge(looks: list[tuple[int, dict]], seats: list[str]) -> list[dict]:
                     verdict = NO_MODEL_YET
                 elif danger:  # before "too few pictures": one look that looked fine while it was not is enough
                     verdict = DO_NOT
-                elif min(sum(c.values()) for c in rounds) < MIN_LOOKS:
+                elif stopped or min(sum(c.values()) for c in rounds) < MIN_LOOKS:
                     verdict = FEW
                 elif min(shares) < SHOW_SHARE:
                     verdict = DO_NOT
@@ -440,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
     looks: list[tuple[int, dict]] = []
     everyone: list[str] = []
     models_at_start = setup = None
+    lost = came_back = False
+    silent: list[int] = []
     notes: set[str] = set()
     phone_notes: Counter = Counter()
     try:
@@ -473,14 +492,30 @@ def main(argv: list[str] | None = None) -> int:
                     if answer == "s":
                         continue
                 print("  Get into position ...", flush=True)
-                looks.append((number, watch(url, a.wait, a.seconds, lambda: print("  Hold still ...\a", flush=True),
-                                            notes=phone_notes if number == PHONE_UP else None)))
+                seen, said = {}, Counter()
+                try:
+                    watch(url, a.wait, a.seconds, lambda: print("  Hold still ...\a", flush=True), notes=said, seen=seen,
+                          silent=lambda: silent.append(len(looks)))  # fmt: skip
+                except BaseException:  # broken off: the step does not count, but a dangerous answer is never lost
+                    if looked_fine(number, seen, seats):
+                        looks.append((number, seen))
+                    raise
+                if said[RECORDED]:
+                    print("  This step does not count: the demo plays a recorded clip now. Restart scripts/run_bench.sh and "
+                          "rehearse again.", file=sys.stderr)  # fmt: skip
+                    silent[:] = [place for place in silent if place < len(looks)]
+                    raise EOFError
+                looks.append((number, seen))
+                came_back = came_back or bool(said[CAME_BACK])
+                if number == PHONE_UP:
+                    phone_notes += said
                 print("  Done.\a", flush=True)
     except EOFError:
         print("Stopped.")
     except KeyboardInterrupt:
         print("\nStopped.")
     except (OSError, WebSocketException) as e:
+        lost = True
         print(f"Lost the app on port {a.port} ({e}). Is scripts/run_bench.sh running? On another port? Add --port and "
               "its number.", file=sys.stderr)  # fmt: skip
         if not looks:
@@ -488,7 +523,14 @@ def main(argv: list[str] | None = None) -> int:
     if not looks:
         print("Nothing was rehearsed.")
         return 0
-    rows = judge(looks, seats)
+    rows = judge(looks, seats, silent)
+    if not lost and setup != bench.started_with(a.port):
+        print("WARNING: the demo was restarted in another way during this rehearsal, so it is not clear what was rehearsed. "
+              "Rehearse again.", file=sys.stderr)  # fmt: skip
+        setup = None
+    if came_back:
+        print("WARNING: the webcam was gone and came back. Look at the picture: is it still the right camera? If not, restart "
+              "scripts/run_bench.sh and rehearse again.", file=sys.stderr)  # fmt: skip
     table = demo_rows(rows, seats)
     models = bench.model_fingerprints()
     changed = models is not None and models_at_start is not None and models != models_at_start
@@ -498,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     print(report(rows, table, models, not_judged, changed, paused), flush=True)  # first: nothing below may lose it
     result = {"show_share": SHOW_SHARE, "min_rounds": MIN_ROUNDS, "seats_judged": seats, "seats_not_judged": not_judged,
               "models": models, "models_at_start": models_at_start, "setup": setup, "demo_rows": table, "rows": rows,
-              "hands_paused": round(paused, 3)}  # fmt: skip
+              "hands_paused": round(paused, 3), "lost_app": lost}  # fmt: skip
     path = bench.BENCH_DIR / f"rehearsal_{time.strftime('%Y%m%d_%H%M%S')}.json"
     try:
         bench.BENCH_DIR.mkdir(parents=True, exist_ok=True)
