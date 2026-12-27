@@ -1,7 +1,9 @@
 """Keep the three tracks apart: who owns which file, and who may push which branch. Stdlib only.
 
-    python scripts/team.py setup cam     # once per clone: remembers you, installs the pre-push guard
-    python scripts/team.py check         # is my branch mine, and did I touch only my files?
+    python3 scripts/team.py setup cam     # once per clone: remembers you, installs the pre-push guard
+    python3 scripts/team.py check         # is my branch mine, and did I touch only my files?
+
+(Windows: python instead of python3.)
 
 The same check runs before every push (.githooks/pre-push) and on every pull request (CI).
 It stops accidents, not someone determined to get around it. Docs: docs/team/CONTRACTS.md.
@@ -13,6 +15,7 @@ import subprocess
 import sys
 
 MEMBERS = ("joseph", "cam", "ryan")
+PYTHON = "python" if sys.platform == "win32" else "python3"  # a Mac has no "python" command
 # Longest matching prefix wins. Anything not listed (app, UI, config, README, scripts) is Joseph's.
 OWNERS = {
     "cam": (
@@ -60,7 +63,7 @@ def changed(commit: str, base: str = "origin/main") -> list[str]:
 def me() -> str:
     r = subprocess.run(["git", "config", "ctd.member"], capture_output=True, text=True)
     if r.stdout.strip() not in MEMBERS:
-        raise SystemExit("Who are you? Run: python scripts/team.py setup joseph|cam|ryan")
+        raise SystemExit(f"Who are you? Run: {PYTHON} scripts/team.py setup joseph|cam|ryan")
     return r.stdout.strip()
 
 

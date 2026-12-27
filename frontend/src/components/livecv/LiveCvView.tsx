@@ -3,7 +3,7 @@
  * overlay drawn at requestAnimationFrame rate from the imperative VisionStore. React renders
  * the chrome (toolbar, track list, editor); per-frame drawing never goes through React.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { CameraConfig, Polygon, StationSnapshot, VisionOverlay } from "../../lib/contracts";
 import { attributionText, nowMs } from "../../lib/vision";
@@ -11,12 +11,14 @@ import { useVideoStream } from "../../lib/useVideoStream";
 import { SyntheticVisionFeed } from "../../fixtures/syntheticVision";
 import { clipAttribution } from "../../fixtures/clipAttribution";
 import type { FootageAttribution } from "../../lib/contracts";
+import { RECORDED, RECORDED_LABEL } from "../bench/readings";
 import { Icon } from "../Icon";
 import { CalibrationLayer, YamlDialog } from "./CalibrationLayer";
-import { clonePolygons, seatRegionsYaml, seatsJson } from "./calibration";
+import { BENCH_CAMERA, benchSeatProblem, clonePolygons, seatRegionsYaml, seatsJson } from "./calibration";
 import { DEFAULT_LAYERS, drawOverlay, type Layers } from "./draw";
 import { Heatmap } from "./heatmap";
 import { TrackAnimator } from "./interp";
+import { SeatEditBar } from "./SeatEditBar";
 import { TrackList } from "./TrackList";
 
 const LAYER_LABELS: [keyof Layers, string][] = [
@@ -54,8 +56,15 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, Polygon> | null>(null);
   const [yaml, setYaml] = useState<string | null>(null);
+  /** The seats that were downloaded last: any later change makes a new object, so the "next step" note goes away. */
+  const [downloadedDraft, setDownloadedDraft] = useState<Record<string, Polygon> | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [hasBackendOverlay, setHasBackendOverlay] = useState(vision.backendCount > 0);
+  // Drawn again only when the answer changes, not for every overlay.
+  const recorded = useSyncExternalStore(
+    useCallback((changed: () => void) => vision.subscribe(changed), [vision]),
+    () => vision.latest?.notes.includes(RECORDED) ?? false,
+  );
 
   const layersRef = useRef(layers);
   const selectedRef = useRef(selected);
@@ -307,11 +316,16 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
     a.download = "seats.json";
     a.click();
     URL.revokeObjectURL(url);
+    setDownloadedDraft(draft);
   };
 
   const video = useVideoStream(snapshot, hasBackendOverlay);
   const fw = vision.latest?.width ?? camera?.width ?? 1280;
   const fh = vision.latest?.height ?? camera?.height ?? 720;
+  const onBench = cameraId === BENCH_CAMERA;
+  const problem = editing && draft ? benchSeatProblem(cameraId, draft, { width: fw, height: fh }) : null;
+  /** The seats on screen are the ones that were downloaded last. */
+  const downloaded = editing && onBench && draft !== null && draft === downloadedDraft;
 
   return (
     <div
@@ -321,7 +335,11 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
       }}
     >
       <div className="lcv-main">
-        <div className="lcv-toolbar" role="toolbar" aria-label="Live CV layers">
+        <div
+          className={`lcv-toolbar${editing && onBench ? " lcv-toolbar-note" : ""}`}
+          role="toolbar"
+          aria-label="Live CV layers"
+        >
           {!editing ? (
             <>
               {LAYER_LABELS.map(([key, label]) => (
@@ -342,34 +360,14 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
               </button>
             </>
           ) : (
-            <>
-              <span className="lcv-edit-hint">
-                <Icon name="zone" size={13} /> Editing seat zones — drag a vertex, or focus one and use the
-                arrow keys. Not saved to the backend.
-              </span>
-              <span className="sv-spacer" />
-              <button type="button" className="btn btn-xs" onClick={() => void copyYaml()}>
-                <Icon name="file" size={13} /> Copy YAML
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs"
-                onClick={downloadSeats}
-                title="Then run: scripts/run_bench.sh --seats"
-              >
-                <Icon name="file" size={13} /> Download seats.json
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs btn-quiet"
-                onClick={() => setDraft(clonePolygons(sourcePolygons()))}
-              >
-                Reset
-              </button>
-              <button type="button" className="btn btn-xs btn-on" onClick={() => setEditing(false)}>
-                Done
-              </button>
-            </>
+            <SeatEditBar
+              problem={problem}
+              downloaded={downloaded}
+              onCopyYaml={onBench ? undefined : () => void copyYaml()}
+              onDownload={downloadSeats}
+              onReset={() => setDraft(clonePolygons(sourcePolygons()))}
+              onDone={() => setEditing(false)}
+            />
           )}
         </div>
         <div className="lcv-viewport" ref={viewportRef}>
@@ -423,9 +421,10 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
             )}
           </div>
           <div className="lcv-hud lcv-hud-tl" aria-label="Live CV status">
+            {recorded && <p className="lcv-recorded">{RECORDED_LABEL}</p>}
             <div className="lcv-hud-title">
-              <span className="lcv-live-dot" aria-hidden="true" />
-              LIVE CV
+              {!recorded && <span className="lcv-live-dot" aria-hidden="true" />}
+              {recorded ? "CV" : "LIVE CV"}
               <span className="lcv-hud-cam mono" ref={(el) => void (hud.current.cam = el)}>
                 {camera?.camera_id ?? "—"}
               </span>

@@ -1,6 +1,9 @@
 {
   "name": "cleartodispatch-frontend",
   "private": true,
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "version": "1.0.0",
   "type": "module",
   "scripts": {
