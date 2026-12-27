@@ -85,6 +85,13 @@ hand, the screen showed the phone in 52% of looks instead of 4%. That is one cli
 says **FAULT, Camera fault**, first check that the camera is plugged in. If it is, your computer is too slow for it: run
 without `--better-phones`.
 
+**Is your computer fast enough?** Keep the demo running, let two people sit down, and run this in a second Terminal window:
+```bash
+.venv/bin/python scripts/speed.py
+```
+After 15 seconds it says FAST ENOUGH, ONLY JUST or TOO SLOW, and what to do. Do it once without `--better-phones` and once
+with it.
+
 ### Filming with the demo's webcam
 Best training pictures come from the camera and seat map the demo itself uses. Stop the demo, then for each clip:
 ```bash
