@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MOCK_EVENTS } from "../fixtures/events";
-import { buildSnapshot, holdLapBarSnapshot, holdPhoneSnapshot, readySnapshot } from "../fixtures/snapshots";
+import { buildSnapshot, holdLapBarSnapshot, holdPhoneSnapshot, phoneTrack, readySnapshot } from "../fixtures/snapshots";
 import type { AuditEvent } from "../lib/contracts";
 import { evidenceForCheck, stabilityText } from "../lib/format";
 import { articleWhere, humanizeText, isInTransit, seatWords, simPhaseLabel } from "../lib/status";
@@ -11,7 +11,7 @@ import { AttentionPanel } from "./AttentionPanel";
 import { StatusHeader } from "./StatusHeader";
 import { SystemInfo } from "./DetailsDrawer";
 import { vi } from "vitest";
-import { EvidenceDrawer } from "./EvidenceDrawer";
+import { ArticleDetail, EvidenceDrawer } from "./EvidenceDrawer";
 import { Footer } from "./Footer";
 import { SeatGrid } from "./SeatGrid";
 import { StationChecks } from "./StationChecks";
@@ -176,6 +176,16 @@ describe("UX behaviours", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close evidence drawer" }));
     expect(store.getState().selection).toBeNull();
     expect(document.activeElement).toBe(card);
+  });
+
+  it("says so when an item's older steps are only in the event log", () => {
+    const [first, second] = phoneTrack.history;
+    const note = /Older steps are in the event log\./;
+    renderApp(<ArticleDetail t={{ ...phoneTrack, history: [second] }} />, makeStore(holdPhoneSnapshot));
+    expect(screen.getByText(note)).toBeInTheDocument();
+    cleanup();
+    renderApp(<ArticleDetail t={{ ...phoneTrack, history: [first, second] }} />, makeStore(holdPhoneSnapshot));
+    expect(screen.queryByText(/Older steps are in the event log/)).toBeNull();
   });
 
   it("pulses the offending seat on a new HOLD and auto-highlights it without opening the drawer", () => {
