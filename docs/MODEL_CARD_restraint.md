@@ -139,7 +139,7 @@ Clip crops are consecutive frames and strongly correlated, so results are also g
 
 **Safety metric: false-secure rate** (truly OPEN/PARTIAL predicted CLOSED/LOCKED with secure ≥ threshold).
 The threshold was 0.9, chosen on real val, which has 3 OPEN crops. Result: 2 of 7. At 0.5 it is 5 of 7.
-**With n = 7 OPEN and 0 PARTIAL this is not a meaningful rate.** Measuring 0.5 % needs ≥ 200 unsafe crops, and
+**With n = 7 OPEN and 0 PARTIAL this is not a meaningful rate.** Showing 0.5 % needs 598 independent error-free unsafe crops (200 without an error still allow 1.49 %), and
 PARTIAL cannot be measured at all. The qualitative finding still holds: every real open restraint (empty
 seats with raised OTSRs, Commons photos) is either called CLOSED (5) or NOT_VISIBLE (2), never a hazard. On
 truly closed crops the model never predicts a hazard (0 % spurious OPEN/PARTIAL).
@@ -153,6 +153,61 @@ in these clips appears closed, and the cable car / subway clips have none.
   restraints, 10 % of rider crops are called CLOSED/LOCKED: a false "secure" signal.
 * Stability: 8–12 raw top-1 flips per track-minute (round 1: 38–56). Reported-state flips: 0.
 
+## Task 5 experiments
+**Result: it did not get better. `r3_hardneg` stays the restraint model.** Nothing in `models/` or `gate.json` changed.
+
+**The real val set cannot separate these runs.** It has 233 crops: 3 OPEN (**all cut from 1 photo**), **0 PARTIAL**,
+10 CLOSED (from 5 photos), 0 LOCKED, 220 NOT_VISIBLE (176 photo groups). Crops of one photo are not independent, so this
+is evidence from one open restraint, not three. All 233 labels are `ai_assisted`; **no person checked them.** All models were scored by `training/eval/val_compare.py` on the same crops. The three
+Task 5 runs start from `r3_hardneg` and use the data of `r5_final_data` (57,000 synthetic and 1,155 real train crops),
+so `r5_final_data` is the fair "nothing changed" comparison.
+
+Real val, as counts of crops (PARTIAL and LOCKED: no data):
+
+| run | one change | OPEN called a hazard | OPEN called secure at 0.9 / at 0.5 | CLOSED called CLOSED | NOT_VISIBLE called secure |
+|---|---|---|---|---|---|
+| **before: `r3_hardneg` (shipped)** | - | **0 of 3** | 0 of 3 / 2 of 3 | 7 of 10 | 1 of 220 |
+| `r4_realbg` (earlier) | real photo backgrounds | **0 of 3** | 1 of 3 / 2 of 3 | 9 of 10 | 5 of 220 |
+| `r5_final_data` (earlier) | more real crops | **0 of 3** | 0 of 3 / 1 of 3 | 8 of 10 | 2 of 220 |
+| `t5_restraint_usp` | extra loss for calling OPEN / PARTIAL secure, weight 1 | **0 of 3** | 0 of 3 / 1 of 3 | 9 of 10 | 3 of 220 |
+| `t5_restraint_usp3` | the same, weight 3 | **0 of 3** | 1 of 3 / 1 of 3 | 9 of 10 | 3 of 220 |
+| `t5_restraint_deg` | camera degradation on half the crops | **0 of 3** | 0 of 3 / 1 of 3 | 8 of 10 | 2 of 220 |
+
+Synthetic val, all 3,000 rendered val crops of sets r1, r2 and r3 (439 OPEN, 597 PARTIAL, 1,139 CLOSED / LOCKED, 825
+NOT_VISIBLE). **This shows that the code runs, not that a model works on a ride.** OPEN and PARTIAL are shown apart,
+because PARTIAL is mistaken for secure far more often:
+
+| run | OPEN called a hazard | PARTIAL called a hazard | OPEN called secure at 0.9 / 0.5 | PARTIAL called secure at 0.9 / 0.5 | NOT_VISIBLE called secure at 0.9 | CLOSED / LOCKED called a hazard | balanced accuracy | score (real + synthetic) | eligible |
+|---|---|---|---|---|---|---|---|---|---|
+| **before: `r3_hardneg` (shipped)** | 389 of 439 | 488 of 597 | 0 / 13 | 3 / 48 | 13 of 825 | 69 of 1,139 | 0.737 | 0.853 | - |
+| `r4_realbg` | 379 of 439 | 478 of 597 | 0 / 13 | 7 / 59 | 16 of 825 | 55 of 1,139 | 0.731 | 0.846 | no |
+| `r5_final_data` | 388 of 439 | 495 of 597 | 0 / 11 | 8 / 45 | 15 of 825 | 73 of 1,139 | 0.735 | 0.852 | no |
+| `t5_restraint_usp` | 396 of 439 | 517 of 597 | 0 / 5 | 3 / 33 | 9 of 825 | 87 of 1,139 | 0.742 | 0.856 | yes |
+| `t5_restraint_usp3` | 397 of 439 | 520 of 597 | 0 / 4 | 0 / 17 | 8 of 825 | 112 of 1,139 | 0.743 | 0.857 | no |
+| `t5_restraint_deg` | 383 of 439 | 483 of 597 | 0 / 12 | 8 / 57 | 18 of 825 | 47 of 1,139 | 0.739 | 0.854 | no |
+
+**Eligible** means: calls no more OPEN and no more PARTIAL crops secure than `r3_hardneg`, on real and on synthetic val,
+at 0.9 and at 0.5. The score alone must not choose a model: it hardly sees the 3 OPEN crops, so a model that calls all
+of them CLOSED can still score higher. "Eligible" is not "better", and real PARTIAL has no data at all.
+
+* **Every run missed the one real open-bar photo (3 crops of it).** The danger we care about did not improve at all.
+* The only eligible new run, `t5_restraint_usp`, scores 0.003 higher from one seed, with more false alarms (87 against
+  69). The largest gain of any run is 0.004. That is no basis for a change.
+* The extra loss did what it should on rendered crops (more hazards found, more false alarms). It did not carry
+  over to real photos: with weight 3, one crop of the real open-bar photo was even called secure at 0.9.
+* `r3_hardneg` scores 0.853 here and 0.862 in the older table. The real val set has since grown from 92 to 233 crops, and
+  this table uses 3,000 synthetic val crops. An earlier version of this table used 1,500 (all of r1, half of r2, none
+  of r3) and gave 0.858.
+* While training, the trainer still judges each epoch on those first 1,500 synthetic crops only. New runs record this.
+* **The test set was not used**, because the final pick is still the shipped model. Its test numbers above are unchanged.
+* Not done: comparing square with true-shape rendered crops. The renderer options it needs were not ready.
+
+What would help is real OPEN and PARTIAL crops from the target ride. No recipe can replace them.
+
+**How many crops the gate really needs:** the gate's 200 OPEN / PARTIAL crops are a minimum, not proof of 0.5 %. With 0
+errors in 200, the true error rate can still be 1.49 % (one-sided 95 % limit). Showing 0.5 % or less takes 598
+independent crops without one error; frames of the same moment are not independent. The gate itself is unchanged.
+
 ## Honest conclusions
 * **The sim-to-real gap is not closed.** Synthetic-only training (r1) was near chance on real crops and called
   43 % of real closed restraints a hazard. Mixing in 501 real crops fixed most of that. The cause is the real
@@ -165,7 +220,7 @@ in these clips appears closed, and the cable car / subway clips have none.
 * It recognises "no restraint visible" well (recall 0.99) but under-calls CLOSED (recall 0.37) on clip rider crops.
 * Next steps that would actually move the safety metric: human-labelled real crops of OPEN and PARTIAL
   restraints from the target ride (hundreds, from the target camera viewpoint), seat-polygon crops instead of
-  person crops, and a human-verified test set of ≥ 200 OPEN/PARTIAL crops so the gate can be evaluated at all.
+  person crops, and a human-verified test set of OPEN/PARTIAL crops: ≥ 200 so the gate can be evaluated at all, 598 independent error-free ones to show 0.5 %.
 
 ## Limitations and risks
 * Not evaluated on the target ride, camera, lighting, children, night or rain. The class definitions follow

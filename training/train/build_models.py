@@ -3,6 +3,8 @@
     training/.venv/Scripts/python training/train/build_models.py            # full rebuild (hours on CPU)
     training/.venv/Scripts/python training/train/build_models.py --promote-only   # copy existing run outputs
 
+A full rebuild stops if data/runs already holds a run of the same name: the trainers never overwrite one.
+
 Steps (recipe: training/train/recipe.json, the exact stages that produced the shipped models):
   1. synthetic restraint datasets (training/synth/restraint_synth.py, fixed seeds / conditions)
      [background patches need training/synth/bg_patches.py run once with the backend venv]
@@ -81,7 +83,7 @@ def main() -> None:
         dst.write_bytes(data)
         sha = hashlib.sha256(data).hexdigest()
         parity_reference(C.RUNS / run_name, task, dst.with_suffix(".parity.npz"))
-        run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name", f"final_{task}", "--write-gate")
+        run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name", f"final_{task}_{sha[:8]}", "--write-gate")
         gate = json.loads((C.REPO / "training" / "eval" / "gate.json").read_text(encoding="utf-8"))["models"][fname]
         if gate["model_sha256"] != sha or C.sha256_file(dst) != sha:
             raise SystemExit(f"{fname} changed while it was being evaluated; run this again")
