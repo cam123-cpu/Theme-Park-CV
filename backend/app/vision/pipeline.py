@@ -160,7 +160,7 @@ class PipelineSettings:
     hand_crops_max: int = 2
     hand_crop_budget_ms: float = 30.0
     # Load shedding (stay real-time instead of falling behind): when the smoothed per-frame
-    # processing time exceeds shed_high_frac of the frame period (1 / max_process_fps), the
+    # processing time exceeds shed_high_frac of the time budget (1 / shed_target_fps), the
     # optional work is dropped step by step (level 1: no tiled pass, 1 wrist crop; 2: no
     # wrist crops, pose 1 crop; 3: pose every other frame); it is restored below shed_low_frac. That must not be
     # much lower: at 0.5, one busy moment ended the look at the hands for good on a computer that had time for it.
@@ -170,7 +170,10 @@ class PipelineSettings:
     shed_high_frac: float = 0.85
     shed_low_frac: float = 0.7
     shed_retry_frames: int = 20  # doubled, up to 8 times this, while the restored work turns out not to fit
-    shed_target_fps: float = 10.0  # budget = 1 / min(max_process_fps, this)
+    # budget = 1 / min(max_process_fps, this). Every ride needs 5 pictures a second (system_health.min_fps). With 10 here
+    # a computer that can do 7 gave up its look at the hands, and with it most phones, for speed that nobody needs.
+    # With 6 the work is dropped below 7 pictures a second (6 / shed_high_frac), well before the 5.
+    shed_target_fps: float = 6.0
     open_timeout_s: float = 5.0
     jpeg_quality: int = 75
     # The bench demo's picture is for an audience: "Seat 1" at the chairs and no technical lines over the people.
@@ -1314,7 +1317,7 @@ class VideoSource:
 
     def _too_slow_message(self) -> str | None:
         s = self.settings
-        period = self._frame_budget_ms()
+        period = 1000.0 / max(1e-6, min(s.max_process_fps, 10.0))  # not the shedding budget: this limit stays strict
         ema = self._proc_ema
         if ema is None or ema <= 1.5 * period or (s.load_shedding and self.shed_level < 3):
             return None
