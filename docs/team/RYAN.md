@@ -11,7 +11,8 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 
 ## Where your list stands (2026-12-28)
 
-**Read this before you start a task.** "Done" means that it is in `main`: do not build it again.
+**Who does what, and who waits for whom:** [STATUS.md](STATUS.md). Read it before you start a task.
+"Done" means that it is in `main`: do not build it again.
 
 | Task | Status |
 |---|---|
@@ -24,6 +25,7 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 6. A full practice run | Half done. Joseph's Claude went from drawn clips to import, undo and zip. **You:** do it once with your real 1-minute clip and only the guide |
 | 7. Handing images to Cam | Done (32) |
 | 13. Close the gaps a review found | **Your next task, and nearly done.** It is on your branch `ryan/task-13-review-gaps`, not in `main`. See below |
+| 15. Open points from the reviews | After the pull request for task 13. 16 points in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md). Part A before filming day 1 |
 | 8, 9 and 11. The three filming days | After the mock seat, task 13 and point 1 of Cam's task 14 |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
 | 12. Pick with Joseph | After the demo |
@@ -31,7 +33,7 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 **Task 13: do not start it again.** A review found 10 of its 11 points done on your branch. Point 5 (undo) works, with gaps.
 1. Open a pull request to `main` for `ryan/task-13-review-gaps`, with the real test output.
 2. Then, in a second one and before filming day 1, fix the three gaps about people who take back their consent. They are
-   points 1 to 3 of "Review of `ryan/task-13-review-gaps`" in the note that Joseph sends you.
+   part A of [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md).
 
 You do not need your branches `ryan/same-video-twice` and `ryan/covered-belt-clips` any more (both are inside the task 13
 branch), nor `ryan/task-10-label-check` (an older version of the same check).
@@ -100,7 +102,7 @@ merged yet, make the new branch from your previous branch instead of origin/main
 |---|---|---|
 | Mock seat | by hand | days 1 to 6, alongside the coding |
 | A. Build the tools on fake clips | 1 to 4 | days 1 to 5 |
-| B. Get ready to film | 5 to 7 and 13 | before day 7 |
+| B. Get ready to film | 5 to 7, 13 and 15 | before day 7 |
 | C. Film and label | 8 to 11 | days 7 to 11 |
 | D. After the demo | 12 | later |
 

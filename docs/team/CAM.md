@@ -10,7 +10,8 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 
 ## Where your list stands (2026-12-28)
 
-**Read this before you start a task.** "Done" means that it is in `main`: do not build it again.
+**Who does what, and who waits for whom:** [STATUS.md](STATUS.md). Read it before you start a task.
+"Done" means that it is in `main`: do not build it again.
 
 | Task | Status |
 |---|---|
@@ -23,14 +24,15 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 | 7. Is it fast enough? | Done (38). Yes, for the three models alone |
 | 8. Can we sell this? | Done (19). The answer is "not yet": a lawyer has to look at some licences |
 | 14. Close the gaps a review found | **Your next task.** Nothing of it is in `main` yet. Start with point 1, Ryan needs it |
+| 15. Open points from the reviews | After task 14. 38 points in [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md). Parts A and B before the first real training |
 | 9 to 12. Train, improve, final test, safety gate | Waiting for Ryan's filming days |
 | 13. Pick with Joseph | After the demo |
 
 **Also open for you:**
 - Approve Joseph's pull requests. Only you or Ryan can.
 - Close pull requests 35 and 36 without merging. Everything in them came in with 44. Do not resolve their conflicts.
-- Correct `docs/MODEL_CARD_progress.md` (pull request 45). It still says that tasks 3 to 7 wait for review, and the note
-  that Joseph sends you lists nine more corrections.
+- Correct `docs/MODEL_CARD_progress.md` (pull request 45). It still says that tasks 3 to 7 wait for review.
+  Nine more corrections are in part B of [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md).
 
 **Already built by Joseph, so please do not build it:** `scripts/check_clips.py` plays filmed clips through the demo with your
 models and lists the dangerous mistakes. The bench screen shows your models' answers as soon as the files are there.
@@ -104,7 +106,7 @@ merged yet, make the new branch from your previous branch instead of origin/main
 | Stage | Tasks | When |
 |---|---|---|
 | A. Build the tools on fake data | 1 to 4 | days 1 to 5 |
-| B. Make them better while you wait for footage | 14 first, then 5 to 8 | any spare time before footage |
+| B. Make them better while you wait for footage | 14 first, then 15 (5 to 8 are done) | any spare time before footage |
 | C. Train on real footage | 9 to 12 | from the first filming day |
 | D. After the demo | 13 | later |
 
@@ -233,8 +235,8 @@ merged.
 **Done when:** in a fresh clone with the public pictures rebuilt, and one public `train` and one public `test` picture (not
 confirmed by a person) deleted, `train_all.py --draw` and then `train_all.py --check-only` end with "Ready to train: restraint,
 belt, phone", and neither a trainer nor a gate command of task 12 stops because of those two; with one of our own pictures
-missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. Joseph
-also has a list of smaller points from earlier reviews. Ask for it.
+missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. The smaller
+points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md).
 
 ## Stage C: real footage
 

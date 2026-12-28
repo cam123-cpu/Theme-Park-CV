@@ -7,6 +7,8 @@
 
 ## Where your list stands
 
+What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every merge, your Claude updates that page.
+
 | Task | Status |
 |---|---|
 | 1. Two-chair camera | Built and tested with a pretend webcam. **You:** try it with a real one |
