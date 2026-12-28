@@ -16,7 +16,7 @@ interface Kind {
   words: Record<string, [string, Tone]>;
   /** The classes that mean "not secured". The first one wins when two score the same. */
   hazards: readonly string[];
-  /** The classes that mean "secured". */
+  /** The classes that mean "secured". The first one has the words that claim the least. */
   secure: readonly string[];
 }
 const RESTRAINT: Kind = {
@@ -118,6 +118,14 @@ function fromProbs(
       score: top[1],
       note: state ? "score is below this model's limit" : "the app did not say what it decided",
     };
+  // 3. Secured, but the model is less than half sure of it: no reassuring words. "And locked" needs half on its own.
+  if (secure.includes(top[0]) && top[1] < HAZARD_MIN) {
+    const sure = secure.reduce((sum, name) => sum + of(name), 0);
+    if (sure < HAZARD_MIN)
+      return { text: "Not sure", tone: "none", score: sure, note: "the model is less than half sure" };
+    const [text, tone] = words[secure[0]];
+    return { text, tone, score: sure, note };
+  }
   // Own names only: a class named "constructor" or "toString" would otherwise find a built-in part of every object
   // and crash the screen. (hasOwnProperty.call and not Object.hasOwn, which older browsers do not have.)
   const known = Object.prototype.hasOwnProperty.call(words, top[0]);
