@@ -19,6 +19,7 @@ mode and opens the browser. Every safety rule of config/rides/webcam_bench.yaml 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import difflib
 import hashlib
@@ -539,6 +540,28 @@ def pass_on(source, target) -> None:
                 target.flush()
             except (OSError, ValueError):
                 pass  # the terminal is gone; keep reading, or a full pipe would freeze the app
+
+
+@contextlib.contextmanager
+def without_chatter():
+    """While this runs, the hand finder's start-up chatter is left out. Every other line comes through at once."""
+    sys.stderr.flush()
+    keep = os.dup(2)
+    out = os.fdopen(os.dup(keep), "wb")
+    read, write = os.pipe()
+    messages = threading.Thread(target=pass_on, args=(os.fdopen(read, "rb"), out), daemon=True)
+    messages.start()
+    os.dup2(write, 2)
+    os.close(write)
+    try:
+        yield
+    finally:
+        sys.stderr.flush()
+        os.dup2(keep, 2)  # the last way into the pipe is closed, so the thread reads the rest and ends
+        os.close(keep)
+        messages.join(5)
+        if not messages.is_alive():
+            out.close()
 
 
 def start_video(base: str, source: str) -> str | None:
