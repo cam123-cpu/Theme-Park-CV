@@ -9,6 +9,38 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 
 **This repo is public. Never put videos, photos of people, consent forms or anyone's name in it.** They go on the private drive.
 
+## Where your list stands (2026-12-28)
+
+**Read this before you start a task.** "Done" means that it is in `main`: do not build it again.
+
+| Task | Status |
+|---|---|
+| Mock seat | **You:** by hand. Tell Joseph how far it is |
+| 1. Import belt images | Done (pull request 5) |
+| 2. Label belts | Done (6) |
+| 3. Import phone images | Done (27) |
+| 4. The data check | Done (30) |
+| 5. The filming guide | Done (31) |
+| 6. A full practice run | Half done. Joseph's Claude went from drawn clips to import, undo and zip. **You:** do it once with your real 1-minute clip and only the guide |
+| 7. Handing images to Cam | Done (32) |
+| 13. Close the gaps a review found | **Your next task, and nearly done.** It is on your branch `ryan/task-13-review-gaps`, not in `main`. See below |
+| 8, 9 and 11. The three filming days | After the mock seat, task 13 and point 1 of Cam's task 14 |
+| 10. Check your labels | The tool is done (7). The checking itself comes after filming |
+| 12. Pick with Joseph | After the demo |
+
+**Task 13: do not start it again.** A review found 10 of its 11 points done on your branch. Point 5 (undo) works, with gaps.
+1. Open a pull request to `main` for `ryan/task-13-review-gaps`, with the real test output.
+2. Then, in a second one and before filming day 1, fix the three gaps about people who take back their consent. They are
+   points 1 to 3 of "Review of `ryan/task-13-review-gaps`" in the note that Joseph sends you.
+
+You do not need your branches `ryan/same-video-twice` and `ryan/covered-belt-clips` any more (both are inside the task 13
+branch), nor `ryan/task-10-label-check` (an older version of the same check).
+
+**Already built by Joseph, so please do not build it:** `scripts/film_day.py` guides a whole filming day, names the clips,
+checks each clip (hands found, picture not frozen) and imports the day with one command. Git already ignores zip files.
+
+**Also open for you:** approve Joseph's pull requests. Only you or Cam can.
+
 ## How this file works
 
 1. Do **First steps** once.
@@ -47,8 +79,9 @@ Then it runs the backend tests from AGENTS.md. They must pass before you start.
 
 ## Daily message
 
-> I'm Ryan. Run `git fetch origin`, then look at the merged pull requests (`git log --merges --oneline origin/main`) and tell me
-> which tasks in docs/team/RYAN.md are done. Do the next one on a new branch called `ryan/task-<number>-<short-name>` made from
+> I'm Ryan. Run `git fetch origin`. Read "Where your list stands" in docs/team/RYAN.md on origin/main, then look at the
+> merged pull requests (`git log --merges --oneline origin/main`) and my branches on GitHub, and tell me which tasks are done.
+> Never build something again that is already there. Do the next one on a new branch called `ryan/task-<number>-<short-name>` made from
 > origin/main. First explain the plan in simple English. Then build it, test it, show me the real test output, push it and
 > open a pull request titled "Task <number>: ...". Stop there.
 
