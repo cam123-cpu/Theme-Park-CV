@@ -121,6 +121,9 @@ SIM_ONLY_COMMANDS = {
 }  # fmt: skip
 
 
+SETTLE_S = 3.0  # a webcam may change the size of its picture this long after its first one without a word
+
+
 @dataclass
 class PipelineSettings:
     max_process_fps: float = 10.0
@@ -692,6 +695,8 @@ class VideoSource:
         self._processed_walls: deque[float] = deque(maxlen=20)
         self._last_process_wall = -1e9
         self._last_new_frame_wall: float | None = None
+        self._first_frame_wall: float | None = None
+        self._last_seat: dict[str, str] = {}  # track id -> the seat it was in when it was last seen
         self._last_frame_timestamp: float | None = None
         self._last_health_emit_wall = -1e9
         self._started_wall = clock()
@@ -740,7 +745,13 @@ class VideoSource:
                 reason = "source ended (loop disabled)" if cap.ended else (cap.error or "no new frames")
                 return self._health_only(now, wall, CameraStatus.STALE, reason)
             return None
-        if cap.reconnects != self._seen_reconnects:  # it may point somewhere else now: nothing carries over
+        new_size = cap.kind == "webcam" and self._source_size not in (None, (frame.shape[1], frame.shape[0]))
+        if self._first_frame_wall is None:
+            self._first_frame_wall = wall
+        reconnected = cap.reconnects != self._seen_reconnects
+        if new_size and not reconnected and not self._loading_complete and wall - self._first_frame_wall < SETTLE_S:
+            self._restart_loading(restart_ids=False)  # some cameras find their size only after the first pictures
+        elif new_size or reconnected:  # it may point somewhere else now: nothing carries over
             self._seen_reconnects = cap.reconnects
             # The article engine still remembers the old ids: reusing one would hand a dismissed
             # "false detection" to a different, real object.
@@ -900,13 +911,16 @@ class VideoSource:
         self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
         # Crowded scene: extra tiled pass at ~1.8x resolution (adds boxes only; augment.py).
         self.last_tile_ms, self.last_tiled = 0.0, False
+        blur_extra: list[Detection] = []  # people of the tiled pass, also those the merge takes for a part of somebody else
         tiled = s.tiled_inference == "on" or (
             s.tiled_inference == "auto" and self._last_person_count >= s.tile_min_persons and self.shed_level == 0
         )
         if model_ok and tiled:
             t1 = time.perf_counter()
             try:
-                dets = merge_detections(dets, tiled_detect(self.detector, frame, s.tile_cols))
+                found = tiled_detect(self.detector, frame, s.tile_cols)
+                blur_extra = [d for d in found if d.label == "person"]
+                dets = merge_detections(dets, found)
                 self.last_tiled = True
             except Exception as e:
                 log.warning("tiled detection failed: %s", e)
@@ -955,6 +969,8 @@ class VideoSource:
         assigned_ids = {pid for pid, _ in assigned.values()}
         seat_of = {pid: sid for sid, (pid, _) in assigned.items()}
         occ_min = self.config.confidence.occupancy_min_conf
+        live = {t.track_id for t in self.person_tracker.live()}
+        self._last_seat = {pid: sid for pid, sid in self._last_seat.items() if pid in live and pid not in by_id} | seat_of
 
         # --- pose: seated riders first, then other confirmed persons round-robin, time-budgeted
         fresh_pose = self._run_pose(frame, confirmed, [p for p, _ in assigned.values()], assigned_ids, fid, frame_ts)
@@ -1076,10 +1092,19 @@ class VideoSource:
                     if (not t.confirmed or t.track_id not in assigned_ids)
                     and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
                 ]  # fmt: skip
-                if doubtful:
-                    detail["reason"] = "unconfirmed or non-seated person overlaps seat"
+                # The detector missed somebody for a moment, and the tracker still follows them: that seat is not empty.
+                # Not the seat next to it, when they only reached into that one.
+                just_lost = [
+                    t for t in self.person_tracker.live()
+                    if t.confirmed and t.time_since_update > 0 and self._last_seat.get(t.track_id, sid) == sid
+                    and overlap_fraction(t.bbox, poly) >= s.seat_min_overlap * 0.5
+                ]  # fmt: skip
+                if doubtful or just_lost:
+                    detail["reason"] = (
+                        "unconfirmed or non-seated person overlaps seat" if doubtful else "a person was seen here a moment ago"
+                    )
                     seat_obs.append(SeatObservation(occupancy=Occupancy.UNKNOWN, occupancy_conf=0.0, detail=detail, **common))
-                    seat_states[sid] = "UNKNOWN (person overlaps seat)"
+                    seat_states[sid] = "UNKNOWN (person overlaps seat)" if doubtful else "UNKNOWN (person lost a moment ago)"
                 else:
                     detail["empty_reason"] = "no person detected in seat region"
                     seat_obs.append(
@@ -1215,7 +1240,7 @@ class VideoSource:
         # Blur placement uses only keypoints from a pose that ran on THIS frame; cached (shifted)
         # keypoints could put the blur next to the face, so those tracks get the box-top region.
         blur_kps = {tid: [k for k in pts_to_keypoints(pts) if k.confidence > 0.0] for tid, pts in fresh_pose.items()}
-        blur_boxes = self._blur_boxes(dets, blur_kps) if face_blur and model_ok else []
+        blur_boxes = self._blur_boxes(dets + blur_extra, blur_kps) if face_blur and model_ok else []
         full_frame_privacy = face_blur and not model_ok
         privacy = apply_privacy(frame, blur_boxes, face_blur, full_frame_privacy)
         self._latest_privacy = (fid, privacy[0])  # graphics-free blurred frame (annotate=0)
@@ -1271,8 +1296,11 @@ class VideoSource:
         period = self._frame_budget_ms()
         since = fid - self._shed_changed_fid
         if self._proc_ema > s.shed_high_frac * period and self.shed_level < 3 and since >= 3:
-            did_not_fit = self._shed_restored and since < 2 * s.shed_retry_frames
-            self._shed_wait = min(2 * self._shed_wait, 8 * s.shed_retry_frames) if did_not_fit else s.shed_retry_frames
+            soon = since < 2 * s.shed_retry_frames
+            if soon and self._shed_restored:  # the work that came back did not fit
+                self._shed_wait = min(2 * self._shed_wait, 8 * s.shed_retry_frames)
+            elif not soon:  # one more step right after such a try is still the same try: it keeps the longer wait
+                self._shed_wait = s.shed_retry_frames
             self.shed_level += 1
             self._shed_changed_fid, self._shed_restored = fid, False
         elif self._proc_ema < s.shed_low_frac * period and self.shed_level > 0 and since >= self._shed_wait:
@@ -1574,7 +1602,8 @@ class VideoSource:
     def _blur_boxes(self, dets: list[Detection], annot_kps: dict[str, list[Keypoint]]) -> list[AnnotationBox]:
         """Regions to obscure: every LIVE person track (including tracks not re-detected this
         frame: at their last bbox AND at their Kalman-predicted box, up to max_age frames) plus
-        raw person detections down to ``blur_person_min_conf`` that do not duplicate a track.
+        raw person detections down to ``blur_person_min_conf`` that do not duplicate a track matched
+        in this frame. A lost track stands where the person WAS, so it never stands in for a detection.
         Used for blur only."""
         live = self.person_tracker.live()
         out = [
@@ -1588,7 +1617,7 @@ class VideoSource:
         ]
         raw = [d for d in dets if d.label == "person" and d.confidence >= self.settings.blur_person_min_conf]
         if raw:
-            trk = np.array([t.bbox for t in live], dtype=np.float32).reshape(-1, 4)
+            trk = np.array([t.bbox for t in live if t.time_since_update == 0], dtype=np.float32).reshape(-1, 4)
             ious = iou_matrix(np.array([d.bbox for d in raw], dtype=np.float32), trk)
             for i, d in enumerate(raw):
                 if ious.shape[1] == 0 or float(ious[i].max()) < 0.5:

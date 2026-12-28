@@ -55,6 +55,10 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, Polygon> | null>(null);
+  /** The run and the picture size the draft was drawn for: on another picture its corners are somewhere else. */
+  const [draftFor, setDraftFor] = useState("");
+  /** Download was pressed for a drawing of another run or picture: nothing was saved, and the bar says so. */
+  const [startedOver, setStartedOver] = useState(false);
   const [yaml, setYaml] = useState<string | null>(null);
   /** The seats that were downloaded last: any later change makes a new object, so the "next step" note goes away. */
   const [downloadedDraft, setDownloadedDraft] = useState<Record<string, Polygon> | null>(null);
@@ -289,8 +293,21 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
     return camera?.seat_regions ?? {};
   }, [vision, camera]);
 
+  const pictureSize = () =>
+    vision.latest
+      ? `${vision.latest.width}x${vision.latest.height}`
+      : `${dimsRef.current.w}x${dimsRef.current.h}`;
+  const freshDraft = () => {
+    setStartedOver(false);
+    setDraft(clonePolygons(sourcePolygons()));
+    setDraftFor(`${runId} ${pictureSize()}`);
+  };
+  const changeDraft = (next: Record<string, Polygon>) => {
+    setStartedOver(false);
+    setDraft(next);
+  };
   const startEdit = () => {
-    if (!draft) setDraft(clonePolygons(sourcePolygons()));
+    if (!draft || draftFor !== `${runId} ${pictureSize()}`) freshDraft();
     setEditing(true);
     setSelected(null);
   };
@@ -309,13 +326,19 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
 
   const downloadSeats = () => {
     if (!draft) return;
+    if (draftFor !== `${runId} ${pictureSize()}`) {
+      freshDraft(); // the demo was started again, or it is another camera, since the drawing began
+      setStartedOver(true);
+      return;
+    }
     const text = seatsJson(draft, { width: dimsRef.current.w, height: dimsRef.current.h });
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = "seats.json";
     a.click();
-    URL.revokeObjectURL(url);
+    // Not at once: a browser may still have to pick the file up, and then nothing would be downloaded.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
     setDownloadedDraft(draft);
   };
 
@@ -363,9 +386,10 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
             <SeatEditBar
               problem={problem}
               downloaded={downloaded}
+              startedOver={startedOver}
               onCopyYaml={onBench ? undefined : () => void copyYaml()}
               onDownload={downloadSeats}
-              onReset={() => setDraft(clonePolygons(sourcePolygons()))}
+              onReset={freshDraft}
               onDone={() => setEditing(false)}
             />
           )}
@@ -417,7 +441,7 @@ export function LiveCvView({ snapshot, camera }: { snapshot: StationSnapshot; ca
               }}
             />
             {editing && draft && (
-              <CalibrationLayer width={fw} height={fh} polygons={draft} onChange={setDraft} />
+              <CalibrationLayer width={fw} height={fh} polygons={draft} onChange={changeDraft} />
             )}
           </div>
           <div className="lcv-hud lcv-hud-tl" aria-label="Live CV status">

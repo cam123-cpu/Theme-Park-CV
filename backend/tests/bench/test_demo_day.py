@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -44,12 +45,16 @@ def day(tmp_path, monkeypatch):
     (tmp_path / "app.py").write_text("app = 1\n")
     (tmp_path / "index.html").write_text("<html>")
     (tmp_path / "bench" / "seats.json").write_text(json.dumps(SEATS))
-    clip = cv2.VideoWriter(str(tmp_path / "footage" / "backup.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (64, 48))
-    for _ in range(30):
-        clip.write(np.zeros((48, 64, 3), np.uint8))
-    clip.release()
+    backup(tmp_path, 40)
     (tmp_path / "footage" / "backup_seats.json").write_text(json.dumps(SEATS))
     return tmp_path
+
+
+def backup(day, seconds):
+    clip = cv2.VideoWriter(str(day / "footage" / "backup.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (64, 36))
+    for _ in range(int(10 * seconds)):
+        clip.write(np.zeros((36, 64, 3), np.uint8))
+    clip.release()
 
 
 def rehearsal(day, hours_ago=1.0, verdicts=None, other_seats=(), seats=(A, B), **setup):
@@ -70,14 +75,22 @@ def check(capsys):
     return out, todo
 
 
-def test_everything_rehearsed_and_nothing_changed(day, capsys):
+def test_the_start_command_names_the_camera_also_when_another_one_was_tried_since(day, capsys):
+    """Without a number the demo takes the camera of last time, so the command opened the wrong one."""
+    rehearsal(day, camera=0)
+    bench.remember_camera(1)
+    assert "Start it as you rehearsed it: scripts/run_bench.sh --camera 0\n" in check(capsys)[0]
+
+
+def test_everything_rehearsed_and_nothing_changed(day, capsys, monkeypatch):
+    monkeypatch.setattr(demo_day, "large_detector_ready", lambda: True)
     rehearsal(day, camera=2, better_phones=True)
     before = {p: p.read_bytes() for p in day.rglob("*") if p.is_file()}
     out, todo = check(capsys)
     assert todo == [] and "Nothing left to do here." in out
     assert "to show: 1, 2, 3, 4, 5, 6, 7, 8\n" in out and "leave out" not in out and "careful" not in out
     assert "scripts/run_bench.sh --camera 2 --better-phones\n" in out  # started as it was rehearsed
-    assert "Backup clip: 3 seconds" in out
+    assert "Backup clip: 40 seconds" in out
     assert before == {p: p.read_bytes() for p in day.rglob("*") if p.is_file()}  # it only looks
 
 
@@ -198,10 +211,58 @@ def test_a_backup_clip_without_its_own_seats_is_filmed_again(day, capsys):
     assert "The backup clip has no seats of its own" in todo and "scripts/record.py backup --seconds 90" in todo
 
 
+@pytest.mark.parametrize(("spoil", "words"), [
+    (lambda day: (day / "footage" / "backup_seats.json").write_text("{ cut o"), "seats of the backup clip cannot be used"),
+    (lambda day: (day / "footage" / "backup_seats.json").write_text(json.dumps({**SEATS, "width": 1000})), "cannot be used"),
+    (lambda day: backup(day, 0.1), "only 0 seconds long"),
+])  # fmt: skip
+def test_a_backup_clip_that_would_not_work_is_filmed_again(day, capsys, spoil, words):
+    """It said OK, and the clip would have stopped with an error just when the webcam had failed."""
+    rehearsal(day)
+    spoil(day)
+    (todo,) = check(capsys)[1]
+    assert words in todo and "scripts/record.py backup --seconds 90" in todo
+
+
+def test_an_app_that_died_in_the_newest_rehearsal_is_something_to_do(day, capsys):
+    rehearsal(day)
+    (path,) = (day / "bench").glob("rehearsal_*.json")
+    path.write_text(json.dumps({**json.loads(path.read_text()), "lost_app": True}))
+    (todo,) = check(capsys)[1]
+    assert "The app stopped, or could not be reached, during that rehearsal" in todo
+
+
+def test_a_missing_large_detector_is_only_a_problem_when_it_was_rehearsed(day, capsys):
+    rehearsal(day, 2)
+    assert check(capsys)[1] == []
+    rehearsal(day, 1, better_phones=True)
+    (todo,) = check(capsys)[1]
+    assert "rehearsed with --better-phones, but its model file is missing or damaged" in todo
+
+
+def test_an_old_or_changed_screen_is_named(day, capsys):
+    """When a build fails, the demo goes on with the old screen."""
+    code = day / "frontend" / "src" / "App.tsx"
+    code.parent.mkdir(parents=True)
+    code.write_text("new")
+    rehearsal(day)
+    os.utime(day / "index.html", (1, 1))
+    (todo,) = check(capsys)[1]
+    assert "The screen is older than its code" in todo
+    os.utime(day / "index.html")
+    assert check(capsys)[1] == []
+
+
+def test_the_built_screen_is_part_of_what_was_rehearsed(day, monkeypatch):
+    monkeypatch.undo()
+    assert "frontend/dist" in bench.THE_APP
+
+
 def test_the_launcher_really_uses_the_words_that_are_looked_for(tmp_path):
     (tmp_path / MODEL).write_bytes(b"not a model")
     report = bench.model_report(tmp_path)
-    assert sum("DID NOT LOAD" in line for line in report) == 1 and sum("MODEL MISSING" in line for line in report) == 1
+    assert sum("DID NOT LOAD" in line for line in report) == 1
+    assert sum("MODEL MISSING" in line for line in report) == 2  # the people finder and the hand finder
 
 
 @pytest.fixture

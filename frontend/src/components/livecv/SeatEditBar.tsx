@@ -6,6 +6,9 @@ export const NEXT_STEP =
   "seats.json was downloaded. Press Ctrl+C where you started the app, then run: " +
   "scripts/run_bench.sh --seats (Windows: run_bench.ps1 with --seats)";
 
+export const STARTED_OVER =
+  "Not saved: the demo or its camera was started again. These are the seats in use now. Draw them again.";
+
 /**
  * The seat editor's buttons. While a seat has a shape the launcher would refuse, it says which and why, and
  * the download is switched off: otherwise the refusal only comes after stopping and starting the app.
@@ -15,6 +18,7 @@ export const NEXT_STEP =
 export function SeatEditBar({
   problem,
   downloaded,
+  startedOver = false,
   onCopyYaml,
   onDownload,
   onReset,
@@ -23,6 +27,8 @@ export function SeatEditBar({
   problem: SeatProblem | null;
   /** The seats on screen are the ones that were downloaded last. */
   downloaded: boolean;
+  /** The drawing was for another start or picture, so it was not saved and begins again. */
+  startedOver?: boolean;
   onCopyYaml?: () => void;
   onDownload(): void;
   onReset(): void;
@@ -33,6 +39,10 @@ export function SeatEditBar({
       {problem ? (
         <span className="lcv-edit-hint lcv-edit-problem" role="alert" id="lcv-seat-problem" title={problem.text}>
           <Icon name="warn" size={13} /> {problem.text}
+        </span>
+      ) : startedOver ? (
+        <span className="lcv-edit-hint lcv-edit-problem" role="alert" title={STARTED_OVER}>
+          <Icon name="warn" size={13} /> {STARTED_OVER}
         </span>
       ) : downloaded ? (
         <span className="lcv-edit-hint lcv-edit-next" role="status" title={NEXT_STEP}>

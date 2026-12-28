@@ -25,13 +25,14 @@ PEOPLE = 2
 GOOD, TIGHT, TOO_SLOW = "FAST ENOUGH", "ONLY JUST", "TOO SLOW"
 
 
-def pictures(url: str, seconds: float) -> list[tuple[float, dict]]:
-    """(when it arrived, the reading) for every new picture of the next ``seconds``."""
+def pictures(url: str, seconds: float) -> tuple[float, list[tuple[float, dict]], float]:
+    """When the watching began, (when it arrived, the reading) for every new picture, and when the watching ended."""
     from websockets.sync.client import connect
 
     out: list[tuple[float, dict]] = []
-    end = time.monotonic() + seconds
     with connect(url, max_size=None, max_queue=None, close_timeout=2, proxy=None) as feed:  # as in rehearse.watch
+        start = time.monotonic()  # connected: from here on, pictures should come
+        end = start + seconds
         while (left := end - time.monotonic()) > 0:
             try:
                 message = json.loads(feed.recv(timeout=left))
@@ -42,7 +43,7 @@ def pictures(url: str, seconds: float) -> list[tuple[float, dict]]:
             overlay = message.get("data") if isinstance(message, dict) and message.get("type") == "vision" else None
             if isinstance(overlay, dict) and (not out or overlay.get("frame_id") != out[-1][1].get("frame_id")):
                 out.append((time.monotonic(), overlay))
-    return out
+    return start, out, end
 
 
 def _notes(overlay: dict) -> list[str]:
@@ -50,11 +51,12 @@ def _notes(overlay: dict) -> list[str]:
     return [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []
 
 
-def judge(seen: list[tuple[float, dict]]) -> dict:
-    """What these pictures say about the speed. Needs at least two of them."""
-    times = [at for at, _ in seen]
+def judge(start: float, seen: list[tuple[float, dict]], end: float) -> dict:
+    """What these pictures say about the speed. Needs at least two of them. The wait before the first picture and the one
+    after the last count too: when the camera stops halfway, the pictures from before it look perfectly fast."""
+    times = [start, *(at for at, _ in seen), end]
     waits = [b - a for a, b in zip(times, times[1:], strict=False)]
-    fps = len(waits) / max(1e-6, times[-1] - times[0])
+    fps = len(seen) / max(1e-6, end - start)
     # Level 2 and 3: the app looks no longer at the hands, to save time. The screen then says "hand check paused".
     paused = sum(any(re.match(r"load shedding level [23]", n) for n in _notes(o)) for _, o in seen) / len(seen)
     detector = str((seen[-1][1].get("model") or {}).get("detector"))
@@ -66,13 +68,17 @@ def judge(seen: list[tuple[float, dict]]) -> dict:
     else:
         verdict = GOOD
     return {"verdict": verdict, "fps": fps, "longest_wait": max(waits), "paused": paused, "people": people,
-            "better_phones": detector.startswith("yolox-s-")}
+            "stopped": waits[-1] > MAX_WAIT_S, "better_phones": detector.startswith("yolox-s-")}
 
 
 def report(r: dict) -> str:
     """The result in plain words."""
     lines = [f"{r['verdict']}: {r['fps']:.1f} pictures a second (needed: clearly more than {MIN_FPS:g}), longest wait "
              f"{r['longest_wait']:.2f} s (at most {MAX_WAIT_S:g})"]  # fmt: skip
+    if r["stopped"]:
+        lines.append("The pictures STOPPED before the end. Was Pause pressed, or is the camera gone? Look at the window where the "
+                     "demo runs, then run this again.")  # fmt: skip
+        return "\n".join(lines)
     if r["paused"]:
         lines.append(f"In {100 * r['paused']:.0f}% of the pictures the app skipped its close look at the hands to save time, "
                      "so it misses more phones.")  # fmt: skip
@@ -108,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"Watching the demo for {a.seconds} seconds ...", flush=True)
     try:
-        seen = pictures(f"ws://127.0.0.1:{a.port}/ws/stream", a.seconds)
+        start, seen, end = pictures(f"ws://127.0.0.1:{a.port}/ws/stream", a.seconds)
     except (OSError, WebSocketException) as e:
         print(f"No answer from the app on port {a.port} ({e}). Is scripts/run_bench.sh running? On another port? Add --port and "
               "its number.", file=sys.stderr)  # fmt: skip
@@ -116,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     if len(seen) < 2:
         print("The app runs, but there are no live pictures. Look at the window where the demo runs.", file=sys.stderr)
         return 1
-    print(report(judge(seen)))
+    print(report(judge(start, seen, end)))
     if any(rehearse.RECORDED in _notes(o) for _, o in seen):
         print("The demo plays a recorded clip now, so this says nothing about your camera.")
     return 0

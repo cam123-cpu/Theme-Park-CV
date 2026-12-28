@@ -526,7 +526,7 @@ def test_a_run_saves_numbers_only_and_stops_with_q(run, tmp_path):
     assert (saved["seats_judged"], saved["seats_not_judged"]) == ([A], [B])
     assert f"That is for {A} only. NOT judged: {B}." in out
     assert set(saved) == {"show_share", "min_rounds", "seats_judged", "seats_not_judged", "models", "models_at_start",
-                          "setup", "demo_rows", "rows", "hands_paused"}  # no pictures, no names  # fmt: skip
+                          "setup", "demo_rows", "rows", "hands_paused", "lost_app"}  # no pictures, no names  # fmt: skip
 
 
 def test_a_model_replaced_while_rehearsing_is_called_out(run, tmp_path):
@@ -636,6 +636,130 @@ def test_an_app_that_stops_in_the_middle_still_gets_its_report(run, feed):
     code, saved, out, err = run(keys=["", ""])
     assert code == 0 and "Lost the app" in err
     assert {r["step_number"] for r in saved["rows"]} == {0} and "What to show" in out
+
+
+def one_step(monkeypatch):
+    monkeypatch.setattr(R, "STEPS", R.STEPS[:1])  # to keep a test short
+
+
+@pytest.mark.parametrize(("stops_at", "ready"), [(1.4, False), (9, True)])
+def test_a_camera_that_dies_in_a_step_is_never_ready(run, feed, monkeypatch, stops_at, ready):
+    """0.4 s of perfect pictures, then 1.6 s of nothing: the screen says "No live readings", and this said SHOW IT."""
+    one_step(monkeypatch)
+
+    def play(send, since):
+        for n in itertools.takewhile(lambda _: since() < stops_at, itertools.count(1)):
+            send(overlay(n))
+            time.sleep(0.02)
+
+    feed["play"] = play
+    _, saved, out, _ = run("--auto")
+    assert (saved["demo_rows"][0]["verdict"] == R.SHOW) == ready == ("or none for a while" not in out)
+    assert ready or saved["demo_rows"][0]["verdict"] == R.FEW
+
+
+def test_silence_counts_at_the_start_in_the_middle_and_at_the_end(feed):
+    def told(*busy, seconds=2.0):
+        def play(send, since):
+            for n in itertools.takewhile(lambda _: since() < seconds + 0.5, itertools.count(1)):
+                if any(a <= since() < b for a, b in busy):
+                    send(overlay(n))
+                time.sleep(0.02)
+
+        feed["play"], said = play, []
+        R.watch(feed["url"], 0, seconds, silent=lambda: said.append(1))
+        return said == [1]
+
+    assert [told((1.7, 9)), told((0, 0.2), (1.9, 9)), told((0, 0.3)), told((0, 1), (1.5, 9))] == [True, True, True, False]
+    assert R.STALE_S * 1000 == int(re.search(r"OVERLAY_STALE_MS = (\d+)", (REPO / "frontend/src/lib/vision.ts").read_text())[1])
+
+
+@pytest.mark.parametrize("dangerous", [True, False])
+def test_what_looked_fine_before_the_app_died_is_not_lost(run, feed, monkeypatch, dangerous):
+    one_step(monkeypatch)
+
+    def play(send, since):
+        if feed["connections"] < 4:  # 1: which seats are there, 2 and 3: two good rounds
+            forever(send, since)
+        for n in range(1, 80):
+            send(overlay(n, bar="LOCKED" if dangerous else "OPEN"))
+            time.sleep(0.02)
+        raise OSError("the app stopped")
+
+    feed["play"] = play
+    code, saved, out, err = run("--auto", "--rounds", "3")
+    assert code == 0 and "Lost the app" in err and saved["lost_app"] is True
+    assert (line(saved["rows"], 0, "bar")["verdict"] == R.DO_NOT) == dangerous == ("DANGEROUS MISTAKES" in out)
+
+
+def test_ctrl_c_in_a_step_keeps_what_looked_fine_but_does_not_spoil_the_rest(run, monkeypatch):
+    one_step(monkeypatch)
+    real, turns, broken_off = R.watch, [], iter(["Bar looks down", "Bar up"])
+
+    def watch(*a, seen=None, **k):
+        turns.append(1)
+        if len(turns) < 4:
+            return real(*a, seen=seen, **k)
+        seen.update(looks(bar={next(broken_off): 1}))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(R, "watch", watch)
+    for verdict in (R.DO_NOT, R.SHOW):
+        turns.clear()
+        _, saved, _, _ = run("--auto", "--rounds", "3")
+        assert line(saved["rows"], 0, "bar")["verdict"] == verdict and saved["lost_app"] is False
+        for path in R.bench.BENCH_DIR.glob("rehearsal_*.json"):
+            path.unlink()
+
+
+def test_a_clip_started_halfway_ends_the_rehearsal(run, feed, monkeypatch):
+    one_step(monkeypatch)
+
+    def play(send, since):
+        for n in itertools.count(1):
+            send({**overlay(n), "notes": [R.RECORDED] if feed["connections"] > 2 else []})
+            time.sleep(0.02)
+
+    feed["play"] = play
+    _, saved, _, err = run("--auto")
+    assert "plays a recorded clip now" in err and saved["demo_rows"][0]["verdict"] == R.AGAIN  # one round counted
+
+
+@pytest.mark.parametrize("silent", [1, 9])
+def test_one_slow_answer_at_the_end_does_not_cost_the_rehearsal(run, monkeypatch, silent):
+    one_step(monkeypatch)
+    setup = {"camera": 0, "models": {}}
+    answers = [setup, *[None] * silent]
+    monkeypatch.setattr(R.bench, "started_with", lambda port: answers.pop(0) if answers else setup)
+    real = R.time.sleep
+    monkeypatch.setattr(R.time, "sleep", lambda s: real(min(s, 0.05)))
+    _, saved, _, err = run("--auto", "--rounds", "1")
+    assert saved["setup"] == (setup if silent == 1 else None)
+    assert ("does not answer any more" in err) is (silent == 9) and "restarted" not in err
+
+
+def test_another_setup_at_the_end_counts_as_unknown(run, monkeypatch):
+    one_step(monkeypatch)
+    setups = [{"camera": 0, "models": {}}, {"camera": 3, "models": {}}]
+    monkeypatch.setattr(R.bench, "started_with", lambda port: setups.pop(0))
+    _, saved, _, err = run("--auto", "--rounds", "1")
+    assert saved["setup"] is None and "restarted in another way" in err
+
+
+def test_a_webcam_that_came_back_is_named(run, feed, monkeypatch):
+    from app.vision.overlay import WEBCAM_BACK_NOTE
+
+    one_step(monkeypatch)
+    assert R.CAME_BACK == WEBCAM_BACK_NOTE
+    assert "came back" not in run("--auto", "--rounds", "1")[3]
+
+    def play(send, since):
+        for n in itertools.count(1):
+            send({**overlay(n), "notes": [R.CAME_BACK]})
+            time.sleep(0.02)
+
+    feed["play"] = play
+    assert "is it still the right camera?" in run("--auto", "--rounds", "1")[3]
 
 
 @pytest.mark.parametrize(

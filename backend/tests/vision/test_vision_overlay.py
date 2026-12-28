@@ -362,14 +362,16 @@ def test_the_look_at_the_hands_comes_back_after_a_busy_start(ride_config):
         vs.close()
 
 
-def test_work_that_does_not_fit_is_tried_less_and_less_often(ride_config):
+# The dearer the work, the deeper the fall after a try: from level 3 the way back is two waits long.
+@pytest.mark.parametrize(("costs", "longest"), [([130, 110, 62, 50], 160), ([200, 180, 62, 50], 320), ([260, 160, 69, 60], 320)])
+def test_work_that_does_not_fit_is_tried_less_and_less_often(ride_config, costs, longest):
     """Otherwise the screen would switch between a reading and "hand check paused" every few seconds."""
     vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
     try:
-        levels = shed_levels(vs, [130, 110, 62, 50], 900, first=200)
+        levels = shed_levels(vs, costs, 1500, first=200)
         tries = [i for i in range(1, len(levels)) if (levels[i - 1], levels[i]) == (2, 1)]
         waits = [b - a for a, b in zip(tries, tries[1:], strict=False)]
-        assert len(waits) >= 4 and waits[1] > 1.5 * waits[0] and waits == sorted(waits) and 160 <= waits[-1] <= 180
+        assert len(waits) >= 4 and waits[1] > 1.5 * waits[0] and waits == sorted(waits) and longest <= waits[-1] <= longest + 20
         assert levels.count(1) / len(levels) < 0.1
     finally:
         vs.close()

@@ -210,6 +210,22 @@ def test_the_launcher_line(data, monkeypatch):
     assert dp.saved_line() == f"Saved on this computer: 1 uploaded clip, not blurred (0.0 MB). To delete them: {dp.COMMAND}"
 
 
+def test_the_launcher_line_when_the_log_is_damaged(data):
+    (data / "ctd.sqlite3").write_bytes(b"not a database, with pictures" * 1000)
+    line = dp.saved_line()
+    assert "damaged event log, which cannot be counted and 1 uploaded clip, not blurred" in line
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a special right on Windows")
+def test_a_link_to_the_log_deletes_the_real_one(data, capsys):
+    """It said "Deleted." and had only removed the link."""
+    real = data / "elsewhere.sqlite3"
+    (data / "ctd.sqlite3").rename(real)
+    (data / "ctd.sqlite3").symlink_to(real)
+    assert dp.main(["--yes"]) == 0 and "Deleted." in capsys.readouterr().out
+    assert not real.exists() and dp.saved_line() is None
+
+
 def test_paths_and_names_are_the_ones_the_app_uses(monkeypatch):
     assert dp.UPLOADED.pattern == STORED_NAME_RE.pattern and dp.UPLOADED.match(_unique_upload_name("a.mp4"))
     monkeypatch.delenv("CTD_DB_PATH", raising=False)

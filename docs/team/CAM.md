@@ -8,6 +8,33 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 
 **You own the GitHub repo, so do "Repo settings" at the bottom today.**
 
+## Where your list stands (2026-12-28)
+
+**Read this before you start a task.** "Done" means that it is in `main`: do not build it again.
+
+| Task | Status |
+|---|---|
+| 1. Load a belt model | Done (pull requests 18 and 23) |
+| 2. Draw fake belts | Done (22). **You:** look at the contact sheet yourself and say if the labels are right |
+| 3. Belt trainer and test | Done (came in with 44) |
+| 4. One command to train everything | Done (came in with 44) |
+| 5. A better starting point | Done (34). It did not get better, which is a fine result |
+| 6. See the mistakes | Done (37) |
+| 7. Is it fast enough? | Done (38). Yes, for the three models alone |
+| 8. Can we sell this? | Done (19). The answer is "not yet": a lawyer has to look at some licences |
+| 14. Close the gaps a review found | **Your next task.** Nothing of it is in `main` yet. Start with point 1, Ryan needs it |
+| 9 to 12. Train, improve, final test, safety gate | Waiting for Ryan's filming days |
+| 13. Pick with Joseph | After the demo |
+
+**Also open for you:**
+- Approve Joseph's pull requests. Only you or Ryan can.
+- Close pull requests 35 and 36 without merging. Everything in them came in with 44. Do not resolve their conflicts.
+- Correct `docs/MODEL_CARD_progress.md` (pull request 45). It still says that tasks 3 to 7 wait for review, and the note
+  that Joseph sends you lists nine more corrections.
+
+**Already built by Joseph, so please do not build it:** `scripts/check_clips.py` plays filmed clips through the demo with your
+models and lists the dangerous mistakes. The bench screen shows your models' answers as soon as the files are there.
+
 ## How this file works
 
 1. Do **First steps** once.
@@ -57,8 +84,9 @@ Joseph. Then your agent runs the backend tests from AGENTS.md. They must pass be
 
 ## Daily message
 
-> I'm Cam. Run `git fetch origin`, then look at the merged pull requests (`git log --merges --oneline origin/main`) and tell me
-> which tasks in docs/team/CAM.md are done. Do the next one on a new branch called `cam/task-<number>-<short-name>` made from
+> I'm Cam. Run `git fetch origin`. Read "Where your list stands" in docs/team/CAM.md on origin/main, then look at the
+> merged pull requests (`git log --merges --oneline origin/main`) and my branches on GitHub, and tell me which tasks are done.
+> Never build something again that is already there. Do the next one on a new branch called `cam/task-<number>-<short-name>` made from
 > origin/main. First explain the plan in simple English. Then build it, test it, show me the real test output, push it and
 > open a pull request titled "Task <number>: ...". Stop there.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import sys
 import threading
@@ -146,6 +147,40 @@ def test_c1_blur_covers_tracks_not_updated_this_frame_and_low_conf_persons(ride_
         # the faint person is blurred but never tracked / reported
         assert all(p.confidence >= 0.3 for p in sf.observation.persons)
         assert spy.calls[-1]["full_frame_privacy"] is False
+    finally:
+        vs.close()
+
+
+def test_c1_a_faint_person_next_to_their_own_lost_track_is_blurred_where_they_are_now(ride_config, monkeypatch):
+    """Seated, missed for one frame, then standing up with a low score. The old place covers half of the new box, and
+    the new face stayed sharp until the lost track was gone."""
+    spy = SpyAnnotate(monkeypatch)
+    sitting = Detection("person", 0, 0.8, (100.0, 200.0, 300.0, 470.0))
+    standing = Detection("person", 0, 0.2, (120.0, 75.0, 310.0, 470.0))
+    vs = _offline(ride_config, ScriptedDetector([[sitting]] * 4 + [[]] + [[standing]] * 3))
+    try:
+        for i in range(8):
+            vs._process(_noise(640, 480, seed=i), i / 10, i / 10, time.monotonic())
+            if i >= 5:
+                boxes = [b.bbox for b in spy.calls[-1]["blur_boxes"]]
+                assert standing.bbox in boxes and sitting.bbox in boxes
+    finally:
+        vs.close()
+
+
+def test_c1_a_person_found_inside_the_box_of_another_one_is_blurred_too(ride_config, monkeypatch):
+    """The tiled pass for crowds finds them, and the merge takes them for a part of the bigger person."""
+    spy = SpyAnnotate(monkeypatch)
+    big = Detection("person", 0, 0.9, (100.0, 100.0, 500.0, 470.0))
+    small = Detection("person", 0, 0.8, (380.0, 230.0, 480.0, 460.0))
+    monkeypatch.setattr("app.vision.pipeline.tiled_detect", lambda *a: [big, small])
+    vs = _offline(ride_config, ScriptedDetector([[big]]))
+    vs.settings = dataclasses.replace(vs.settings, tiled_inference="on")
+    try:
+        sf = vs._process(_noise(640, 480), 0.0, 0.0, time.monotonic())
+        boxes = [b.bbox for b in spy.calls[-1]["blur_boxes"]]
+        assert boxes == [big.bbox, small.bbox]
+        assert len(sf.observation.persons) <= 1  # only the blur changes
     finally:
         vs.close()
 

@@ -25,15 +25,15 @@ def S():
         sys.path.remove(str(REPO / "scripts"))
 
 
-def live(gap: float, n: int = 40, level: int = 0, people: int = 2, detector: str = "yolox-nano-onnx/0.1.1rc0", slow_at=None):
-    """``n`` pictures, one every ``gap`` seconds."""
+def live(gap: float, n: int = 40, level: int = 0, people: int = 2, detector: str = "yolox-nano-onnx/0.1.1rc0", slow_at=None, silent=0.0):
+    """``n`` pictures, one every ``gap`` seconds, then ``silent`` seconds without any: (start, pictures, end)."""
     notes = [f"load shedding level {level}/3 (processing 200 ms/frame): x"] if level else []
     tracks = [{"kind": "person"}] * people + [{"kind": "object"}]
     out, at = [], 100.0
     for i in range(n):
         at += 0.7 if i == slow_at else gap
         out.append((at, {"frame_id": i, "notes": notes, "tracks": tracks, "model": {"detector": detector}}))
-    return out
+    return 100.0, out, at + silent
 
 
 def test_the_limits_are_those_of_the_demo(S):
@@ -48,25 +48,35 @@ def test_the_limits_are_those_of_the_demo(S):
     ({"gap": 0.17}, "ONLY JUST"),  # 5.9 a second: more than the minimum, but nothing to spare
     ({"gap": 0.25}, "TOO SLOW"),
     ({"gap": 0.1, "slow_at": 20}, "TOO SLOW"),  # one long wait is enough for a FAULT
+    ({"gap": 0.1, "slow_at": 0}, "TOO SLOW"),  # also when it is the first one
+    ({"gap": 0.1, "silent": 0.4}, "FAST ENOUGH"),
+    ({"gap": 0.1, "silent": 0.6}, "TOO SLOW"),  # or the last one
 ])  # fmt: skip
 def test_verdict(S, pictures, verdict):
-    assert S.report(S.judge(live(**pictures))).startswith(verdict + ":")
+    assert S.report(S.judge(*live(**pictures))).startswith(verdict + ":")
 
 
 def test_advice_fits_the_detector_in_use(S):
     large = "yolox-s-onnx/0.1.1rc0"
-    assert "You can also try the larger detector" in S.report(S.judge(live(0.1)))
-    assert "you can use --better-phones" in S.report(S.judge(live(0.1, detector=large)))
-    assert "without --better-phones" in S.report(S.judge(live(0.25, detector=large)))
+    assert "You can also try the larger detector" in S.report(S.judge(*live(0.1)))
+    assert "you can use --better-phones" in S.report(S.judge(*live(0.1, detector=large)))
+    assert "without --better-phones" in S.report(S.judge(*live(0.25, detector=large)))
     # Only just: the larger detector still finds more than the small one, but the trained phone model would get no time.
-    tight = S.report(S.judge(live(0.1, detector=large, level=2)))
+    tight = S.report(S.judge(*live(0.1, detector=large, level=2)))
     assert "only until Cam's phone model is in" in tight and "without --better-phones" not in tight
-    assert "--better-phones" not in S.report(S.judge(live(0.25)))  # it was not used, so leaving it out cannot help
+    assert "--better-phones" not in S.report(S.judge(*live(0.25)))  # it was not used, so leaving it out cannot help
+
+
+def test_pictures_that_stop_halfway_are_not_called_fast(S):
+    """The camera is gone after 4 good seconds. It is no question of speed then, so no advice about the detector."""
+    said = S.report(S.judge(*live(0.1, silent=11)))
+    assert said.startswith("TOO SLOW:") and "The pictures STOPPED" in said and "--better-phones" not in said
+    assert "STOPPED" not in S.report(S.judge(*live(0.1)))
 
 
 def test_empty_chairs_are_no_proof(S):
-    assert "run this again with them" in S.report(S.judge(live(0.1, people=1)))
-    assert "run this again with them" not in S.report(S.judge(live(0.1)))
+    assert "run this again with them" in S.report(S.judge(*live(0.1, people=1)))
+    assert "run this again with them" not in S.report(S.judge(*live(0.1)))
 
 
 def feed(messages):
@@ -91,7 +101,10 @@ def test_only_new_pictures_count(S, capsys):
 
     server, port = feed([message(1), message(1), "not json", "[]", '{"type": "state"}', message(2)])
     try:
-        assert [o["frame_id"] for _, o in S.pictures(f"ws://127.0.0.1:{port}", 1)] == [1, 2]
+        start, seen, end = S.pictures(f"ws://127.0.0.1:{port}", 1)
+        assert [o["frame_id"] for _, o in seen] == [1, 2]
+        assert start <= seen[0][0] and end - start == pytest.approx(1)
+        assert "The pictures STOPPED" in S.report(S.judge(start, seen, end))  # this app sends no more after the second one
     finally:
         server.shutdown()
     server, port = feed([message(1)])

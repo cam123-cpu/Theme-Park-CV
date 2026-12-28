@@ -9,10 +9,12 @@ import numpy as np
 import pytest
 from _overlay_fakes import PLATFORM_1, RIDER_A, FakePose, textured_frame
 
+from app.config import load_ride_config
 from app.domain.evaluator import StationEvaluator
 from app.domain.models import RunMode
 from app.vision.augment import detect_articles_in_crops, merge_detections, tiled_detect, wrist_crop_regions
 from app.vision.detectors import Detection
+from app.vision.paths import REPO_ROOT
 from app.vision.pipeline import PipelineSettings, VideoSource
 
 FULL_W = 640
@@ -508,5 +510,62 @@ def test_auto_tiling_turns_on_for_crowds_only(ride_config):
         assert any(n.startswith("crowd: 2-tile") for n in vs.latest_overlay.notes)
         # the tiles saw nothing new here, so nothing changed
         assert len([t for t in vs.latest_overlay.tracks if t.kind == "person"]) == 6
+    finally:
+        vs.close()
+
+
+def test_the_empty_seat_next_to_a_rider_stays_empty_when_the_rider_is_missed():
+    """The rider reaches a little into the other seat. That one went to "Not sure" with every picture that missed them."""
+    config = load_ride_config(REPO_ROOT / "config" / "rides" / "webcam_bench.yaml").config
+    here = [True]
+
+    class People:
+        name, version, available, error = "people", "test", True, None
+
+        def detect(self, img):
+            return [Detection("person", 0, 0.9, (60.0, 60.0, 390.0, 470.0))] if here[0] else []
+
+    vs = VideoSource(config, "webcam_bench", "sample:..", detector=People(), enable_pose=False,
+                     settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+    rng = np.random.default_rng(1)
+    try:
+        for i in range(24):
+            here[0] = i < 6 or i % 4 != 0
+            picture = rng.integers(60, 190, (480, 640, 3), np.uint8)
+            obs = vs._process(picture, i / 10, i / 10, time.monotonic()).observation
+            if i >= 5:
+                first, second = (s.occupancy.value for s in sorted(obs.seats, key=lambda s: s.seat_id))
+                assert (first, second) == ("OCCUPIED" if here[0] else "UNKNOWN", "EMPTY"), i
+    finally:
+        vs.close()
+
+
+def test_a_seat_is_not_called_empty_while_the_app_still_follows_the_rider(ride_config):
+    """The detector misses a seated person for a moment. The seat said "No person detected" for those pictures, while the
+    same message still held that person's track. When the tracker gives them up, the seat is empty again."""
+    here = [True]
+
+    class People:
+        name, version, available, error = "people", "test", True, None
+
+        def detect(self, img):
+            return [RIDER_A] if here[0] and img.shape[1] >= FULL_W else []
+
+    vs = VideoSource(ride_config, "platform_cam_1", "sample:..", detector=People(), pose=FakePose(),
+                     settings=PipelineSettings(max_process_fps=200.0, tiled_inference="off", load_shedding=False))  # fmt: skip
+    try:
+        def look(i):
+            obs = vs._process(textured_frame(), i / 10, i / 10, time.monotonic()).observation
+            seat = next(s for s in vs.latest_overlay.seats if s.seat_id == "C1-R1-S1")
+            return next(s for s in obs.seats if s.seat_id == "C1-R1-S1").occupancy.value, seat.readings.unsure
+
+        assert [look(i) for i in range(5)][-1] == ("OCCUPIED", None)
+        here[0] = False
+        for i in range(5, 5 + vs.settings.track_max_age):
+            occupancy, unsure = look(i)
+            assert occupancy == "UNKNOWN" and "a moment ago" in unsure
+        assert look(5 + vs.settings.track_max_age) == ("EMPTY", None)
+        here[0] = True
+        assert [look(i) for i in range(30, 34)][-1] == ("OCCUPIED", None)
     finally:
         vs.close()

@@ -119,8 +119,28 @@ async function body(page: Page, request: APIRequestContext, testInfo: TestInfo) 
   await drag(B, 1, bx + 30, by + 20);
   await expect(problem).toHaveCount(0);
   const at = (await download.boundingBox())!;
+  // The file must stay available after the click: a browser that is slow to pick it up would download nothing.
   const waiting = page.waitForEvent("download");
-  await download.click();
+  const clicked = await download.evaluate((button: HTMLElement) => {
+    const files: string[] = [];
+    const revoke = URL.revokeObjectURL;
+    const create = URL.createObjectURL;
+    URL.createObjectURL = (blob: Blob) => {
+      const url = create.call(URL, blob);
+      if (blob.type === "application/json") files.push(url);
+      return url;
+    };
+    let gone = 0;
+    URL.revokeObjectURL = (url: string) => {
+      if (files.includes(url)) gone++;
+      revoke.call(URL, url);
+    };
+    button.click();
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = revoke;
+    return { files: files.length, gone };
+  });
+  expect(clicked).toEqual({ files: 1, gone: 0 });
   const file = testInfo.outputPath("seats.json");
   await (await waiting).saveAs(file);
   const next = page.getByRole("status").filter({ hasText: "seats.json was downloaded" });

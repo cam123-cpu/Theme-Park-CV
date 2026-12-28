@@ -113,6 +113,17 @@ def start_setup(day: int, setup: int, today: str, camera_fits=lambda: None, empt
     return note[EMPTY]
 
 
+def seat_order(seats: dict) -> list[str]:
+    """The names in a seat map: seat 1 first, then seat 2, as the demo screen numbers them. A map that was drawn outside
+    the app can list the right chair first."""
+    import yaml
+
+    template = yaml.safe_load(bench.TEMPLATE.read_text(encoding="utf-8"))
+    camera = next(c for c in template["cameras"] if c["camera_id"] == bench.CAMERA_ID)
+    in_order = bench.assign_seats(seats, sorted(camera["seat_regions"])).values()
+    return [next(name for name, corners in seats.items() if corners is wanted) for wanted in in_order]
+
+
 def hands_line(clip: Path, empty: int | None) -> str:
     """What to say about the hands in a clip that was just filmed. The phone model learns only from hand pictures, and
     the import is too late to notice: then everybody has gone home. It never stops the filming, whatever goes wrong."""
@@ -124,7 +135,8 @@ def hands_line(clip: Path, empty: int | None) -> str:
         said = json.loads(done.stdout.splitlines()[-1])
         if "error" in said:
             return f"The hands were not checked: {said['error']}. Look at the clip yourself."
-        looks, counts = said["looks"], list(said["seats"].values())
+        looks = said["looks"]
+        counts = [said["seats"][name] for name in seat_order(read_note(seats_path(int(m[1]), int(m[2])))["seats"])]
     except subprocess.TimeoutExpired:
         return "The hands were not checked: it took too long. Look at the clip yourself."
     except (OSError, ValueError, IndexError, KeyError, TypeError, AttributeError):
@@ -182,7 +194,8 @@ def film(a: argparse.Namespace) -> int:
                 break
             if answer:
                 continue
-            if record.main([name, "--seconds", str(a.seconds), "--camera", str(camera), "--setup-clip"]) != 0:
+            if record.main([name, "--seconds", str(a.seconds), "--camera", str(camera),
+                            "--setup-clip", "x".join(map(str, picture[0]))]) != 0:
                 if bench.closed.is_set():
                     return 1
                 continue
@@ -264,7 +277,7 @@ def hands_found(commands: list[list[str]]) -> str:
     for command in commands:
         clip, note = Path(command[2]), read_note(Path(command[command.index("--seats") + 1]))
         clip_id = hashlib.sha256(clip.read_bytes()).hexdigest()[:10]  # as import_footage.py names a clip
-        seats = {n: found[clip_id, seat] for n, seat in enumerate(note["seats"], 1)}
+        seats = {n: found[clip_id, seat] for n, seat in enumerate(seat_order(note["seats"]), 1)}
         total += sum(seats.values())
         if clip.stem.endswith("phone"):  # the phone and the no-phone clip: hands are what they are for
             none += [f"{clip.name}, seat {n}" for n, k in seats.items() if not k and n != note.get(EMPTY)]
