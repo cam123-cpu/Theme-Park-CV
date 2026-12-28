@@ -1,0 +1,107 @@
+{
+ "task": "phone",
+ "split": "real val only",
+ "base": "p1",
+ "base_sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405",
+ "data": {
+  "val": {
+   "listed": 1343,
+   "found": 1343,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "a1a4682a45cf5821463dd562725842e45d1c9fc680500eac3a56c05d32b3b975",
+   "skipped": {
+    "excluded": 204,
+    "unlabelled": 64,
+    "unsure": 213,
+    "staged": 0
+   },
+   "usable": {
+    "train": 6814,
+    "val": 1343,
+    "test": 1082
+   }
+  }
+ },
+ "runs": {
+  "p2": {
+   "model_sha256": "79ab78e20a80bad8ac7c8bc38b64a7bdbdfd1098e11746df32e7c73ac834bad4",
+   "n": 1343,
+   "n_positive": 124,
+   "n_groups": 592,
+   "reps": 5000,
+   "diff": 0.003466933024887764,
+   "ci95": [
+    -0.035300727944293245,
+    0.04249845388156137
+   ],
+   "separable": false
+  },
+  "p3_noisy03": {
+   "model_sha256": "8f00b4877e4d50be325e477971e3a0d45a2c61dca95348b8b779bb0e9ccfe48b",
+   "n": 1343,
+   "n_positive": 124,
+   "n_groups": 592,
+   "reps": 5000,
+   "diff": -0.011678824025009304,
+   "ci95": [
+    -0.045774542110547684,
+    0.02151900006445203
+   ],
+   "separable": false
+  },
+  "t5_phone_base": {
+   "model_sha256": "8f3515781997fb563379cafb4c97d603ca0a89344940f581d8a8f766dd046b37",
+   "n": 1343,
+   "n_positive": 124,
+   "n_groups": 592,
+   "reps": 5000,
+   "diff": 0.0009718758962796725,
+   "ci95": [
+    -0.030433194199592662,
+    0.03290089557238554
+   ],
+   "separable": false
+  },
+  "t5_phone_deg": {
+   "model_sha256": "ec66634718b5fca3ff5d8ee5096a8e25d9c59e21377db60a3447b076cdbca336",
+   "n": 1343,
+   "n_positive": 124,
+   "n_groups": 592,
+   "reps": 5000,
+   "diff": 0.003448706185791184,
+   "ci95": [
+    -0.02547347527818217,
+    0.030744704286679716
+   ],
+   "separable": false
+  },
+  "t5_phone_lpft": {
+   "model_sha256": "b6c4b128963e66f299c3e097ac0271575bab0ef2873787be74457fa229559bff",
+   "n": 1343,
+   "n_positive": 124,
+   "n_groups": 592,
+   "reps": 5000,
+   "diff": 0.0033613473839015917,
+   "ci95": [
+    -0.03421398588247269,
+    0.042420407863942876
+   ],
+   "separable": false
+  },
+  "t5_phone_focal2": {
+   "model_sha256": "2a8917b700148b6182e15f924efa5b46c501a63e52e45e99393e172b08087bc5",
+   "n": 1343,
+   "n_positive": 124,
+   "n_groups": 592,
+   "reps": 5000,
+   "diff": -0.012053465983309919,
+   "ci95": [
+    -0.04656466172711364,
+    0.02307481932051509
+   ],
+   "separable": false
+  }
+ }
+}

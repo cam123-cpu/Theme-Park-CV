@@ -5,6 +5,8 @@ All functions take integer labels ``y`` (N,) and probabilities ``p`` (N, K).
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 
@@ -59,16 +61,27 @@ def ece(y: np.ndarray, p: np.ndarray, bins: int = 10) -> tuple[float | None, lis
     return float(e), table
 
 
+def claimed_secure(p: np.ndarray, unsafe: list[int], secure: list[int], threshold: float) -> np.ndarray:
+    """Per crop: would ``restraint.decide`` report it as secure if the model were gated?"""
+    return (np.isin(p.argmax(1), secure) & (p[:, secure].sum(1) >= threshold) & (p[:, unsafe].sum(1) < 0.5))
+
+
+def tally(among: np.ndarray, called: np.ndarray, groups: np.ndarray) -> dict:
+    """How many of the ``among`` crops were ``called`` so, per crop and per independent group (a filming day or photo;
+    a group counts if any of its crops does). 300 frames of one day are one piece of evidence, not 300."""
+    n, k = int(among.sum()), int((among & called).sum())
+    n_g, k_g = len(set(groups[among])), len(set(groups[among & called]))
+    return {"k": k, "n": n, "upper95": upper95(k, n), "groups_with_any": k_g, "n_groups": n_g,
+            "groups_upper95": upper95(k_g, n_g)}
+
+
 def false_secure(y: np.ndarray, p: np.ndarray, unsafe: list[int], secure: list[int], threshold: float) -> dict:
     """Safety metric: of the truly unsafe (OPEN/PARTIAL) crops, how many would be reported secure
     (top-1 CLOSED/LOCKED AND secure probability >= threshold AND hazard probability below 0.5, i.e.
     the backend's ``restraint.decide`` would certify them if the model were gated)."""
     y = np.asarray(y, int)
     is_unsafe = np.isin(y, unsafe)
-    sec = p[:, secure].sum(1)
-    haz = p[:, unsafe].sum(1)
-    top_secure = np.isin(p.argmax(1), secure)
-    claimed = top_secure & (sec >= threshold) & (haz < 0.5)
+    claimed = claimed_secure(p, unsafe, secure, threshold)
     n_unsafe = int(is_unsafe.sum())
     n_fs = int((claimed & is_unsafe).sum())
     return {
@@ -79,6 +92,28 @@ def false_secure(y: np.ndarray, p: np.ndarray, unsafe: list[int], secure: list[i
         "n_claimed_secure": int(claimed.sum()),
         "secure_coverage": float(claimed[np.isin(y, secure)].mean()) if np.isin(y, secure).any() else None,
     }
+
+
+def upper95(k: int, n: int) -> float | None:
+    """The true rate could be as high as this (exact one-sided 95 % limit) after ``k`` mistakes in ``n`` crops.
+    None without data, never 0. It assumes independent crops: frames of one clip are not, so it is then too low."""
+    if any(isinstance(v, bool) or not isinstance(v, (int, np.integer)) for v in (k, n)) or not 0 <= k <= n:
+        raise ValueError(f"need whole numbers with 0 <= k <= n, got k={k!r}, n={n!r}")
+    k, n = int(k), int(n)
+    if n == 0:
+        return None
+    if k == n:
+        return 1.0
+    i = np.arange(k + 1)
+    log_choose = np.array([math.lgamma(n + 1) - math.lgamma(j + 1) - math.lgamma(n - j + 1) for j in range(k + 1)])
+    lo, hi = k / n, 1.0
+    for _ in range(60):  # bisection: P(at most k mistakes) falls as the true rate rises
+        mid = (lo + hi) / 2
+        if mid >= 1.0:
+            break
+        tail = float(np.exp(log_choose + i * math.log(mid) + (n - i) * math.log1p(-mid)).sum())
+        lo, hi = (mid, hi) if tail > 0.05 else (lo, mid)
+    return hi
 
 
 def fit_temperature(logits: np.ndarray, y: np.ndarray, grid: np.ndarray | None = None) -> float:
