@@ -171,7 +171,7 @@ class PipelineSettings:
     shed_low_frac: float = 0.7
     shed_retry_frames: int = 20  # doubled, up to 8 times this, while the restored work turns out not to fit
     # budget = 1 / min(max_process_fps, this). Every ride needs 5 pictures a second (system_health.min_fps). With 10 here
-    # a computer that can do 7 gave up its look at the hands, and with it most phones, for speed that nobody needs.
+    # a computer that can do 7 gave up its look at the hands, so it missed more phones, for speed nobody needs.
     # With 6 the work is dropped below 7 pictures a second (6 / shed_high_frac), well before the 5.
     shed_target_fps: float = 6.0
     open_timeout_s: float = 5.0
