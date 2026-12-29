@@ -67,6 +67,10 @@ check is weaker. Run the real demo on a Mac with an M chip, and update it to mac
 2. you cover the camera and every line says "Can't see"
 3. you uncover it and the readings come back
 
+**From then on, a double-click is enough:** in Finder, open the folder `Theme-Park-CV` and double-click **start-demo.command**.
+(From VS Code: right-click the file and choose **Reveal in Finder**.) It does the same as `scripts/run_bench.sh`, with the camera
+and the seats from last time. Nobody has tried it on a real Mac yet. If it does not open, use the command above.
+
 ### Step 2. Fit the seats to your chairs
 1. Put two chairs in view. Click **Live CV**, then **Edit seat zones**.
 2. Drag the corners so each box fits one chair, then click **Download seats.json**. If a box is too small, its sides
