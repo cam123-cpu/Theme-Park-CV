@@ -1,13 +1,14 @@
 # Progress log: Cam's track (the AI models)
 
-Written 2026-12-24, checked against the branches. The task list is [team/CAM.md](team/CAM.md).
+Updated 2026-12-28, checked against `main`. The task list is [team/CAM.md](team/CAM.md).
 
-**In short:** tasks 1, 2 and 8 are merged (Cam still has to look at the drawn belts of task 2). Tasks 3 to 7 are built and
-waiting for review. Tasks 9 to 13 have not started: 9 to 12 need our own footage. **No model has passed its safety gate, so the app cannot report a
-bar as closed or a belt as buckled.** There is no usable belt model yet.
+**In short:** tasks 1 to 8 are built and in `main`. What is left of them: Cam looks at the drawn belts of task 2, and a lawyer
+answers the licence questions of task 8. **No model is ready.** None has passed its safety gate, so the app cannot report a bar as
+closed or a belt as buckled, and there is no usable belt model yet. The next big step, the first real training (task 9), needs our
+own footage from Ryan. Before that, Cam finishes task 14 and parts A and B of task 15.
 
-"Built, waiting for review" means: finished on a branch with an open pull request, not in `main`.
-"val" is the set of pictures for choosing between models. Results on drawn pictures only show that the code runs.
+"val" is the set of pictures for choosing between models. "Real val" here means public photos from the internet: no person has
+checked their labels, and they are not from our camera. Results on drawn pictures only show that the code runs.
 
 ## The 13 tasks
 
@@ -15,16 +16,16 @@ bar as closed or a belt as buckled.** There is no usable belt model yet.
 |---|---|---|---|---|---|
 | 1. Load a belt model | **Merged** (pull requests 18 and 23) | The app can load a belt model. A missing, broken or wrong one gives the placeholder | `cam/task-1-belt-plug`, `cam/task-1b-model-hardening` | None: tested with tiny made-up models | A real belt model |
 | 2. Draw fake belts | **Merged** (22). Cam's look is still open | A program draws labelled seats | `cam/task-2-synth-belts` | 1,000 drawn crops: 30 unbuckled, 36 buckled, 934 not visible. Same seed, same pictures | **Cam:** look at the contact sheet and agree with the labels |
-| 3. Belt trainer and test | **Built, waiting for review** | `train_belt.py`, `eval_belt.py` with `--write-gate` | `cam/task-3-belt-trainer` | 0 real belt pictures. Trial model `t3_b2` on 1,000 drawn crops: 0 of 30 unbuckled called buckled, but it also accepted 0 of 36 buckled, so that zero is not good news | **Cam:** open the bench screen once with a trial belt model |
-| 4. One command | **Built, waiting for review** | `train_all.py` checks the data, trains, tests and prints one table | `cam/task-4-train-all` | `--smoke` ran from start to finish on drawn pictures. The data check found all 1,973 lap-bar and 9,239 phone pictures | A full run with the real settings has not been done |
-| 5. Better starting point | **Built, waiting for review. It did not get better** | 4 new phone runs and 3 new lap-bar runs compared on val; one more phone run was cut off and repeated | `cam/task-5-better-start` | Phone, 1,343 real val crops: best new run 0.875, today's model 0.872, which is no real difference. Lap bar, 233 real val crops: every run missed the only open bar (3 crops of 1 photo). The shipped models stay | Our own pictures. The public phone pictures were already on the laptop and were not downloaded again |
-| 6. See the mistakes | **Built, waiting for review** | `mine_failures.py` works for all three models: a sheet with the worst first, and a summary | `cam/task-6-mistakes` | Real val: phone wrong on 130 of 1,343, lap bar wrong on 7 of 233 | Use it on our own footage (task 9) |
-| 7. Fast enough? | **Built, waiting for review. Yes, for our models alone** | Timing and bad-picture scripts | `cam/task-7-speed` | LENOVO 83UL, two seats, 10 rounds a second, 1,791 rounds: 11 ms typical, 31 ms slowest. The slowest of any run was 33 ms. Target: 50 ms | Time it beside the person and hand finders, and on the demo computer |
+| 3. Belt trainer and test | **Merged** (44) | `train_belt.py`, `eval_belt.py` with `--write-gate` | `cam/task-3-belt-trainer` | 0 real belt pictures. Trial model `t3_b2` on 1,000 drawn crops: 0 of 30 unbuckled called buckled, but it also accepted 0 of 36 buckled, so that zero is not good news | **Cam:** open the bench screen once with a trial belt model |
+| 4. One command | **Merged** (44) | `train_all.py` checks the data, trains, tests and prints one table | `cam/task-4-train-all` | `--smoke` ran from start to finish on drawn pictures. The data check found all 1,973 lap-bar and 9,239 phone pictures | A full run with the real settings has not been done |
+| 5. Better starting point | **Merged** (44). It did not get better | 4 new phone runs and 3 new lap-bar runs compared on val; one more phone run was cut off and repeated | `cam/task-5-better-start` | Phone, 1,343 real val crops: best new run 0.875, today's model 0.872, which is no real difference. This score is the average of the balanced accuracy on all val pictures and on the ones cut around hands; 0.5 is guessing. Lap bar, 233 real val crops: every run missed the only open bar (3 crops of 1 photo). The shipped models stay | Our own pictures. The public phone pictures were already on the laptop and were not downloaded again |
+| 6. See the mistakes | **Merged** (44) | `mine_failures.py` works for all three models: a sheet with the worst first, and a summary | `cam/task-6-mistakes` | Real val: phone wrong on 130 of 1,343, lap bar wrong on 7 of 233 | Use it on our own footage (task 9) |
+| 7. Fast enough? | **Merged** (44). Yes, for our models alone | Timing and bad-picture scripts | `cam/task-7-speed` | LENOVO 83UL, two seats, 10 rounds a second, 1,791 rounds: 11 ms typical, 31 ms slowest. The slowest of any run was 33 ms. Target: 50 ms | Time it beside the person and hand finders, and on the demo computer |
 | 8. Can we sell this? | **Merged** (19) | A register of weights, data and software, each with licence, link, date and verdict | `cam/task-8-licences` | **Not yet:** the ImageNet and YOLOX weights are "ask a lawyer" | A lawyer's answers. Links from the phone and lap-bar cards to the register |
 | 9. First real training | Not started | - | - | - | Ryan's day 1 and day 2, labelled |
 | 10. Improve it | Not started | - | - | - | Task 9 |
 | 11. The final test, once | Not started | - | - | - | Ryan's day 3. The old test pictures were already used in earlier rounds, so only a new day is honest |
-| 12. The safety gate | Not started | - | - | 0 human-labelled test pictures; at least 200 are needed per model | Task 11, **and the fix under "Known problems", number 1** |
+| 12. The safety gate | Not started | - | - | 0 human-labelled test pictures; at least 200 are needed per model | Task 11. Only models trained since pull request 44 can get a gate, see "Known problems", number 1 |
 | 13. Pick with Joseph | Not started | - | - | - | After the demo |
 
 ## Every point of tasks 1 to 8
@@ -46,7 +47,7 @@ bar as closed or a belt as buckled.** There is no usable belt model yet.
 | 3 Done when | **Partly met** | Fake pictures in, model out, and the running app sent its scores to the screen. Nobody opened the page itself |
 | 4.1 Checks, trains and tests all three | Met | Run with `--smoke` only |
 | 4.2 val by default, `--final-test` warns first | Met | Tested |
-| 4.3 Stops when pictures are missing | Met | Prints listed, found and missing. If you start `train_phone.py` or `train_restraint.py` by hand, they still only warn |
+| 4.3 Stops when pictures are missing | Met | Prints listed, found and missing. The trainers stop too when you start them by hand, unless you give `--allow-missing` |
 | 4.4 One table, skips a task without enough data | Met | Tested |
 | 4.5 `--smoke` | Met | About 2 to 3 minutes on this laptop |
 | 4 Done when | Met | `test_models_train_all.py` |
@@ -75,7 +76,7 @@ Merged:
 * Two photo sheets with people were removed from `main` (pull request 21). **They are still in the public git history.**
   Removing them there is a decision for all three of us.
 
-On the branches waiting for review:
+Merged with pull request 44:
 * Broken or diverged training runs stop, and an earlier run or report is never overwritten.
 * The belt gate gets no threshold if hidden belts are often called buckled.
 * The final test is counted, and `train_all.py` refuses pictures the model was made with.
@@ -83,35 +84,44 @@ On the branches waiting for review:
 
 ## Known problems
 
-1. **Fixed in the last branch, needed before task 12.** `eval_*.py --write-gate` could write a passing entry on pictures the
-   model already knew, if a training day was later moved to "test". No real model has done this. With
-   `cam/task-4b-gate-proof`, each trainer writes down every picture it saw, and the gate is refused when a test picture, its day
-   or its photo is on that list, or when there is no list. So models trained before that branch cannot get a gate: train again.
-   Still never move a day from one split to another after training.
+1. **What a model has already seen. Know this before the first real training (task 9).** Since pull request 44, each trainer writes
+   a list (`seen.json`) of the real pictures the model saw. `--write-gate` refuses when a test picture, its day or its photo is on
+   that list, or when there is no list. So:
+   * Models trained before that, today's phone and lap-bar models included, can never get a gate. Train again.
+   * A model that starts from one of those (`--init`) cannot get a gate either.
+   * A val picture or val label that changes after the final training also stops the gate.
+   * **Still open (task 15, point 1):** the list leaves out real pictures used as the background of drawn ones.
+   * Never move a day from one split to another after training.
 2. **Phones are missed.** At the app's 0.9 limit the phone model misses 55 of 124 real val phones, and all 124 in the
    darkest version of the pictures. Silence never means "no phone". It needs better pictures, not a lower limit.
 3. **Open bars.** The shipped lap-bar model's likeliest answer for 2 of the 3 open val crops is "closed". All 3 come from one photo, so
    this is too little to give a rate. There are no real halfway bars in val.
-4. **Hidden belts.** On drawn pictures the trial belt model's likeliest answer was "buckled" for 27 of 137 hidden belts.
-5. Fixed in the same branch: the mistakes tool could start a program called `git` that lies in the current folder.
-6. Fixed in the same branch: the bad-picture script could count drawn pictures as new although an earlier version of the
+4. **Hidden belts.** On drawn pictures the likeliest answer of the trial belt model `t3_b2` was "buckled" for 214 of 934 hidden belts
+   (`training/eval/reports/belt_t3_b2_synth.json`).
+5. Fixed (44): the mistakes tool could start a program called `git` that lies in the current folder.
+6. Fixed (44): the bad-picture script could count drawn pictures as new although an earlier version of the
    model had learned them.
 7. `gate.json` is not signed. Only careful review protects it.
+8. **The lap-bar gate has two blind spots.** It passes a model that was never tested on a halfway bar, and one that calls a covered bar
+   closed. The belt gate already looks at covered belts. See "Three new tasks" below.
+9. **Some licence answers may be too generous.** A check on 2026-12-24 found that 33 of the 118 "Public domain" crops come from
+   photos that Wikimedia Commons may delete, because the copyright release is in doubt. Row D5 of
+   [MODEL_CARD_licences.md](MODEL_CARD_licences.md) still says "yes". Look again before anything is sold.
 
 ## How to run the new commands
 
 Start them in the project folder. On Windows use `training\.venv\Scripts\python`; on a Mac use `training/.venv/bin/python`.
-Except for the first one, they work only after the branches above are merged. Replace `RUN` and `NAME`.
+They are all in `main`. Replace `RUN` and `NAME`.
 
 | What | Command after `python` |
 |---|---|
-| Draw belts | `training/synth/belt_synth.py --n 1000 --seed 1 --out data/synth/belt/NAME` |
+| Draw belts | `training/synth/belt_synth.py --n 1000 --seed 1 --out data/synth/belt/NAME` (the set in row 2 also had `--conditions '{"buckled": 4.0}'`) |
 | Check the pictures only | `training/train/train_all.py --check-only` |
 | Try everything on drawn pictures | `training/train/train_all.py --smoke` |
 | Train all three, score on val | `training/train/train_all.py` |
 | Go on after a stop | `training/train/train_all.py --resume RUN` |
 | Final test, **once** (task 11) | `training/train/train_all.py --resume RUN --final-test` |
-| Train a belt model alone | `training/train/train_belt.py --name NAME --synth data/synth/belt/t3_b1` |
+| Train a belt model alone | `training/train/train_belt.py --name NAME --synth data/synth/belt/NAME` |
 | Test a belt model on val | `training/eval/eval_belt.py --model data/runs/NAME/belt_classifier.onnx --name NAME` |
 | See the mistakes | `training/eval/mine_failures.py --task phone --model models/phone_classifier.onnx --name NAME --split val` |
 | Time the models | `training/eval/bench_models.py --belt data/runs/NAME/belt_classifier.onnx --name NAME --pace-ms 100` |
@@ -119,18 +129,62 @@ Except for the first one, they work only after the branches above are merged. Re
 
 `RUN` is the folder name that `train_all.py` made in `data/runs/`, such as `t4_20270102_101500`.
 
+## Three new tasks: one each, so nobody overlaps
+
+**These are Cam's proposals.** Only Joseph hands out tasks, so they start when Joseph puts them on the shared board
+(`docs/team/STATUS.md`, pull request 90). Each one comes after the tasks its owner already has, uses only that person's own files,
+and none of the three waits for another.
+
+### Cam: close the two blind spots of the lap-bar gate
+**Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or while
+it calls a bar under a jacket "closed".
+**When:** after task 14 and part C of task 15, which change the same files. Before task 12.
+**What to do**
+1. Let the gate also need covered bars (`no_restraint_visible`) and halfway bars in the human-labelled test pictures.
+2. Refuse a model that calls covered bars closed or locked too often. Start from the rule of the belt gate.
+3. Check the same things again in the app (`restraint.py`), as for the open bars. This only makes the gate stricter.
+4. Agree on the numbers with Joseph and Ryan first: Ryan has to film enough of both.
+
+**Done when:** tests show that a model without halfway bars in its test, and one that calls covered bars closed, are both refused
+by the script and by the app.
+
+### Ryan: a "what is still missing" report for filming days
+**Why:** there are only three filming days. `check_data.py` counts labels, but not combinations. If every halfway bar was filmed in
+bright light, nobody notices until the model fails in the dark.
+**When:** after tasks 13 and 15. Before filming day 1 if there is time, else before day 2.
+**What to do**
+1. Add one new script in `training/data/`. It only reads the lists and pictures, and changes nothing.
+2. For each split, count bar (up, halfway, down, covered) x belt (off, on, covered) x light (dark, normal, bright, measured from the
+   picture), and for phones: phone or no phone x light.
+3. End with the five emptiest combinations in plain words, such as "film more: bar halfway, belt off, dark".
+
+**Done when:** tests on made-up pictures find the gap that was left on purpose, and the real lists are unchanged afterwards.
+
+### Joseph: write down the finish line and measure every round against it
+**Why:** task 10 trains up to five rounds. Nobody has written down what is good enough for the demo, so nobody can say when to stop,
+or whether a new model made one thing better and another worse.
+**When:** after the first try with a real webcam. Before Cam's first real models arrive (task 9).
+**What to do**
+1. Agree on one number per line of the demo, such as "bar halfway: right in 16 of 20 clips", and "dangerous mistakes: 0". Write them
+   down **before** the first result. They are for the demo and never replace a safety gate.
+2. Let `check_clips.py` print MET or NOT YET beside each line on the clips of day 2, and better or worse than the round before.
+3. Never use day 3 for this. It stays closed until the end.
+
+**Done when:** two made-up rounds give the right MET, NOT YET, better and worse.
+
 ## What teammates need to know
 
 **Joseph**
-* Merge in this order: task 5 (pull request 34), 3 (35), 4 (36), 6 (37), 7 (38), then `cam/task-4b-gate-proof`. Use normal merge commits, not squash.
-* All five together, with `main` as of `4ca4e37`: 2,409 backend tests passed, 9 skipped, 0 failed.
+* Tasks 3 to 7 and the gate fix came into `main` with pull request 44. 35 and 36 add nothing any more and can be closed.
 * No model is ready for the demo. Lap bar and belt readings are not to be trusted yet.
 
 **Ryan**
 * We need human-labelled pictures from our own camera most: open and halfway bars, unbuckled belts, phones in hands, and dark scenes.
 * Give each filming day one `group_id` and one split, and never change the split after we have trained on it.
+* After the final training, do not add, remove or relabel val pictures until the gate is written.
 * Every listed picture must be in the zip. `train_all.py` stops if one is missing.
-* The gate needs at least 200 human-labelled test pictures per model. For belts, 200 must be unbuckled; for lap bars, 200 must
+* The gate needs at least 200 human-labelled test pictures per model. For belts, 200 must be unbuckled, and some must
+  show a covered belt (`no_belt_visible`), or no belt model can pass; for lap bars, 200 must
   be open or halfway; for phones, 50 must show a phone. 200 without a mistake still allows a true error rate of 1.5 %.
 
 **Everyone**
