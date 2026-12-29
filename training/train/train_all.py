@@ -272,6 +272,28 @@ class Run:
                 self.finish(key, name=new, onnx_sha256=s["onnx_sha256"], best_sha256=D.file_sha256(best), selection_on=s["selection_on"], best_epoch=s["best_epoch"])
             names[stage] = self.state["steps"][key]
 
+    def report(self, task: str, name: str, split: str) -> Path:
+        tag = {"synth": "_synth", "val": "_val", "test": "_test" if task == "belt" else ""}[split]
+        return self.C.REPO / "training" / "eval" / "reports" / f"{task}_{name}{tag}.json"
+
+    def val_step(self, task: str, model_sha256: str) -> str | None:
+        """The step in which this run scored this very model on val, whatever the lists looked like then."""
+        return next((k for k, s in self.state["steps"].items() if k.startswith(f"eval:{task}:val:") and s["model_sha256"] == model_sha256), None)
+
+    def test_name(self, task: str, key: str, name: str) -> str:
+        """The --name of a final test. One on other pictures than an earlier one gets a name that no report has, so the
+        earlier report stays. After a crash the same test keeps its name."""
+        for t in self.state["tested"].get(task, []):
+            if t.get("key") == key:
+                return t["name"]
+        if key in self.state["steps"]:
+            return name  # tested before names were written down
+        n, new = 1, name
+        while self.report(task, new, "test").exists() or any(t.get("name") == new for t in self.state["tested"].get(task, [])):
+            n += 1
+            new = f"{name}_final{n}"
+        return new
+
     def score(self, info: dict, recipe: dict, split: str) -> dict:
         """The evaluation report of the last model of a task, made by eval_<task>.py and checked against what went in."""
         C, task = self.C, info["task"]
@@ -279,14 +301,20 @@ class Run:
         model, sha = self.model(task, last), self.state["steps"][last]["onnx_sha256"]
         name, manifest = self.state["steps"][last]["name"], info["real"]["manifest_sha256"]
         key = f"eval:{task}:{split}:{(manifest or 'drawn')[:16]}"
-        tag = {"synth": "_synth", "val": "_val", "test": "_test" if task == "belt" else ""}[split]
-        path = C.REPO / "training" / "eval" / "reports" / f"{task}_{name}{tag}.json"
+        if split == "val":  # the lists can grow after training, but val itself was checked to be the same: never score it twice
+            key = self.val_step(task, sha) or key
+        elif split == "test":
+            if info["real"]["files"]["test"].get("public_missing"):  # the same lists, and yet other pictures
+                key += ":" + hashlib.sha256(json.dumps(sorted(D.labels_of(info["real"]["samples"]["test"]))).encode()).hexdigest()[:16]
+            name = self.test_name(task, key, name)
+        path = self.report(task, name, split)
         if key not in self.state["steps"]:
             args = ["--model", C.public_path(model, C.REPO), "--name", name]
             args += ["--synth", recipe[task]["synth_test"]] if split == "synth" else ["--split", split]
             if split == "test":  # noted before a test picture is scored, so a crash cannot hide it
-                val = self.state["steps"][f"eval:{task}:val:{manifest[:16]}"]
+                val = self.state["steps"][self.val_step(task, sha)]
                 self.state["tested"].setdefault(task, []).append({
+                    "key": key, "name": name,
                     "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "manifest_sha256": manifest, "code_sha256": code_sha256(C.REPO),
                     "left_out": info["real"]["left_out"], "pictures": D.labels_of(info["real"]["samples"]["test"])})
                 self.save()
@@ -507,7 +535,7 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
             D.require_unseen(t, i["real"]["samples"]["test"], run.state["seen"][t])
             D.require_same_val(t, i["real"]["samples"]["val"], run.state["seen"][t])
         if inp["code_sha256"] != run.state["inputs"]["code_sha256"]:
-            notes.append("THE CODE CHANGED since these models were trained; the scores come from the new code.")
+            notes.append("THE CODE CHANGED since these models were trained; the test scores come from the new code.")
             print(f"note: {notes[0]}", flush=True)
     else:
         require_same(run.state["inputs"], inp)
