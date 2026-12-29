@@ -1,5 +1,5 @@
 {
- "description": "Stages that produced the shipped local models (training/train/build_models.py). Synthetic sets are regenerated from (seed, conditions); r1 was rendered before the rider-framing / standing-negative / photo-texture generator changes, so a regenerated r1 is statistically similar but not byte-identical.",
+ "description": "Stages that produced the shipped local models (training/train/build_models.py). The drawn sets are made by train_all.py --draw from (seed, conditions). They are not the sets the shipped models saw: r1 to r3 were drawn with real_bg 1.0 (the default then) and r3 also with real_texture 0.35, both from photos of clips we test on. Also, r1 was rendered before the rider-framing / standing-negative / photo-texture generator changes, so a regenerated r1 is statistically similar but not byte-identical.",
  "synth": [
   {
    "out": "data/synth/restraint/r1",
@@ -18,7 +18,6 @@
    "n": 20000,
    "seed": 3,
    "conditions": {
-    "real_texture": 0.35,
     "dark": 1.5,
     "lowres": 1.5,
     "phone": 1.5,
