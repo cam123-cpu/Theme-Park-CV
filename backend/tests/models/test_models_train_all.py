@@ -326,6 +326,32 @@ def test_final_test_never_takes_the_name_of_somebody_elses_report(ta, repo, fake
     assert by_hand.read_text() == '{"model_sha256": "x", "data": {}}' and by_hand.with_name(f"phone_{name}_phone_final2.json").is_file()
 
 
+def test_the_last_lines_are_the_files_to_send(ta, repo, fakes, capsys):
+    write_manifest(repo, "restraint", labels=("CLOSED_UNVERIFIED", "no_restraint_visible"))
+    ta.main([])
+    name = run_name(repo)
+    end = capsys.readouterr().out.rstrip().splitlines()[-4:]
+    sha = {t: _sha((repo / f"data/runs/{name}_{t}" / f"{t}_classifier.onnx").read_bytes())[:16] for t in ("belt", "phone")}
+    assert end[0].startswith("FILES FOR JOSEPH")
+    assert end[1] == "  restraint: no file, the table says why"
+    assert end[2:] == [f"  belt: data/runs/{name}_belt/belt_classifier.onnx (sha256 {sha['belt']}, trained on DRAWN belts only)",
+                       f"  phone: data/runs/{name}_phone/phone_classifier.onnx (sha256 {sha['phone']})"]
+    write_manifest(repo, "phone", test="ok")
+    write_manifest(repo, "restraint")
+    ta.main(["--resume", name, "--final-test", "--tasks", "phone"])
+    out = capsys.readouterr().out
+    assert out.index("RESULTS ON TEST") < out.index("FILES FOR JOSEPH") and out.rstrip().endswith(end[3])
+
+
+def test_the_file_to_send_is_the_last_lap_bar_stage(ta, repo, fakes, capsys):
+    (repo / ta.SMOKE_MARK).write_text("x")
+    ta.main(["--tasks", "restraint"])
+    end = capsys.readouterr().out.rstrip().splitlines()[-4:]
+    assert end[0].startswith("MODEL FILES OF THE SMOKE RUN (do not send them")
+    assert end[1].startswith(f"  restraint: data/runs/{run_name(repo)}_r2/restraint_classifier.onnx (sha256 ")
+    assert end[2] == "  belt: no file, the table says why"
+
+
 def test_crashed_final_test_still_counts(ta, repo, fakes, common):  # noqa: F811
     write_manifest(repo, "phone", test="ok")
     ta.main(["--tasks", "phone"])
