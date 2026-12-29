@@ -113,11 +113,10 @@ def test_body_points_go_when_the_clip_is_deleted(folder, tmp_path):
     look(Counting())
     look(Counting(), better_phones=True)
     (clips / f"{NAME}.mp4").touch()
-    memory = seen.Memory(False)
-    memory.forget_gone(clips)
+    seen.forget_gone(clips)
     assert len(list(folder.iterdir())) == 2
     (clips / f"{NAME}.mp4").unlink()
-    memory.forget_gone(clips)
+    seen.forget_gone(clips)
     assert list(folder.iterdir()) == []
 
 

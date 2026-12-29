@@ -1083,3 +1083,14 @@ def test_a_new_round_through_the_whole_tool(day, monkeypatch, number, again):
     assert len(asked) == (2 * first if again else first)
     one, two = saved(day)[0], saved(day)[-1]
     assert one["checks"] == two["checks"]
+
+
+@pytest.mark.parametrize("number", ["2", "3"])
+def test_body_points_go_with_the_last_clip_too(day, number):
+    """Somebody takes back their consent, and nothing of that day is left: the check has nothing to do, but cleans up."""
+    name = "day2_setup01_mixed"
+    film(name, ("up", "on", True), ("down", "off", False), seconds=2)
+    assert C.main(["--day", "2"]) == 0 and len(list((day / "bench" / "seen").iterdir())) == 1
+    (C.record.FOLDER / f"{name}.mp4").unlink()
+    assert C.main(["--day", number]) == 1
+    assert not list((day / "bench" / "seen").iterdir())

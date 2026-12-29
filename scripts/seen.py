@@ -56,6 +56,15 @@ class Pose(_Remembering):
         return [Keypoint(name=name, x=x, y=y, confidence=c) for name, x, y, c in found]
 
 
+def forget_gone(clips: Path) -> None:
+    """When a clip is deleted, for example because somebody takes back their consent, its body points go too."""
+    for path in (bench.BENCH_DIR / "seen").glob("*.json.gz*"):
+        name = path.name.partition(".json.gz")[0].removesuffix("_better_phones")
+        if not (clips / f"{name}.mp4").is_file():
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+
 class Memory:
     def __init__(self, better_phones: bool) -> None:
         from app.vision.paths import models_dir
@@ -108,10 +117,3 @@ class Memory:
             with contextlib.suppress(OSError):
                 part.unlink(missing_ok=True)
 
-    def forget_gone(self, clips: Path) -> None:
-        """When a clip is deleted, for example because somebody takes back their consent, its body points go too."""
-        for path in self.folder.glob("*.json.gz*"):
-            name = path.name.partition(".json.gz")[0].removesuffix("_better_phones")
-            if not (clips / f"{name}.mp4").is_file():
-                with contextlib.suppress(OSError):
-                    path.unlink()

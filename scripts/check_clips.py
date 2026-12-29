@@ -574,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)  # fmt: skip
             return 1
         os.environ["CTD_DETECTOR"] = bench.LARGE_DETECTOR
+    seen.forget_gone(record.FOLDER)  # first: also when no clip of this day is left
     clips = find_clips(a.day, a.setup)
     if not clips:
         which = f"day {a.day}" + (f", setup {a.setup}" if a.setup else "")
@@ -592,7 +593,6 @@ def main(argv: list[str] | None = None) -> int:
     # The final test looks at everything again. The other days may be checked for every round of models.
     memory = seen.Memory(a.better_phones) if a.day != 3 else None
     if memory:
-        memory.forget_gone(record.FOLDER)
         loaded = memory.wrap(loaded)
 
     rows: list[dict] = []

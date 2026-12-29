@@ -282,7 +282,7 @@ also the backup simulator, it deletes nothing and says so: that copy would keep 
 `data/ctd.sqlite3` by hand: a copy that still runs keeps the pictures then, and nothing can notice it.
 
 The clip checker keeps body points of our filmed people in `data/bench/seen/`: numbers, no pictures. When somebody takes back
-their consent and you delete their clips from `data/footage/`, the next check of day 1 or 2 deletes their body points too.
+their consent and you delete their clips from `data/footage/`, the next run of `check_clips.py`, for any day, deletes their body points too.
 
 **Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
 your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder
