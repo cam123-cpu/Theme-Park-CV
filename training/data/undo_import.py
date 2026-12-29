@@ -29,7 +29,7 @@ from datetime import date
 from pathlib import Path
 
 import common as C
-from import_footage import CLIP_ID, clip_id, withdrawn_clips, withdrawn_path
+from import_footage import CLIP_ID, withdrawn_clips, withdrawn_path
 
 SOURCE = "own_footage"
 COPIES = ("If the import said that pictures of a clip were left out as copies, they are listed under another clip. Undo "
@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     ids: dict[str, str] = {}  # clip_id -> what the person typed
     for c in a.clip or ():
         if files := files_of(c):
-            ids |= {clip_id(Path(f)): f for f in files}
+            ids |= {C.sha256_bytes(Path(f).read_bytes())[:10]: f for f in files}
         elif CLIP_ID.fullmatch(c):
             ids[c] = c
         else:

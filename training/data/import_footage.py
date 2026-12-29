@@ -81,10 +81,6 @@ def load_camera(path: Path, camera_id: str | None):
     return CameraConfig(**cam)
 
 
-def clip_id(video: Path) -> str:
-    return C.sha256_bytes(video.read_bytes())[:10]
-
-
 def command(script_and_options: str) -> str:
     """To copy into a terminal in the project folder. sys.executable breaks when that folder has a space in its name."""
     return (".venv\\Scripts\\python " if sys.platform == "win32" else ".venv/bin/python ") + script_and_options
@@ -284,7 +280,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     src_fps = cap.get(cv2.CAP_PROP_FPS)
     if not 1 <= src_fps <= 1000:
         src_fps = 30.0
-    clip = clip_id(video)
+    clip = C.sha256_bytes(video.read_bytes())[:10]  # scripts/check_clips.py finds a clip by the same id
     check_consent(video, clip)
     check_clip_is_new(group, camera_name, clip)
     warn_if_excluded(video, clip)
@@ -421,7 +417,8 @@ def main() -> None:
         if pose is not None:
             pose.close()
     phones = f"SKIPPED, {skipped}" if skipped else f"{len(recs['phone'])} wrist crops"
-    C.log(f"imported {len(recs['restraint'])} seat crops of clip {clip_id(a.video)} into '{a.split}' (lap bar and belt "
+    clip = C.sha256_bytes(a.video.read_bytes())[:10]
+    C.log(f"imported {len(recs['restraint'])} seat crops of clip {clip} into '{a.split}' (lap bar and belt "
           f"manifests); phone: {phones}. Next: {command('training/label_tool/server.py')}")  # fmt: skip
 
 
