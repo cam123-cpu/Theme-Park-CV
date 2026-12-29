@@ -1,7 +1,7 @@
 # Cam: open points from the reviews (task 15)
 
-Except for part B, everything here was still open in `main` on 2026-12-29. Only Cam works on this list: every file in it is Cam's.
-Task 14 in [CAM.md](CAM.md) comes first. Then do A, C, D and E in this order.
+Parts A and B are done. The rest was still open in `main` on 2026-12-29. Only Cam works on this list: every file in it is Cam's.
+Do C first, then task 16 in [CAM.md](CAM.md), then D and E.
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
 Look at the code first: if a point is already fixed, say so in the pull request and go on. Line numbers are from 2026-12-25 and can have
@@ -9,20 +9,7 @@ moved. "44" and "45" are pull requests that are merged.
 
 ## A. Before the first real training (task 9)
 
-1. **`training/train/run_record.py:89`**: the list of seen pictures leaves out real pictures that sit inside drawn sets.
-   - How it fails: a drawn lap-bar set made with `real_crop_bg` puts a whole real train crop behind each drawn bar. Later that day is moved to test and a new model is trained with `--synth <that folder>`. The list holds only today's train and val pictures, so `--write-gate` writes `passed=true` on pictures the model has seen.
-   - Reproduced with the real generator, trainer and gate script on made-up pictures: the control model was refused, and the model trained on the drawn folder got `passed true`.
-   - Second case: the recipe trains on the old sets r1 to r3, whose backgrounds are patches of the demo clips (the card calls it a "Known leak"). 290 test records come from exactly those clips. Their labels are all `ai_assisted`, so they do not count for a gate today.
-   - Change: give `write_seen` the run's `--synth` folders. For each `labels.jsonl` row with `bg` `real_train_negative`, add the record of `bg_source` to the list. For folders made with `real_bg` or `real_texture`, add `clip:<clip>` of every patch to the groups. Write `"known": false` when a folder has real backgrounds whose source is not recorded.
-   - Test: a day moved to test, plus a model trained on a `real_crop_bg` folder, must be refused.
-   - How likely: it needs a drawn set with real backgrounds and a later change of a day's split. `recipe.json` does not use `real_crop_bg` today. So it guards against a mistake, and merging 44 as it is makes nothing worse than `main`.
-2. **`training/train/run_record.py:94`**: a model that continues from a model without a list trains to the end without a word.
-   - How it fails: `train_belt.py --name D --init data/runs/old/best.pt`, where `old` has no `seen.json` (like today's r1_synth, r2_mixed, r3_hardneg and p1). The trainer exits 0 and writes `"known": false`. Only `--write-gate` refuses, after the one-time final test may already be spent on that model.
-   - The advice in the refusal ("Train it again, or copy its whole run folder") cannot work in this case.
-   - Also: the earlier list is looked up at the very end by reading the `--init` file again. If that file was moved meanwhile, the run ends with `FileNotFoundError` after the whole training.
-   - Change: look the earlier list up right after `load_init`, with the hash of the bytes that were loaded. Stop there, or print a loud WARNING and store it in `summary.json`. Let `train_all.py --final-test` refuse a model whose list says `known=false`. Give that refusal its own advice: train without `--init`, or from a model made after this change.
-3. **`training/train/train_all.py:473`** (the "0 missing" check): it only counts pictures that the labels list. With old labels it says "0 missing" while new pictures sit on disk unused.
-   - Change: print per task `own footage: listed N, found N` and `pictures under data/train/<task>/own that no label lists: M`, with a WARNING when M is above 0.
+**Done** (points 1 to 3, pull requests 103 and 108 to 110). The other points keep their numbers.
 
 ## B. Correct the progress log (`docs/MODEL_CARD_progress.md`)
 
