@@ -41,8 +41,8 @@ committed ``training/eval/gate.json`` is evidence; its "passed" flag is not trus
   6. exactly this entry is pinned beside the model (``gate_entry_sha256`` in ``model_table.LOCAL_MODELS``).
 ``CTD_MODEL_GATE_FILE`` works as described in ``restraint.py``: for a review only, and never instead of the pin.
 Gate entry keys: ``model_sha256``, ``seen_sha256``, ``threshold``, ``n_human_test``, ``n_human_unbuckled``,
-``false_buckled_human``, ``refused_because``, ``n_human_not_visible``, ``not_visible_called_buckled_human``,
-``n_non_human_unbuckled``, ``false_buckled_non_human``. AI-assisted or other non-human labels never count toward the gate:
+``false_buckled_human``, ``refused_because``, ``n_human_buckled``, ``n_human_not_visible``, ``not_visible_called_buckled_human``,
+``n_non_human_unbuckled``, ``false_buckled_non_human``. The three human counts must add up to ``n_human_test``. AI-assisted or other non-human labels never count toward the gate:
 they can only close it.
 """
 
@@ -131,14 +131,14 @@ def belt_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str 
     if not _has_seen_list(entry):
         return GateDecision(False, None, NO_SEEN_LIST)
     n_test, n_unb, n_fb = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unbuckled", "false_buckled_human"))
-    n_hid, n_hid_b, n_other, n_other_b = (_int(entry.get(k)) for k in (
-        "n_human_not_visible", "not_visible_called_buckled_human", "n_non_human_unbuckled", "false_buckled_non_human"))
+    n_buck, n_hid, n_hid_b, n_other, n_other_b = (_int(entry.get(k)) for k in (
+        "n_human_buckled", "n_human_not_visible", "not_visible_called_buckled_human", "n_non_human_unbuckled", "false_buckled_non_human"))
     thr = entry.get("threshold")
     if (
         n_test is None
         or n_unb is None
         or n_fb is None
-        or None in (n_hid, n_hid_b, n_other, n_other_b)
+        or None in (n_buck, n_hid, n_hid_b, n_other, n_other_b)
         or isinstance(thr, bool)
         or not isinstance(thr, (int, float))
         or not 0.5 <= thr <= 1.0
@@ -154,7 +154,7 @@ def belt_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str 
     # What eval_belt.py refuses, from the counts it recorded: an entry with a threshold is no proof that it did.
     if refused := _refusal(entry):
         return GateDecision(False, None, refused)
-    if n_unb + n_hid > n_test or n_hid_b > n_hid or n_other_b > n_other:
+    if n_unb + n_buck + n_hid != n_test or n_hid_b > n_hid or n_other_b > n_other:
         return GateDecision(False, None, "gate.json entry: the counts do not add up")
     if not n_hid:
         return GateDecision(False, None, "no human-labelled test crops where the belt is not visible")

@@ -26,10 +26,10 @@ from app.vision.paths import models_dir
 CROP = np.full((60, 50, 3), 90, np.uint8)
 MODEL = b"\x3a\x00"  # smallest file the guard accepts; inference is faked
 LOCKED = [0.0, 0.0, 0.01, 0.99, 0.0]
-R_GOOD = dict(seen_sha256="5" * 64, threshold=0.9, n_human_test=600, n_human_unsafe=400, false_secure_human=0,
-              refused_because=[], n_human_open=200, false_secure_human_open=0, n_human_partial=200,
+R_GOOD = dict(seen_sha256="5" * 64, threshold=0.9, n_human_test=700, n_human_unsafe=400, false_secure_human=0,
+              refused_because=[], n_human_closed=100, recognised_human_closed=90, n_human_open=200, false_secure_human_open=0, n_human_partial=200,
               false_secure_human_partial=0, n_human_not_visible=200, not_visible_called_secure_human=0)
-P_GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=0)
+P_GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=0, refused_because=[])
 
 
 def _fake_ort(monkeypatch, first):

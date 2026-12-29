@@ -119,7 +119,7 @@ def _pin_and_gate(tmp_path, monkeypatch, **entry):
     return m, g
 
 
-GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3)
+GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3, refused_because=[])
 
 
 def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
@@ -132,6 +132,26 @@ def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
         m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **bad)
         d = P.phone_gate(m, g)
         assert not d.passed and "is not pinned" not in d.reason, bad
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    (dict(n_human_test=200, n_human_positive=200, tp_human=200, fp_human=10), "do not add up"),  # false alarms, but no picture without a phone
+    (dict(n_human_test=200, n_human_positive=100, fp_human=101, tp_human=100), "do not add up"),
+    (dict(n_human_test=200, n_human_positive=300, tp_human=300, fp_human=0), "do not add up"),  # more phones than pictures
+    (dict(tp_human=121), "do not add up"),
+    *((dict([("refused_because", v)]), "refused_because") for v in (["no threshold worked on val"], None, "", False, 0, {}, "gone")),
+])
+def test_gate_refuses_impossible_counts_and_what_the_evaluation_refused(tmp_path, monkeypatch, change, reason):
+    """As for the lap bar and the belt. The threshold stays, so that no phone is hidden."""
+    entry = {k: v for k, v in (GOOD | change).items() if v != "gone"}
+    m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **entry)
+    d = P.phone_gate(m, g)
+    assert not d.passed and d.threshold == GOOD["threshold"] and reason in d.reason
+
+
+def test_false_alarms_on_every_picture_without_a_phone_are_possible_counts(tmp_path, monkeypatch):
+    m, g = _pin_and_gate(tmp_path, monkeypatch, **dict(GOOD, n_human_test=200, n_human_positive=195, tp_human=195, fp_human=5))
+    assert P.phone_gate(m, g).passed
 
 
 @pytest.mark.parametrize(("tp", "passed"), [(0, False), (1, False), (59, False), (60, True), (100, True)])
