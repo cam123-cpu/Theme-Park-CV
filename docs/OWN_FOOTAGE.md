@@ -53,11 +53,18 @@ what goes and asks first. Labels that a person confirmed for those pictures go t
 Then import again the right way. If it prints pictures that a person had excluded, exclude them again.
 
 **Somebody took back their consent?** Excluding pictures is not enough. Run this for every clip of the setups the person was in,
-**before** you delete the clips, because the command needs the files. It takes many at once:
+**before** you delete the clips, because the command needs the files. It takes many at once, on Windows too:
 
 ```bash
-.venv/bin/python training/data/undo_import.py --clip data/footage/day1_setup03_*.mp4
+.venv/bin/python training/data/undo_import.py --clip data/footage/day1_setup03_*.mp4 --consent-withdrawn
 ```
+
+`--consent-withdrawn` also writes the ids of these clips, never a name, into `training/data/withdrawn_clips.txt`. The import
+refuses those clips from then on, also under another file name. Put that file into the pull request together with the lists. It
+also works when you took the pictures out earlier and only the clip is left. It knows the exact file only: a clip that was cut or
+converted by another program is a new file, so delete those copies too. If you marked a clip by mistake, take its line out again.
+
+Without `--consent-withdrawn`, an undone clip can be imported again. That is right for a wrong date.
 
 Then delete the clips and the old zips, and tell Cam and Joseph: the other steps are in [team/RYAN.md](team/RYAN.md).
 
