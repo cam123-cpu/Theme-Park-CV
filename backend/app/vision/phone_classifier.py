@@ -21,8 +21,8 @@ Confidence: UNGATED (the default) a positive is capped at ``UNGATED_CONF_CAP`` (
 lifted only if the committed gate file (``training/eval/gate.json``) has an entry for this exact
 file (sha256, pinned in ``model_table.LOCAL_MODELS``), with the hash of the list of pictures it was trained
 on (``seen_sha256``), measured on >= 200 HUMAN-labelled real test
-wrist crops with phone precision >= ``GATE_MIN_PRECISION`` at the entry's threshold (re-computed here
-from the raw counts), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
+wrist crops with phone precision >= ``GATE_MIN_PRECISION`` and >= ``GATE_MIN_RECALL`` of the phones found at the entry's
+threshold (re-computed here from the raw counts), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
 """
 
 from __future__ import annotations
@@ -58,6 +58,9 @@ CROP_SIZE = 128
 DEFAULT_THRESHOLD = 0.9  # conservative: a false positive adds a (strict) phone HOLD
 GATE_MIN_HUMAN_POSITIVE = 50
 GATE_MIN_PRECISION = 0.95
+#: Task 16, the only place for this number (eval_phone.py imports it). A judgement, not a standard; Joseph and Ryan still have
+#: to agree. Without it a model that finds 1 of 50 phones passes, because precision says nothing about missed ones.
+GATE_MIN_RECALL = 0.5
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -105,9 +108,11 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
     prec = tp / (tp + fp) if tp + fp else 0.0
     if prec < GATE_MIN_PRECISION:
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
+    if tp / n_pos < GATE_MIN_RECALL:
+        return PhoneGate(False, threshold, f"finds {tp} of {n_pos} phones on human test crops (< {GATE_MIN_RECALL:.0%})")
     if not as_if_pinned and (problem := gate_entry_problem(spec, entry)):
         return PhoneGate(False, threshold, problem)
-    return PhoneGate(True, float(thr), f"gated: precision {prec:.1%} on {n_test} human test crops at {thr:.2f}")
+    return PhoneGate(True, float(thr), f"gated: precision {prec:.1%}, finds {tp} of {n_pos} phones, on {n_test} human test crops at {thr:.2f}")
 
 
 class OnnxPhoneClassifier:
