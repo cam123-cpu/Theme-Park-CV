@@ -1,11 +1,11 @@
-"""Evaluate the phone-in-hand ONNX model on REAL crops of one split (default test).
+"""Evaluate the phone-in-hand ONNX model on REAL crops of one split (default val; test is for the final check only).
 
-    training/.venv/Scripts/python training/eval/eval_phone.py --model data/runs/p1/phone_classifier.onnx --name p1 [--write-gate]
-    ... --split val   # while choosing a model: never opens test
+    training/.venv/Scripts/python training/eval/eval_phone.py --model data/runs/p1/phone_classifier.onnx --name p1
+    ... --model models/phone_classifier.onnx --name final --split test --write-gate
 
 Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
 reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
-else 0.9). --write-gate records the HUMAN-label counts for this exact file in training/eval/gate.json. The entry gets no
+else 0.9). --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The entry gets no
 threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or NOT PASSED.
 """
 
@@ -62,7 +62,7 @@ def main() -> None:
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--name", type=report_run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
-    ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
+    ap.add_argument("--split", choices=("val", "test"), default="val", help="val never opens a test picture")
     ap.add_argument("--write-gate", action="store_true", help="needs --split test")
     a = ap.parse_args()
     if a.write_gate and a.split != "test":

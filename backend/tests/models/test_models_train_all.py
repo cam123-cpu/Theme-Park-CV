@@ -388,17 +388,18 @@ def test_eval_scripts_can_score_val_without_opening_test(common, repo, monkeypat
     monkeypatch.setattr(common, "load_onnx", lambda p: common.OnnxModel(None, "x", "0" * 64))
     monkeypatch.setattr(common, "onnx_scores", lambda net, s, pre, k_: np.eye(k)[[0] * len(s)] if s else np.zeros((0, k)))
     argv = ["x", "--model", "m.onnx", "--name", "n"]
-    monkeypatch.setattr(sys, "argv", [*argv, "--split", "val"])
+    monkeypatch.setattr(sys, "argv", argv)  # val is the default
     m.main()
     rep = json.loads((m.REPORTS / f"{task}_n_val.json").read_text())
     assert "val" in rep["split"] and rep["data"].keys() == {"val", "manifest"}
     cm = (rep["overall"]["top_answer"] if task == "phone" else rep["overall"]["confusion"])["matrix"]
     assert [sum(x) for x in cm] == ([5, 5] if task == "phone" else [5, 5, 5, 0, 5])
     assert not any(x.startswith("test") for x in json.loads((repo / "training/eval/history.jsonl").read_text()))
-    monkeypatch.setattr(sys, "argv", [*argv, "--split", "val", "--write-gate"])
-    with pytest.raises(SystemExit, match="needs --split test"):
-        m.main()
-    monkeypatch.setattr(sys, "argv", argv)  # the default is still test, so the damaged picture is noticed
+    for extra in (["--write-gate"], ["--split", "val", "--write-gate"]):
+        monkeypatch.setattr(sys, "argv", [*argv, *extra])
+        with pytest.raises(SystemExit, match="needs --split test"):
+            m.main()
+    monkeypatch.setattr(sys, "argv", [*argv, "--split", "test"])  # only when asked for: the damaged picture is noticed
     with pytest.raises(SystemExit, match="sha256"):
         m.main()
 
