@@ -114,14 +114,17 @@ def drawn_sources(folders: list[Path], manifests: Path, data_train: Path | None 
             continue
         if unknown:
             why.append(f"{unknown} of {len(rows)} pictures in the drawn set {d.name} can have a real photo in them whose source is not recorded")
+    out = {"known": not why, "why": why, **{k: sorted(v) for k, v in found.items()}}
+    if data_train is None or repo is None:
+        return out
     files = {}
-    for sha in found["sha256"] if data_train and repo else ():
+    for sha in found["sha256"]:
         for r in records[sha]:
             try:
                 files[sha] = str(safe_data_path(r["path"], [data_train], base=repo))
             except (OSError, UnsafeData, KeyError, TypeError):
                 continue
-    return {"known": not why, "why": why, "files": files, **{k: sorted(v) for k, v in found.items()}}
+    return {**out, "files": files}
 
 
 def _meta(folder: Path) -> dict:
