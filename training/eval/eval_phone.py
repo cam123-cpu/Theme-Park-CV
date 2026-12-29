@@ -6,7 +6,7 @@
 Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
 reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
 else 0.9). The app may use another limit for the same model (``phone_gate`` decides: 0.9 for every model that is not in
-model_table.py), so the missed phones are counted at both.
+model_table.py), so the missed phones are counted at both. With --write-gate it is the limit the app uses once the new entry is written.
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
 entry gets no threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or
@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from eval_restraint import (  # noqa: E402
     write_gate,
 )
 
-from app.vision.phone_classifier import PHONE_MODEL_FILE, phone_gate  # noqa: E402
+from app.vision.phone_classifier import PHONE_MODEL_FILE, PhoneGate, phone_gate  # noqa: E402
 from eval.metrics import confusion, ece, tally  # noqa: E402
 
 
@@ -63,6 +64,33 @@ def block(y: np.ndarray, p1: np.ndarray, thr: float, groups: np.ndarray | None =
                        | ({} if app_thr is None else {"at_app_limit": tally(y == 1, p1 < app_thr, groups)})},
             # the likelier of the two answers, without the threshold
             "top_answer": {"matrix": confusion(y, (p1 >= 0.5).astype(int), 2).tolist()}, "ece": e, "reliability": table}
+
+
+def app_limit(sha256: str, entry: dict | None) -> PhoneGate:
+    """What the app itself decides about these exact bytes: from today's gate.json, or from ``entry``, which this run is
+    about to put there."""
+    if entry is None:
+        return phone_gate(Path(PHONE_MODEL_FILE), file_sha256=sha256)
+    with tempfile.TemporaryDirectory() as d:
+        gate = Path(d) / "gate.json"
+        gate.write_text(json.dumps({"models": {PHONE_MODEL_FILE: entry}}), encoding="utf-8")
+        return phone_gate(Path(PHONE_MODEL_FILE), gate, file_sha256=sha256)
+
+
+def gate_entry(y: np.ndarray, p1: np.ndarray, srcs: np.ndarray, thr: float, why: str, works: bool, sha256: str, now: str) -> dict:
+    h = srcs == "human"
+    bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}
+    refused = [] if works else [why]  # leaves the threshold empty, so the app cannot pass the entry either
+    return {
+        "model_sha256": sha256, "threshold": None if refused else thr, "threshold_rule": why,
+        "refused_because": refused,
+        "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
+        "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
+        "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
+        "passed": bool(not refused and bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
+        "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
+        "evaluated": now,
+    }
 
 
 def main() -> None:
@@ -100,11 +128,15 @@ def main() -> None:
     origs = np.array([C.origin(s.path) for s in test])
     groups = np.array([str(s.group) for s in test], str)
     n_h = int((srcs == "human").sum())
-    app = phone_gate(Path(PHONE_MODEL_FILE), file_sha256=net.sha256)  # what the app itself decides about these exact bytes
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    entry = gate_entry(y, p1, srcs, thr, why, works, net.sha256, now) | evidence(stats, test, p1, C.P_CLASSES) if a.write_gate else None
+    app = app_limit(net.sha256, entry)
+    unreadable = "gate file unreadable"  # the rest of that reason can hold a local path, and reports are public
+    app_reason = unreadable if app.reason.startswith(unreadable) else app.reason
     report = {
-        "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "task": "phone", "name": a.name, "round": a.round, "time": now,
         "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats, "threshold": thr, "threshold_rule": why,
-        "threshold_works": works, "app_threshold": app.threshold, "app_threshold_reason": app.reason, "split": "real test (group-held-out)" if a.split == "test" else
+        "threshold_works": works, "app_threshold": app.threshold, "app_threshold_reason": app_reason, "split": "real test (group-held-out)" if a.split == "test" else
         "real val (it also chose the epoch and the threshold, so it flatters the model)",
         "real_val": block(yv, pv, thr, np.array([str(s.group) for s in real["val"]], str)), "overall": block(y, p1, thr, groups, app.threshold),
         "by_label_source": {s: block(y[srcs == s], p1[srcs == s], thr, groups[srcs == s], app.threshold) for s in SOURCES if (srcs == s).any()},
@@ -134,23 +166,10 @@ def main() -> None:
         missed = ov["danger"]["phone"]
         print(f"phones missed: {missed['at_app_limit']['k']} of {ov['n_positive']} at the app's limit {app.threshold:g}, "
               f"{missed['at_limit']['k']} of {ov['n_positive']} at the model's own limit {thr:g}")
-    if a.write_gate:
-        h = srcs == "human"
-        bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}
-        refused = [] if works else [why]  # leaves the threshold empty, so the app cannot pass the entry either
-        entry = {
-            "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": why,
-            "refused_because": refused,
-            "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
-            "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
-            "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
-            "passed": bool(not refused and bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
-            "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
-            "evaluated": report["time"],
-        } | evidence(stats, test, p1, C.P_CLASSES)
+    if entry:
         write_gate("phone_classifier.onnx", entry)
-        say_verdict(entry, f"{bh['tp']} of {bh['n_positive']} human phones found, {bh['fp']} false alarms, "
-                           f"{bh['n']} human test crops")
+        say_verdict(entry, f"{entry['tp_human']} of {entry['n_human_positive']} human phones found, {entry['fp_human']} false alarms, "
+                           f"{entry['n_human_test']} human test crops")
 
 
 if __name__ == "__main__":

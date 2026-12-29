@@ -427,6 +427,43 @@ def test_no_limit_that_works_on_val_is_not_passed_here_or_in_the_app(ev, monkeyp
     assert not g.passed and "malformed" in g.reason and g.threshold == {"restraint": None, "phone": 0.9}[script]
 
 
+def _pin_phone(ev, monkeypatch, model, gate):
+    from app.vision import phone_classifier as P
+
+    sha = _sha(model.read_bytes())
+    monkeypatch.setitem(P.LOCAL_BY_FILENAME, P.PHONE_MODEL_FILE, types.SimpleNamespace(sha256=sha))
+    monkeypatch.setenv("CTD_MODEL_GATE_FILE", str(gate))
+    return sha
+
+
+def test_phone_gate_run_counts_at_the_limit_the_app_has_afterwards(ev, monkeypatch, capsys):
+    """An earlier entry let the app use 0.6. No limit works on the new val pictures, so this run takes that away again."""
+    m = _model(ev.dir / "m.onnx", [0, 1.0], [0, -0.9])  # between 0.6 and 0.9 for every phone
+    _crops(ev, *ENOUGH["phone"], (8, 245, "no_phone", "val"), task="phone")
+    sha = _pin_phone(ev, monkeypatch, m, ev.gate)
+    ev.gate.write_text(json.dumps({"models": {"phone_classifier.onnx": {
+        "model_sha256": sha, "threshold": 0.6, "n_human_test": 200, "n_human_positive": 50, "tp_human": 50, "fp_human": 0}}}))
+    assert _app_gate(ev, monkeypatch, m, "phone").threshold == 0.6
+    e = _run(ev, monkeypatch, m, script="phone")
+    out = capsys.readouterr().out
+    after = _app_gate(ev, monkeypatch, m, "phone")
+    assert not e["passed"] and after.threshold == 0.9 and "phones missed: 50 of 50 at the app's limit 0.9" in out
+    rep = json.loads((ev.phone.REPORTS / "phone_t.json").read_text())
+    assert (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
+    assert rep["overall"]["danger"]["phone"]["at_app_limit"]["k"] == 50
+
+
+def test_phone_report_never_holds_the_path_of_an_unreadable_gate_file(ev, monkeypatch):
+    m = _model(ev.dir / "m.onnx", *SCORES["phone"])
+    _crops(ev, *ENOUGH["phone"], task="phone")
+    (ev.dir / "private_folder").mkdir()
+    _pin_phone(ev, monkeypatch, m, ev.dir / "private_folder")  # a folder cannot be read as a file
+    monkeypatch.setattr(sys, "argv", ["x", "--model", str(m), "--name", "t"])
+    ev.phone.main()
+    text = (ev.phone.REPORTS / "phone_t_val.json").read_text()
+    assert json.loads(text)["app_threshold_reason"] == "gate file unreadable" and "private_folder" not in text
+
+
 ALWAYS_OPEN = ([0] * 5, [9, 0, 0, 0, 0])
 
 
