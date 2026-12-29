@@ -30,13 +30,15 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
 
 **What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
 it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
-reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again and compare `manifest_sha256`, `model_sha256` and
+reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
 `per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
 It also refuses a model when nobody can tell which real pictures it has seen, and so does `train_all.py --final-test`, before
 the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
 r3_hardneg: those sets do not say which photos are inside them, and those runs have no `seen.json`.
 A `seen.json` from older code, which did not look inside the drawn sets, is not trusted either. `train_all.py --check-only` and the
 trainers warn before the training.
+The last line that `--write-gate` prints is PASSED or NOT PASSED. It is NOT PASSED, and the entry gets no threshold (which the app also
+refuses), when no threshold worked on val, when val has no OPEN or PARTIAL picture to try one on, or when the model recognised none of the human-labelled closed bars.
 The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
 that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
 
@@ -68,7 +70,8 @@ turns LOCKED into CLOSED, a hidden restraint becomes NOT_VISIBLE. Domain randomi
   r1–r4 used their patches as backgrounds, r3 and r4 also as photo textures, so the test numbers below may be
   too good. The size of the effect was not measured. The renderer now draws procedural backgrounds by default
   and refuses patches of any clip that a manifest tests on. All current demo clips are test clips, so
-  rebuilding r3 stops with that error. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
+  `recipe.json` no longer asks for photo textures: `train_all.py --draw` makes r1, r2 and r3 without any photo, and they
+  are not the sets this model was trained on. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
   old sets (r3 checked: the first 40 images are byte-identical).
 
 Sets r1 (plain), r2 (+ rider framing and standing-person negatives), r3 (+ photo textures, up-weighted dark /

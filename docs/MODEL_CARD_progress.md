@@ -47,7 +47,7 @@ checked their labels, and they are not from our camera. Results on drawn picture
 | 3 Done when | **Partly met** | Fake pictures in, model out, and the running app sent its scores to the screen. Nobody opened the page itself |
 | 4.1 Checks, trains and tests all three | Met | Run with `--smoke` only |
 | 4.2 val by default, `--final-test` warns first | Met | Tested |
-| 4.3 Stops when pictures are missing | Met | Prints listed, found and missing. The trainers stop too when you start them by hand, unless you give `--allow-missing` |
+| 4.3 Stops when pictures are missing | Met | Prints listed, found and missing. A public picture that is no longer online is left out and counted (not a val or test picture that a person confirmed). The trainers stop too when you start them by hand, unless you give `--allow-missing` |
 | 4.4 One table, skips a task without enough data | Met | Tested |
 | 4.5 `--smoke` | Met | About 2 to 3 minutes on this laptop |
 | 4 Done when | Met | `test_models_train_all.py` |

@@ -31,8 +31,10 @@ lifted. Even gated, the classifier only ever adds evidence. A gate entry that ha
 (more evidence) but never raise it.
 
 **What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
-it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. To check an entry, run the eval script again and compare `manifest_sha256`, `model_sha256` and
+it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
 `per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
+The last line it prints is PASSED or NOT PASSED. When no threshold worked on val it is NOT PASSED, and the entry gets no
+threshold, which the app also refuses.
 
 ## Data
 From `training/data/phone_manifest.jsonl` (built by the data agent; "unsure" and unlabelled crops excluded,

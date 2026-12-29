@@ -1,8 +1,7 @@
-"""Evaluate a restraint ONNX model on REAL crops of one split (default test; never synthetic).
+"""Evaluate a restraint ONNX model on REAL crops of one split (default val; test is for the final check only).
 
     training/.venv/Scripts/python training/eval/eval_restraint.py --model data/runs/r1/restraint_classifier.onnx --name r1
-    ... --model models/restraint_classifier.onnx --name final --write-gate
-    ... --model data/runs/r1/restraint_classifier.onnx --name r1 --split val   # while choosing: never opens test
+    ... --model models/restraint_classifier.onnx --name final --split test --write-gate
 
 Runs the exported ONNX through onnxruntime with the backend's own preprocessing (what the app runs).
 Reports, overall AND separately per label_source (human / ai_assisted / open_images_bbox):
@@ -12,8 +11,10 @@ per-class precision/recall, confusion matrix, ECE + reliability table, and the s
 REAL VAL split (smallest threshold with zero false-secure on val, floor 0.9, default 0.95 when val
 has no OPEN/PARTIAL crops) — never on test.
 
---write-gate records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
+--write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
+The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
+when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
+from train import data_checks as D  # noqa: E402
 from train import run_record  # noqa: E402
 
 from eval.metrics import balanced_accuracy, claimed_secure, confusion, ece, false_secure, per_class, tally  # noqa: E402
@@ -65,21 +67,36 @@ def onnx_probs(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray
     return C.onnx_scores(model, samples, C.preprocess_restraint_crop, len(C.R_CLASSES))
 
 
+def absent(files: dict) -> int:
+    """Pictures that are not on this disk, with the public ones that may be left out."""
+    return files["missing"] + files.get("public_missing", 0)
+
+
 def require_gate_data(stats: dict, real: dict[str, list[C.Sample]], task: str, model: Path, model_sha256: str) -> None:
     """--write-gate only: the model never saw the test pictures (run_record.require_honest_test), every listed picture is there, and no val or test picture is a second copy of another one or
-    of a train picture (compared after decoding, because a picture saved again has another file hash)."""
+    of a train picture (compared after decoding, because a picture saved again has another file hash). A public train picture
+    may be gone by now: then it is compared through the list that the trainer made of its decoded pictures."""
     missing = {s: stats[s]["missing"] for s in C.SPLITS if stats[s]["missing"]}
     if missing:
         raise SystemExit(f"--write-gate refused: listed pictures are not on this disk: {missing}")
     seen: dict[str, str] = {}
+    pixels: dict[str, dict[str, str]] = {s: {} for s in C.SPLITS}
     n_train = len(real["train"])
     for i, s in enumerate(real["train"] + real["val"] + real["test"]):
         img = C.read_image(s)
-        key = hashlib.sha256(repr(img.shape).encode() + img.tobytes()).hexdigest()
+        key = D.pixels_sha256(img)
         if key in seen and i >= n_train:  # two copies inside train do not touch the evidence
             raise SystemExit(f"--write-gate refused: records {seen[key]!r} and {s.rid!r} are the same picture")
         seen[key] = s.rid
+        pixels["train" if i < n_train else "val" if i < n_train + len(real["val"]) else "test"][key] = s.rid
     known = run_record.require_honest_test(task, model, model_sha256, real, C.RUNS)
+    learned = known.get("pixels")
+    if learned is None and stats["train"].get("public_missing"):
+        raise SystemExit(f"--write-gate refused: {stats['train']['public_missing']} public train pictures are gone, and {run_record.SEEN} of this model "
+                         "does not say what they looked like, so nobody can tell whether a test picture is a copy of one. Train it again")
+    for split, of in (("val", ("train",)), ("test", ("train", "val"))) if learned else ():
+        if again := pixels[split].keys() & {k for part in of for k in learned[part]}:
+            raise SystemExit(f"--write-gate refused: {split} record {pixels[split][min(again)]!r} is the same picture as one this model was made with")
     stats["seen_sha256"] = hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()
 
 
@@ -95,12 +112,15 @@ def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray, classes: tuple
             "per_crop_results_sha256": hashlib.sha256(rows.encode()).hexdigest()}
 
 
-def choose_threshold(y: np.ndarray, p: np.ndarray) -> tuple[float, str]:
+def choose_threshold(y: np.ndarray, p: np.ndarray, missing: int = 0) -> tuple[float, str]:
+    """``missing``: val pictures that are not on this disk. One of them could have asked for a higher limit, so then it is
+    never below the default, as for the belt."""
     if not np.isin(y, C.R_UNSAFE).any():
         return 0.95, "default 0.95 (real val has no OPEN/PARTIAL crops to choose on)"
-    for t in np.round(np.arange(0.90, 0.9999, 0.005), 4):
+    for t in np.round(np.arange(0.95 if missing else 0.90, 0.9999, 0.005), 4):
         if false_secure(y, p, C.R_UNSAFE, C.R_SECURE, float(t))["false_secure"] == 0:
-            return float(t), "smallest threshold >= 0.90 with zero false-secure on real val"
+            return float(t), (f"at least 0.95, because {missing} val pictures are missing; zero false-secure on the other real val pictures"
+                              if missing else "smallest threshold >= 0.90 with zero false-secure on real val")
     return NO_THRESHOLD, "no threshold < 0.9999 had zero false-secure on real val"
 
 
@@ -148,11 +168,13 @@ def main() -> None:
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--name", type=report_run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
-    ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
+    ap.add_argument("--split", choices=("val", "test"), default="val", help="val never opens a test picture")
     ap.add_argument("--write-gate", action="store_true", help="needs --split test")
     a = ap.parse_args()
     if a.write_gate and a.split != "test":
         raise SystemExit("--write-gate needs --split test: val chose the threshold")
+    if a.write_gate:
+        read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
     real = C.load_real("restraint", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
@@ -162,7 +184,7 @@ def main() -> None:
         require_gate_data(stats, real, "restraint", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)
     pv = onnx_probs(net, real["val"])
-    thr, why = choose_threshold(yv, pv)
+    thr, why = choose_threshold(yv, pv, absent(stats["val"]))
     test = real[a.split]
     y, p = (yv, pv) if a.split == "val" else (np.array([s.y for s in test], int), onnx_probs(net, test))
     srcs = np.array([s.label_source for s in test])
@@ -203,11 +225,22 @@ def main() -> None:
         "real_val_n": report["real_val"].get("n", 0), "real_val_bal_acc": report["real_val"].get("bal_acc_present_classes"),
         "real_val_acc": report["real_val"].get("acc"),
     } | (tested if a.split == "test" else {}))
-    if a.write_gate:
-        write_gate("restraint_classifier.onnx", gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p, C.R_CLASSES))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "class_support", "acc", "bal_acc_present_classes", "ece", "false_secure",
                                               "secure_called_hazard", "not_visible_called_secure")}, indent=1))
+    if a.write_gate:
+        entry = gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p, C.R_CLASSES)
+        write_gate("restraint_classifier.onnx", entry)
+        say_verdict(entry, f"{entry['false_secure_human']} of {entry['n_human_unsafe']} human OPEN/PARTIAL crops called "
+                           f"closed, {entry['n_human_test']} human test crops")
+
+
+def say_verdict(entry: dict, measured: str) -> None:
+    """The end of every --write-gate run. The last line is the verdict and nothing else."""
+    for why in entry["refused_because"]:
+        print(f"REFUSED, the entry gets no threshold: {why}")
+    print(f"gate entry written: {measured} (needed: {entry['criteria']})")
+    print("PASSED" if entry["passed"] else "NOT PASSED", flush=True)
 
 
 def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
@@ -230,9 +263,19 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
     n_test, n_unsafe, n_fs = int(h.sum()), n["OPEN"] + n["PARTIAL"], called["OPEN"] + called["PARTIAL"]
     print(f"human test crops called secure: OPEN {called['OPEN']}/{n['OPEN']}, PARTIAL {called['PARTIAL']}/{n['PARTIAL']}, "
           f"restraint not visible {called['NOT_VISIBLE']}/{n['NOT_VISIBLE']}")
-    passed = n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
+    n_closed, n_recognised = n["CLOSED"] + n["LOCKED"], called["CLOSED"] + called["LOCKED"]
+    print(f"recognised {n_recognised} of {n_closed} closed bars (human-labelled closed or locked, at threshold {thr:g})")
+    # Each of these alone leaves the threshold empty, so the app cannot pass the entry either.
+    refused = [] if report["threshold_works"] else [report["threshold_rule"]]
+    if not sum(report["real_val"].get("class_support", {}).get(c, 0) for c in ("OPEN", "PARTIAL")):
+        refused.append("real val has no OPEN/PARTIAL crops, so no threshold was shown to work")
+    if not n_recognised:
+        refused.append(f"recognised 0 of {n_closed} closed bars: a model that never says closed makes no dangerous mistake")
+    passed = not refused and n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
     return {
-        "model_sha256": report["model_sha256"], "threshold": thr, "threshold_rule": report["threshold_rule"],
+        "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": report["threshold_rule"],
+        "refused_because": refused,
+        "n_human_closed": n_closed, "recognised_human_closed": n_recognised,
         "n_human_test": n_test, "n_human_unsafe": n_unsafe, "false_secure_human": n_fs,
         # recorded for the reviewer; not (yet) gate conditions
         "n_human_open": n["OPEN"], "false_secure_human_open": called["OPEN"],
@@ -240,11 +283,26 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
         "n_human_not_visible": n["NOT_VISIBLE"], "not_visible_called_secure_human": called["NOT_VISIBLE"],
         "n_ai_assisted_test": int((srcs == "ai_assisted").sum()),
         "criteria": f">= {GATE_MIN_HUMAN_TEST} human test crops, >= {GATE_MIN_HUMAN_UNSAFE} human OPEN/PARTIAL, "
-                    f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%}",
+                    f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%}, at least 1 closed bar recognised",
         "passed": bool(passed),
         "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
         "evaluated": report["time"],
     }
+
+
+def read_gate() -> dict:
+    """gate.json, or an empty one when there is none. --write-gate also calls this before it opens a test picture: a
+    damaged file must not stop the run after the test day was scored."""
+    try:
+        data = json.loads(GATE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"schema": 1, "models": {}}
+    except (OSError, ValueError, RecursionError):  # no details: they can hold a local path
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("models"), dict):
+        raise SystemExit(f"--write-gate refused: {GATE.name} is damaged or cannot be read, so no entry can be added. "
+                         "Restore it from git and run this again")
+    return data
 
 
 LOCK_WAIT_S = 20.0
@@ -272,7 +330,7 @@ def write_gate(filename: str, entry: dict) -> None:
 
 
 def _write_gate(filename: str, entry: dict, tmp: Path) -> None:
-    data = json.loads(GATE.read_text(encoding="utf-8")) if GATE.is_file() else {"schema": 1, "models": {}}
+    data = read_gate()
     data["models"][filename] = entry
     data["description"] = ("Safety-gate evidence written by training/eval/eval_*.py --write-gate. A model may certify "
                            "(restraint CLOSED/LOCKED, or uncapped phone evidence) only if the backend's re-check of "

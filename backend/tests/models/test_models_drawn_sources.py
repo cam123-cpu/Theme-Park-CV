@@ -117,7 +117,9 @@ def test_only_a_set_that_says_it_has_no_photos_is_known_to_have_none(world, tmp_
 def listed(tmp_path, drawn):
     """A made-up run with the real write_seen. Returns its folder and a function that asks for a gate on one test picture."""
     def pic(i, group, parent=None):
-        return SimpleNamespace(rid=f"r{i}", sha256=f"{i:064x}", group=group, parent=parent, y=0)
+        path = tmp_path / f"pic{i}.png"
+        path.write_bytes(_png(100, i))
+        return SimpleNamespace(rid=f"r{i}", path=str(path), sha256=_sha(_png(100, i)), group=group, parent=parent, y=0)
 
     out = tmp_path / "runs" / "m"
     out.mkdir(parents=True)
@@ -149,6 +151,41 @@ def test_a_drawn_set_nobody_can_vouch_for_reaches_the_list(tmp_path):
     assert (seen["known"], seen["why"]) == (False, ["made up"]) and "day7" in seen["groups"] and "day7" in seen["trained"]["groups"]
     with pytest.raises(SystemExit, match="nobody can tell .*made up"):
         ask("day4")
+
+
+def test_the_list_of_decoded_pictures_is_only_there_when_it_is_complete(tmp_path):
+    """The gate reads it when a public train picture is gone. A crop behind a drawn bar that is not a train picture any more
+    is not in it, so then there is no such list and the gate refuses."""
+    none = {"known": True, "why": [], **{k: [] for k in run_record.KEYS}}
+    for name, sha, there in (("train", _sha(_png(100, 1)), True), ("moved", _sha(_png(100, 9)), False)):
+        (tmp_path / name).mkdir()
+        out, _ = listed(tmp_path / name, {**none, "sha256": [sha]})
+        seen = json.loads((out / run_record.SEEN).read_text(encoding="utf-8"))
+        assert seen["known"] and sha in seen["sha256"] and (seen["pixels"] is not None) is there
+        assert not there or [len(seen["pixels"][k]) for k in ("train", "val")] == [1, 1]
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_decoded_pictures_of_an_earlier_model_are_taken_over(tmp_path, complete):
+    """The trainers look the earlier list up before the training and hand it to write_seen."""
+    first, _ = listed(tmp_path, None)
+    if not complete:
+        edit(first / run_record.SEEN, lambda s: s | {"pixels": None})
+    earlier = run_record.earlier_list(first / "best.pt", _sha(b"checkpoint"), first.parent)
+    path = tmp_path / "new.png"
+    path.write_bytes(_png(50))
+    new = SimpleNamespace(rid="new", path=str(path), sha256=_sha(_png(50)), group="day8", parent=None, y=0)
+    out = first.parent / "second"
+    out.mkdir()
+    (out / "best.pt").write_bytes(b"second checkpoint")
+    (out / "m.onnx").write_bytes(b"second model")
+    run_record.write_seen(out, {"train": [new], "val": []}, out / "m.onnx", first.parent, first / "best.pt", None, earlier)
+    pixels = json.loads((out / run_record.SEEN).read_text(encoding="utf-8"))["pixels"]
+    if not complete:
+        assert pixels is None
+        return
+    old = json.loads((first / run_record.SEEN).read_text(encoding="utf-8"))["pixels"]
+    assert len(pixels["train"]) == 2 and set(old["train"]) < set(pixels["train"]) and pixels["val"] == old["val"]
 
 
 @pytest.mark.parametrize("why", [None, 5])
