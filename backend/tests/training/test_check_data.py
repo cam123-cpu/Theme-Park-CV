@@ -250,3 +250,31 @@ def test_not_ready_when_a_picture_is_listed_twice(cd, tmp_path):
     s["belt"].append(rec("belt", 999, "UNBUCKLED", "test"))
     write(tmp_path, s)
     assert reasons(cd, tmp_path)["belt"] == []
+
+
+@pytest.mark.parametrize("where", ["restraint", "belt"])
+def test_a_phone_picture_of_an_excluded_seat_does_not_count(cd, tmp_path, capsys, where):
+    """zip_images.py leaves it out, so Cam never gets it: counting it here would say READY too early."""
+    s = ready_set()
+    seat = rec(where, 900, "unsure", "test", excluded="human_excluded")
+    s[where].append(seat)
+    next(r for r in s["phone"] if r["split"] == "test" and r["label"] == "phone")["seat_crop_id"] = seat["id"]
+    write(tmp_path, s)
+    before = (tmp_path / "phone_manifest.jsonl").read_bytes()
+    assert reasons(cd, tmp_path)["phone"] == [
+        "the test day has 199 confirmed wrist crops (phone or no_phone), needs at least 200",
+        "the test day has 49 confirmed phone, needs at least 50",
+    ]
+    code, out = run(cd, tmp_path, capsys)
+    assert code == 1 and "(1 excluded, not counted)" in out.split("== phone ==")[1]
+    assert "WARNING: 1 phone pictures are not counted, because their seat picture is excluded" in out
+    assert (tmp_path / "phone_manifest.jsonl").read_bytes() == before
+
+
+def test_a_phone_picture_of_a_seat_that_is_not_excluded_counts(cd, tmp_path, capsys):
+    s = ready_set()
+    for r in s["phone"]:
+        r["seat_crop_id"] = s["restraint"][0]["id"]
+    write(tmp_path, s)
+    code, out = run(cd, tmp_path, capsys)
+    assert code == 0 and "WARNING" not in out

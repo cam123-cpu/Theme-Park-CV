@@ -115,6 +115,7 @@ else. `film_day.py` gives these names by itself. Never change them: they say wha
 
 4. A suggestion is not a label: a person confirms every picture in the label tool (`docs/OWN_FOOTAGE.md`, step 4).
 5. Run `training/data/check_data.py`, then `training/data/zip_images.py` for Cam's zip, and open a pull request with the lists.
+   Send Cam the numbers and the delete list that the zip command prints. If it says "The OLD zip is still there", delete that zip.
 
 ### Emergency only: the webcam or the laptop fails
 
