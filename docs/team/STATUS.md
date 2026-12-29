@@ -1,6 +1,6 @@
 # Who does what: the shared board
 
-**Every AI agent reads this page before it starts anything.** Last checked against GitHub: 2026-12-28.
+**Every AI agent reads this page before it starts anything.** Last checked against GitHub: 2026-12-29.
 
 Three people, three separate lists. **A task has one owner, and nobody else works on it, not even to help or while waiting.**
 
@@ -25,9 +25,9 @@ the files of somebody else (the check `ownership`). The exact list is in [CONTRA
 
 | Order | Joseph | Cam | Ryan |
 |---|---|---|---|
-| **1. Now** | Try the demo with a real webcam | Task 14, point 1: one line in the licence list. Ryan needs it | Open the pull request for task 13. It is nearly finished on `ryan/task-13-review-gaps` |
-| **2. Before filming** | Fit the seat map to the mock seat, set the filming dates | Task 14, points 2 to 10. Then task 15, parts A and B | Task 15, part A (consent). Build the mock seat. Task 6: practice run with one real clip |
-| **3. While waiting** | Rehearse the demo script | Task 15, parts C to E | Task 15, parts B and C |
+| **1. Now** | Approve pull request 91 (Cam's documents). Try the demo with a real webcam | Task 14, points 2 to 9. Points 1 and 10 are in pull request 91 | Open the pull request for task 13. It is nearly finished on `ryan/task-13-review-gaps` |
+| **2. Before filming** | Fit the seat map to the mock seat, set the filming dates | Task 15, part A (part B is in pull request 91) | Task 15, part A (consent). Build the mock seat. Task 6: practice run with one real clip |
+| **3. While waiting** | Task 8: write down what is good enough. Rehearse the demo script | Task 15, parts C to E. Then task 16: stricter lap-bar gate | Task 15, parts B and C. Then task 16: what is still missing |
 | **4. Filming days** | Bring laptop and webcam, start the filming helper | Task 9: first real training, after day 2 | Tasks 8, 9, 11: film, import, label. Task 10: check labels |
 | **5. Final** | Put Cam's models in, rehearse, demo day | Tasks 10 to 12: improve, final test, safety gates | Fix labels that Cam finds wrong |
 | **Last** | Figma redesign | Task 13 | Task 12 |
@@ -36,9 +36,9 @@ the files of somebody else (the check `ownership`). The exact list is in [CONTRA
 
 | Waiting | For | Until then |
 |---|---|---|
-| Ryan's first real labels | Cam's task 14, point 1 (else a test fails) | Ryan does task 13 and 15 |
+| Ryan's first real labels | Pull request 91 merged (else a test fails) | Ryan does task 13 and 15 |
 | Filming day 1 | Ryan's task 13, Ryan's task 15 part A, the mock seat | Cam does task 14 |
-| Cam's task 9 | Cam's task 14, and Ryan's filming days 1 and 2, labelled | Cam does task 15 |
+| Cam's task 9 | Cam's task 14, Cam's task 15 part A, and Ryan's filming days 1 and 2, labelled | Cam does task 15 |
 | Joseph's models on the screen | Cam's task 9 | Joseph rehearses with "No model yet" |
 
 ## Four rules against double work

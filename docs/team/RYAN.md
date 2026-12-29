@@ -9,7 +9,7 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 
 **This repo is public. Never put videos, photos of people, consent forms or anyone's name in it.** They go on the private drive.
 
-## Where your list stands (2026-12-28)
+## Where your list stands (2026-12-29)
 
 **Who does what, and who waits for whom:** [STATUS.md](STATUS.md). Read it before you start a task.
 "Done" means that it is in `main`: do not build it again.
@@ -26,7 +26,8 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 7. Handing images to Cam | Done (32) |
 | 13. Close the gaps a review found | **Your next task, and nearly done.** It is on your branch `ryan/task-13-review-gaps`, not in `main`. See below |
 | 15. Open points from the reviews | After the pull request for task 13. 16 points in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md). Part A before filming day 1 |
-| 8, 9 and 11. The three filming days | After the mock seat, task 13 and point 1 of Cam's task 14 |
+| 16. What is still missing after a filming day | After tasks 13 and 15. Before filming day 1 if there is time, else before day 2 |
+| 8, 9 and 11. The three filming days | After the mock seat, task 13, part A of task 15, and pull request 91 (Cam's licence line) |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
 | 12. Pick with Joseph | After the demo |
 
@@ -258,6 +259,18 @@ done when all eleven points are merged.
 
 **Done when:** points 1, 4, 5, 6 and 9 each have a test, and someone followed `docs/FILMING.md` with a made-up clip up to READY or
 to an honest NOT READY.
+
+### Task 16. A report of what is still missing (new on 2026-12-29, Cam's idea)
+**Why:** there are only three filming days. `check_data.py` counts labels, but not combinations. If every halfway bar was filmed
+in bright light, nobody notices until the model fails in the dark.
+**When:** after tasks 13 and 15. Before filming day 1 if there is time, else before day 2.
+**What to do**
+1. Add one new script in `training/data/`. It only reads the lists and pictures, and changes nothing.
+2. For each split, count bar (up, halfway, down, covered) x belt (off, on, covered) x light (dark, normal, bright, measured from
+   the picture). For phones: phone or no phone x light.
+3. End with the five emptiest combinations in plain words, such as "film more: bar halfway, belt off, dark".
+
+**Done when:** tests on made-up pictures find the gap that was left on purpose, and the real lists are unchanged afterwards.
 
 ## Stage C: film and label
 

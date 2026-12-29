@@ -18,6 +18,14 @@ What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every 
 | 5. Phone on the right seat | Built. Many real phones are missed; `--better-phones` helps. Cam's trained phone model should help more |
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
+| 8. Write down what is good enough | New (Cam's idea). See below |
+
+**Task 8.** Task 10 trains up to five rounds, and nobody has written down when a model is good enough for the demo.
+1. **You, with Cam and Ryan:** agree on one number per line of the demo, such as "bar halfway: right in 16 of 20 clips", and
+   "dangerous mistakes: 0". Do it after your first webcam try and before Cam's first real models. These numbers are for the
+   demo only. They never replace a safety gate.
+2. **Your Claude:** let `check_clips.py` print MET or NOT YET beside each line on the clips of day 2, and better or worse than
+   the round before. Never use day 3 for this.
 
 ## What only you can do
 

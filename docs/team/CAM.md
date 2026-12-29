@@ -8,7 +8,7 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 
 **You own the GitHub repo, so do "Repo settings" at the bottom today.**
 
-## Where your list stands (2026-12-28)
+## Where your list stands (2026-12-29)
 
 **Who does what, and who waits for whom:** [STATUS.md](STATUS.md). Read it before you start a task.
 "Done" means that it is in `main`: do not build it again.
@@ -23,16 +23,15 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 | 6. See the mistakes | Done (37) |
 | 7. Is it fast enough? | Done (38). Yes, for the three models alone |
 | 8. Can we sell this? | Done (19). The answer is "not yet": a lawyer has to look at some licences |
-| 14. Close the gaps a review found | **Your next task.** Nothing of it is in `main` yet. Start with point 1, Ryan needs it |
-| 15. Open points from the reviews | After task 14. 38 points in [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md). Parts A and B before the first real training |
+| 14. Close the gaps a review found | **Your next task: points 2 to 9.** Points 1 and 10 are done in pull request 91 |
+| 15. Open points from the reviews | After task 14. 38 points in [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md). Part A before the first real training. Part B is done in pull request 91 |
+| 16. Close two blind spots of the lap-bar gate | After task 14 and part C of task 15, before task 12 |
 | 9 to 12. Train, improve, final test, safety gate | Waiting for Ryan's filming days |
 | 13. Pick with Joseph | After the demo |
 
 **Also open for you:**
 - Approve Joseph's pull requests. Only you or Ryan can.
 - Close pull requests 35 and 36 without merging. Everything in them came in with 44. Do not resolve their conflicts.
-- Correct `docs/MODEL_CARD_progress.md` (pull request 45). It still says that tasks 3 to 7 wait for review.
-  Nine more corrections are in part B of [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md).
 
 **Already built by Joseph, so please do not build it:** `scripts/check_clips.py` plays filmed clips through the demo with your
 models and lists the dangerous mistakes. The bench screen shows your models' answers as soon as the files are there.
@@ -237,6 +236,19 @@ confirmed by a person) deleted, `train_all.py --draw` and then `train_all.py --c
 belt, phone", and neither a trainer nor a gate command of task 12 stops because of those two; with one of our own pictures
 missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. The smaller
 points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md).
+
+### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
+**Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
+while it calls a bar under a jacket "closed".
+**When:** after task 14 and part C of task 15, because they change the same files. Before task 12.
+**What to do**
+1. Agree on the numbers with Joseph and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
+2. Let the gate also need human-labelled halfway bars (`PARTIAL`) and covered bars (`no_restraint_visible`).
+3. Refuse a model that calls covered bars closed or locked too often. Start from the rule of the belt gate.
+4. Check the same things again in the app (`restraint.py`), as for the open bars. This only makes the gate stricter.
+
+**Done when:** tests show that a model without halfway bars in its test, and one that calls covered bars closed, are both
+refused by the script and by the app.
 
 ## Stage C: real footage
 

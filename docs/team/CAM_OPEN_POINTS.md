@@ -1,7 +1,7 @@
 # Cam: open points from the reviews (task 15)
 
 Everything here was still open in `main` on 2026-12-28. Only Cam works on this list: every file in it is Cam's.
-Task 14 in [CAM.md](CAM.md) comes first. Then do A, B, C, D and E in this order.
+Task 14 in [CAM.md](CAM.md) comes first. Then do A, C, D and E in this order (B is done in pull request 91).
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
 Look at the code first: if a point is already fixed, say so in the pull request and go on. Line numbers are from 2026-12-25 and can have
@@ -25,6 +25,8 @@ moved. "44" and "45" are pull requests that are merged.
    - Change: print per task `own footage: listed N, found N` and `pictures under data/train/<task>/own that no label lists: M`, with a WARNING when M is above 0.
 
 ## B. Correct the progress log (`docs/MODEL_CARD_progress.md`)
+
+**Done in pull request 91 (points 4 to 12).** They stay here until it is merged.
 
 4. **Line 88**: "each trainer writes down every picture it saw" is not true for drawn sets with real backgrounds (point 1 of this list), and a model continued from an older model cannot get a gate either (point 2 of this list). Reword it, or fix points 1 and 2 of this list first.
 5. **Line 86**: "needed before task 12" should be "needed before the first real training (task 9)". Say the same in row 12 of the table and in the list for Joseph.
