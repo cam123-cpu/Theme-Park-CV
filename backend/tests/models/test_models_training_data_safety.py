@@ -447,6 +447,30 @@ def test_lap_bar_model_that_recognises_no_closed_bar_is_not_passed(ev, monkeypat
     assert e["passed"] is False and e["threshold"] is None and not _app_gate(ev, monkeypatch, m, "restraint").passed
 
 
+@pytest.mark.parametrize("val", ["only closed bars", "empty"])
+def test_lap_bar_limit_that_was_never_tried_on_val_is_not_passed(ev, monkeypatch, capsys, val):
+    m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
+    recs = _crops(ev, *ENOUGH["restraint"])
+    recs = [r | {"label": "LOCKED"} if r["split"] == "val" else r for r in recs if val != "empty" or r["split"] != "val"]
+    (ev.dir / "restraint_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    e = _run(ev, monkeypatch, m)
+    assert capsys.readouterr().out.splitlines()[-1] == "NOT PASSED" and e["false_secure_human"] == 0
+    assert e["passed"] is False and e["threshold"] is None and "no OPEN/PARTIAL" in " ".join(e["refused_because"])
+    assert not _app_gate(ev, monkeypatch, m, "restraint").passed
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_damaged_gate_file_stops_before_any_picture_is_loaded(ev, monkeypatch, script):
+    monkeypatch.setitem(sys.modules, "eval_belt", None)
+    ev.belt = _load("eval_belt", TRAIN.parent / "eval" / "eval_belt.py")
+    monkeypatch.setattr(ev.C, "load_real", lambda *a, **k: pytest.fail("pictures were loaded"))
+    for bad in ("[]", "null", "{", '{"models": []}', "{}", "[" * 100_000):
+        ev.gate.write_text(bad)
+        with pytest.raises(SystemExit, match="gate.json is damaged") as stop:
+            _run(ev, monkeypatch, ev.dir / "m.onnx", "--split", "test", script=script, history=False)
+        assert str(ev.dir) not in str(stop.value) and ev.gate.read_text() == bad
+
+
 def test_too_few_pictures_ends_with_not_passed(ev, monkeypatch, capsys):
     m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
     _crops(ev, (199, 10, "OPEN"), (3, 245, "LOCKED"))

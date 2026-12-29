@@ -13,8 +13,8 @@ has no OPEN/PARTIAL crops) — never on test.
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
-The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val
-or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
+The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
+when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
 """
 
 from __future__ import annotations
@@ -154,6 +154,8 @@ def main() -> None:
     a = ap.parse_args()
     if a.write_gate and a.split != "test":
         raise SystemExit("--write-gate needs --split test: val chose the threshold")
+    if a.write_gate:
+        read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
     real = C.load_real("restraint", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
@@ -246,6 +248,8 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
     print(f"recognised {n_recognised} of {n_closed} closed bars (human-labelled closed or locked, at threshold {thr:g})")
     # Each of these alone leaves the threshold empty, so the app cannot pass the entry either.
     refused = [] if report["threshold_works"] else [report["threshold_rule"]]
+    if not sum(report["real_val"].get("class_support", {}).get(c, 0) for c in ("OPEN", "PARTIAL")):
+        refused.append("real val has no OPEN/PARTIAL crops, so no threshold was shown to work")
     if not n_recognised:
         refused.append(f"recognised 0 of {n_closed} closed bars: a model that never says closed makes no dangerous mistake")
     passed = not refused and n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
@@ -265,6 +269,21 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
         "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
         "evaluated": report["time"],
     }
+
+
+def read_gate() -> dict:
+    """gate.json, or an empty one when there is none. --write-gate also calls this before it opens a test picture: a
+    damaged file must not stop the run after the test day was scored."""
+    try:
+        data = json.loads(GATE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"schema": 1, "models": {}}
+    except (OSError, ValueError, RecursionError):  # no details: they can hold a local path
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("models"), dict):
+        raise SystemExit(f"--write-gate refused: {GATE.name} is damaged or cannot be read, so no entry can be added. "
+                         "Restore it from git and run this again")
+    return data
 
 
 LOCK_WAIT_S = 20.0
@@ -292,7 +311,7 @@ def write_gate(filename: str, entry: dict) -> None:
 
 
 def _write_gate(filename: str, entry: dict, tmp: Path) -> None:
-    data = json.loads(GATE.read_text(encoding="utf-8")) if GATE.is_file() else {"schema": 1, "models": {}}
+    data = read_gate()
     data["models"][filename] = entry
     data["description"] = ("Safety-gate evidence written by training/eval/eval_*.py --write-gate. A model may certify "
                            "(restraint CLOSED/LOCKED, or uncapped phone evidence) only if the backend's re-check of "
