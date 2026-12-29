@@ -447,6 +447,16 @@ def test_phone_limit_in_the_report_is_the_one_after_the_entry_is_pinned(ev, monk
     assert (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
 
 
+def test_phone_report_of_a_passed_run_says_what_the_app_says_once_it_is_pinned(ev, monkeypatch):
+    m = _model(ev.dir / "m.onnx", *SCORES["phone"])
+    _crops(ev, *ENOUGH["phone"], task="phone")
+    _pin_phone(ev, monkeypatch, m, ev.gate)  # the model is pinned, the new entry is not
+    assert _run(ev, monkeypatch, m, script="phone")["passed"]
+    after = _app_gate(ev, monkeypatch, m, "phone")
+    rep = json.loads((ev.phone.REPORTS / "phone_t.json").read_text())
+    assert after.passed and (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
+
+
 @pytest.mark.parametrize("script", ["restraint", "phone"])
 def test_last_line_says_passed_and_the_app_agrees(ev, monkeypatch, capsys, script):
     m = _model(ev.dir / "m.onnx", *SCORES[script])
