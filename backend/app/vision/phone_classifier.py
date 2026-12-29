@@ -22,7 +22,8 @@ lifted only if the committed gate file (``training/eval/gate.json``) has an entr
 file (sha256, pinned in ``model_table.LOCAL_MODELS``), with the hash of the list of pictures it was trained
 on (``seen_sha256``), measured on >= 200 HUMAN-labelled real test
 wrist crops with phone precision >= ``GATE_MIN_PRECISION`` and >= ``GATE_MIN_RECALL`` of the phones found at the entry's
-threshold (re-computed here from the raw counts), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
+threshold (re-computed here from the raw counts, which must be possible), refused by nothing in the evaluation
+(``refused_because`` is an empty list), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from .restraint import (
     _gate_entry,
     _has_seen_list,
     _int,
+    _refusal,
     _threshold_ok,
     _to_probs,
     usable_crop,
@@ -103,8 +105,12 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
     n_test, n_pos, tp, fp = (_int(entry.get(k)) for k in ("n_human_test", "n_human_positive", "tp_human", "fp_human"))
     if None in (n_test, n_pos, tp, fp) or not thr_ok:
         return PhoneGate(False, threshold, "gate.json entry malformed")
-    if n_test < GATE_MIN_HUMAN_TEST or n_pos < GATE_MIN_HUMAN_POSITIVE or tp > n_pos:
+    if n_test < GATE_MIN_HUMAN_TEST or n_pos < GATE_MIN_HUMAN_POSITIVE:
         return PhoneGate(False, threshold, f"only {n_test} human test crops / {n_pos} human positives")
+    if refused := _refusal(entry):
+        return PhoneGate(False, threshold, refused)
+    if n_pos > n_test or tp > n_pos or fp > n_test - n_pos:
+        return PhoneGate(False, threshold, "gate.json entry: the counts do not add up")
     prec = tp / (tp + fp) if tp + fp else 0.0
     if prec < GATE_MIN_PRECISION:
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
