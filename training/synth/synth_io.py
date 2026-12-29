@@ -139,7 +139,7 @@ def eval_clips() -> set[str]:
         raise SynthError(f"no manifests in {MANIFESTS}: cannot tell which clips are used for testing")
     clips = set()
     for f in files:
-        for line in f.read_text(encoding="utf-8").splitlines():
+        for line in f.read_text(encoding="utf-8").split("\n"):  # not splitlines(): it also cuts at U+2028 inside a text field
             if not line.strip():
                 continue
             r = json.loads(line)

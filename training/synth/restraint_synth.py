@@ -224,8 +224,9 @@ def _real_train_negatives() -> list[tuple[str, str]]:
     global _REALBG_CACHE
     if _REALBG_CACHE is None:
         man = REPO / "training" / "data" / "restraint_manifest.jsonl"
-        recs = [json.loads(x) for x in man.read_text(encoding="utf-8").splitlines() if x.strip()] if man.is_file() else []
-        sel = [r for r in recs if r.get("split") == "train" and r.get("label") == "no_restraint_visible" and not r.get("excluded")]
+        # read as the trainers read it: only a line break ends a record, and an "excluded" key counts whatever its value
+        recs = [json.loads(x) for x in man.read_text(encoding="utf-8").split("\n") if x.strip()] if man.is_file() else []
+        sel = [r for r in recs if r.get("split") == "train" and r.get("label") == "no_restraint_visible" and "excluded" not in r]
         for r in sel:  # judged as text: data/train may itself be a link
             parts = str(r["path"]).split("/")
             if parts[:2] != ["data", "train"] or len(parts) < 3 or not r.get("sha256"):

@@ -275,6 +275,21 @@ def test_manifest_background_outside_the_training_data_is_refused(R, tmp_path, m
         R.generate(1, 1, tmp_path / "o", {"real_crop_bg": 1.0}, workers=1)
 
 
+@pytest.mark.parametrize("value", ["", None, False, "no consent"])
+def test_an_excluded_picture_is_never_a_background_and_the_list_is_read_as_the_trainers_read_it(R, tmp_path, monkeypatch, value):
+    man = tmp_path / "training" / "data"
+    man.mkdir(parents=True)
+    keep = {"path": "data/train/a.jpg", "split": "train", "label": "no_restraint_visible", "sha256": "0" * 64, "author": "A\u2028B"}
+    clip = {"path": "data/train/c.jpg", "split": "test", "label": "OPEN", "group_id": "clip:day9", "author": "A\x85B"}
+    recs = [keep, {**keep, "path": "data/train/b.jpg", "excluded": value}, clip]
+    (man / "restraint_manifest.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in recs), encoding="utf-8")
+    monkeypatch.setattr(R, "REPO", tmp_path)
+    monkeypatch.setattr(R, "_REALBG_CACHE", None)
+    assert R._real_train_negatives() == [("data/train/a.jpg", "0" * 64)]
+    monkeypatch.setattr(R.IO, "MANIFESTS", man)
+    assert R.IO.eval_clips() == {"day9"}
+
+
 def test_manifest_background_must_be_the_recorded_picture(R, tmp_path, monkeypatch):
     (tmp_path / "data" / "train").mkdir(parents=True)
     (tmp_path / "data" / "train" / "a.jpg").write_bytes(jpg())
