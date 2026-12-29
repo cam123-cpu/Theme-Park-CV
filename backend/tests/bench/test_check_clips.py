@@ -142,9 +142,19 @@ def day(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "load_models", stand_ins)
     monkeypatch.setattr(C.bench, "model_report", lambda: ["  (stand-ins)"])
     monkeypatch.setattr(C.bench, "model_fingerprints", lambda: {"restraint_classifier.onnx": "aaaa"})
+    monkeypatch.setattr(C, "GOALS", tmp_path / "goals.md")
+    agree()
     for number in (1, 2, 3):
         seat_map(number, 1)
     return tmp_path
+
+
+def agree(setups="10", **goals):
+    """Write the goals page: every line is "not agreed yet", except the ones given here (Bar_up="16 of 20")."""
+    goals = {name.replace("_", " "): goal for name, goal in goals.items()}
+    assert set(goals) <= set(C.IN_ORDER)
+    C.GOALS.write_text("".join(f"- {name}: {goals.get(name, 'not agreed yet')} (a note)\n" for name in C.IN_ORDER)
+                       + f"- Setups: {setups} (a note)\n", encoding="utf-8")  # fmt: skip
 
 
 def saved(folder):
@@ -734,7 +744,7 @@ def test_the_result_holds_numbers_and_names_of_clips_only(day):
     assert C.main(["--day", "2"]) == 0
     assert [p.suffix for p in (day / "bench").iterdir()] == [".json"]
     assert set(saved(day)[0]) == {
-        "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "not_checked", "worth", "swapped",
+        "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "app", "not_checked", "worth", "swapped",
         "summary", "checks",
     }  # fmt: skip
 
@@ -745,6 +755,7 @@ def test_a_result_that_cannot_be_saved_is_still_printed(day, monkeypatch, capsys
     assert C.main(["--day", "2"]) == 0
     printed = capsys.readouterr()
     assert "Right in 4 of 4 checks" in printed.out and "Could not save the result to" in printed.err
+    assert "GOALS FOR THE DEMO" in printed.out
 
 
 def test_a_long_list_of_mistakes_is_cut_with_the_longest_first(capsys):
@@ -788,3 +799,266 @@ def test_better_phones_needs_the_larger_detector_and_then_uses_it(day, monkeypat
     (day / C.bench.LARGE_DETECTOR).write_bytes(b"x")
     assert C.main(["--day", "2", "--better-phones"]) == 0
     assert C.os.environ["CTD_DETECTOR"] == C.bench.LARGE_DETECTOR and saved(day)[0]["better_phones"] is True
+
+
+# ---------------------------------------------------------------- the goals of the demo, and the round before
+
+
+def checks(n, right=20, dangerous=0, truth="Bar up", setups=1, footage="f"):
+    """``n`` checks of 20 pictures each, as check_clip gives them. ``right`` and ``dangerous`` are pictures."""
+    return [
+        {"clip": f"day2_setup{i % setups + 1:02d}_clip{i}", "setup": i % setups + 1, "seat": LEFT, "truth": truth, "reading": "bar",
+         "looks": 20, "right": right, "answers": {"Bar up": right, "Not sure": 20 - right}, "wrong": {"Not sure": 20 - right},
+         "dangerous": {}, "dangerous_looks": dangerous, "first_dangerous_s": None, "longest_dangerous_s": 0.0, "cannot_see": {},
+         "footage": footage}
+        for i in range(n)
+    ]  # fmt: skip
+
+
+def goal_block(printed):
+    return printed.partition("GOALS FOR THE DEMO")[2]
+
+
+def row(printed, name):
+    return next(x for x in goal_block(printed).splitlines() if x.startswith(name))
+
+
+def test_two_made_up_rounds_give_met_not_yet_better_and_worse(day, monkeypatch, capsys):
+    """The whole tool, twice. The first model takes halfway for up, the second one takes up for halfway."""
+    seat_map(2, 2)
+    agree(setups="2", Bar_up="6 of 8", Bar_halfway="6 of 8")
+    for setup in (1, 2):
+        for bar in ("up", "halfway"):
+            for belt in ("off", "on"):
+                film(f"day2_setup0{setup}_bar-{bar}_belt-{belt}", (bar, belt, False), (bar, belt, False), seconds=2)
+
+    def play(fingerprint, **wrong):
+        reads = PaintReader("restraint", {**BAR_STATES, **wrong}, RestraintState, upper=True)
+        monkeypatch.setattr(C, "load_models", lambda **_: stand_ins(restraint=reads))
+        monkeypatch.setattr(C.bench, "model_fingerprints", lambda: {"restraint_classifier.onnx": fingerprint})
+        assert C.main(["--day", "2"]) == 0
+        return capsys.readouterr().out
+
+    first = play("aaaa", halfway="OPEN")
+    assert "1 MET, 1 NOT YET, 0 not decided." in first and "It never means safe" in first
+    assert row(first, "Bar up").split() == ["Bar", "up", "8", "of", "8", "6", "-", "MET"]
+    assert row(first, "Bar halfway").split() == ["Bar", "halfway", "0", "of", "8", "6", "-", "NOT", "YET"]
+    assert "No better or worse yet" in first
+    second = play("bbbb", up="PARTIAL")
+    assert row(second, "Bar up").endswith("NOT YET  worse: 0 up, 8 down")
+    assert row(second, "Bar halfway").endswith("MET      better: 8 up, 0 down")
+    assert row(second, "Belt off").endswith("same")
+    assert "Other model files: lap bar." in second and "The app has changed" not in second
+    assert "No better or worse yet" not in play("bbbb", up="PARTIAL")  # the same models again: still against the first
+
+
+@pytest.mark.parametrize(
+    ("right", "of", "dangerous", "enough_setups", "word"),
+    [
+        (16, 20, 0, True, "MET"), (15, 20, 0, True, "NOT YET"),
+        (32, 40, 0, True, "MET"), (31, 40, 0, True, "NOT YET"),
+        (19, 19, 0, True, "TOO FEW"), (40, 40, 0, False, "TOO FEW"),
+        (40, 40, 1, True, "NOT YET"), (4, 4, 1, False, "NOT YET"),
+    ],
+)  # fmt: skip
+def test_a_verdict_needs_the_share_enough_checks_enough_setups_and_no_danger(right, of, dangerous, enough_setups, word):
+    t = {"right_checks": right, "checks": of, "dangerous_checks": dangerous}
+    assert C.verdict(t, (16, 20), enough_setups) == word
+    assert C.verdict(t, None, enough_setups) == "no goal"
+
+
+@pytest.mark.parametrize(
+    ("up", "down", "word"),
+    [(5, 0, "better"), (4, 0, "unclear"), (6, 1, "unclear"), (7, 1, "better"),
+     (0, 5, "worse"), (0, 4, "unclear"), (1, 6, "unclear"), (1, 7, "worse"), (0, 0, "same")],
+)  # fmt: skip
+def test_a_small_change_is_not_called_better_or_worse(up, down, word):
+    """Two equally good models differ in a few checks by luck, and Cam must not train again because of that."""
+    then, now = checks(20), checks(20)
+    for i in range(up):
+        then[i]["right"] = 0
+    for i in range(up, up + down):
+        now[i]["right"] = 0
+    assert C.since(then, now).split(":")[0] == word
+
+
+def test_a_new_dangerous_mistake_is_never_better():
+    wrong, right = {"right": 0}, {"right": 20}
+    then = [{**r, **wrong} for r in checks(13)]
+    now = [{**r, **right} for r in checks(12)] + [{**checks(13)[12], **wrong, "dangerous_looks": 1}]
+    assert C.since(then, now) == "worse: 12 up, 1 down, +1 dangerous"
+    # It stops being dangerous only because it says "Not sure" everywhere
+    assert C.since(checks(10, 19, 1), checks(10, 5)) == "mixed: 0 up, 10 down, -10 dangerous"
+    assert C.since(checks(12, 19, 1), checks(12, 19)) == "better: 12 up, 0 down, -12 dangerous"
+    one, other = checks(2, 19), checks(2, 19)
+    one[0]["dangerous_looks"] = other[1]["dangerous_looks"] = 1
+    assert C.since(one, other).startswith("unclear")
+
+
+def test_a_big_step_below_the_line_counts_too():
+    """10% to 75% of the pictures: no check is right yet, but the model has learned a lot."""
+    assert C.since(checks(40, 2), checks(40, 15)) == "better: 40 up, 0 down"
+
+
+def test_a_line_without_a_model_says_so_even_when_somebody_walks_past():
+    empty = checks(4, 0)
+    for r in empty:
+        r["answers"] = {C.NO_MODEL: 17, R.CANNOT_SEE: 3}
+    assert C.summary(empty)[0]["nothing_to_check"] == C.NO_MODEL
+    assert C.since(empty, checks(4)) == "-"
+    empty[0]["answers"] = {C.NO_MODEL: 1, "Bar up": 19}  # a model did read here
+    assert C.summary(empty)[0]["nothing_to_check"] is None
+
+
+def round_file(folder, stamp, rows, models="old", number=2, **other):
+    folder = folder / "bench"
+    folder.mkdir(exist_ok=True)
+    note = {"models": models and {"belt_classifier.onnx": models}, "better_phones": False, "app": "app1", "checks": rows, **other}
+    (folder / f"clip_check_day{number}_{stamp}.json").write_text(json.dumps(note), encoding="utf-8")
+
+
+def before(rows, models="new", better_phones=False):
+    return C.round_before(rows, {"belt_classifier.onnx": models}, better_phones)
+
+
+def test_which_round_is_the_one_before(day):
+    rows = checks(20)
+    assert before(rows) is None
+    round_file(day, "20270101_100000", rows, "older")
+    round_file(day, "20270102_100000", rows[:10], "old")  # one round in two parts
+    round_file(day, "20270102_110000", rows[10:], "old", app="app2")
+    round_file(day, "20270103_100000", rows[:2], "quick look")
+    round_file(day, "20270104_100000", rows, "large detector", better_phones=True)
+    round_file(day, "20270105_100000", rows, None)
+    round_file(day, "20270106_100000", rows, "final", number=3)
+    round_file(day, "20270107_100000", rows, "new")  # the models of now
+    found = before(rows)
+    assert found["models"] == {"belt_classifier.onnx": "old"} and len(found["checks"]) == 20
+    assert found["time"] == "20270102_110000" and found["apps"] == {"app1", "app2"}
+    assert before(rows, better_phones=True)["models"] == {"belt_classifier.onnx": "large detector"}
+
+
+def test_damaged_results_and_other_footage_are_left_out(day):
+    rows = checks(20)
+    round_file(day, "20270101_100000", rows)
+    round_file(day, "20270102_100000", checks(20, footage="filmed again"), "other footage")
+    for i, text in enumerate(("", '{"models": ', "[]", "{}", '{"models": {"a": "b"}, "better_phones": false, "checks": [1]}')):
+        (day / "bench" / f"clip_check_day2_2027020{i + 1}_100000.json").write_text(text, encoding="utf-8")
+    assert before(rows)["time"] == "20270101_100000"
+
+
+def test_a_clip_filmed_again_or_seats_drawn_again_are_another_check(day):
+    def footage():
+        assert C.main(["--day", "2"]) == 0
+        return {r["footage"] for r in saved(day)[-1]["checks"]}
+
+    name = "day2_setup01_no-phone"
+    film(name, ("down", "on", False), ("down", "on", False), seconds=2)
+    first = footage()
+    assert first == footage() and len(first) == 1
+    seat_map(2, 1, note="drawn again")
+    seats = json.loads(C.film_day.seats_path(2, 1).read_text(encoding="utf-8"))
+    seats["seats"][LEFT][0] = [42, 40]
+    C.film_day.seats_path(2, 1).write_text(json.dumps(seats), encoding="utf-8")
+    other_seats = footage()
+    film(name, ("up", "on", False), ("down", "on", False), seconds=2)
+    assert len({*first, *other_seats, *footage()}) == 3
+
+
+@pytest.mark.parametrize("app", ["app1", "app2"])
+def test_a_change_of_the_app_is_said(day, app):
+    rows = checks(20)
+    round_file(day, "20270101_100000", rows)
+    said = C.against_goals(rows, C.summary(rows), *C.read_goals(), before(rows), app, {"belt_classifier.onnx": "new"})
+    assert ("The app has changed since then too" in said) == (app == "app2")
+
+
+def test_all_met_still_says_it_is_not_about_safety_and_fits_in_a_chat(day):
+    agree(**{name.replace(" ", "_"): "16 of 20" for name in C.IN_ORDER})
+    rows = [r for name in C.IN_ORDER for r in checks(200, truth=name, setups=10)]
+    round_file(day, "20270101_100000", [{**r, "right": 0, "dangerous_looks": 1} for r in rows])
+    said = C.against_goals(rows, C.summary(rows), *C.read_goals(), before(rows), "app2", {"belt_classifier.onnx": "new"})
+    assert "11 MET, 0 NOT YET, 0 not decided." in said and "It never means safe." in said
+    assert max(map(len, said.splitlines())) <= 100
+
+
+def test_a_part_of_the_day_is_too_few_and_no_goal_gives_no_verdict(day):
+    rows = checks(63, setups=9)
+    agree(Bar_up="16 of 20")
+    said = C.against_goals(rows, C.summary(rows), *C.read_goals(), None, "app1", {})
+    assert row(said, "Bar up").endswith("TOO FEW") and "10 setups (here: 9)" in said
+    agree()
+    said = C.against_goals(rows, C.summary(rows), *C.read_goals(), None, "app1", {})
+    assert "Nobody has agreed on a goal yet" in said and "Bar up" not in said
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "says"),
+    [
+        ("- Belt off:", "- Belt of:", ['is not one of our lines', '"Belt off" is missing']),
+        ("- Belt off: not agreed yet", "- Belt on: 8 of 10\n- Belt off: not agreed yet", ['"Belt on" is there twice']),
+        ("- Bar up: not agreed yet", "- Bar up: 28 of 20", ['Bar up: "28 of 20" is not a goal']),
+        ("- Bar up: not agreed yet", "- Bar up: 0 of 20", ['Bar up: "0 of 20" is not a goal']),
+        ("- Bar up: not agreed yet", "- Bar up: 80%", ['Bar up: "80%" is not a goal']),
+        ("- Bar up: not agreed yet", "- Bar up:", ['Bar up: "" is not a goal']),
+        ("- Setups: 10", "- Setups: 0", ['Setups: "0" is not a whole number']),
+        (None, None, ["DEMO_GOALS.md"]),
+    ],
+)
+def test_a_mistake_in_the_goals_stops_before_the_long_check_but_never_the_final_test(day, monkeypatch, capsys, old, new, says):
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
+    film("day3_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
+    if old:
+        text = C.GOALS.read_text(encoding="utf-8")
+        assert old in text
+        C.GOALS.write_text(text.replace(old, new), encoding="utf-8")
+    else:
+        C.GOALS.unlink()
+    assert C.main(["--day", "3"]) == 0
+    printed = capsys.readouterr().out
+    assert "Right in 4 of 4 checks" in printed and "GOALS FOR THE DEMO" not in printed and "Compared with" not in printed
+    monkeypatch.setattr(C, "load_models", lambda **_: pytest.fail("the long part began"))
+    assert C.main(["--day", "2"]) == 1
+    printed = capsys.readouterr().err
+    assert "Nothing was checked yet" in printed and all(x in printed for x in says), printed
+
+
+def test_goals_typed_on_any_computer_are_read(day):
+    agree(Bar_up="16 of 20")
+    text = C.GOALS.read_text(encoding="utf-8")
+    typed = text.replace("- Bar up: 16 of 20 (a note)", "-  Bar up :16 of 20  ").replace("\n", "\r\n")
+    C.GOALS.write_bytes(b"\xef\xbb\xbf" + typed.encode())
+    goals, setups = C.read_goals()
+    assert goals["Bar up"] == (16, 20) and goals["Belt on"] is None and setups == 10
+
+
+def test_the_goals_page_of_the_project_can_be_read_and_reached():
+    """docs/DEMO_GOALS.md itself: no typo, no goal that a whole filming day can never reach, and its counts are true."""
+    page = REPO / "docs" / "DEMO_GOALS.md"
+    assert page == C.GOALS
+    goals, setups = C.read_goals()
+    assert 5 <= setups <= 10
+    whole_day = dict.fromkeys(C.IN_ORDER, 0)
+    for setup in range(1, 11):  # docs/FILMING.md: seat 1 is empty in setup 06, seat 2 in setup 07
+        for shot in C.film_day.SHOTS:
+            clip = C.film_day.CLIP.fullmatch(f"day2_setup{setup:02d}_{shot}")
+            for seat in C.truths(clip, {6: 1, 7: 2}.get(setup)):
+                for t in seat:
+                    whole_day[t.words] += 1
+    text = page.read_text(encoding="utf-8")
+    for name, n in whole_day.items():
+        assert f"(a whole day has {n} checks)" in next(x for x in text.splitlines() if x.startswith(f"- {name}:"))
+        assert goals[name] is None or goals[name][1] < n, f"{name}: a whole day has only {n} checks"
+
+
+def test_the_goals_come_after_the_result_is_on_disk(day, monkeypatch, capsys):
+    film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
+
+    def broken(*_):
+        raise RuntimeError("a bug in the new part")
+
+    with monkeypatch.context() as m:
+        m.setattr(C, "against_goals", broken)
+        with pytest.raises(RuntimeError):
+            C.main(["--day", "2"])
+    assert len(saved(day)) == 1
