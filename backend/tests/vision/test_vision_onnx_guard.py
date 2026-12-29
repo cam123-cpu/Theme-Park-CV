@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import struct
+import tracemalloc
 
 import pytest
 
@@ -369,6 +370,10 @@ HOSTILE = {
     "no value": _ld(14, _s(1, CLASS_NAMES_KEY)), "a number as value": _ld(14, _s(1, CLASS_NAMES_KEY) + _vi(2, 7)),
     "two values": _ld(14, _s(1, CLASS_NAMES_KEY) + _s(2, "EVIL") + _s(2, GOOD_NAMES)),
     "two keys": _ld(14, _s(1, CLASS_NAMES_KEY) + _s(1, "other") + _s(2, GOOD_NAMES)), "cut off": _ld(14, _s(1, CLASS_NAMES_KEY) + b"\x12\x7fEVIL"),
+    "a million empty values": _ld(14, _s(1, CLASS_NAMES_KEY) + b"\x12\x00" * 1_000_000),
+    "a million empty values under another key": _ld(14, _s(1, "EVIL") + b"\x12\x00" * 1_000_000),
+    "a million empty keys, ours last": _ld(14, b"\x0a\x00" * 1_000_000 + _s(1, CLASS_NAMES_KEY) + _s(2, GOOD_NAMES)),
+    "a million numbers": _ld(14, _s(1, "EVIL") + b"\x18\x00" * 1_000_000), "very many entries": _named("EVIL", "x") * 100_000,
 }
 
 
@@ -387,6 +392,24 @@ def test_hostile_class_names_are_refused_and_never_shown(tmp_path, case, caplog)
     assert str(e.value).isascii() and isinstance(clf, B.PlaceholderBeltClassifier) and d["belt_model"] == "none"
     for text in (str(e.value), d["belt_model_error"], caplog.text):
         assert "EVIL" not in text and "\x1b" not in text and "\0" not in text and len(text) < 1000
+
+
+@pytest.mark.parametrize("case", HOSTILE)
+def test_reading_class_names_needs_next_to_no_memory(case):
+    """An 8 MB file with four million empty fields took 1 GB and 7 seconds: too much for a station with little memory left."""
+    data = _model() + HOSTILE[case]
+    tracemalloc.start()
+    try:
+        with pytest.raises(OnnxRejected):
+            class_order(data, BELT)
+        assert tracemalloc.get_traced_memory()[1] < 100_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_ordinary_metadata_is_no_problem():
+    data = _model() + b"".join(_named("x" * 5000, f"key{i}") for i in range(30)) + _named(GOOD_NAMES)
+    assert class_order(data, BELT) == ORDER_CONFIRMED
 
 
 def _constant(scores, extra=b""):

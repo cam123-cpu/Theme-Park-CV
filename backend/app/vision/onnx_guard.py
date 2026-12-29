@@ -220,6 +220,7 @@ def check_classifier_ops(data: bytes) -> None:
 
 #: Where export_onnx (training/train/common.py) writes the names of a model's scores, in order: "UNBUCKLED,BUCKLED,NOT_VISIBLE".
 CLASS_NAMES_KEY = "ctd_class_names"
+_MAX_METADATA, _MAX_ENTRY_FIELDS = 100, 8  # a normal entry has 2 fields, a key and a value; our models have 1 entry
 ORDER_CONFIRMED = "confirmed"
 ORDER_NOT_CONFIRMED = "class order not confirmed"  # the file does not say it, like every model from before 2026-12-29
 
@@ -229,12 +230,22 @@ def class_order(data: bytes, *accepted: tuple[str, ...]) -> str:
     none, OnnxRejected when it says anything else: every score would then be read as another class.
 
     Whoever made the file wrote this text. So it is only compared, byte for byte, and never shown or logged, except when it
-    consists of nothing but our own names. Read from the bytes and not from onnxruntime, whose map hides a key that is there twice."""
-    found = []
+    consists of nothing but our own names. Read from the bytes and not from onnxruntime, whose map hides a key that is there twice.
+    A file with far more metadata than any real model has is refused instead of read: millions of empty fields in a small file
+    would fill the memory of the station."""
+    found, entries = [], 0
     for f, wt, entry in _fields(memoryview(data)):
         if f != _MODEL_METADATA or wt != 2:
             continue
-        parts = [(ef, ev) for ef, ewt, ev in _fields(entry) if ewt == 2 and ef in (_ENTRY_KEY, _ENTRY_VALUE)]
+        entries += 1
+        if entries > _MAX_METADATA:
+            raise OnnxRejected("the model file has too many metadata entries")
+        parts = []
+        for n, (ef, ewt, ev) in enumerate(_fields(entry)):
+            if n == _MAX_ENTRY_FIELDS:
+                raise OnnxRejected("a metadata entry in the model file has too many fields")
+            if ewt == 2 and ef in (_ENTRY_KEY, _ENTRY_VALUE):
+                parts.append((ef, ev))
         if any(ef == _ENTRY_KEY and ev == CLASS_NAMES_KEY.encode() for ef, ev in parts):
             if sorted(ef for ef, _ in parts) != [_ENTRY_KEY, _ENTRY_VALUE]:
                 raise OnnxRejected("the class names in the model file are damaged")
