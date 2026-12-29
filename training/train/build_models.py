@@ -5,9 +5,9 @@
 
 A full rebuild stops if data/runs already holds a run of the same name: the trainers never overwrite one.
 
-Steps (recipe: training/train/recipe.json, the exact stages that produced the shipped models):
-  1. synthetic restraint datasets (training/synth/restraint_synth.py, fixed seeds / conditions)
-     [background patches need training/synth/bg_patches.py run once with the backend venv]
+Steps (recipe: training/train/recipe.json, the stages that produced the shipped models, now without photo textures):
+  1. synthetic restraint datasets (as train_all.py --draw: only those that are not there, and it stops at one that was
+     drawn with other settings than the recipe, such as the sets the shipped models were trained on)
   2. restraint training stages (train_restraint.py; later stages initialise from earlier ones)
   3. phone training (train_phone.py)
   4. copy the final ONNX files to models/ (gitignored), write <model>.parity.npz (torch reference
@@ -34,6 +34,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 import torch  # noqa: E402
+from train import draw as W  # noqa: E402
 
 PY = sys.executable
 RECIPE = C.REPO / "training" / "train" / "recipe.json"
@@ -66,10 +67,7 @@ def main() -> None:
     a = ap.parse_args()
     recipe = json.loads(RECIPE.read_text(encoding="utf-8"))
     if not a.promote_only:
-        for s in recipe["synth"]:
-            if not (C.REPO / s["out"] / "labels.jsonl").is_file():
-                run("training/synth/restraint_synth.py", "--n", str(s["n"]), "--seed", str(s["seed"]), "--out", s["out"],
-                    "--conditions", json.dumps(s.get("conditions", {})))
+        W.draw(C, recipe, ["restraint"])  # stops when a set that is there was drawn with other settings
         for st in recipe["restraint_stages"]:
             run("training/train/train_restraint.py", *st["args"])
         run("training/train/train_phone.py", *recipe["phone"]["args"])
