@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
-from test_models_belt_trainer import _torch_python
 from test_models_training_data_safety import (  # noqa: F401 (common is a fixture)
     _load,
     _png,
@@ -717,7 +717,28 @@ def test_smoke_does_not_say_all_ran_when_a_task_was_skipped(ta, repo, fakes, tmp
     s.require_all_ran(repo)
 
 
-def test_missing_torch_is_explained(tmp_path):
-    r = subprocess.run([sys.executable, str(TRAINING / "train" / "train_all.py"), "--check-only"], capture_output=True, text=True)
-    if _torch_python() != sys.executable:
-        assert r.returncode == 1 and "Run this with the training Python" in r.stderr
+def test_missing_torch_is_explained():
+    """Also when the Python of these tests has torch: a None in sys.modules makes the import fail as if it were not there."""
+    code = "import runpy, sys; sys.modules['torch'] = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    r = subprocess.run([sys.executable, "-c", code, str(TRAINING / "train" / "train_all.py"), "--check-only"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1 and "Run this with the training Python" in r.stderr and "Traceback" not in r.stderr
+
+
+# ------------------------------------------------------------------ the learning curve
+
+
+def test_a_val_result_never_stands_in_the_real_test_panels(monkeypatch):
+    plt = types.ModuleType("matplotlib.pyplot")
+    mpl = types.ModuleType("matplotlib")
+    mpl.use, mpl.pyplot = lambda name: None, plt
+    monkeypatch.setitem(sys.modules, "matplotlib", mpl)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", plt)
+    p = _load("ctd_plot_history_under_test", TRAINING / "eval" / "plot_history.py")
+
+    def rec(name, n, **kw):
+        return {"kind": "eval", "task": "restraint", "name": name, "round": n} | kw
+
+    old, new = rec("r2", 2, test_acc=0.8), rec("r1", 1, test_acc=0.7, split="test")  # old: written before there was a split
+    recs = [old, new, rec("r2", 2, split="val"), rec("r1", 1, split="val"), rec("r3", 3, split="val"), rec("final", 0, split="test")]
+    assert p.latest_tests(recs) == [new, old]
