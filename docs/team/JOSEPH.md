@@ -117,8 +117,8 @@ clips with the same `seats.json`, as long as nobody moved the camera. If it prin
 or has too plain a wall or seat: fix that, delete the clip and film it again. Never put a person's name in the clip name.
 
 ### Filming a whole day
-This walks you through the 9 clips of one setup from the filming guide (`docs/FILMING.md`), then 2 more in which a jacket or
-bag hides the belt. It tells you what to do, and you can film a clip again or stop and carry on later:
+This walks you through the 11 clips of one setup from the filming guide (`docs/FILMING.md`). In the last 2, a jacket or bag
+hides the belt. It tells you what to do, and you can film a clip again or stop and carry on later:
 ```bash
 .venv/bin/python scripts/film_day.py film --day 1 --setup 1
 ```

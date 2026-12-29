@@ -24,20 +24,17 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 5. The filming guide | Done (31) |
 | 6. A full practice run | Half done. Joseph's Claude went from drawn clips to import, undo and zip. **You:** do it once with your real 1-minute clip and only the guide |
 | 7. Handing images to Cam | Done (32) |
-| 13. Close the gaps a review found | **Your next task, and nearly done.** It is on your branch `ryan/task-13-review-gaps`, not in `main`. See below |
-| 15. Open points from the reviews | After the pull request for task 13. 16 points in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md). Part A before filming day 1 |
-| 16. What is still missing after a filming day | After tasks 13 and 15. Before filming day 1 if there is time, else before day 2 |
-| 8, 9 and 11. The three filming days | After the mock seat, task 13 and part A of task 15 |
+| 13. Close the gaps a review found | Done (93), all 11 points |
+| 15. Open points from the reviews | **Your next task.** 16 points in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md). Part A before filming day 1 |
+| 16. What is still missing after a filming day | After task 15. Before filming day 1 if there is time, else before day 2 |
+| 8, 9 and 11. The three filming days | After the mock seat and part A of task 15 |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
 | 12. Pick with Joseph | After the demo |
 
-**Task 13: do not start it again.** A review found 10 of its 11 points done on your branch. Point 5 (undo) works, with gaps.
-1. Open a pull request to `main` for `ryan/task-13-review-gaps`, with the real test output.
-2. Then, in a second one and before filming day 1, fix the three gaps about people who take back their consent. They are
-   part A of [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md).
+**Next: part A of task 15.** It closes three gaps about people who take back their consent, and it must be merged before filming
+day 1. It is in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md).
 
-You do not need your branches `ryan/same-video-twice` and `ryan/covered-belt-clips` any more (both are inside the task 13
-branch), nor `ryan/task-10-label-check` (an older version of the same check).
+You do not need your branches `ryan/same-video-twice` and `ryan/covered-belt-clips` any more (both came in with task 13), nor `ryan/task-10-label-check` (an older version of the same check).
 
 **Already built by Joseph, so please do not build it:** `scripts/film_day.py` guides a whole filming day, names the clips,
 checks each clip (hands found, picture not frozen) and imports the day with one command. Git already ignores zip files.
@@ -204,7 +201,7 @@ Ready needs train, val and test days. The test day needs at least 200 confirmed 
 
 **Done when:** a test zips, unzips into an empty folder, and finds every image.
 
-### Task 13. Close the gaps a review found (new on 2026-12-26; do this before filming day 1)
+### Task 13. Close the gaps a review found (done, pull request 93)
 **Why:** as it is now, our filming would give few or no phone pictures, and the belt model could never pass its safety gate.
 **What to do:** small pull requests, titled "Task 13, point 7: ..." and so on. Start with point 7, the consent form. The task is
 done when all eleven points are merged.
