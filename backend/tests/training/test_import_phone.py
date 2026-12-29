@@ -82,7 +82,7 @@ def clip(tmp_path):
     w = cv2.VideoWriter(str(p), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
     for i in range(40):
         frame = np.zeros((720, 1280, 3), np.uint8)
-        frame[:, :550], frame[:, 550:] = (255, 0, 0), (0, 0, 255)
+        frame[:, :550], frame[:, 550:] = (255 - i, 0, 0), (0, 0, 255 - i)  # no two frames alike
         if 20 <= i < 30:
             frame[680:] = 255
         w.write(frame)
@@ -253,3 +253,36 @@ def test_redrawn_seats_refused_once_a_wrist_picture_is_labelled(imp, clip, camer
     with pytest.raises(SystemExit, match="drawn differently"):
         run(imp, clip, moved)
     assert imp.C.read_manifest("phone")[0]["label"] == "phone"
+
+
+def test_a_rider_whose_legs_hang_below_the_seat_gets_a_wrist_crop(imp, clip, camera, monkeypatch, capsys):
+    """We draw the seat around the chair. The live app looks at the middle of the person, so the import must too."""
+    monkeypatch.setitem(RIDERS, "S1", (100.0, 60.0, 350.0, 500.0))  # feet at 500, the seat ends at 375
+    recs = run(imp, clip, camera, end=0.5)
+    assert {r["seat_id"] for r in recs["phone"]} == {"S1", "S2"}
+    assert "NO PHONE" not in capsys.readouterr().out
+    # a ride config camera without `seated_point: body` keeps the live app's other rule: the feet
+    feet = run(imp, clip, camera.model_copy(update={"seated_point": "feet"}), start=1.0, end=1.5)
+    assert {r["seat_id"] for r in feet["phone"]} == {"S2"}
+
+
+def test_someone_standing_in_front_of_the_seat_is_not_its_rider(imp, clip, camera, monkeypatch):
+    monkeypatch.setitem(RIDERS, "S1", (100.0, 300.0, 350.0, 539.0))  # middle at 419, below the seat
+    assert {r["seat_id"] for r in run(imp, clip, camera, end=0.5)["phone"]} == {"S2"}
+
+
+def test_people_the_live_app_would_not_track_are_ignored(imp, clip, camera):
+    from app.vision.detectors import Detection
+
+    class Faint(FakeDetector):
+        def detect(self, frame):
+            return [Detection("person", 0, 0.2, RIDERS["S1"])]
+
+    assert run(imp, clip, camera, detector=Faint(), end=0.5)["phone"] == []
+
+
+def test_warns_when_people_were_seen_but_no_phone_picture_was_cut(imp, clip, camera, capsys):
+    run(imp, clip, camera, pose=FakePose(wrist_conf=0.3))
+    assert "WARNING: NO PHONE (WRIST) CROPS, although people were seen" in capsys.readouterr().out
+    run(imp, clip, camera, detector=FakeDetector(seats=()))  # an empty car is no mistake
+    assert "WARNING" not in capsys.readouterr().out
