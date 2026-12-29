@@ -38,6 +38,7 @@ from eval_restraint import (  # noqa: E402
     SOURCES,
     evidence,
     keep_earlier_report,
+    read_gate,
     require_gate_data,
     say_verdict,
     write_gate,
@@ -186,6 +187,8 @@ def main() -> None:
                          "prove nothing about real belts")
     if a.synth and a.split == "test":
         raise SystemExit("--synth scores a synthetic folder: leave out --split test")
+    if a.write_gate:
+        read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
     real = C.load_real("belt", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),

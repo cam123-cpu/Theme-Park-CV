@@ -26,6 +26,7 @@ from eval_restraint import (  # noqa: E402
     SOURCES,
     evidence,
     keep_earlier_report,
+    read_gate,
     report_run_name,
     require_gate_data,
     say_verdict,
@@ -67,6 +68,8 @@ def main() -> None:
     a = ap.parse_args()
     if a.write_gate and a.split != "test":
         raise SystemExit("--write-gate needs --split test: val chose the threshold")
+    if a.write_gate:
+        read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
     real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
