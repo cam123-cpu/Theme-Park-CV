@@ -6,7 +6,8 @@
 
 Every model is scored by the same code on the same crops, so rows are comparable even when the
 trainers' own selection scores were computed on an older, smaller val split. ``load_val`` asks for
-the val split only, so no test picture is opened, and it stops when a listed val picture is missing.
+the val split only, so no test picture is opened, and it stops when a listed val picture is missing
+(a public one is left out and counted, as in the other scripts).
 
 ``--base <name>`` (restraint) compares with an earlier val report. A run that calls more OPEN or PARTIAL
 crops secure than the base is "not eligible", whatever its score: the score hardly sees OPEN crops.
@@ -118,7 +119,7 @@ def versus_base(rep: dict, base: dict) -> dict:
 
 def load_val(C, task: str) -> tuple[list, dict]:
     """The val crops and what they were read from. Only the val split is opened; a missing picture stops, because
-    the missing ones could be exactly the open bars."""
+    the missing ones could be exactly the open bars. Public ones that may be left out are counted in the report."""
     stats: dict = {}
     val = C.load_real(task, splits=("val",), stats=stats)["val"]
     n = stats["val"]
@@ -157,10 +158,10 @@ def main(argv: list[str] | None = None) -> dict:
 
         rep["real_val"] = phone_val_block(y, onnx_p(net, val), np.array([is_wrist_style(s.crop) for s in val]))
     else:
-        from eval_restraint import choose_threshold, onnx_probs
+        from eval_restraint import absent, choose_threshold, onnx_probs
 
         p = onnx_probs(net, val)
-        thr, why = choose_threshold(y, p)
+        thr, why = choose_threshold(y, p, absent(stats["val"]))
         rep["real_val"] = restraint_val_block(y, p, groups=groups)
         rep["val_threshold"], rep["val_threshold_rule"] = thr, why
         sets = [(d, C.load_synth([d if d.is_absolute() else C.REPO / d])[1]) for d in a.synth]

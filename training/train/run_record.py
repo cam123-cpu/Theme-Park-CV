@@ -1,4 +1,4 @@
-"""What a model was trained on, as far as the summary.json of its run can tell (stdlib only).
+"""What a model was trained on, as far as the summary.json of its run can tell (no torch).
 
 "Not known" is never read as "not trained on it": every doubt gives None, and the caller has to say so.
 """
@@ -9,8 +9,11 @@ import hashlib
 import json
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from train import data_checks as D
-from train.safe_io import UnsafeData, json_records
+from train.safe_io import UnsafeData, json_records, picture_size, read_verified
 
 FRESH = ("imagenet", "random")  # "init" of a run that did not start from another model of ours
 SEEN = "seen.json"  # in the run's private folder, never in history.jsonl: it holds the ids of the pictures
@@ -158,13 +161,40 @@ def warn_unknown(why: list[str]) -> None:
               + "".join(f"  - {w}\n" for w in why) + "  Draw the set again with training/synth/ of today (a new folder), and train on that.\n", flush=True)
 
 
+def picture_pixels(real: dict[str, list], earlier: dict | None, went_on: bool, drawn: dict | None = None) -> dict | None:
+    """{train, val: hashes of the decoded pictures}, so that a copy with another file hash is still found when the picture
+    itself is gone. None when one cannot be read, when a whole picture inside a drawn set (``drawn``) is not among them, or when the
+    earlier model has no such list."""
+    out = {}
+    try:
+        if drawn is not None and not set(drawn["sha256"]) <= {s.sha256.lower() for s in real["train"]}:
+            raise UnsafeData("a picture inside a drawn set is not among the train pictures")
+        for split in ("train", "val"):
+            out[split] = set()
+            for s in real[split]:
+                data = read_verified(Path(s.path), s.sha256)
+                picture_size(data)
+                img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)  # as common.read_image
+                if img is None:
+                    raise UnsafeData("unreadable")
+                out[split].add(D.pixels_sha256(img))
+        if went_on:
+            for split in out:
+                out[split] |= set(earlier["pixels"][split])
+    except (OSError, UnsafeData, KeyError, TypeError) as e:
+        print(f"WARNING: {SEEN} has no list of decoded pictures ({type(e).__name__}); --write-gate refuses this model when one of its "
+              "train pictures is gone", flush=True)
+        return None
+    return {k: sorted(v) for k, v in out.items()}
+
+
 def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: Path | None = None, drawn: dict | None = None) -> None:
     """Writes down every real picture this model has seen, together with those inside its drawn sets (``drawn``, from
     ``drawn_sources``) and those of the model it went on from (--init). "known" is false when one of these cannot be
     told; then nobody can say what this model has learned."""
     seen = D.used_pictures({"samples": real})
     trained = D.used_pictures({"samples": {"train": real["train"], "val": []}})
-    known, why = True, []
+    known, why, earlier = True, [], None
     if drawn is not None:
         known, why = drawn["known"], list(drawn["why"])
         for k in KEYS:
@@ -179,7 +209,8 @@ def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: P
             seen[k] = sorted({*seen[k], *earlier[k]})
             trained[k] = sorted({*trained[k], *earlier["trained"][k]})
     record = {"known": known, "why": why, "onnx_sha256": _sha256(onnx), "checkpoint_sha256": _sha256(out / "best.pt"),
-              **seen, "trained": {k: trained[k] for k in KEYS}}
+              **seen, "trained": {k: trained[k] for k in KEYS},
+              "pixels": picture_pixels(real, earlier, init is not None, drawn)}
     (out / SEEN).write_text(json.dumps(record, indent=1), encoding="utf-8")
 
 
