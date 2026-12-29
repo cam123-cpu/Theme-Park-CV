@@ -27,11 +27,16 @@ crops from another seed and harder settings (30 UNBUCKLED, 36 BUCKLED, 934 NOT_V
 could make the mistake. The raw scores show the real picture: about a third of the drawn unbuckled belts look buckled
 to the model. More epochs did not help; it memorised the few belt crops. It needs real pictures, not longer training.
 
+Both reports (`training/eval/reports/belt_t3_b1_synth.json` and `belt_t3_b2_synth.json`) were made again on 2026-12-29 with today's
+`eval_belt.py`, from the same two model files and the same 1,000 drawn crops. Every number is the same as in the first ones, which are
+in the git history (commit `3d9d5ed`); the new ones also hold the counts that the results table needs.
+
 ## Test and gate
 `training/eval/eval_belt.py` prints false buckled first (an UNBUCKLED belt the app would call BUCKLED), as a count, with
 the highest rate that still fits it (exact one-sided 95 % limit) and per filming day. It uses val unless told
 `--split test`; `--write-gate` needs test. The threshold is chosen on val: at least 0.90, or 0.95 without human-labelled
-UNBUCKLED val crops. If no threshold works on val, the gate entry gets none and the app refuses it.
+UNBUCKLED val crops. If no threshold works on val, or real val has no UNBUCKLED picture at all, the gate entry gets none
+and the app refuses it. The app also refuses an entry without `seen_sha256`.
 * Only `human` labels count for the gate. Repeated pictures (also a training picture saved again), missing files, a
   filming day in two splits ("day1" and "Day1" are one day) and a record without its hash or `group_id` stop it.
 * The entry also gets no threshold when the test has no human-labelled hidden belts, when more than 0.5 % of those are
@@ -44,6 +49,20 @@ UNBUCKLED val crops. If no threshold works on val, the gate entry gets none and 
   crops without a mistake, and more if they come from only a few days, because frames of one day look alike.
 * `gate.json` is trusted input: nothing signs it, so only code review protects it. The app also needs the file's
   SHA-256 pinned in `model_table.LOCAL_MODELS`; no belt model is pinned.
+* To check an entry, run `eval_belt.py --split test --write-gate` again and compare `manifest_sha256`, `model_sha256`, `seen_sha256` and
+  `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
+  pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub.
+
+**`--write-gate` stops without an entry when**
+* no `seen.json` belongs to exactly this model file, or it does not say everything the model has seen: made by older code, no list of the
+  decoded pictures, a drawn set that does not name the photos inside it, or a start (`--init`) from a model without a list;
+* a test picture, or another one of its filming day or photo, was a train or val picture of this model or lay inside its drawn sets;
+* the val pictures or their labels are not the ones the model was made with, or it was trained on one of them;
+* a val or test picture is a copy of another one, also when it was saved again (the decoded pictures are compared);
+* one of our own listed pictures is missing (also a train picture), or a public val or test picture that a person confirmed;
+* `gate.json` is damaged;
+* a val or test crop is so small that the app would not even look at it;
+* the model file names its classes in another order than the app, or its list of names is damaged.
 
 ## Limits of the synthetic crops
 * **Side views prove nothing.** A side view is never BUCKLED (the latch cannot be checked), and in practice almost

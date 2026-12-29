@@ -2,7 +2,7 @@
  "task": "belt",
  "name": "t3_b2",
  "round": 0,
- "time": "2026-12-24T15:19:34",
+ "time": "2026-12-29T04:05:36",
  "model": "data/runs/t3_b2/belt_classifier.onnx",
  "model_sha256": "e38702df43dab8b40625e8ca302b17f163453470cbb68bcf0e02f35f5d558adb",
  "data": {
@@ -13,6 +13,8 @@
   }
  },
  "split": "SYNTHETIC crops of t2_b2 (not real accuracy)",
+ "synth_labels_sha256": "345d6af88aa239a06338435563de8191f27e8bd29c3258361541f7ee4419dabb",
+ "trained_on_this_folder": false,
  "threshold": 0.95,
  "threshold_rule": "at least 0.95 (real val has no human-labelled UNBUCKLED crops)",
  "threshold_works": true,
@@ -52,6 +54,54 @@
    "groups_with_any": 0,
    "n_groups": 36,
    "groups_upper95": 0.07984650951989443
+  },
+  "danger": {
+   "UNBUCKLED": {
+    "best_guess": {
+     "k": 9,
+     "n": 30,
+     "upper95": 0.4650727065703096,
+     "groups_with_any": 9,
+     "n_groups": 30,
+     "groups_upper95": 0.4650727065703096
+    },
+    "at_limit": {
+     "k": 0,
+     "n": 30,
+     "upper95": 0.09503385285530415,
+     "groups_with_any": 0,
+     "n_groups": 30,
+     "groups_upper95": 0.09503385285530415
+    }
+   },
+   "NOT_VISIBLE": {
+    "best_guess": {
+     "k": 214,
+     "n": 934,
+     "upper95": 0.25289577971911015,
+     "groups_with_any": 214,
+     "n_groups": 934,
+     "groups_upper95": 0.25289577971911015
+    },
+    "at_limit": {
+     "k": 0,
+     "n": 934,
+     "upper95": 0.0032022838510678666,
+     "groups_with_any": 0,
+     "n_groups": 934,
+     "groups_upper95": 0.0032022838510678666
+    }
+   }
+  },
+  "accepted": {
+   "BUCKLED": {
+    "k": 0,
+    "n": 36,
+    "upper95": 0.07984650951989443,
+    "groups_with_any": 0,
+    "n_groups": 36,
+    "groups_upper95": 0.07984650951989443
+   }
   },
   "buckled_called_unbuckled": 0,
   "unbuckled_raised": 2,

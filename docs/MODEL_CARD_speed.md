@@ -1,7 +1,8 @@
 # Model card: speed and bad pictures (all three crop models)
 
-**Speed: the three models are well inside the 50 ms target on this laptop.** Two seats took 8 to 11 ms typically (up to 16 ms in
-the slowest single starts) and 33 ms at the slowest. That is the cost of our models only, not of the whole live screen.
+**Speed: on this laptop, busy with other programs, the three models take 9 to 14 ms for two seats typically, and 1 of 54,675 rounds missed the 50 ms
+target (52.8 ms).** On a calmer day (2026-12-24) it was 8 to 11 ms typically and 33 ms at the slowest. That is the cost of our models only, not
+of the whole live screen.
 **Bad pictures: the phone model is the weak one, and it already misses many phones in normal ones.** Of 124 real phones the
 app adds, from this model, **no phone for 55 before anything is spoiled**, because it needs the model to be 0.9 sure. In very dark pictures it
 adds none for all 124, and for 120 of them the model is confident there is no phone. It has no way to say "I cannot tell".
@@ -16,36 +17,41 @@ Nothing was changed because of these results: no model, threshold or gate.
 
 ## Speed
 Computer: **LENOVO 83UL**, Intel Core Ultra 7 355, 8 logical processors, no graphics card used, plugged in, Windows 11,
-onnxruntime 1.32.0, one thread per model (as in the app). Measured on 2026-12-24 with `training/eval/bench_models.py`.
+onnxruntime 1.32.0, one thread per model (as in the app). Measured with `training/eval/bench_models.py` on 2026-12-29.
+**Other programs were running on the laptop**, tests and other work: they used 37 to 70 % of the processor, depending on the run
+(`other_programs_cpu_percent` in the reports). So this is a busy computer, not the best it can do.
 
 Time in milliseconds for **two seats** (2 lap-bar + 2 belt + 2 phone answers, with cutting out, resizing and the app's decision):
 
 | Run | Rounds | Typical (median) | 95 % within | 99 % within | Slowest | Rounds of 50 ms or more |
 |---|---|---|---|---|---|---|
-| Back to back, 3 fresh starts of 60 s | 15,941 | 7.9 | 14.2 | 15.4 | 26.0 | 0 |
-| **10 rounds a second, like the app**, 3 fresh starts of 60 s | 1,791 | **11.0** | 18.8 | 25.8 | **31.0** | 0 |
-| One 10-minute run without a pause | 57,327 | 7.6 | 12.3 | 15.1 | 32.9 | 0 |
+| Back to back, 3 fresh starts of 60 s | 10,593 | 13.7 | 16.5 | 23.2 | 37.5 | 0 |
+| **10 rounds a second, like the app**, 3 fresh starts of 60 s | 1,789 | **12.9** | 15.4 | 16.7 | **28.9** | 0 |
+| One 10-minute run without a pause | 42,293 | 9.4 | 15.5 | 22.6 | **52.8** | **1** |
 
 Time in milliseconds for **one crop**:
 
-| Model | Typical / slowest, back to back (31,882 crops) | Typical / slowest, 10 rounds a second (3,582 crops) | Typical / slowest, 10-minute run (114,654 crops) | Model alone without preparing the crop: typical / slowest in any run |
+| Model | Typical / slowest, back to back (21,186 crops) | Typical / slowest, 10 rounds a second (3,578 crops) | Typical / slowest, 10-minute run (84,586 crops) | Model alone without preparing the crop: typical / slowest in any run |
 |---|---|---|---|---|
-| Lap bar | 1.4 / 17.0 | 2.1 / 7.2 | 1.4 / 18.1 | 0.7 to 0.8 / 17.0 |
-| Belt (trial) | 1.4 / 16.1 | 1.6 / 6.8 | 1.4 / 14.1 | 0.7 to 0.8 / 13.4 |
-| Phone | 1.1 / 16.0 | 1.1 / 5.7 | 1.1 / **25.1** | 0.7 / 21.7 |
+| Lap bar | 2.5 / 18.1 | 2.4 / 8.6 | 1.7 / 24.1 | 0.9 to 1.4 / 17.1 |
+| Belt (trial) | 2.5 / 24.6 | 2.4 / 7.8 | 1.7 / 23.6 | 0.9 to 1.4 / 22.2 |
+| Phone | 2.0 / 18.6 | 1.9 / 8.5 | 1.3 / **26.7** | 0.8 to 1.4 / 16.4 |
 
-The slowest single crop in any run took 25.1 ms. The model alone was timed separately, so its slowest time can be above
-the slowest whole crop of the same run.
+The earlier runs of 2026-12-24, two seats, with the same three model files (their reports are kept too, but they are older than the last fix of the script):
 
-* **Use the "10 rounds a second" row for planning.** With pauses each round was slower, probably because the
-  processor saves power in between: the three starts had medians of 9.1, 11.0 and 15.0 ms. The slowest start is in the totals.
-  A later check the same day (2 starts of 30 s, 598 rounds, report not kept) gave 14.6 typically, with medians of 9.9 and 15.8,
-  and 31.0 at the slowest. So expect 9 to 16 ms, not exactly 11.
-* **Other light work was running.** Other programs used 5 to 49 % of the processor, depending on the run. The queue kept other
-  heavy jobs away. A quieter computer was not faster: at 10 rounds a second the quietest start (other programs 5 %) was the
-  slowest and the busiest (43 %) the fastest. A computer with really heavy work was not measured.
-* Every round counts, also the first (8 to 18 ms). Loading all three models once took 0.3 to 0.6 seconds.
-* The 10-minute run stayed between 7.5 and 8.5 ms typically, so no clear slowdown from heat.
+| Run | Rounds | Typical (median) | 95 % within | 99 % within | Slowest | Rounds of 50 ms or more | Other programs |
+|---|---|---|---|---|---|---|---|
+| Back to back | 15,941 | 7.9 | 14.2 | 15.4 | 26.0 | 0 | 10 to 49 % |
+| 10 rounds a second | 1,791 | 11.0 | 18.8 | 25.8 | 31.0 | 0 | 5 to 43 % |
+| 10 minutes | 57,327 | 7.6 | 12.3 | 15.1 | 32.9 | 0 | 13 % |
+
+* **Use the "10 rounds a second" row for planning, and expect 9 to 15 ms.** The three starts had medians of 11.5, 13.0 and 13.7 ms; on
+  2026-12-24 they were 9.1, 11.0 and 15.0. All starts are in the totals.
+* **The one round of 52.8 ms counts.** We do not know why it was slow. A busy computer can sometimes need more than 50 ms for our models alone.
+* What other programs do matters, but not in a simple way: in the new runs at 10 rounds a second the quietest start was the
+  fastest, in the old ones it was the slowest. A quiet computer was not measured again.
+* Every round counts, also the first (9 to 15 ms). Loading all three models once took 0.4 to 0.6 seconds.
+* The 10-minute run got faster after about 4 minutes (from 13 to 14 ms down to 9 ms), so there is no sign of a slowdown from heat.
 * Crops are the largest possible (each seat half of the 960 x 540 picture, wrist crops of 243 x 243) and filled with noise.
 * **Not included:** person detector, body pose, tracking, reading and drawing the video. They share the same processor, so
   the models may be slower beside them. This was not measured. Neither were battery power or any other computer.
@@ -102,7 +108,7 @@ spoiling it already called 2 of the 3 closed, but less surely. All three are cut
 hidden bar closed, confidently, in 1 of 220 pictures at each of six settings: motion blur 4, out of focus 3, 4 and 5,
 covered 1 and glare 3.
 
-**Lap bar, drawn:** open or partial called closed, confidently, in 2 of 325 before spoiling and at most 8 of 325 after (motion
+**Lap bar, drawn** (these numbers can no longer be made again, see the end of this card)**:** open or partial called closed, confidently, in 2 of 325 before spoiling and at most 8 of 325 after (motion
 blur level 4). Counting unsure answers too, it was 30 before and at most 70 after (motion blur level 4), 68 in strong
 glare. A hidden bar was called closed, confidently, in 5 of 291 before and at most 9 after. Mistakes in the safer direction (a bar
 called open or partial when it was not), confidently: 15 of 675 before and at most 28 after (tiny, level 4). On the real pictures
@@ -131,11 +137,17 @@ the old answer is not scored as right or wrong. At 50 % covered:
 * The spoiled pictures are made by a program. Real darkness, rain or a dirty lens can look different.
 * Many levels go beyond what training showed the models: `beyond_training` in the report marks them (roughly, from the training
   code). Mild JPEG, blur, small sizes (down to about 32 pixels; 20 or less almost never) and low contrast were part of training.
-* All 40 ways and levels, also the harmless ones, are in `training/eval/reports/stress_t7_2.json`; times are in `bench_t7_*.json`.
+* All 40 ways and levels, also the harmless ones, are in `training/eval/reports/stress_t7_2.json`; times are in `bench_t15_*.json` (new) and `bench_t7_*.json` (2026-12-24).
 * Pictures of one group look alike, so the counts say less than the same number of separate pictures.
 
 Neither script replaces an earlier report, so choose a new name each time. Run it again (first line with the app's Python, second with the training one):
 ```bash
 python training/eval/bench_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_laptop --pace-ms 100
-python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_check --synth-restraint data/synth/restraint/r3 --synth-belt data/synth/belt/t3_b1
+python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_check --synth-belt data/synth/belt/t3_b1
 ```
+**The "Lap bar, drawn" numbers cannot be made again for the shipped model.** They stand in `stress_t7_2.json`, which an earlier version
+of the script wrote. The script now stops when `--synth-restraint` is given for this model ("what that one kept apart is not
+known"). The model was trained in three steps, each going on from the one before, and the older training summaries do not hold the
+file hash (`init_sha256`) of the step before. So nobody can prove that the 1,000 drawn pictures were new to all three steps, and
+those numbers may look better than they should. Without `--synth-restraint` everything else is tested, and the report lists
+"restraint, drawn" as not tested. A lap-bar model that is trained again with today's trainers has no such gap.

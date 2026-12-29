@@ -31,15 +31,20 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from train import data_checks as D  # noqa: E402
-from train import draw as W  # noqa: E402
-from train import results_table as T  # noqa: E402
-from train import run_record  # noqa: E402
-from train.run_files import git_commit, only_window, write_json  # noqa: E402
-from train.tasks import TASKS  # noqa: E402
+WRONG_PYTHON = "Run this with the training Python: training/.venv/Scripts/python (Mac: training/.venv/bin/python)"
+try:
+    from train import data_checks as D
+    from train import draw as W
+    from train import results_table as T
+    from train import run_record
+    from train.run_files import git_commit, only_window, write_json
+    from train.tasks import TASKS
+except ModuleNotFoundError as e:  # a plain Python has no cv2; also for --help
+    raise SystemExit(f"{e}. {WRONG_PYTHON}") from e
 
 FORMAT = 2  # of run.json
 RUN = re.compile(r"t4_[0-9]{8}_[0-9]{6}")
+CODE = ("training/train", "training/eval", "backend/app/vision")  # a run keeps to one version of the Python files in these
 SMOKE_MARK = "SMOKE_ONLY.txt"  # exists only in the temporary copy that smoke.py makes
 SMOKE_BANNER = "SMOKE RUN ON DRAWN PICTURES: this proves the code runs, not that the model works. Ignore every score."
 FINAL_WARNING = """
@@ -58,6 +63,23 @@ def train_steps(recipe: dict, task: str, drawn_only: bool) -> list[dict]:
                 for s in recipe["restraint_stages"]]
     args = recipe[task]["args"] + (["--real"] if task == "belt" and not drawn_only else [])
     return [{"key": f"train:{task}", "script": f"train_{task}.py", "args": args}]
+
+
+def check_stage_names(C, recipe: dict) -> None:
+    """Before anything is trained: a lap-bar stage name that training or scoring would refuse, perhaps hours later. The last stage is
+    scored under its own name, and eval_restraint.py keeps _val, _test and _synth for its own files."""
+    names = [s["name"] for s in recipe["restraint_stages"]]
+    for i, n in enumerate(names):
+        last = i == len(names) - 1
+        try:
+            C.run_name(f"t4_20270101_000000_{n}_try9" + ("_final9" if last else ""))  # the longest that this script makes of it
+        except C.UnsafeData as e:
+            raise SystemExit(f"recipe.json: the lap-bar stage {n!r} cannot be used in a file name: {e}. Nothing was trained") from None
+        if last and f"_{n}".casefold().endswith(("_val", "_test", "_synth")):
+            raise SystemExit(f"recipe.json: the last lap-bar stage is called {n!r}, and a run whose name ends in _val, _test or _synth cannot "
+                             "be scored. Give it another name. Nothing was trained")
+    if len({n.casefold() for n in names}) < len(names):
+        raise SystemExit("recipe.json: two lap-bar stages have the same name, so the second would never be trained. Nothing was trained")
 
 
 def synth_of(args: list[str]) -> list[str]:
@@ -220,7 +242,9 @@ def run_step(C, script: str, args: list[str], log: Path) -> None:
             print(line, end="", flush=True)
     if p.returncode:
         raise SystemExit(f"FAILED: {script} stopped with exit code {p.returncode}; nothing after it was run. Log: "
-                         f"{C.public_path(log, C.REPO)}. After fixing the cause: --resume {log.parent.name}")
+                         f"{C.public_path(log, C.REPO)}. After fixing the cause: --resume {log.parent.name}. "
+                         f"But if the fix, or a git pull, changes recipe.json or a Python file in {', '.join(CODE)}, training cannot go on "
+                         "in this run: start a new one (only --final-test of finished models still works)")
 
 
 def read_json(path: Path, what: str) -> dict:
@@ -353,7 +377,7 @@ class Run:
 
 def code_sha256(repo: Path) -> str:
     h = hashlib.sha256()
-    for d in ("training/train", "training/eval", "backend/app/vision"):
+    for d in CODE:
         for p in sorted((repo / d).glob("*.py")):
             h.update(f"{d}/{p.name}\0".encode() + hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).digest())
     return h.hexdigest()
@@ -499,7 +523,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         import common as C
     except ModuleNotFoundError as e:
-        raise SystemExit(f"{e}. Run this with the training Python: training/.venv/Scripts/python (Mac: training/.venv/bin/python)") from e
+        raise SystemExit(f"{e}. {WRONG_PYTHON}") from e
 
     if a.draw:
         recipe = json.loads((C.REPO / "training" / "train" / "recipe.json").read_bytes())
@@ -521,6 +545,8 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
     tasks = [t for t in TASKS if t in (a.tasks or (run.state["tasks"] if run else TASKS))]
     if run and (bad := [t for t in tasks if t not in run.state["tasks"]]):
         raise SystemExit(f"{run.dir.name} was started without {', '.join(bad)}; start a new run")
+    if "restraint" in tasks:
+        check_stage_names(C, recipe)
     old_models = bool(run and a.final_test)  # finished models, perhaps with test pictures that arrived later
     if old_models:
         tasks = finished(run, recipe, tasks)

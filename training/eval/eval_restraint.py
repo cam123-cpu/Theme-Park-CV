@@ -15,6 +15,7 @@ has no OPEN/PARTIAL crops) — never on test.
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
 The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
 when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
+A warning stands right before it when the human test pictures, or those of one class, all come from one filming day or photo.
 """
 
 from __future__ import annotations
@@ -75,15 +76,21 @@ def absent(files: dict) -> int:
 def require_gate_data(stats: dict, real: dict[str, list[C.Sample]], task: str, model: Path, model_sha256: str) -> None:
     """--write-gate only: the model never saw the test pictures (run_record.require_honest_test), every listed picture is there, and no val or test picture is a second copy of another one or
     of a train picture (compared after decoding, because a picture saved again has another file hash). A public train picture
-    may be gone by now: then it is compared through the list that the trainer made of its decoded pictures."""
+    may be gone by now: then it is compared through the list that the trainer made of its decoded pictures.
+    A val or test picture that the app would answer without asking the model is refused too: it is evidence of nothing."""
+    from app.vision.restraint import usable_crop  # the same rule for all three models
+
     missing = {s: stats[s]["missing"] for s in C.SPLITS if stats[s]["missing"]}
     if missing:
         raise SystemExit(f"--write-gate refused: listed pictures are not on this disk: {missing}")
     seen: dict[str, str] = {}
     pixels: dict[str, dict[str, str]] = {s: {} for s in C.SPLITS}
     n_train = len(real["train"])
+    too_small: list[str] = []
     for i, s in enumerate(real["train"] + real["val"] + real["test"]):
         img = C.read_image(s)
+        if i >= n_train and not usable_crop(img):
+            too_small.append(f"{'val' if i < n_train + len(real['val']) else 'test'} crop {s.rid!r}")
         key = D.pixels_sha256(img)
         if key in seen and i >= n_train:  # two copies inside train do not touch the evidence
             raise SystemExit(f"--write-gate refused: records {seen[key]!r} and {s.rid!r} are the same picture")
@@ -94,6 +101,8 @@ def require_gate_data(stats: dict, real: dict[str, list[C.Sample]], task: str, m
     for split, of in (("val", ("train",)), ("test", ("train", "val"))):
         if again := pixels[split].keys() & {k for part in of for k in learned[part]}:
             raise SystemExit(f"--write-gate refused: {split} record {pixels[split][min(again)]!r} is the same picture as one this model was made with")
+    if too_small:
+        raise SystemExit(f"--write-gate refused: the app would not even look at {too_small[0]} (too small)")
     stats["seen_sha256"] = hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()
 
 
@@ -173,10 +182,10 @@ def main() -> None:
     if a.write_gate:
         read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
+    net = C.load_onnx(model, "restraint")  # read once: the same bytes are hashed and score both splits; before any picture is opened
     stats: dict = {}
     real = C.load_real("restraint", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
                        stats=stats)
-    net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
     if a.write_gate:
         require_gate_data(stats, real, "restraint", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)
@@ -232,11 +241,26 @@ def main() -> None:
                            f"closed, {entry['n_human_test']} human test crops")
 
 
+def few_days(entry: dict) -> list[str]:
+    """Only a warning, it changes no limit: hundreds of pictures of one filming day are nearly copies of each other, so the
+    counts look like far more evidence than they are."""
+    n = entry["n_human_groups"]
+    if n == 0:
+        return ["WARNING: no test picture has a label that a person checked, so nothing was measured that counts"]
+    if n == 1:
+        return [f"WARNING: all {entry['n_human_test']} human test pictures come from 1 filming day (or one photo). "
+                "This says nothing about another day, other light or other riders. Film at least one more test day before anyone relies on it"]
+    return [f"WARNING: all human test pictures of {c} come from 1 filming day (or one photo)"
+            for c, k in entry["n_human_groups_by_class"].items() if k == 1]
+
+
 def say_verdict(entry: dict, measured: str) -> None:
     """The end of every --write-gate run. The last line is the verdict and nothing else."""
     for why in entry["refused_because"]:
         print(f"REFUSED, the entry gets no threshold: {why}")
     print(f"gate entry written: {measured} (needed: {entry['criteria']})")
+    for line in few_days(entry):
+        print(line)
     print("PASSED" if entry["passed"] else "NOT PASSED", flush=True)
 
 

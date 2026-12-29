@@ -61,6 +61,12 @@ def parity_reference(run_dir: Path, task: str, dest: Path, n: int = 16) -> None:
     np.savez_compressed(dest, crops=crops, inputs=inputs, torch_probs=probs)
 
 
+def gate_report_name(task: str, model_sha256: str, manifest: Path) -> str:
+    """The report of a gate run is named by the model AND the list of pictures: when the list has changed, the same model gets a new
+    report next to the old one (eval_*.py never replaces a report about other data)."""
+    return f"final_{task}_{model_sha256[:8]}_{C.sha256_file(manifest)[:8]}"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--promote-only", action="store_true", help="skip data generation / training")
@@ -81,8 +87,8 @@ def main() -> None:
         dst.write_bytes(data)
         sha = hashlib.sha256(data).hexdigest()
         parity_reference(C.RUNS / run_name, task, dst.with_suffix(".parity.npz"))
-        run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name", f"final_{task}_{sha[:8]}",
-            "--split", "test", "--write-gate")
+        run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name",
+            gate_report_name(task, sha, C.MANIFESTS / f"{task}_manifest.jsonl"), "--split", "test", "--write-gate")
         gate = json.loads((C.REPO / "training" / "eval" / "gate.json").read_text(encoding="utf-8"))["models"][fname]
         if gate["model_sha256"] != sha or C.sha256_file(dst) != sha:
             raise SystemExit(f"{fname} changed while it was being evaluated; run this again")

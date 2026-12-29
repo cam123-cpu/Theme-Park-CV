@@ -380,6 +380,7 @@ def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
     assert (e["n_human_open"], e["n_human_partial"], e["n_human_not_visible"], e["not_visible_called_secure_human"]) == (200, 0, 2, 2)
     assert e["model_sha256"] == _sha(m.read_bytes()) and e["test_files"] == {"listed": 205, "found": 205, "missing": 0}
     assert e["manifest_sha256"] == _sha((ev.dir / "restraint_manifest.jsonl").read_bytes())
+    assert len(e["seen_sha256"]) == 64  # the list of what the model was trained on
     assert "PARTIAL 0/0, restraint not visible 2/2" in capsys.readouterr().out
     _crops(ev, (200, 10, "OPEN"), (5, 245, "PARTIAL"))
     with pytest.raises(SystemExit, match="choose another --name"):  # other data under the same name
@@ -412,6 +413,94 @@ def test_last_line_says_passed_and_the_app_agrees(ev, monkeypatch, capsys, scrip
     assert out[-1] == "PASSED" and e["passed"] and e["refused_because"] == [] and _app_gate(ev, monkeypatch, m, script).passed
     if script == "restraint":
         assert (e["recognised_human_closed"], e["n_human_closed"]) == (5, 5) and any(x.startswith("recognised 5 of 5 closed bars") for x in out)
+
+
+@pytest.mark.parametrize("days", [1, 2, "one per class"])
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_passed_on_one_filming_day_comes_with_a_warning(ev, monkeypatch, capsys, script, days):
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    recs = _crops(ev, *enough[script], task=script)
+    for i, r in enumerate(recs):
+        if r["split"] == "test":
+            r["group_id"] = r["label"] if days == "one per class" else f"day{i % days}"
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    e = _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    n = sum(r["split"] == "test" for r in recs)
+    assert out[-1] == "PASSED" and e["passed"]  # a warning, no new limit
+    said = [x for x in out if x.startswith("WARNING")]
+    if days == 1:
+        assert out[-2] == said[0] and len(said) == 1 and f"all {n} human test pictures come from 1 filming day (or one photo)" in said[0]
+    elif days == 2:
+        assert not said
+    else:
+        assert e["n_human_groups"] == len(said) > 1 and all("come from 1 filming day" in x for x in said)
+
+
+def _with_belt(ev, monkeypatch):
+    monkeypatch.setitem(sys.modules, "eval_belt", None)
+    ev.belt = _load("eval_belt", TRAIN.parent / "eval" / "eval_belt.py")
+    monkeypatch.setattr(ev.belt, "REPORTS", ev.dir / "reports")
+    return (SCORES | {"belt": ([-9, 9, 0], [0, 0, 0])},
+            ENOUGH | {"belt": ((200, 10, "UNBUCKLED"), (4, 245, "BUCKLED"), (4, 115, "no_belt_visible"))})
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_the_warning_is_true_when_no_person_checked_a_test_picture(ev, monkeypatch, capsys, script):
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    recs = [r | ({"label_source": "ai_assisted"} if r["split"] == "test" else {}) for r in _crops(ev, *enough[script], task=script)]
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    e = _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    assert not e["passed"] and e["n_human_test"] == 0 and out[-1] == "NOT PASSED"
+    assert out[-2] == "WARNING: no test picture has a label that a person checked, so nothing was measured that counts"
+    assert sum(x.startswith("WARNING") for x in out) == 1
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_a_model_the_app_refuses_for_its_class_names_is_refused_before_a_test_picture_is_opened(ev, monkeypatch, script):
+    """Its scores are in our order, only the names in the file are not: this used to end with PASSED."""
+    from app.vision.onnx_guard import CLASS_NAMES_KEY
+
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    plain, names = m.read_bytes(), ev.C.TASKS[script].classes
+
+    def write(names):
+        m.write_bytes(plain + _pb(14, _pb(1, CLASS_NAMES_KEY) + _pb(2, ",".join(names))))
+
+    _crops(ev, *enough[script], task=script)
+    write([names[1], names[0], *names[2:]])
+    write_history(ev, m, script)
+    load, opened = ev.C.load_real, []
+    monkeypatch.setattr(ev.C, "load_real", lambda *a, **kw: opened.append(kw["splits"]) or load(*a, **kw))
+    for extra in (["--split", "test", "--write-gate"], ["--split", "test"], []):
+        monkeypatch.setattr(sys, "argv", ["x", "--model", str(m), "--name", "t", *extra])
+        with pytest.raises(SystemExit, match="the app would not load m.onnx: the model gives its scores in another class order"):
+            getattr(ev, script).main()
+    assert not opened and not ev.gate.exists() and not (ev.dir / "reports").exists()
+    write(names)
+    assert _run(ev, monkeypatch, m, script=script)["passed"] and opened
+
+
+@pytest.mark.parametrize("split", ["val", "test"])
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_a_picture_the_app_would_not_look_at_is_no_evidence(ev, monkeypatch, script, split):
+    """The app answers "unknown" for a crop one pixel wide without asking the model. As the only open belt in val it would
+    count as proof that the limit was tried on one."""
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    recs = _crops(ev, *enough[script], task=script)
+    r = next(r for r in recs if r["split"] == split)
+    data = cv2.imencode(".png", np.full((40, 1, 3), 10, np.uint8))[1].tobytes()
+    (ev.dir / r["path"]).write_bytes(data)
+    r["sha256"] = _sha(data)
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    with pytest.raises(SystemExit, match=f"the app would not even look at {split} crop '{r['id']}'"):
+        _run(ev, monkeypatch, m, script=script)
+    assert not ev.gate.exists()
 
 
 @pytest.mark.parametrize("script", ["restraint", "phone"])
@@ -534,8 +623,9 @@ def test_gate_scores_logits_like_the_app_does(ev, monkeypatch):
 SCORES = {"restraint": DARK_OPEN_BRIGHT_LOCKED, "phone": ([-1, 1], [0, 0])}
 
 
+@pytest.mark.parametrize("day", ["the same day", "said to be another day"])
 @pytest.mark.parametrize("script", ["restraint", "phone"])
-def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkeypatch, script):
+def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkeypatch, script, day):
     label = {"restraint": "OPEN", "phone": "no_phone"}[script]
     m = _model(ev.dir / "m.onnx", *SCORES[script])
     recs = _crops(ev, (4, 10, label), (3, 10, label, "train"), task=script)
@@ -545,6 +635,8 @@ def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkey
     for r in recs:  # after training, one trained picture is moved to test
         if r["split"] == "train":
             r["split"] = "test"
+            if day != "the same day":  # then only the picture file itself gives it away
+                r["group_id"] = day
             break
     (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
     with pytest.raises(SystemExit, match="1 test pictures, or others .* were train or val"):

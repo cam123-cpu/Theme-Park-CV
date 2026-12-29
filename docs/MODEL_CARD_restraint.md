@@ -30,10 +30,22 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
 
 **What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
 it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
-reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
-`per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
-It also refuses a model when nobody can tell which real pictures it has seen, and so does `train_all.py --final-test`, before
-the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
+reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256`,
+`seen_sha256` and `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
+pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub. The app also refuses an entry without `seen_sha256`.
+
+**`--write-gate` stops without an entry when**
+* no `seen.json` belongs to exactly this model file, or it does not say everything the model has seen: made by older code, no list of the
+  decoded pictures, a drawn set that does not name the photos inside it, or a start (`--init`) from a model without a list;
+* a test picture, or another one of its filming day or photo, was a train or val picture of this model or lay inside its drawn sets;
+* the val pictures or their labels are not the ones the model was made with, or it was trained on one of them;
+* a val or test picture is a copy of another one, also when it was saved again (the decoded pictures are compared);
+* one of our own listed pictures is missing (also a train picture), or a public val or test picture that a person confirmed;
+* `gate.json` is damaged;
+* a val or test crop is so small that the app would not even look at it;
+* the model file names its classes in another order than the app, or its list of names is damaged.
+
+`train_all.py --final-test` refuses a model of which nobody can tell what it has seen too, before the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
 r3_hardneg: those sets do not say which photos are inside them, and those runs have no `seen.json`.
 A `seen.json` from older code, which did not look inside the drawn sets, is not trusted either. `train_all.py --check-only` and the
 trainers warn before the training.
@@ -94,13 +106,17 @@ The manifest has 769 test records (316 clip, 453 Commons). After removing "unsur
 synthesis. The real data has 14 OPEN crops in total and only 7 in test. It cannot measure the
 safety-relevant error with any precision.
 
+**Never cut background patches from our own footage** (`training/synth/bg_patches.py`). Such a patch is not linked to its filming day,
+so nobody would notice that a day the model is tested on is inside its drawn training pictures.
+
 ## Training (`training/train/train_restraint.py`)
 CPU only (6 torch threads), batch 64, 8,000 samples per epoch drawn class-balanced within each domain (real
 share 30 % from r2 on), AdamW + one-cycle, label smoothing 0.05, augmentation on the uint8 crop before the
 backend preprocessing (with a random crop up to round 5; without one since task 14). Selection and early stopping use REAL val only when it has ≥ 2 classes with ≥ 10 crops
 AND ≥ 10 OPEN/PARTIAL crops. Real val never met that (3 OPEN), so selection was "mixed" = ½ real-val accuracy
 + ½ synthetic-val balanced accuracy. Temperature scaling used real val + synthetic val (flagged in the run
-summary).
+summary). It gave T = 0.871, which makes the model surer of itself. The trainers no longer go below 1.0 unless a person asks for it
+(`--allow-temperature-below-1`), so a model trained again is less sure than the shipped one.
 
 | round | data | init | epochs (best) | selection score | real val acc | real TEST acc / bal. acc (present classes) | test ECE | closed→hazard | NOT_VISIBLE→secure | test OPEN called secure (≥ 0.9), n = 7 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -159,7 +175,9 @@ in these clips appears closed, and the cable car / subway clips have none.
   OPEN/PARTIAL anywhere, so it changes nothing versus the placeholder on these clips.
 * Raw top-1: mostly NOT_VISIBLE (i305 seat crops: 444 NOT_VISIBLE, 36 CLOSED). On the cable car, which has no
   restraints, 10 % of rider crops are called CLOSED/LOCKED: a false "secure" signal.
-* Stability: 8–12 raw top-1 flips per track-minute (round 1: 38–56). Reported-state flips: 0.
+* Stability: 0 to 31.6 raw top-1 flips per track-minute over the 7 clips (round 1: 37.9 to 80.0). Five clips lie between 1.2 and 11.6;
+  the two ends rest on very few observations: 0 in `cc_bleachers_rows` (4 observations, 80.0 in round 1) and 31.6 in
+  `cc_gatekeeper_dispatch` (19 observations). Reported-state flips: 0.
 
 ## Task 5 experiments
 **Result: it did not get better. `r3_hardneg` stays the restraint model.** Nothing in `models/` or `gate.json` changed.
@@ -200,7 +218,7 @@ of them CLOSED can still score higher. "Eligible" is not "better", and real PART
 
 * **Every run missed the one real open-bar photo (3 crops of it).** The danger we care about did not improve at all.
 * The only eligible new run, `t5_restraint_usp`, scores 0.003 higher from one seed, with more false alarms (87 against
-  69). The largest gain of any run is 0.004. That is no basis for a change.
+  69). The largest gain of any run in this table is 0.003 (`t5_restraint_usp3`, 0.0033). That is no basis for a change.
 * The extra loss did what it should on rendered crops (more hazards found, more false alarms). It did not carry
   over to real photos: with weight 3, one crop of the real open-bar photo was even called secure at 0.9.
 * `r3_hardneg` scores 0.853 here and 0.862 in the older table. The real val set has since grown from 92 to 233 crops, and

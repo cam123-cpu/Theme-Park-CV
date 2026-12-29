@@ -31,8 +31,21 @@ lifted. Even gated, the classifier only ever adds evidence. A gate entry that ha
 (more evidence) but never raise it.
 
 **What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
-it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
-`per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
+it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256`,
+`seen_sha256` and `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
+pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub. The app also refuses an entry without `seen_sha256`.
+
+**`--write-gate` stops without an entry when**
+* no `seen.json` belongs to exactly this model file, or it does not say everything the model has seen: made by older code, no list of the
+  decoded pictures, a drawn set that does not name the photos inside it, or a start (`--init`) from a model without a list;
+* a test picture, or another one of its filming day or photo, was a train or val picture of this model or lay inside its drawn sets;
+* the val pictures or their labels are not the ones the model was made with, or it was trained on one of them;
+* a val or test picture is a copy of another one, also when it was saved again (the decoded pictures are compared);
+* one of our own listed pictures is missing (also a train picture), or a public val or test picture that a person confirmed;
+* `gate.json` is damaged;
+* a val or test crop is so small that the app would not even look at it;
+* the model file names its classes in another order than the app, or its list of names is damaged.
+
 The last line it prints is PASSED or NOT PASSED. When no threshold worked on val it is NOT PASSED, and the entry gets no
 threshold, which the app also refuses.
 
@@ -56,6 +69,8 @@ Class-balanced sampling, 6,000 samples per epoch, batch 64, AdamW (lr 1e-3, one-
 augmentation on the uint8 crop (random resized crop, flip, small rotation, colour / gamma, blur, down-up
 scaling, noise, JPEG). Early stopping on REAL val balanced accuracy (patience 3): best epoch 4 of 7,
 val balanced accuracy 0.876. Temperature scaling on real val: NLL 0.214 → 0.213, ECE 0.016 → 0.009.
+It gave T = 0.92, which makes the model surer of itself. The trainers no longer go below 1.0 unless a person asks for it
+(`--allow-temperature-below-1`), so the same model trained again would be less sure, and find fewer phones at the same limit of 0.9.
 torch vs onnxruntime max |Δp| = 4e-6 at export.
 
 Two variants were trained and evaluated. Neither beat `p1` on real val, so `p1` is shipped.

@@ -21,14 +21,21 @@ S1, S2, INK, INK2 = "#257de0", "#f47230", "#191919", "#666666"
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 
 
+def latest_tests(recs: list[dict]) -> list[dict]:
+    """The latest TEST result of every restraint run, by round (the test split grew while the data agent labelled). A result on val
+    never takes its place; records from before the scripts knew splits are all test."""
+    latest: dict[str, dict] = {}
+    for r in recs:
+        if (r.get("kind") == "eval" and r.get("task") == "restraint" and r.get("round", 0) > 0
+                and r.get("split", "test") == "test"):
+            latest[r["name"]] = r
+    return sorted(latest.values(), key=lambda r: r["round"])
+
+
 def main() -> None:
     recs = [json.loads(x) for x in HIST.read_text(encoding="utf-8").splitlines() if x.strip()]
     trains = [r for r in recs if r.get("kind") == "train" and r.get("task") == "restraint"]
-    latest: dict[str, dict] = {}
-    for r in recs:  # the latest evaluation per run (the test split grew while the data agent labelled)
-        if r.get("kind") == "eval" and r.get("task") == "restraint" and r.get("round", 0) > 0:
-            latest[r["name"]] = r
-    evals = sorted(latest.values(), key=lambda r: r["round"])
+    evals = latest_tests(recs)
     fig, ax = plt.subplots(1, 3, figsize=(15, 4.4))
     for a in ax:
         a.spines[["top", "right"]].set_visible(False)

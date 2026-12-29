@@ -52,9 +52,11 @@ def safe_data_path(text: str, roots: Iterable[Path], base: Path = REPO) -> Path:
 
 
 def json_records(raw: bytes, name: str) -> list[dict]:
-    """The records of a .jsonl file. A broken line is named by file and number, never by its text or full path."""
+    """The records of a .jsonl file. A broken line is named by file and number, never by its text or full path.
+    Only a line break ends a record, as in training/data/common.py: splitlines() also cuts at characters such as U+2028, which
+    may stand inside a text field."""
     try:
-        lines = raw.decode("utf-8").splitlines()
+        lines = raw.decode("utf-8").split("\n")
     except UnicodeDecodeError as e:
         raise UnsafeData(f"{name}: line {raw[: e.start].count(10) + 1} is not UTF-8 text") from None
     out = []

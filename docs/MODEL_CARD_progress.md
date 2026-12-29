@@ -20,7 +20,7 @@ checked their labels, and they are not from our camera. Results on drawn picture
 | 4. One command | **Merged** (44) | `train_all.py` checks the data, trains, tests and prints one table | `cam/task-4-train-all` | `--smoke` ran from start to finish on drawn pictures. The data check found all 1,973 lap-bar and 9,239 phone pictures | A full run with the real settings has not been done |
 | 5. Better starting point | **Merged** (44). It did not get better | 4 new phone runs and 3 new lap-bar runs compared on val; one more phone run was cut off and repeated | `cam/task-5-better-start` | Phone, 1,343 real val crops: best new run 0.875, today's model 0.872, which is no real difference. This score is the average of the balanced accuracy on all val pictures and on the ones cut around hands; 0.5 is guessing. Lap bar, 233 real val crops: every run missed the only open bar (3 crops of 1 photo). The shipped models stay | Our own pictures. The public phone pictures were already on the laptop and were not downloaded again |
 | 6. See the mistakes | **Merged** (44) | `mine_failures.py` works for all three models: a sheet with the worst first, and a summary | `cam/task-6-mistakes` | Real val: phone wrong on 130 of 1,343, lap bar wrong on 7 of 233 | Use it on our own footage (task 9) |
-| 7. Fast enough? | **Merged** (44). Yes, for our models alone | Timing and bad-picture scripts | `cam/task-7-speed` | LENOVO 83UL, two seats, 10 rounds a second, 1,791 rounds: 11 ms typical, 31 ms slowest. The slowest of any run was 33 ms. Target: 50 ms | Time it beside the person and hand finders, and on the demo computer |
+| 7. Fast enough? | **Merged** (44). Nearly always, for our models alone | Timing and bad-picture scripts | `cam/task-7-speed` | LENOVO 83UL while other programs were running, two seats, 10 rounds a second, 1,789 rounds: 13 ms typical, 29 ms slowest. In a 10-minute run 1 of 42,293 rounds took 53 ms. Target: 50 ms | Time it beside the person and hand finders, and on the demo computer |
 | 8. Can we sell this? | **Merged** (19) | A register of weights, data and software, each with licence, link, date and verdict | `cam/task-8-licences` | **Not yet:** the ImageNet and YOLOX weights are "ask a lawyer" | A lawyer's answers. Links from the phone and lap-bar cards to the register |
 | 9. First real training | Not started | - | - | - | Ryan's day 1 and day 2, labelled |
 | 10. Improve it | Not started | - | - | - | Task 9 |
@@ -60,7 +60,7 @@ checked their labels, and they are not from our camera. Results on drawn picture
 | 6.3 Short summary | Met | It says "too few to tell" instead of guessing |
 | 6 Done when | Met | `train` by default, `val` on request, `test` refused, tested |
 | 7.1 Times each model, and two seats | Met | `bench_models.py` |
-| 7.2 Under 50 ms, typical and slowest | Met | Our three models only, not the whole app |
+| 7.2 Under 50 ms, typical and slowest | **Partly met** | Typical yes. Measured again on a busy laptop, 1 of 54,675 rounds took 52.8 ms. Our three models only, not the whole app |
 | 7.3 Dark, blurred, tiny, black, half covered | Met | `stress_models.py`, 8 ways at 5 strengths |
 | 7 Done when | Met | In the new `MODEL_CARD_speed.md` on that branch |
 | 8 List with licence, link, date, replacement | **Partly met** | Complete in [MODEL_CARD_licences.md](MODEL_CARD_licences.md). The phone and lap-bar cards do not link to it yet |
@@ -90,7 +90,8 @@ Merged with pull request 44:
    * Models trained before that, today's phone and lap-bar models included, can never get a gate. Train again.
    * A model that starts from one of those (`--init`) cannot get a gate either.
    * A val picture or val label that changes after the final training also stops the gate.
-   * **Still open (task 15, point 1):** the list leaves out real pictures used as the background of drawn ones.
+   * Real pictures inside drawn ones are on the list too (task 15, point 1). Drawn sets made before that do not name their
+     pictures, so a model trained on them cannot get a gate: draw them again with `train_all.py --draw`.
    * Never move a day from one split to another after training.
 2. **Phones are missed.** At the app's 0.9 limit the phone model misses 55 of 124 real val phones, and all 124 in the
    darkest version of the pictures. Silence never means "no phone". It needs better pictures, not a lower limit.

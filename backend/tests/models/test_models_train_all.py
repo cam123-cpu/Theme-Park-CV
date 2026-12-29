@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
-from test_models_belt_trainer import _torch_python
 from test_models_training_data_safety import (  # noqa: F401 (common is a fixture)
     _load,
     _png,
@@ -598,8 +598,40 @@ def test_run_step_uses_no_shell_and_any_failure_stops(ta, common, tmp_path):  # 
     log.parent.mkdir()
     ta.run_step(common, "s.py", ["a & echo hacked; $(x)", "0"], log)
     assert log.read_text(encoding="utf-8") == "got ['a & echo hacked; $(x)', '0']\n"
-    with pytest.raises(SystemExit, match="exit code 3"):
+    with pytest.raises(SystemExit, match="exit code 3") as e:
         ta.run_step(common, "s.py", ["a", "3"], log)
+    assert "--resume t4_x. But if the fix, or a git pull, changes" in str(e.value)  # require_same refuses those
+    assert "training/train, training/eval, backend/app/vision" in str(e.value)
+
+
+@pytest.mark.parametrize("names,why", [
+    (("r1", "r2_synth"), "ends in _val, _test or _synth"), (("r1", "R2_VAL"), "ends in"), (("r1", "test"), "ends in"),
+    (("r1", "a b"), "cannot be used in a file name"), (("r" * 60, "r2"), "cannot be used"), (("r1", "R1"), "the same name")])
+def test_a_stage_name_that_cannot_be_scored_stops_before_training(ta, repo, fakes, common, names, why):  # noqa: F811
+    recipe = json.loads(json.dumps(RECIPE))
+    for s, n in zip(recipe["restraint_stages"], names, strict=True):
+        s["name"] = n
+    (repo / "training" / "train" / "recipe.json").write_text(json.dumps(recipe), encoding="utf-8")
+    for argv in ([], ["--check-only"]):
+        with pytest.raises(SystemExit, match=why):
+            ta.main(argv)
+    assert not fakes.calls and not (repo / "data" / "runs").exists()
+    ta.main(["--check-only", "--tasks", "phone"])  # a run without the lap bar does not use these names
+
+
+def test_the_name_check_agrees_with_the_script_that_scores(ta, common, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(sys.modules, "common", common)
+    r = _load("eval_restraint", TRAINING / "eval" / "eval_restraint.py")
+    for last in ("r2", "r2_val", "r2_synth", "r2_test", "r2_synth2", "val", "test_r2"):
+        def refuses(f, arg):
+            try:
+                f(arg)
+            except (SystemExit, ValueError):
+                return True
+            return False
+
+        here = refuses(lambda x: ta.check_stage_names(common, x), {"restraint_stages": [{"name": "x_synth"}, {"name": last}]})
+        assert here == refuses(r.report_run_name, f"t4_20270101_000000_{last}"), last
 
 
 def test_nothing_here_promotes_a_model_or_writes_the_gate():
@@ -634,7 +666,7 @@ def test_eval_scripts_can_score_val_without_opening_test(common, repo, monkeypat
     r = _load("eval_restraint", TRAINING / "eval" / "eval_restraint.py")
     m = r if script == "eval_restraint" else _load("eval_phone", TRAINING / "eval" / "eval_phone.py")
     task, k = script[5:], 2 if script == "eval_phone" else 5
-    monkeypatch.setattr(common, "load_onnx", lambda p: common.OnnxModel(None, "x", "0" * 64))
+    monkeypatch.setattr(common, "load_onnx", lambda p, task: common.OnnxModel(None, "x", "0" * 64))
     monkeypatch.setattr(common, "onnx_scores", lambda net, s, pre, k_: np.eye(k)[[0] * len(s)] if s else np.zeros((0, k)))
     argv = ["x", "--model", "m.onnx", "--name", "n"]
     monkeypatch.setattr(sys, "argv", argv)  # val is the default
@@ -717,7 +749,39 @@ def test_smoke_does_not_say_all_ran_when_a_task_was_skipped(ta, repo, fakes, tmp
     s.require_all_ran(repo)
 
 
-def test_missing_torch_is_explained(tmp_path):
-    r = subprocess.run([sys.executable, str(TRAINING / "train" / "train_all.py"), "--check-only"], capture_output=True, text=True)
-    if _torch_python() != sys.executable:
-        assert r.returncode == 1 and "Run this with the training Python" in r.stderr
+@pytest.mark.parametrize("module,option", [("torch", "--check-only"), ("cv2", "--check-only"), ("cv2", "--help"), ("numpy", "--help")])
+def test_the_wrong_python_is_explained_in_one_line(module, option):
+    """Also when the Python of these tests has them: a None in sys.modules makes the import fail as if it were not there."""
+    code = (f"import os, runpy, sys; sys.modules['{module}'] = None; sys.argv = sys.argv[1:]; sys.path[0] = os.path.dirname(sys.argv[0]); "
+            "runpy.run_path(sys.argv[0], run_name='__main__')")
+    r = subprocess.run([sys.executable, "-c", code, str(TRAINING / "train" / "train_all.py"), option],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1 and module in r.stderr and "Run this with the training Python" in r.stderr
+    assert "Traceback" not in r.stderr and len(r.stderr.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("name", ["t3_b1", "t3_b2"])
+def test_the_kept_belt_reports_fit_the_results_table(ta, name):
+    report = json.loads((TRAINING / "eval" / "reports" / f"belt_{name}_synth.json").read_text(encoding="utf-8"))
+    spec = ta.TASKS["belt"]
+    rows = ta.T.rows("belt", spec, report, {c: {"n": 0, "human": 0} for c in spec.classes}, {}, None)
+    assert [r[1] for r in rows] == [*spec.classes, "all"] and rows[0][3] == "30 DRAWN" and "accepts NOTHING" in ta.T.warnings("belt", report)[0]
+
+
+# ------------------------------------------------------------------ the learning curve
+
+
+def test_a_val_result_never_stands_in_the_real_test_panels(monkeypatch):
+    plt = types.ModuleType("matplotlib.pyplot")
+    mpl = types.ModuleType("matplotlib")
+    mpl.use, mpl.pyplot = lambda name: None, plt
+    monkeypatch.setitem(sys.modules, "matplotlib", mpl)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", plt)
+    p = _load("ctd_plot_history_under_test", TRAINING / "eval" / "plot_history.py")
+
+    def rec(name, n, **kw):
+        return {"kind": "eval", "task": "restraint", "name": name, "round": n} | kw
+
+    old, new = rec("r2", 2, test_acc=0.8), rec("r1", 1, test_acc=0.7, split="test")  # old: written before there was a split
+    recs = [old, new, rec("r2", 2, split="val"), rec("r1", 1, split="val"), rec("r3", 3, split="val"), rec("final", 0, split="test")]
+    assert p.latest_tests(recs) == [new, old]
