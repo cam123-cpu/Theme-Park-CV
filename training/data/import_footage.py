@@ -29,6 +29,7 @@ What it guarantees:
     clip, importing that clip again with that seat drawn differently is refused.
   * One video is imported under one ride, day and camera only. The same file under another name is refused.
   * No picture is listed twice: an exact copy of a listed picture is left out (training refuses copies).
+  * A clip whose people took back their consent (undo_import.py --consent-withdrawn) is refused, under any file name.
   * A wrong date or split can be undone: training/data/undo_import.py takes one day or one clip out of all lists.
   * Nothing is trainable until a person confirms it. ``--state`` and ``--belt-state`` only
     pre-fill a suggestion (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
@@ -58,6 +59,7 @@ MAX_FPS = 2.0  # docs/DATA_LABELING_GUIDE.md 2.1: denser sampling only adds near
 SMALL_PX = 48
 DAY_SPLIT = {"1": "train", "2": "val", "3": "test"}  # docs/FILMING.md: what each filming day is for
 SAFE = re.compile(r"[A-Za-z0-9-]{1,40}")
+CLIP_ID = re.compile(r"[0-9a-f]{10}")  # the start of the video file's sha256
 
 
 def load_camera(path: Path, camera_id: str | None):
@@ -84,6 +86,35 @@ def check_name(video: Path, split: str) -> None:
                          "A wrong split spoils the final test.")  # fmt: skip
 
 
+def withdrawn_path() -> Path:
+    return C.MANIFEST_DIR / "withdrawn_clips.txt"
+
+
+def withdrawn_clips() -> set[str]:
+    """Clip ids that must never be imported again (written by undo_import.py --consent-withdrawn). No file: nobody took
+    back their consent yet. A file that cannot be read completely stops everything, because an id could be lost."""
+    p = withdrawn_path()
+    if not p.exists():
+        return set()
+    try:
+        lines = [x.strip().lower() for x in p.read_text(encoding="utf-8-sig").splitlines()]
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    ids = [x for x in lines if x and not x.startswith("#")]
+    if not ids or not all(CLIP_ID.fullmatch(x) for x in ids):
+        raise SystemExit(f"{p} is broken. It lists the clips of people who took back their consent, one clip id of 10 "
+                         "characters per line. Nothing was imported or changed. Repair the file first (its older versions "
+                         "are in git). Do not delete it: then those clips could be imported again.")  # fmt: skip
+    return set(ids)
+
+
+def check_consent(video: Path, clip: str) -> None:
+    if clip in withdrawn_clips():
+        raise SystemExit(f"{video.name} is refused: somebody in it took back their consent (clip {clip} is in "
+                         f"{withdrawn_path().name}). Nothing was imported from it. Delete this file, and every other clip "
+                         "of the same setup (docs/team/RYAN.md).")  # fmt: skip
+
+
 def warn_if_excluded(video: Path, clip: str) -> None:
     """Someone may have taken back their consent: more pictures of the same clip would show that person again."""
     n = len({r["path"] for task in ALL_TASKS for r in C.read_manifest(task) if r.get("source") == SOURCE
@@ -91,7 +122,7 @@ def warn_if_excluded(video: Path, clip: str) -> None:
     if n:
         C.log(f"WARNING: A PERSON EXCLUDED {n} PICTURES OF {video.name}. New pictures of this clip are NOT excluded. If "
               "somebody took back their consent, stop here: take the clip out (training/data/undo_import.py --clip "
-              f"{clip}) and delete it.")  # fmt: skip
+              f"{clip} --consent-withdrawn) and delete it.")  # fmt: skip
 
 
 def undo_command(group: str, clip: str | None = None) -> str:
@@ -224,6 +255,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     if not 1 <= src_fps <= 1000:
         src_fps = 30.0
     clip = C.sha256_bytes(video.read_bytes())[:10]
+    check_consent(video, clip)
     check_clip_is_new(group, camera_name, clip)
     warn_if_excluded(video, clip)
     max_w = PipelineSettings().max_width
