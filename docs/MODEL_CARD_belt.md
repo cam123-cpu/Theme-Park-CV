@@ -47,8 +47,10 @@ and the app refuses it. The app also refuses an entry without `seen_sha256`.
 * The same day filmed under two different names, or nearly identical frames with different `group_id`s, are not noticed.
 * The gate's 200 crops are a minimum: 0 mistakes in 200 still allows a true rate of 1.49 %. Proving 0.5 % takes 598
   crops without a mistake, and more if they come from only a few days, because frames of one day look alike.
-* `gate.json` is trusted input: nothing signs it, so only code review protects it. The app also needs the file's
-  SHA-256 pinned in `model_table.LOCAL_MODELS`; no belt model is pinned.
+* The app needs two pins in `model_table.LOCAL_MODELS`: the SHA-256 of the model file, and `gate_entry_sha256`, the hash of its exact
+  entry in `gate.json`. `--write-gate` prints the second after a passed gate; [models/README.md](../models/README.md) says who pins
+  what and when. Neither exists for a belt model today. `CTD_MODEL_GATE_FILE` alone gates nothing, and never replaces the pin.
+* The pins do not stop somebody who can change both files: only code review does. They do not show that the counts were measured.
 * To check an entry, run `eval_belt.py --split test --write-gate` again and compare `manifest_sha256`, `model_sha256`, `seen_sha256` and
   `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
   pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub.

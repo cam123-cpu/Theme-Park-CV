@@ -6,7 +6,8 @@
 Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
 reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
 else 0.9). The app may use another limit for the same model (``phone_gate`` decides: 0.9 for every model that is not in
-model_table.py), so the missed phones are counted at both. With --write-gate it is the limit the app uses once the new entry is written.
+model_table.py), so the missed phones are counted at both. With --write-gate it is the limit the app uses once the new entry is
+reviewed and pinned (the run prints the line for model_table.py).
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
 entry gets no threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or
@@ -69,13 +70,13 @@ def block(y: np.ndarray, p1: np.ndarray, thr: float, groups: np.ndarray | None =
 
 def app_limit(sha256: str, entry: dict | None) -> PhoneGate:
     """What the app itself decides about these exact bytes: from today's gate.json, or from ``entry``, which this run is
-    about to put there."""
+    about to put there, once that is pinned too."""
     if entry is None:
         return phone_gate(Path(PHONE_MODEL_FILE), file_sha256=sha256)
     with tempfile.TemporaryDirectory() as d:
         gate = Path(d) / "gate.json"
         gate.write_text(json.dumps({"models": {PHONE_MODEL_FILE: entry}}), encoding="utf-8")
-        return phone_gate(Path(PHONE_MODEL_FILE), gate, file_sha256=sha256)
+        return phone_gate(Path(PHONE_MODEL_FILE), gate, file_sha256=sha256, as_if_pinned=True)
 
 
 def gate_entry(y: np.ndarray, p1: np.ndarray, srcs: np.ndarray, thr: float, why: str, works: bool, sha256: str, now: str) -> dict:

@@ -33,9 +33,11 @@ committed ``training/eval/gate.json`` is evidence; its "passed" flag is not trus
   2. ``gate.json`` has an entry for ``belt_classifier.onnx`` whose ``model_sha256`` equals that sha256, and which
      has the hash of the list of pictures the model was trained on (``seen_sha256``);
   3. that entry was measured on >= ``GATE_MIN_HUMAN_TEST`` (200) HUMAN-labelled real test crops,
-     including >= ``GATE_MIN_HUMAN_UNBUCKLED`` (200) truly UNBUCKLED ones, and
+     including >= ``GATE_MIN_HUMAN_UNBUCKLED`` (200) truly UNBUCKLED ones;
   4. false-buckled count / unbuckled count <= ``GATE_MAX_FALSE_BUCKLED`` (0.5 %) at the entry's threshold
-     (false buckled = truly UNBUCKLED predicted BUCKLED with p[BUCKLED] >= threshold).
+     (false buckled = truly UNBUCKLED predicted BUCKLED with p[BUCKLED] >= threshold), and
+  5. exactly this entry is pinned beside the model (``gate_entry_sha256`` in ``model_table.LOCAL_MODELS``).
+``CTD_MODEL_GATE_FILE`` works as described in ``restraint.py``: for a review only, and never instead of the pin.
 Gate entry keys: ``model_sha256``, ``seen_sha256``, ``threshold``, ``n_human_test``, ``n_human_unbuckled``,
 ``false_buckled_human``. AI-assisted or other non-human labels never count toward the gate.
 """
@@ -52,7 +54,7 @@ import numpy as np
 
 from app.domain.models import BeltState
 
-from .model_table import LOCAL_BY_FILENAME, sha256_of
+from .model_table import LOCAL_BY_FILENAME, gate_entry_problem, sha256_of
 from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import models_dir
 from .restraint import (
@@ -141,6 +143,8 @@ def belt_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str 
     rate = n_fb / n_unb
     if rate > GATE_MAX_FALSE_BUCKLED:
         return GateDecision(False, None, f"false-buckled rate {rate:.2%} > {GATE_MAX_FALSE_BUCKLED:.1%} on human test crops")
+    if problem := gate_entry_problem(spec, entry):
+        return GateDecision(False, None, problem)
     return GateDecision(True, float(thr), f"gated: false-buckled {n_fb}/{n_unb} on {n_test} human test crops at {thr:.3f}")
 
 

@@ -53,9 +53,11 @@ def _fake_ort(monkeypatch, first):
 def _gated(mod, name, tmp_path, monkeypatch, entry, pinned=MODEL):
     path, sha = tmp_path / name, hashlib.sha256(pinned).hexdigest()
     path.write_bytes(MODEL)
-    monkeypatch.setattr(mod, "LOCAL_BY_FILENAME", {name: M.ModelSpec(name, "", len(pinned), sha, "t", False, "t", "l")})
+    entry = {"model_sha256": sha, **entry}
+    spec = M.ModelSpec(name, "", len(pinned), sha, "t", False, "t", "l", M.gate_entry_hash(entry) or "")
+    monkeypatch.setattr(mod, "LOCAL_BY_FILENAME", {name: spec})
     gate = tmp_path / "gate.json"
-    gate.write_text(json.dumps({"models": {name: {"model_sha256": sha, **entry}}}), encoding="utf-8")
+    gate.write_text(json.dumps({"models": {name: entry}}), encoding="utf-8")
     return path, gate
 
 
@@ -170,7 +172,7 @@ def test_garbled_gate_file_is_not_passed_and_keeps_the_hazard_model(tmp_path, mo
 @pytest.mark.parametrize("thr", [True, "0.9", None, float("nan"), 0.49, 1.01])
 def test_malformed_gate_threshold_never_passes(tmp_path, monkeypatch, thr):
     path, gate = _gated(R, R.RESTRAINT_MODEL_FILE, tmp_path, monkeypatch, {**R_GOOD, "threshold": thr})
-    assert R.restraint_gate(path, gate).passed is False
+    assert "malformed" in R.restraint_gate(path, gate).reason and R.restraint_gate(path, gate).passed is False
     path, gate = _gated(P, P.PHONE_MODEL_FILE, tmp_path, monkeypatch, {**P_GOOD, "threshold": thr})
     assert P.phone_gate(path, gate).passed is False
 
@@ -246,5 +248,10 @@ def test_replaced_gate_file_is_visible_on_screen(tmp_path, monkeypatch):
     path, gate = _gated(R, R.RESTRAINT_MODEL_FILE, tmp_path, monkeypatch, R_GOOD)
     assert "restraint_gate_file_override" not in R.OnnxRestraintClassifier(path).detail()
     monkeypatch.setenv(R.GATE_FILE_ENV, str(gate))
+    monkeypatch.setenv(R.GATE_REVIEW_ENV, "1")
     d = R.OnnxRestraintClassifier(path).detail()
     assert d["restraint_gate"] == "passed" and d["restraint_gate_file_override"] == R.GATE_FILE_ENV
+    monkeypatch.delenv(R.GATE_REVIEW_ENV)
+    d = R.OnnxRestraintClassifier(path).detail()  # the same reviewed evidence, but nobody said that this is a review
+    assert d["restraint_gate"] == "not passed" and R.GATE_REVIEW_ENV in d["restraint_gate_reason"]
+    assert d["restraint_gate_file_override"] == R.GATE_FILE_ENV
