@@ -380,6 +380,7 @@ def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
     assert (e["n_human_open"], e["n_human_partial"], e["n_human_not_visible"], e["not_visible_called_secure_human"]) == (200, 0, 2, 2)
     assert e["model_sha256"] == _sha(m.read_bytes()) and e["test_files"] == {"listed": 205, "found": 205, "missing": 0}
     assert e["manifest_sha256"] == _sha((ev.dir / "restraint_manifest.jsonl").read_bytes())
+    assert len(e["seen_sha256"]) == 64  # the list of what the model was trained on
     assert "PARTIAL 0/0, restraint not visible 2/2" in capsys.readouterr().out
     _crops(ev, (200, 10, "OPEN"), (5, 245, "PARTIAL"))
     with pytest.raises(SystemExit, match="choose another --name"):  # other data under the same name
@@ -534,8 +535,9 @@ def test_gate_scores_logits_like_the_app_does(ev, monkeypatch):
 SCORES = {"restraint": DARK_OPEN_BRIGHT_LOCKED, "phone": ([-1, 1], [0, 0])}
 
 
+@pytest.mark.parametrize("day", ["the same day", "said to be another day"])
 @pytest.mark.parametrize("script", ["restraint", "phone"])
-def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkeypatch, script):
+def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkeypatch, script, day):
     label = {"restraint": "OPEN", "phone": "no_phone"}[script]
     m = _model(ev.dir / "m.onnx", *SCORES[script])
     recs = _crops(ev, (4, 10, label), (3, 10, label, "train"), task=script)
@@ -545,6 +547,8 @@ def test_gate_needs_proof_that_the_test_pictures_are_new_to_the_model(ev, monkey
     for r in recs:  # after training, one trained picture is moved to test
         if r["split"] == "train":
             r["split"] = "test"
+            if day != "the same day":  # then only the picture file itself gives it away
+                r["group_id"] = day
             break
     (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
     with pytest.raises(SystemExit, match="1 test pictures, or others .* were train or val"):

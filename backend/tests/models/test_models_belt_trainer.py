@@ -139,6 +139,7 @@ def test_good_model_on_enough_human_crops_passes_here_and_in_the_app(ev, monkeyp
     assert (e["n_human_test"], e["n_human_unbuckled"], e["false_buckled_human"], e["threshold"]) == (205, 200, 0, 0.9)
     assert (e["n_human_not_visible"], e["not_visible_called_buckled_human"], e["refused_because"]) == (2, 0, []) and e["n_human_unbuckled_groups"] == 200
     assert e["model_sha256"] == ev.C.sha256_file(m) and e["manifest_sha256"] and e["per_crop_results_sha256"]
+    assert len(e["seen_sha256"]) == 64  # the list of what the model was trained on
     out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("belt ")]  # after the loader's file counts
     assert out[0] == ("FALSE BUCKLED, real test, human labels: 0 of 200 crops, up to 1.49%; "
                       "0 of 200 independent groups, up to 1.49%")
@@ -336,7 +337,30 @@ def _torch_python() -> str | None:
     return None
 
 
-def test_fake_pictures_in_belt_model_out_and_the_app_reports_scores(tmp_path):
+def _gate_of_a_trained_model(ev, monkeypatch, main, task, recs, model):
+    """After a real training: its list names the model and every picture. A new day gets a gate entry, a trained one does not."""
+    def ask(more):
+        (ev.dir / f"{task}_manifest.jsonl").write_text("\n".join(map(json.dumps, more)), encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["x", "--model", str(model), "--name", "t", "--split", "test", "--write-gate"])
+        main()
+        return json.loads(ev.gate.read_text())["models"][model.name]
+
+    seen = json.loads((model.parent / "seen.json").read_text(encoding="utf-8"))
+    trained, sha = [r for r in recs if r["split"] == "train"], ev.C.sha256_file(model)
+    assert seen["known"] and seen["onnx_sha256"] == sha
+    assert set(seen["trained"]["sha256"]) == {r["sha256"] for r in trained} and set(seen["sha256"]) == {r["sha256"] for r in recs}
+    new_day = [_rec(ev.dir, f"new{i}.png", "test", data=_png(60 + 9 * i, 200 + i), label=r["label"], group_id="a new day")
+               for i, r in enumerate(trained[::4])]
+    e = ask(recs + new_day)
+    assert e["model_sha256"] == sha and e["n_human_test"] == len(new_day) and len(e["seen_sha256"]) == 64
+    ev.gate.unlink()
+    for change in ({}, {"group_id": "said to be a new day"}):  # the attack: the pictures it learned are its test now
+        with pytest.raises(SystemExit, match=f"refused: {task}: {len(trained)} test pictures"):
+            ask([r | {"split": "test"} | change if r["split"] == "train" else r for r in recs])
+        assert not ev.gate.exists()
+
+
+def test_fake_pictures_in_belt_model_out_and_the_app_reports_scores(ev, monkeypatch, tmp_path):
     """The 'Done when' of task 3, end to end: manifest -> train_belt.py -> belt_classifier.onnx -> the app's plug."""
     py = _torch_python()
     if py is None:
@@ -371,3 +395,30 @@ def test_fake_pictures_in_belt_model_out_and_the_app_reports_scores(tmp_path):
     assert d["belt_gate"] == "not passed" and state != BeltState.BUCKLED
     shown = seat_readings(d)  # what the bench screen receives
     assert shown.belt_probs == d["belt_probs"] and shown.belt_gate == "not passed"
+    _gate_of_a_trained_model(ev, monkeypatch, ev.m.main, "belt", recs, tmp_path / "data" / "runs" / "fake" / B.BELT_MODEL_FILE)
+
+
+def test_phone_model_is_trained_and_then_gated_on_a_new_day_only(ev, monkeypatch, tmp_path):
+    """The same for the phone trainer. The lap bar has its own in test_models_drawn_sources.py."""
+    py = _torch_python()
+    if py is None:
+        pytest.skip("no Python with torch here")
+    monkeypatch.setitem(sys.modules, "eval_phone", None)
+    phone = _load("eval_phone", TRAINING / "eval" / "eval_phone.py")
+    monkeypatch.setattr(phone, "REPORTS", tmp_path / "reports")
+    recs = [_rec(tmp_path, f"i{i}.png", "train" if i < 24 else "val", data=_png(BRIGHT if i % 2 else DARK, i),
+                 label="phone" if i % 2 else "no_phone") for i in range(40)]
+    (tmp_path / "phone_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    run = (
+        "import sys; from pathlib import Path; sys.path[:0] = [sys.argv[1]]; t = Path(sys.argv[2])\n"
+        "import common as C, train_phone\n"
+        "C.REPO, C.DATA_TRAIN, C.MANIFESTS, C.RUNS = t, t / 'data' / 'train', t, t / 'data' / 'runs'\n"
+        "make = C.make_model\n"
+        "C.make_model = lambda k, **kw: make(k, pretrained=False)\n"  # offline
+        "sys.argv = ['x', '--name', 'fake', '--epochs', '1', '--samples-per-epoch', '16', '--bs', '8', '--workers', '0']\n"
+        "train_phone.main()\n"
+    )
+    r = subprocess.run([py, "-c", run, str(TRAINING / "train"), str(tmp_path)], capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "CTD_TORCH_THREADS": "2"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    _gate_of_a_trained_model(ev, monkeypatch, phone.main, "phone", recs, tmp_path / "data" / "runs" / "fake" / "phone_classifier.onnx")

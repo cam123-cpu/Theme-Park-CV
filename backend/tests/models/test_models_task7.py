@@ -349,6 +349,17 @@ def test_the_model_it_went_on_from_must_have_kept_the_same_drawn_pictures(tmp_pa
         S.require_same_share("belt", summary, 0.5)
 
 
+def test_the_stress_test_itself_asks_what_the_earlier_model_kept_apart(data, tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "REPO", tmp_path)
+    data.summary["init"] = "data/runs/first/best.pt"  # nothing is known about that one
+    (tmp_path / "summary.json").write_text(json.dumps(data.summary))
+    data.argv += ["--synth-belt", str(data.folder)]
+    with pytest.raises(SystemExit, match="not known"):
+        S.main()
+    with pytest.raises(FileNotFoundError):
+        data.report()
+
+
 @pytest.mark.parametrize("wrong", ["no summary", "another model", "another share", "changed", "folder is gone", "no val"])
 def test_drawn_pictures_the_model_may_have_seen_are_refused(data, tmp_path, wrong):
     if wrong == "another model":
