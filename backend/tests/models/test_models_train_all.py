@@ -598,8 +598,40 @@ def test_run_step_uses_no_shell_and_any_failure_stops(ta, common, tmp_path):  # 
     log.parent.mkdir()
     ta.run_step(common, "s.py", ["a & echo hacked; $(x)", "0"], log)
     assert log.read_text(encoding="utf-8") == "got ['a & echo hacked; $(x)', '0']\n"
-    with pytest.raises(SystemExit, match="exit code 3"):
+    with pytest.raises(SystemExit, match="exit code 3") as e:
         ta.run_step(common, "s.py", ["a", "3"], log)
+    assert "--resume t4_x. But if the fix, or a git pull, changes" in str(e.value)  # require_same refuses those
+    assert "training/train, training/eval, backend/app/vision" in str(e.value)
+
+
+@pytest.mark.parametrize("names,why", [
+    (("r1", "r2_synth"), "ends in _val, _test or _synth"), (("r1", "R2_VAL"), "ends in"), (("r1", "x_test"), "ends in"),
+    (("r1", "a b"), "cannot be used in a file name"), (("r" * 60, "r2"), "cannot be used"), (("r1", "R1"), "the same name")])
+def test_a_stage_name_that_cannot_be_scored_stops_before_training(ta, repo, fakes, common, names, why):  # noqa: F811
+    recipe = json.loads(json.dumps(RECIPE))
+    for s, n in zip(recipe["restraint_stages"], names, strict=True):
+        s["name"] = n
+    (repo / "training" / "train" / "recipe.json").write_text(json.dumps(recipe), encoding="utf-8")
+    for argv in ([], ["--check-only"]):
+        with pytest.raises(SystemExit, match=why):
+            ta.main(argv)
+    assert not fakes.calls and not (repo / "data" / "runs").exists()
+    ta.main(["--check-only", "--tasks", "phone"])  # a run without the lap bar does not use these names
+
+
+def test_the_name_check_agrees_with_the_script_that_scores(ta, common, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(sys.modules, "common", common)
+    r = _load("eval_restraint", TRAINING / "eval" / "eval_restraint.py")
+    for last in ("r2", "r2_val", "r2_synth", "r2_test", "r2_synth2", "val", "test_r2"):
+        def refuses(f, arg):
+            try:
+                f(arg)
+            except (SystemExit, ValueError):
+                return True
+            return False
+
+        here = refuses(lambda x: ta.check_stage_names(common, x), {"restraint_stages": [{"name": "x_synth"}, {"name": last}]})
+        assert here == refuses(r.report_run_name, f"t4_20270101_000000_{last}"), last
 
 
 def test_nothing_here_promotes_a_model_or_writes_the_gate():
@@ -717,12 +749,15 @@ def test_smoke_does_not_say_all_ran_when_a_task_was_skipped(ta, repo, fakes, tmp
     s.require_all_ran(repo)
 
 
-def test_missing_torch_is_explained():
-    """Also when the Python of these tests has torch: a None in sys.modules makes the import fail as if it were not there."""
-    code = "import runpy, sys; sys.modules['torch'] = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-    r = subprocess.run([sys.executable, "-c", code, str(TRAINING / "train" / "train_all.py"), "--check-only"],
+@pytest.mark.parametrize("module,option", [("torch", "--check-only"), ("cv2", "--check-only"), ("cv2", "--help"), ("numpy", "--help")])
+def test_the_wrong_python_is_explained_in_one_line(module, option):
+    """Also when the Python of these tests has them: a None in sys.modules makes the import fail as if it were not there."""
+    code = (f"import os, runpy, sys; sys.modules['{module}'] = None; sys.argv = sys.argv[1:]; sys.path[0] = os.path.dirname(sys.argv[0]); "
+            "runpy.run_path(sys.argv[0], run_name='__main__')")
+    r = subprocess.run([sys.executable, "-c", code, str(TRAINING / "train" / "train_all.py"), option],
                        capture_output=True, text=True, timeout=120)
-    assert r.returncode == 1 and "Run this with the training Python" in r.stderr and "Traceback" not in r.stderr
+    assert r.returncode == 1 and module in r.stderr and "Run this with the training Python" in r.stderr
+    assert "Traceback" not in r.stderr and len(r.stderr.strip().splitlines()) == 1
 
 
 # ------------------------------------------------------------------ the learning curve
