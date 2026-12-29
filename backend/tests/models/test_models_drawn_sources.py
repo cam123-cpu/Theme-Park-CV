@@ -1,0 +1,174 @@
+"""Task 15, point 1: the list of pictures a model has seen also names the real pictures inside its drawn sets. Pictures
+are made up; the generator, the trainer and the gate script are the real ones."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from test_models_belt_trainer import _torch_python
+from test_models_training_data_safety import _png, _rec, _sha
+from test_synth_safety import _load, patch_folder
+
+TRAINING = Path(__file__).resolve().parents[3] / "training"
+sys.path.insert(0, str(TRAINING))
+from train import run_record  # noqa: E402
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """Two made-up train pictures without a bar, and the real generator reading them from here."""
+    R = _load("restraint_synth")
+    recs = []
+    (tmp_path / "data" / "train").mkdir(parents=True)
+    for i in range(2):
+        recs.append(_rec(tmp_path, f"n{i}.png", "train", data=_png(120, i), label="no_restraint_visible",
+                         group_id="Day1 ", parent_image_id=f"Photo{i}"))
+    (tmp_path / "training" / "data").mkdir(parents=True)
+    man = tmp_path / "training" / "data" / "restraint_manifest.jsonl"
+    man.write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    monkeypatch.setattr(R, "REPO", tmp_path)
+    monkeypatch.setattr(R, "_REALBG_CACHE", None)
+
+    def draw(name, n=12, **cond):
+        R.generate(n, 1, tmp_path / name, cond, workers=1)
+        return tmp_path / name
+
+    def sources(*folders):
+        return run_record.drawn_sources(list(folders), man.parent)
+
+    return draw, sources, recs, man
+
+
+def edit(path, change):
+    path.write_text(json.dumps(change(json.loads(path.read_text(encoding="utf-8")))), encoding="utf-8")
+
+
+def test_train_crops_behind_drawn_bars_are_named(world):
+    draw, sources, recs, man = world
+    d = draw("a", real_crop_bg=1.0)
+    want = {"known": True, "why": [], "sha256": sorted(r["sha256"] for r in recs), "groups": ["day1"], "parents": ["photo0", "photo1"]}
+    assert sources(d) == want
+    man.write_text("\n".join(json.dumps(r | {"excluded": "taken back"}) for r in recs), encoding="utf-8")
+    assert sources(d) == want  # it is in the drawn set all the same
+    man.write_text(json.dumps(recs[0]), encoding="utf-8")  # one record is gone: nobody can say which day it was
+    s = sources(d)
+    assert not s["known"] and s["groups"] == ["day1"] and "source is not recorded" in s["why"][0]
+
+
+def test_a_picture_that_was_replaced_is_not_taken_for_the_old_one(world):
+    draw, sources, recs, man = world
+    d = draw("a", real_crop_bg=1.0)
+    man.write_text("\n".join(json.dumps(r | {"sha256": "0" * 64, "group_id": "day9"}) for r in recs), encoding="utf-8")
+    s = sources(d)
+    assert not s["known"] and "day9" not in s["groups"]
+
+
+@pytest.mark.parametrize("renderer", ["restraint_synth", "belt_synth"])
+@pytest.mark.parametrize("key", ["real_bg", "real_texture"])
+def test_clips_of_patches_are_named(world, tmp_path, renderer, key):
+    _, sources, _, _ = world
+    bg = str(patch_folder(tmp_path / "bg", ("Clip_A", "clip_b")))
+    _load(renderer).generate(12, 1, tmp_path / "t", {key: 1.0, "bg_dir": bg}, workers=1)
+    s = sources(tmp_path / "t")
+    assert s["known"] and s["groups"] == ["clip:clip_a", "clip:clip_b"]
+    edit(tmp_path / "t" / "meta.json", lambda m: m | {"background_photos": {k: v for k, v in m["background_photos"].items() if k != "clips"}})
+    assert not sources(tmp_path / "t")["known"]
+
+
+def test_patches_without_a_list_have_no_known_clip(world, tmp_path):
+    draw, sources, _, _ = world
+    d = draw("t", real_bg=1000.0, bg_dir=str(patch_folder(tmp_path / "bg", listed=False)), allow_eval_bg=True)
+    assert not sources(d)["known"]
+
+
+def test_only_a_set_that_says_it_has_no_photos_is_known_to_have_none(world, tmp_path):
+    draw, sources, _, _ = world
+    plain = draw("plain")
+    assert sources(plain) == {"known": True, "why": [], "sha256": [], "groups": [], "parents": []} == sources()
+    rows = [json.loads(x) for x in (plain / "labels.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def old(name, meta, **change):
+        d = tmp_path / name
+        d.mkdir()
+        out = [{k: v for k, v in (r | change).items() if v is not None} for r in rows]
+        (d / "labels.jsonl").write_text("\n".join(map(json.dumps, out)), encoding="utf-8")
+        if meta is not None:
+            (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        return d
+
+    # as in the set t2_b1: no photo_content, but the settings say that no part got a photo texture
+    assert sources(old("o1", {"conditions": {"real_texture": 0.0}}, photo_content=None))["known"]
+    bad = [old("o2", {"conditions": {"real_texture": 0.35}}, photo_content=None),
+           old("o3", {"conditions": {}}, photo_content=None), old("o4", None, photo_content=None),
+           old("o5", {"conditions": {"real_texture": 0.0}}, photo_content=None, bg="real"),  # as in r1, r2 and r3
+           old("o6", {}, bg="real_train_negative"), old("o7", {}, bg="something new"), old("o8", {}, bg=None),
+           old("o9", {}, photo_content=True), old("o10", {}, texture_sources=["x.jpg"], photo_content=True), old("o11", []), tmp_path / "no_such_set"]
+    for d in bad:
+        s = sources(plain, d)
+        assert not s["known"] and d.name in s["why"][0], d.name
+
+
+SCRIPT = """
+import json, sys
+from pathlib import Path
+training, t = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(training / "train"), str(training / "synth"), str(training)]
+import common as C, restraint_synth as R, train_restraint
+from eval import eval_restraint as E
+C.REPO = R.REPO = t
+C.DATA_TRAIN, C.MANIFESTS, C.RUNS = t / "data" / "train", t / "training" / "data", t / "data" / "runs"
+E.GATE, E.REPORTS = t / "gate.json", t / "reports"
+make = C.make_model
+C.make_model = lambda k: make(k, pretrained=False)  # offline
+man = C.MANIFESTS / "restraint_manifest.jsonl"
+days = json.loads((t / "days.json").read_text())
+def use(**split):
+    man.write_text("".join(json.dumps(r | {"split": split[d]}) + "\\n" for d in split for r in days[d]))
+def gate(name):
+    sys.argv = ["x", "--model", str(C.RUNS / "m" / "restraint_classifier.onnx"), "--name", name, "--split", "test", "--write-gate"]
+    try:
+        E.main()
+        return "written"
+    except SystemExit as e:
+        return str(e)
+use(day1="train", val="val")
+R.generate(60, 1, t / "data" / "synth" / "s", {"real_crop_bg": 1.0}, workers=1)
+use(day1="test", val="val", day3="train")  # the attack: day1 is moved to test, its pictures stay inside the drawn set
+sys.argv = ["x", "--name", "m", "--synth", "data/synth/s", "--real", "--epochs", "1", "--samples-per-epoch", "16", "--bs", "8", "--workers", "0"]
+train_restraint.main()
+out = {"attack": gate("attack"), "gate_after_attack": E.GATE.exists()}
+use(day1="train", val="val", day3="train", day4="test")  # the honest control: the same model, a day it never saw
+out["control"] = gate("control")
+(t / "out.json").write_text(json.dumps(out))
+"""
+
+
+def test_a_day_behind_drawn_bars_that_is_moved_to_test_is_refused(tmp_path):
+    """End to end: draw on real train crops, move that day to test, train on the drawn set, ask for a gate."""
+    py = _torch_python()
+    if py is None:
+        pytest.skip("no Python with torch here")
+    (tmp_path / "data" / "train").mkdir(parents=True)
+    (tmp_path / "training" / "data").mkdir(parents=True)
+    days, i = {}, 0
+    for day, labels in {"day1": ["no_restraint_visible"] * 5 + ["OPEN"], "val": ["OPEN", "CLOSED_UNVERIFIED"] * 5,
+                        "day3": ["OPEN", "CLOSED_UNVERIFIED"] * 4, "day4": ["OPEN"] * 6}.items():
+        days[day] = []
+        for label in labels:
+            i += 1
+            days[day].append(_rec(tmp_path, f"i{i}.png", "", data=_png(20 + 9 * (i % 20), i), label=label, group_id=day))
+    (tmp_path / "days.json").write_text(json.dumps(days), encoding="utf-8")
+    r = subprocess.run([py, "-c", SCRIPT, str(TRAINING), str(tmp_path)], capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "CTD_TORCH_THREADS": "2"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    out = json.loads((tmp_path / "out.json").read_text())
+    assert "refused: restraint: 6 test pictures" in out["attack"] and not out["gate_after_attack"]
+    assert out["control"] == "written"
+    model = (tmp_path / "data" / "runs" / "m" / "restraint_classifier.onnx").read_bytes()
+    entry = json.loads((tmp_path / "gate.json").read_text())["models"]["restraint_classifier.onnx"]
+    assert entry["model_sha256"] == _sha(model) and entry["n_human_test"] == 6 and len(entry["seen_sha256"]) == 64
