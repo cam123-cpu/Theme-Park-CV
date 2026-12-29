@@ -35,11 +35,15 @@ committed ``training/eval/gate.json`` is evidence; its "passed" flag is not trus
   3. that entry was measured on >= ``GATE_MIN_HUMAN_TEST`` (200) HUMAN-labelled real test crops,
      including >= ``GATE_MIN_HUMAN_UNBUCKLED`` (200) truly UNBUCKLED ones;
   4. false-buckled count / unbuckled count <= ``GATE_MAX_FALSE_BUCKLED`` (0.5 %) at the entry's threshold
-     (false buckled = truly UNBUCKLED predicted BUCKLED with p[BUCKLED] >= threshold), and
-  5. exactly this entry is pinned beside the model (``gate_entry_sha256`` in ``model_table.LOCAL_MODELS``).
+     (false buckled = truly UNBUCKLED predicted BUCKLED with p[BUCKLED] >= threshold);
+  5. nothing that ``eval_belt.py`` refuses: ``refused_because`` is an empty list, the test has human-labelled hidden belts, at
+     most 0.5 % of those are called BUCKLED, and at most 0.5 % of the UNBUCKLED crops with labels no person checked, and
+  6. exactly this entry is pinned beside the model (``gate_entry_sha256`` in ``model_table.LOCAL_MODELS``).
 ``CTD_MODEL_GATE_FILE`` works as described in ``restraint.py``: for a review only, and never instead of the pin.
 Gate entry keys: ``model_sha256``, ``seen_sha256``, ``threshold``, ``n_human_test``, ``n_human_unbuckled``,
-``false_buckled_human``. AI-assisted or other non-human labels never count toward the gate.
+``false_buckled_human``, ``refused_because``, ``n_human_not_visible``, ``not_visible_called_buckled_human``,
+``n_non_human_unbuckled``, ``false_buckled_non_human``. AI-assisted or other non-human labels never count toward the gate:
+they can only close it.
 """
 
 from __future__ import annotations
@@ -65,6 +69,7 @@ from .restraint import (
     _gate_entry,
     _has_seen_list,
     _int,
+    _refusal,
     preprocess_restraint_crop,
 )
 
@@ -126,11 +131,14 @@ def belt_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str 
     if not _has_seen_list(entry):
         return GateDecision(False, None, NO_SEEN_LIST)
     n_test, n_unb, n_fb = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unbuckled", "false_buckled_human"))
+    n_hid, n_hid_b, n_other, n_other_b = (_int(entry.get(k)) for k in (
+        "n_human_not_visible", "not_visible_called_buckled_human", "n_non_human_unbuckled", "false_buckled_non_human"))
     thr = entry.get("threshold")
     if (
         n_test is None
         or n_unb is None
         or n_fb is None
+        or None in (n_hid, n_hid_b, n_other, n_other_b)
         or isinstance(thr, bool)
         or not isinstance(thr, (int, float))
         or not 0.5 <= thr <= 1.0
@@ -143,6 +151,17 @@ def belt_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str 
     rate = n_fb / n_unb
     if rate > GATE_MAX_FALSE_BUCKLED:
         return GateDecision(False, None, f"false-buckled rate {rate:.2%} > {GATE_MAX_FALSE_BUCKLED:.1%} on human test crops")
+    # What eval_belt.py refuses, from the counts it recorded: an entry with a threshold is no proof that it did.
+    if refused := _refusal(entry):
+        return GateDecision(False, None, refused)
+    if n_unb + n_hid > n_test or n_hid_b > n_hid or n_other_b > n_other:
+        return GateDecision(False, None, "gate.json entry: the counts do not add up")
+    if not n_hid:
+        return GateDecision(False, None, "no human-labelled test crops where the belt is not visible")
+    if n_hid_b / n_hid > GATE_MAX_FALSE_BUCKLED:
+        return GateDecision(False, None, f"belt not visible, but called BUCKLED: {n_hid_b} of {n_hid} human test crops")
+    if n_other and n_other_b / n_other > GATE_MAX_FALSE_BUCKLED:
+        return GateDecision(False, None, f"false buckled on labels no person checked: {n_other_b} of {n_other} crops")
     if problem := gate_entry_problem(spec, entry):
         return GateDecision(False, None, problem)
     return GateDecision(True, float(thr), f"gated: false-buckled {n_fb}/{n_unb} on {n_test} human test crops at {thr:.3f}")

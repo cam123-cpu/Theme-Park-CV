@@ -40,8 +40,8 @@ and the app refuses it. The app also refuses an entry without `seen_sha256`.
 * Only `human` labels count for the gate. Repeated pictures (also a training picture saved again), missing files, a
   filming day in two splits ("day1" and "Day1" are one day) and a record without its hash or `group_id` stop it.
 * The entry also gets no threshold when the test has no human-labelled hidden belts, when more than 0.5 % of those are
-  called BUCKLED, or when more than 0.5 % of the UNBUCKLED crops with unchecked labels are. The evaluation script
-  applies this rule; the app itself does not re-check it.
+  called BUCKLED, or when more than 0.5 % of the UNBUCKLED crops with unchecked labels are. The app
+  checks all of this again from the counts in the entry, and refuses an entry without them.
 * Records left out of the test (`excluded`, `unsure`, `staged`) are counted in the entry as `left_out`. **A reviewer must
   ask why** when that number is high: nobody can score a crop that was taken out.
 * The same day filmed under two different names, or nearly identical frames with different `group_id`s, are not noticed.

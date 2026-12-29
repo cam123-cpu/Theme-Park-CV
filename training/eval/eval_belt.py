@@ -122,8 +122,8 @@ def arrays(net: C.OnnxModel, samples: list[C.Sample]) -> tuple[np.ndarray, np.nd
 
 
 def refusals(nv: dict, other: dict, thr_works: bool, n_val_unbuckled: int) -> list[str]:
-    """Reasons to give the gate entry no threshold, so the app cannot pass it. Stricter than contract and app: the app's
-    own conditions count only false buckled on human labels."""
+    """Reasons to give the gate entry no threshold, so the app cannot pass it. Stricter than the contract. The app checks the
+    same again from the counts in the entry (``belt.belt_gate``)."""
     out = [] if thr_works else ["no threshold works on real val"]
     if not n_val_unbuckled:  # with some, also without a human label, the limit of at least 0.95 stands
         out.append("real val has no UNBUCKLED crops, so no threshold was shown to work")
