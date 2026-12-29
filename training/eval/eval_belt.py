@@ -32,7 +32,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
-from eval_restraint import REPORTS, SOURCES, evidence, keep_earlier_report, require_gate_data, write_gate  # noqa: E402
+from eval_restraint import REPORTS, SOURCES, absent, evidence, keep_earlier_report, require_gate_data, write_gate  # noqa: E402
 from train import run_record  # noqa: E402
 
 from app.vision import belt as B  # noqa: E402
@@ -42,11 +42,6 @@ K = len(C.B_CLASSES)
 UNBUCKLED, BUCKLED, NOT_VISIBLE = range(K)
 NO_WARRANT = 0.95  # threshold when no human-labelled UNBUCKLED val crop supports a lower one, or val is incomplete
 _MODE = re.compile(r"[a-z_]{1,32}")
-
-
-def absent(files: dict) -> int:
-    """Pictures that are not on this disk, with the public ones that may be left out."""
-    return files["missing"] + files.get("public_missing", 0)
 
 
 def called_buckled(p: np.ndarray, thr: float) -> np.ndarray:
