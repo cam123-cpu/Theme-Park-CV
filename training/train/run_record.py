@@ -15,6 +15,7 @@ from train.safe_io import UnsafeData, json_records
 FRESH = ("imagenet", "random")  # "init" of a run that did not start from another model of ours
 SEEN = "seen.json"  # in the run's private folder, never in history.jsonl: it holds the ids of the pictures
 KEYS = ("sha256", "groups", "parents")
+OLD_LIST = "its list was made before drawn sets were checked for real pictures"
 
 
 def read_record(model: Path, model_sha256: str, runs: Path | None = None) -> dict | None:
@@ -121,7 +122,9 @@ def _sources_known(r: dict, meta: dict, records: dict[str, list[dict]], found: d
     """Adds the real pictures inside one drawn picture to ``found``. False when there is, or can be, one that is not named."""
     bg, textures, photo = r.get("bg"), r.get("texture_sources") or [], r.get("photo_content")
     clips = [meta["clips"].get(p) for p in [*textures, *([r.get("bg_source")] if bg == "real" else [])]]
-    found["groups"] |= {_fold(f"clip:{c}") for c in clips if c}
+    # as group and as photo: crops of two clips that look alike share the group of one of them, and keep their own photo
+    for k in ("groups", "parents"):
+        found[k] |= {_fold(f"clip:{c}") for c in clips if c}
     if bg == "real_train_negative":
         sha = _fold(meta["crops"].get(r.get("bg_source")))
         same = records.get(sha, [])
@@ -182,13 +185,14 @@ def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: P
 
 def find_seen(model: Path, model_sha256: str, runs: Path, key: str = "onnx_sha256") -> dict | None:
     """The list of write_seen about exactly this file, or None. It must name the file's hash: a list beside the model
-    that is about another one proves nothing."""
+    that is about another one proves nothing. A list without "why" comes from older code, which wrote "known" without
+    looking inside the drawn sets, so it is not known."""
     for p in [model.parent / SEEN, *sorted(runs.glob(f"*/{SEEN}"))]:
         try:
             s = json.loads(p.read_text(encoding="utf-8"))
             if s[key] == model_sha256 and type(s["known"]) is bool and isinstance(s["val"], dict) and all(
                     isinstance(part[k], list) for part in (s, s["trained"]) for k in KEYS):
-                return s
+                return s if isinstance(s.get("why"), list) else {**s, "known": False, "why": [OLD_LIST]}
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             continue
     return None
