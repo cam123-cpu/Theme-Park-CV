@@ -16,7 +16,8 @@ The gate entry also gets no threshold when the test has no human-labelled hidden
 BUCKLED, or when too many UNBUCKLED crops with labels no person checked are (``refusals``).
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in
-training/eval/gate.json; the app re-checks the criteria from those counts (backend/app/vision/belt.py).
+training/eval/gate.json; the app re-checks the criteria from those counts (backend/app/vision/belt.py). The last line
+printed is PASSED or NOT PASSED.
 """
 
 from __future__ import annotations
@@ -32,7 +33,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
-from eval_restraint import REPORTS, SOURCES, evidence, keep_earlier_report, require_gate_data, write_gate  # noqa: E402
+from eval_restraint import (  # noqa: E402
+    REPORTS,
+    SOURCES,
+    evidence,
+    keep_earlier_report,
+    require_gate_data,
+    say_verdict,
+    write_gate,
+)
 from train import run_record  # noqa: E402
 
 from app.vision import belt as B  # noqa: E402
@@ -252,12 +261,10 @@ def main() -> None:
     if a.write_gate:
         entry = gate_entry(report, y, p, srcs, groups, thr, works) | evidence(stats, samples, p, C.B_CLASSES)
         write_gate(C.TASKS["belt"].onnx, entry)
-        for why in entry["refused_because"]:
-            print(f"REFUSED, the entry gets no threshold: {why}")
         out = entry["left_out"]["test"] if entry["left_out"] else {}
         print(f"records left out of test: {sum(out.values())} {out or ''}")
-        print(f"gate entry written: passed={entry['passed']} on {entry['n_human_unbuckled']} human UNBUCKLED crops from "
-              f"{entry['n_human_unbuckled_groups']} independent groups ({entry['criteria']})")
+        say_verdict(entry, f"{entry['false_buckled_human']} of {entry['n_human_unbuckled']} human UNBUCKLED crops from "
+                           f"{entry['n_human_unbuckled_groups']} independent groups called buckled, {entry['n_human_test']} human test crops")
 
 
 if __name__ == "__main__":

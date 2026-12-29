@@ -14,6 +14,8 @@ has no OPEN/PARTIAL crops) — never on test.
 
 --write-gate records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
+The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val
+or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
 """
 
 from __future__ import annotations
@@ -203,11 +205,22 @@ def main() -> None:
         "real_val_n": report["real_val"].get("n", 0), "real_val_bal_acc": report["real_val"].get("bal_acc_present_classes"),
         "real_val_acc": report["real_val"].get("acc"),
     } | (tested if a.split == "test" else {}))
-    if a.write_gate:
-        write_gate("restraint_classifier.onnx", gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p, C.R_CLASSES))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "class_support", "acc", "bal_acc_present_classes", "ece", "false_secure",
                                               "secure_called_hazard", "not_visible_called_secure")}, indent=1))
+    if a.write_gate:
+        entry = gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p, C.R_CLASSES)
+        write_gate("restraint_classifier.onnx", entry)
+        say_verdict(entry, f"{entry['false_secure_human']} of {entry['n_human_unsafe']} human OPEN/PARTIAL crops called "
+                           f"closed, {entry['n_human_test']} human test crops")
+
+
+def say_verdict(entry: dict, measured: str) -> None:
+    """The end of every --write-gate run. The last line is the verdict and nothing else."""
+    for why in entry["refused_because"]:
+        print(f"REFUSED, the entry gets no threshold: {why}")
+    print(f"gate entry written: {measured} (needed: {entry['criteria']})")
+    print("PASSED" if entry["passed"] else "NOT PASSED", flush=True)
 
 
 def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
@@ -230,9 +243,17 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
     n_test, n_unsafe, n_fs = int(h.sum()), n["OPEN"] + n["PARTIAL"], called["OPEN"] + called["PARTIAL"]
     print(f"human test crops called secure: OPEN {called['OPEN']}/{n['OPEN']}, PARTIAL {called['PARTIAL']}/{n['PARTIAL']}, "
           f"restraint not visible {called['NOT_VISIBLE']}/{n['NOT_VISIBLE']}")
-    passed = n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
+    n_closed, n_recognised = n["CLOSED"] + n["LOCKED"], called["CLOSED"] + called["LOCKED"]
+    print(f"recognised {n_recognised} of {n_closed} closed bars (human-labelled closed or locked, at threshold {thr:g})")
+    # Each of these alone leaves the threshold empty, so the app cannot pass the entry either.
+    refused = [] if report["threshold_works"] else [report["threshold_rule"]]
+    if not n_recognised:
+        refused.append(f"recognised 0 of {n_closed} closed bars: a model that never says closed makes no dangerous mistake")
+    passed = not refused and n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
     return {
-        "model_sha256": report["model_sha256"], "threshold": thr, "threshold_rule": report["threshold_rule"],
+        "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": report["threshold_rule"],
+        "refused_because": refused,
+        "n_human_closed": n_closed, "recognised_human_closed": n_recognised,
         "n_human_test": n_test, "n_human_unsafe": n_unsafe, "false_secure_human": n_fs,
         # recorded for the reviewer; not (yet) gate conditions
         "n_human_open": n["OPEN"], "false_secure_human_open": called["OPEN"],
@@ -240,7 +261,7 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
         "n_human_not_visible": n["NOT_VISIBLE"], "not_visible_called_secure_human": called["NOT_VISIBLE"],
         "n_ai_assisted_test": int((srcs == "ai_assisted").sum()),
         "criteria": f">= {GATE_MIN_HUMAN_TEST} human test crops, >= {GATE_MIN_HUMAN_UNSAFE} human OPEN/PARTIAL, "
-                    f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%}",
+                    f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%}, at least 1 closed bar recognised",
         "passed": bool(passed),
         "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
         "evaluated": report["time"],

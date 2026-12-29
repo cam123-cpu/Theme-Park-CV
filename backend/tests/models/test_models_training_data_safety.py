@@ -374,11 +374,11 @@ def _run(ev, monkeypatch, model, *extra, script="restraint", history=True):
 
 def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
     m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
-    _crops(ev, (200, 10, "OPEN"), (2, 245, "no_restraint_visible"))
+    _crops(ev, (200, 10, "OPEN"), (2, 245, "no_restraint_visible"), (3, 245, "LOCKED"))  # some closed bars: see the refusals below
     e = _run(ev, monkeypatch, m)
-    assert e["passed"] and (e["n_human_test"], e["n_human_unsafe"], e["false_secure_human"]) == (202, 200, 0)
+    assert e["passed"] and (e["n_human_test"], e["n_human_unsafe"], e["false_secure_human"]) == (205, 200, 0)
     assert (e["n_human_open"], e["n_human_partial"], e["n_human_not_visible"], e["not_visible_called_secure_human"]) == (200, 0, 2, 2)
-    assert e["model_sha256"] == _sha(m.read_bytes()) and e["test_files"] == {"listed": 202, "found": 202, "missing": 0}
+    assert e["model_sha256"] == _sha(m.read_bytes()) and e["test_files"] == {"listed": 205, "found": 205, "missing": 0}
     assert e["manifest_sha256"] == _sha((ev.dir / "restraint_manifest.jsonl").read_bytes())
     assert "PARTIAL 0/0, restraint not visible 2/2" in capsys.readouterr().out
     _crops(ev, (200, 10, "OPEN"), (5, 245, "PARTIAL"))
@@ -387,6 +387,72 @@ def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
     (ev.restraint.REPORTS / "restraint_t.json").unlink()
     e = _run(ev, monkeypatch, m)
     assert not e["passed"] and e["false_secure_human"] == e["false_secure_human_partial"] == 5
+
+
+def _app_gate(ev, monkeypatch, model, script):
+    """What the app decides about the written entry once the model is pinned in model_table.py."""
+    from app.vision import phone_classifier, restraint
+
+    sha, name = _sha(model.read_bytes()), f"{script}_classifier.onnx"
+    monkeypatch.setitem(restraint.LOCAL_BY_FILENAME, name, types.SimpleNamespace(sha256=sha))
+    gate = restraint.restraint_gate if script == "restraint" else phone_classifier.phone_gate
+    return gate(ev.dir / name, ev.gate, file_sha256=sha)
+
+
+ENOUGH = {"restraint": ((200, 10, "OPEN"), (3, 245, "CLOSED_UNVERIFIED"), (2, 245, "LOCKED")),
+          "phone": ((150, 10, "no_phone"), (50, 245, "phone"), (1, 245, "phone", "val"))}
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone"])
+def test_last_line_says_passed_and_the_app_agrees(ev, monkeypatch, capsys, script):
+    m = _model(ev.dir / "m.onnx", *SCORES[script])
+    _crops(ev, *ENOUGH[script], task=script)
+    e = _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == "PASSED" and e["passed"] and e["refused_because"] == [] and _app_gate(ev, monkeypatch, m, script).passed
+    if script == "restraint":
+        assert (e["recognised_human_closed"], e["n_human_closed"]) == (5, 5) and any(x.startswith("recognised 5 of 5 closed bars") for x in out)
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone"])
+def test_no_limit_that_works_on_val_is_not_passed_here_or_in_the_app(ev, monkeypatch, capsys, script):
+    m = _model(ev.dir / "m.onnx", *SCORES[script])
+    wrong = {"restraint": "OPEN", "phone": "no_phone"}[script]  # called locked, or phone, with certainty
+    _crops(ev, *ENOUGH[script], (2, 245, wrong, "val"), task=script)
+    e = _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == "NOT PASSED" and any(x.startswith("REFUSED") for x in out)
+    assert e["passed"] is False and e["threshold"] is None and len(e["refused_because"]) == 1
+    g = _app_gate(ev, monkeypatch, m, script)
+    assert not g.passed and "malformed" in g.reason and g.threshold == {"restraint": None, "phone": 0.9}[script]
+
+
+ALWAYS_OPEN = ([0] * 5, [9, 0, 0, 0, 0])
+
+
+@pytest.mark.parametrize(("scores", "closed", "source"), [
+    (ALWAYS_OPEN, 40, "human"), (ALWAYS_OPEN, 0, "human"), (DARK_OPEN_BRIGHT_LOCKED, 40, "ai_assisted")],
+    ids=["missed", "none to see", "labels no person checked"])
+def test_lap_bar_model_that_recognises_no_closed_bar_is_not_passed(ev, monkeypatch, capsys, scores, closed, source):
+    """It makes no dangerous mistake, so the counts alone let it through."""
+    m = _model(ev.dir / "m.onnx", *scores)
+    recs = _crops(ev, (200, 10, "OPEN"), (closed, 245, "LOCKED"))
+    recs = [r | {"label_source": source} if r["label"] == "LOCKED" else r for r in recs]
+    (ev.dir / "restraint_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    e = _run(ev, monkeypatch, m)
+    out = capsys.readouterr().out.splitlines()
+    n = closed if source == "human" else 0
+    assert out[-1] == "NOT PASSED" and any(x.startswith(f"recognised 0 of {n} closed bars") for x in out)
+    assert e["false_secure_human"] == 0 and e["n_human_unsafe"] == 200  # all that the app counts is fine
+    assert e["passed"] is False and e["threshold"] is None and not _app_gate(ev, monkeypatch, m, "restraint").passed
+
+
+def test_too_few_pictures_ends_with_not_passed(ev, monkeypatch, capsys):
+    m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
+    _crops(ev, (199, 10, "OPEN"), (3, 245, "LOCKED"))
+    e = _run(ev, monkeypatch, m)
+    assert capsys.readouterr().out.splitlines()[-1] == "NOT PASSED" and not e["passed"]
+    assert not _app_gate(ev, monkeypatch, m, "restraint").passed
 
 
 def test_gate_scores_logits_like_the_app_does(ev, monkeypatch):
