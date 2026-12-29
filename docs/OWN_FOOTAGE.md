@@ -35,7 +35,12 @@ Each seat picture is saved once and listed in two files, `restraint_manifest.jso
 the belt are labelled separately. The import also cuts a picture around the hands of each rider for the phone AI
 (`phone_manifest.jsonl`). It warns when it saw people but cut no such picture.
 
-An exact copy of a picture that is already listed is left out, and the import prints how many.
+An exact copy of a picture that is already listed is left out. The import prints how many, and which clip holds them. **Keep
+that line:** undoing the new clip does not take out pictures that are listed under the other one. The last line of the import
+names the clip id, which `undo_import.py --clip` also takes instead of the file.
+
+One filming date goes into one split, also when you type another ride name. A file named `day1_...` only goes into `train`,
+`day2_...` into `val` and `day3_...` into `test`, also when it is called `Copy of day1_...`.
 
 ### Wrong date, split or seat map? Undo the import
 
