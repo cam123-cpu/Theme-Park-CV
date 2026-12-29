@@ -5,8 +5,12 @@
 
 Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
 reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
-else 0.9). --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The entry gets no
-threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or NOT PASSED.
+else 0.9). The app may use another limit for the same model (``phone_gate`` decides: 0.9 for every model that is not in
+model_table.py), so the missed phones are counted at both.
+
+--write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
+entry gets no threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or
+NOT PASSED.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from eval_restraint import (  # noqa: E402
     write_gate,
 )
 
+from app.vision.phone_classifier import PHONE_MODEL_FILE, phone_gate  # noqa: E402
 from eval.metrics import confusion, ece, tally  # noqa: E402
 
 
@@ -39,8 +44,9 @@ def onnx_p(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray:
     return C.onnx_scores(model, samples, C.preprocess_phone_crop, len(C.P_CLASSES))[:, 1]
 
 
-def block(y: np.ndarray, p1: np.ndarray, thr: float, groups: np.ndarray | None = None) -> dict:
-    """``groups``: the independent group of each crop. Not given: all count as one, which promises the least."""
+def block(y: np.ndarray, p1: np.ndarray, thr: float, groups: np.ndarray | None = None, app_thr: float | None = None) -> dict:
+    """``groups``: the independent group of each crop. Not given: all count as one, which promises the least.
+    ``app_thr``: also count the missed phones at the limit the app uses."""
     if len(y) == 0:
         return {"n": 0}
     groups = np.zeros(len(y), int) if groups is None else groups
@@ -52,7 +58,8 @@ def block(y: np.ndarray, p1: np.ndarray, thr: float, groups: np.ndarray | None =
     return {"n": int(len(y)), "n_positive": int(y.sum()), "tp": tp, "fp": fp, "fn": fn,
             "precision": tp / (tp + fp) if tp + fp else None, "recall": tp / (tp + fn) if tp + fn else None,
             "confusion": {"rows_true_cols_pred": list(C.P_CLASSES), "matrix": cm.tolist()},
-            "danger": {"phone": {"best_guess": tally(y == 1, p1 < 0.5, groups), "at_limit": tally(y == 1, p1 < thr, groups)}},
+            "danger": {"phone": {"best_guess": tally(y == 1, p1 < 0.5, groups), "at_limit": tally(y == 1, p1 < thr, groups)}
+                       | ({} if app_thr is None else {"at_app_limit": tally(y == 1, p1 < app_thr, groups)})},
             # the likelier of the two answers, without the threshold
             "top_answer": {"matrix": confusion(y, (p1 >= 0.5).astype(int), 2).tolist()}, "ece": e, "reliability": table}
 
@@ -90,13 +97,14 @@ def main() -> None:
     origs = np.array([C.origin(s.path) for s in test])
     groups = np.array([str(s.group) for s in test], str)
     n_h = int((srcs == "human").sum())
+    app = phone_gate(Path(PHONE_MODEL_FILE), file_sha256=net.sha256)  # what the app itself decides about these exact bytes
     report = {
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats, "threshold": thr, "threshold_rule": why,
-        "threshold_works": works, "split": "real test (group-held-out)" if a.split == "test" else
+        "threshold_works": works, "app_threshold": app.threshold, "app_threshold_reason": app.reason, "split": "real test (group-held-out)" if a.split == "test" else
         "real val (it also chose the epoch and the threshold, so it flatters the model)",
-        "real_val": block(yv, pv, thr, np.array([str(s.group) for s in real["val"]], str)), "overall": block(y, p1, thr, groups),
-        "by_label_source": {s: block(y[srcs == s], p1[srcs == s], thr, groups[srcs == s]) for s in SOURCES if (srcs == s).any()},
+        "real_val": block(yv, pv, thr, np.array([str(s.group) for s in real["val"]], str)), "overall": block(y, p1, thr, groups, app.threshold),
+        "by_label_source": {s: block(y[srcs == s], p1[srcs == s], thr, groups[srcs == s], app.threshold) for s in SOURCES if (srcs == s).any()},
         # clip crops are consecutive frames (correlated): also report per clip / per source folder
         "by_origin": {o: block(y[origs == o], p1[origs == o], thr, groups[origs == o]) for o in sorted(set(origs))},
         "label_warning": None if n_h == len(test) else
@@ -119,6 +127,10 @@ def main() -> None:
     print(json.dumps({k: ov.get(k) for k in ("n", "n_positive", "precision", "recall", "ece")}, indent=1))
     for s, b in report["by_label_source"].items():
         print(s, json.dumps({k: b.get(k) for k in ("n", "n_positive", "precision", "recall")}))
+    if ov.get("n_positive"):
+        missed = ov["danger"]["phone"]
+        print(f"phones missed: {missed['at_app_limit']['k']} of {ov['n_positive']} at the app's limit {app.threshold:g}, "
+              f"{missed['at_limit']['k']} of {ov['n_positive']} at the model's own limit {thr:g}")
     if a.write_gate:
         h = srcs == "human"
         bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}
