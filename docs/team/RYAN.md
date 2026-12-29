@@ -27,7 +27,7 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 13. Close the gaps a review found | **Your next task, and nearly done.** It is on your branch `ryan/task-13-review-gaps`, not in `main`. See below |
 | 15. Open points from the reviews | After the pull request for task 13. 16 points in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md). Part A before filming day 1 |
 | 16. What is still missing after a filming day | After tasks 13 and 15. Before filming day 1 if there is time, else before day 2 |
-| 8, 9 and 11. The three filming days | After the mock seat, task 13, part A of task 15, and pull request 91 (Cam's licence line) |
+| 8, 9 and 11. The three filming days | After the mock seat, task 13 and part A of task 15 |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
 | 12. Pick with Joseph | After the demo |
 

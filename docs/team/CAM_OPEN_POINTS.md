@@ -1,7 +1,7 @@
 # Cam: open points from the reviews (task 15)
 
-Everything here was still open in `main` on 2026-12-28. Only Cam works on this list: every file in it is Cam's.
-Task 14 in [CAM.md](CAM.md) comes first. Then do A, C, D and E in this order (B is done in pull request 91).
+Except for part B, everything here was still open in `main` on 2026-12-29. Only Cam works on this list: every file in it is Cam's.
+Task 14 in [CAM.md](CAM.md) comes first. Then do A, C, D and E in this order.
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
 Look at the code first: if a point is already fixed, say so in the pull request and go on. Line numbers are from 2026-12-25 and can have
@@ -26,20 +26,7 @@ moved. "44" and "45" are pull requests that are merged.
 
 ## B. Correct the progress log (`docs/MODEL_CARD_progress.md`)
 
-**Done in pull request 91 (points 4 to 12).** They stay here until it is merged.
-
-4. **Line 88**: "each trainer writes down every picture it saw" is not true for drawn sets with real backgrounds (point 1 of this list), and a model continued from an older model cannot get a gate either (point 2 of this list). Reword it, or fix points 1 and 2 of this list first.
-5. **Line 86**: "needed before task 12" should be "needed before the first real training (task 9)". Say the same in row 12 of the table and in the list for Joseph.
-6. **Line 88**: add the two other ways to lose the gate.
-    - Changing a val picture or a val label after the final training: `--write-gate` then says "start a new run".
-    - Starting from an old model with `--init`.
-    - For Ryan: "After the final training, do not add, remove or relabel val pictures until the gate is written."
-7. **Line 133**: it tells Ryan the belt gate needs 200 unbuckled test pictures. It also needs human-labelled test pictures where the belt cannot be seen (`no_belt_visible`), or the entry gets no threshold. Reproduced: 200 UNBUCKLED and 3 BUCKLED human test crops with no hidden ones gave `passed=False`.
-8. **Line 95**: "27 of 137" has no source anywhere in the repo. The committed report `belt_t3_b2_synth.json` says 214 of 934. Write the committed number, or commit the file that holds 27 of 137 and name the model and the 150 crops.
-9. Line 49: the phone and lap-bar trainers do not "still only warn" when started by hand. They stop, unless `--allow-missing` is given.
-10. Line 108: the "Draw belts" command does not produce the set that row 2 reports. That set was drawn with `--conditions '{"buckled": 4.0}'`.
-11. Line 114: `data/synth/belt/t3_b1` exists only on your laptop, and no command in the table makes it. Write `NAME`, or say how it is made.
-12. Line 20: say that "real val" means public photos whose labels no person checked, not our camera. Say what the scores 0.875 and 0.872 are.
+**Done** (points 4 to 12, pull request 91). The other points keep their numbers.
 
 ## C. Before the safety gate (task 12)
 
