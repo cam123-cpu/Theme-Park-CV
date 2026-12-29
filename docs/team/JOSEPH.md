@@ -18,14 +18,14 @@ What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every 
 | 5. Phone on the right seat | Built. Many real phones are missed; `--better-phones` helps. Cam's trained phone model should help more |
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
-| 8. Write down what is good enough | New (Cam's idea). See below |
+| 8. Write down what is good enough | Built. **You three:** agree on the numbers. See below |
 
-**Task 8.** Task 10 trains up to five rounds, and nobody has written down when a model is good enough for the demo.
-1. **You, with Cam and Ryan:** agree on one number per line of the demo, such as "bar halfway: right in 16 of 20 clips", and
-   "dangerous mistakes: 0". Do it after your first webcam try and before Cam's first real models. These numbers are for the
-   demo only. They never replace a safety gate.
-2. **Your Claude:** let `check_clips.py` print MET or NOT YET beside each line on the clips of day 2, and better or worse than
-   the round before. Never use day 3 for this.
+**Task 8.** Cam's task 10 trains up to five rounds, so write down first when a model is good enough for the demo.
+1. **You, with Cam and Ryan (about 15 minutes):** read [DEMO_GOALS.md](../DEMO_GOALS.md) together and agree on one number per
+   line. Do it after your first webcam try and before Cam's first real models. Then tell your Claude the numbers. It opens
+   the pull request, and Cam or Ryan approves it.
+2. **Built:** on the clips of day 2, `check_clips.py` prints MET, NOT YET or TOO FEW beside each line, and better or worse than
+   the models before. Until you have agreed on a line, it says "no goal". It never does this for day 3.
 
 ## What only you can do
 
@@ -183,6 +183,8 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    the seats it was filmed with, and the screen says RECORDED CLIP. Then send Cam the table and the list. The check needs no
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
+   At the end it compares the models with your goals (task 8) and with the models before. A MET needs clips of all 10 setups,
+   so check the whole day (about 100 minutes). Send Cam that table too.
    **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one
    passed its gate, Cam's pull request for it is merged and you pulled it. Before that, the app still uses other limits than at
    the demo. The last lines say in how many checks the screen was right, and in how many it was dangerous (it looked fine while

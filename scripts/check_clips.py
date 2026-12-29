@@ -50,6 +50,9 @@ MOST_LINES = 12  # dangerous mistakes printed; all of them are in the saved file
 GONE_S = 1.0  # a clip that ends more than this before its own length is damaged. (The length can be a little off.)
 LISTS = tuple(bench.REPO / "training" / "data" / f"{task}_manifest.jsonl" for task in ("restraint", "belt", "phone"))
 
+GOALS = bench.REPO / "docs" / "DEMO_GOALS.md"
+GOAL_LINE = re.compile(r"-\s+([^:]+?)\s*:\s*(.*?)\s*(?:\(.*\))?\s*")  # "- Bar halfway: 16 of 20 (a whole day has 40 checks)"
+
 
 class Truth(NamedTuple):
     words: str
@@ -274,6 +277,7 @@ def check_clip(path: Path, clip: re.Match, seats: dict, models: dict) -> list[di
     names = sorted({seat for _, words in said for seat in words})
     if len(names) != 2:
         raise ValueError("it shows no seats")
+    footage = bench.fingerprint(path.read_bytes() + json.dumps(seats, sort_keys=True).encode())
     out = []
     for seat, wanted in zip(names, truths(clip, empty_chair(seats)), strict=True):
         for truth in wanted:
@@ -282,6 +286,7 @@ def check_clip(path: Path, clip: re.Match, seats: dict, models: dict) -> list[di
             bad = [t for t, word in answers if word in truth.dangerous]
             out.append({
                 "clip": path.stem, "setup": int(clip[2]), "seat": seat, "truth": truth.words, "reading": truth.reading,
+                "footage": footage,
                 "looks": len(answers), "right": sum(count[word] for word in truth.right), "answers": dict(count),
                 "wrong": dict(Counter({w: n for w, n in count.items() if w not in truth.right}).most_common()),
                 "dangerous": {w: count[w] for w in sorted(truth.dangerous) if count[w]}, "dangerous_looks": len(bad),
@@ -319,7 +324,7 @@ def summary(rows: list[dict]) -> list[dict]:
             continue
         said = sum((Counter(r["answers"]) for r in mine), Counter())
         wrong = sum((Counter(r["wrong"]) for r in mine), Counter())
-        nothing = next((why for why in (NO_MODEL, NOT_LOADED) if set(said) == {why}), None)
+        nothing = next((why for why in (NO_MODEL, NOT_LOADED) if why in said and set(said) <= {why, rehearse.CANNOT_SEE}), None)
         out.append({
             "truth": words, "checks": len(mine), "right_checks": sum(map(is_right, mine)),
             "looks": sum(said.values()), "right_looks": sum(r["right"] for r in mine),
@@ -405,6 +410,151 @@ def other_models(day: int, models: dict | None) -> int:
     return len(seen - {json.dumps(models, sort_keys=True)})
 
 
+def read_goals() -> tuple[dict[str, tuple[int, int] | None], int]:
+    """({line of the table: (16, 20) or None while nobody has agreed}, setups that a verdict needs). A ValueError names
+    every mistake at once, before the first clip: nobody should wait 100 minutes for it."""
+    said: dict[str, str] = {}
+    wrong = []
+    for text in GOALS.read_text(encoding="utf-8-sig").splitlines():
+        if not text.startswith("-"):
+            continue
+        m = GOAL_LINE.fullmatch(text)
+        if not m or m[1] not in (*IN_ORDER, "Setups"):
+            wrong.append(f'"{text.strip()}" is not one of our lines')
+        elif m[1] in said:
+            wrong.append(f'"{m[1]}" is there twice')
+        else:
+            said[m[1]] = m[2]
+    wrong += [f'"{name}" is missing' for name in (*IN_ORDER, "Setups") if name not in said]
+    goals: dict[str, tuple[int, int] | None] = {}
+    for name in (n for n in IN_ORDER if n in said):
+        m = re.fullmatch(r"(\d+) of (\d+)", said[name], re.ASCII)
+        goals[name] = (int(m[1]), int(m[2])) if m else None
+        if m and not 1 <= int(m[1]) <= int(m[2]) or not m and said[name] != "not agreed yet":
+            wrong.append(f'{name}: "{said[name]}" is not a goal. Write it like 16 of 20, or: not agreed yet')
+    if not re.fullmatch(r"[1-9]\d?", said.get("Setups", "10"), re.ASCII):
+        wrong.append(f'Setups: "{said["Setups"]}" is not a whole number from 1 to 99')
+    if wrong:
+        raise ValueError("\n".join(f"  {w}" for w in wrong))
+    return goals, int(said["Setups"])
+
+
+def verdict(t: dict, goal: tuple[int, int] | None, enough_setups: bool) -> str:
+    """MET, NOT YET, TOO FEW or no goal. A dangerous mistake counts at once: more clips cannot take it back."""
+    if not goal:
+        return "no goal"
+    if t["dangerous_checks"]:
+        return "NOT YET"
+    if not enough_setups or t["checks"] < goal[1]:
+        return "TOO FEW"
+    return "MET" if t["right_checks"] * goal[1] >= goal[0] * t["checks"] else "NOT YET"
+
+
+def check_id(row: dict) -> tuple:
+    """The same seat in the same video with the same seat map: a clip that was filmed again is another check."""
+    return row["clip"], row["seat"], row["truth"], row["footage"]
+
+
+def round_before(rows: list[dict], models: dict | None, better_phones: bool) -> dict | None:
+    """The newest other set of models that was checked on these clips. All results of one set count together."""
+    rounds: dict[str, dict] = {}
+    for path in sorted(bench.BENCH_DIR.glob("clip_check_day2_2*.json"), reverse=True):  # newest first, by the name
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+            if None in (models, old["models"]) or old["models"] == models or old["better_phones"] != better_phones:
+                continue
+            checks, app = {check_id(r): r for r in old["checks"]}, old["app"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        one = rounds.setdefault(json.dumps(old["models"], sort_keys=True),
+                                {"time": path.stem[-15:], "models": old["models"], "apps": set(), "checks": {}})  # fmt: skip
+        one["apps"].add(app)
+        one["checks"] = {**checks, **one["checks"]}
+    mine = {check_id(r) for r in rows}
+    for one in rounds.values():
+        one["checks"] = {k: r for k, r in one["checks"].items() if k in mine}
+    most = max((len(one["checks"]) for one in rounds.values()), default=0)
+    # A quick look at one setup must not hide the whole day before it.
+    return next((one for one in rounds.values() if most and 2 * len(one["checks"]) >= most), None)
+
+
+def moved(then: dict, now: dict) -> int:
+    """1 when this check got better, -1 when it got worse, 0 when it is about the same."""
+    more = now["right"] / now["looks"] - then["right"] / then["looks"]
+    safer = bool(then["dangerous_looks"]) - bool(now["dangerous_looks"])
+    if safer < 0:  # a new dangerous mistake, whatever else got better
+        return -1
+    return is_right(now) - is_right(then) or safer or (more >= 0.1) - (more <= -0.1)
+
+
+def since(then: list[dict], now: list[dict]) -> str:
+    """One word for a line of the table, and why. Two equally good models differ in some checks by luck alone."""
+    if not then or any(t["nothing_to_check"] for t in summary(then) + summary(now)):
+        return "-"
+    moves = [moved(a, b) for a, b in zip(then, now, strict=True)]
+    up, down = moves.count(1), moves.count(-1)
+    danger = sum(bool(r["dangerous_looks"]) for r in now) - sum(bool(r["dangerous_looks"]) for r in then)
+    if not up and not down:
+        return "same"
+    word = "unclear"
+    if danger > 0 or down >= 5 + 2 * up:
+        word = "mixed" if danger < 0 else "worse"
+    elif up >= 5 + 2 * down:
+        word = "better"
+    return f"{word}: {up} up, {down} down" + (f", {danger:+} dangerous" if danger else "")
+
+
+def against_goals(rows: list[dict], table: list[dict], goals: dict, setups: int, before: dict | None, app: str | None,
+                  models: dict | None) -> str:  # fmt: skip
+    have, by = len({r["setup"] for r in rows}), {t["truth"]: t for t in table}
+    said = {name: verdict(t, goals[name], have >= setups) for name, t in by.items() if not t["nothing_to_check"]}
+    agreed = [name for name in goals if goals[name]]
+    out = ["\nGOALS FOR THE DEMO (docs/DEMO_GOALS.md)"]
+    if agreed:
+        met, not_yet = (list(said.values()).count(word) for word in ("MET", "NOT YET"))
+        out.append(f"{met} MET, {not_yet} NOT YET, {len(agreed) - met - not_yet} not decided. MET is about these clips only. "
+                   "It never means safe.")  # fmt: skip
+    else:
+        out.append("Nobody has agreed on a goal yet, so nothing is MET or NOT YET. Joseph, Cam and Ryan: do it\n"
+                   "before you see more results. A goal that is chosen after the result proves little.")  # fmt: skip
+    if before:
+        old = before["checks"]
+        t = before["time"]
+        new = [f.split("_")[0].replace("restraint", "lap bar") for f in sorted({*models, *before["models"]})
+               if models.get(f) != before["models"].get(f)]  # fmt: skip
+        out.append(f"Compared with the models checked on {t[:4]}-{t[4:6]}-{t[6:8]} at {t[9:11]}:{t[11:13]}, on the {len(old)} checks "
+                   f"that both have.\nOther model files: {', '.join(new)}.")  # fmt: skip
+        if before["apps"] != {app}:
+            out.append("The app has changed since then too, so a difference can also come from that.")
+    else:
+        out.append("No better or worse yet: this computer has no result of other models on the same clips and settings.")
+    if not agreed and not before:
+        return "\n".join(out)
+    head = f"\n{'What is true':<21}{'Right in':<12}{'Needs':<7}{'Dangerous':<11}{'Goal':<9}"
+    out.append(head + "Since the round before" if before else head.rstrip(" "))
+    for name in IN_ORDER:
+        t, goal = by.get(name), goals[name]
+        if not t or t["nothing_to_check"]:
+            out.append(f"{name:<21}{t['nothing_to_check'] if t else 'not in these clips'}")
+            continue
+        needs = -(-goal[0] * t["checks"] // goal[1]) if goal and said[name] != "TOO FEW" else "-"
+        line = f"{name:<21}{str(t['right_checks']) + ' of ' + str(t['checks']):<12}{needs:<7}{t['dangerous_checks'] or '-':<11}{said[name]:<9}"
+        if before:
+            both = [r for r in rows if r["truth"] == name and check_id(r) in old]
+            line += since([old[check_id(r)] for r in both], both)
+        out.append(line.rstrip())
+    if "NOT YET" in said.values():
+        out.append("NOT YET: too few right, or dangerous in at least one check, however many are right.")
+    if "TOO FEW" in said.values():
+        out.append(f"TOO FEW: a verdict needs clips of {setups} setups (here: {have}) and as many checks as the goal says.")
+    if before:
+        out.append("Up: the check is right now and was not. Or it lost its dangerous mistake, or at least 10 points more\n"
+                   "of its pictures are right. Down: the other way round. Better: at least 5 up, and 2 more for each\n"
+                   "one down. Worse: the other way round, or dangerous in more checks. Mixed: worse, but dangerous in\n"
+                   "fewer checks. Unclear: it can be luck.")  # fmt: skip
+    return "\n".join(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check on filmed clips whether the demo's screen says what is true.")
     ap.add_argument("--day", type=int, required=True, choices=sorted(film_day.SPLIT))
@@ -429,6 +579,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"There are no clips of {which} to check in {record.FOLDER}. Copy the clips and their ..._seats.json files "
               "from the shared folder into it.", file=sys.stderr)  # fmt: skip
         return 1
+    if a.day == 2:
+        try:
+            goals, setups = read_goals()
+        except (OSError, ValueError) as e:
+            print(f"Nothing was checked yet: docs/DEMO_GOALS.md needs a fix.\n{e}\nCorrect it, then run this again.", file=sys.stderr)
+            return 1
     print("Trained models:", *bench.model_report(), sep="\n", flush=True)
     lists = in_the_lists([path for path, _ in clips]) if a.day == 3 else {}
     models, loaded = bench.model_fingerprints(), load_models()
@@ -464,8 +620,9 @@ def main(argv: list[str] | None = None) -> int:
     print(report(a.day, rows, table, swapped, gaps, worth), flush=True)  # first: nothing below may lose it
     if a.day == 3 and (others := other_models(3, models)):
         print(f"You have now checked {others + 1} different sets of models on day 3.")
+    app = bench.app_fingerprint()
     result = {"day": a.day, "setup": a.setup, "better_phones": a.better_phones, "clips_checked": done,
-              "clips_found": len(clips), "models": models, "not_checked": gaps, "worth": worth, "swapped": swapped, "summary": table,
+              "clips_found": len(clips), "models": models, "app": app, "not_checked": gaps, "worth": worth, "swapped": swapped, "summary": table,
               "checks": rows}  # fmt: skip
     path = bench.BENCH_DIR / f"clip_check_day{a.day}_{time.strftime('%Y%m%d_%H%M%S')}.json"
     try:
@@ -473,8 +630,11 @@ def main(argv: list[str] | None = None) -> int:
         path.write_text(json.dumps(result, indent=1), encoding="utf-8")
     except OSError as e:
         print(f"Could not save the result to {path} ({e}). The report above is complete.", file=sys.stderr)
-        return 0
-    print(f"Saved: {path}")
+    else:
+        print(f"Saved: {path}")
+    if a.day == 2:  # last, when the result is safe. Never for day 3: nobody may choose models by the final test
+        before = round_before(rows, models, a.better_phones)
+        print(against_goals(rows, table, goals, setups, before, app, models))
     return 0
 
 

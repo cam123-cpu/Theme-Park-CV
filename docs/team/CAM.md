@@ -279,13 +279,15 @@ trained again. For the same reason, train without `--init`, or use `--init` only
    `data/runs/<run>_r3_hardneg/restraint_classifier.onnx`, `data/runs/<run>_belt/belt_classifier.onnx` and
    `data/runs/<run>_phone/phone_classifier.onnx`. The other folders hold earlier steps (after a stop, the name can end in `_try2`). Joseph also plays the clips of day 2
    through the demo with them (`scripts/check_clips.py`) and sends you a table and the dangerous mistakes, each with the clip
-   and the second where it starts.
+   and the second where it starts. The last table says MET or NOT YET for each line, and better or worse than the models before.
+   **Before you send the first models,** agree on the numbers with Joseph and Ryan (15 minutes, [DEMO_GOALS.md](../DEMO_GOALS.md)).
 
 **Done when:** Joseph's screen shows readings from a model trained on our own seats.
 
 ### Task 10. Improve it
 Repeat: look at the mistakes, change **one** thing, retrain, compare on `val`. Try in this order: fix wrong labels (Ryan), more
-real images, more varied images, then training settings. Stop after about five rounds or when `val` stops improving.
+real images, more varied images, then training settings. Stop after about five rounds, when `val` stops improving, or when every line
+in Joseph's table says MET.
 Ask Ryan to finish fixing `val` labels before you train the final models. If a `val` picture or label changes after that,
 the final test and the gate step refuse the run, and you must train again.
 **Done when:** you have picked one final model per task and written why.
