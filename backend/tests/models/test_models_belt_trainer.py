@@ -174,6 +174,27 @@ def test_model_that_fails_val_at_every_threshold_fails_even_with_a_clean_test(ev
     assert not g.passed and "malformed" in g.reason
 
 
+@pytest.mark.parametrize("val", ["only buckled", "empty", "one, not checked by a person", "public ones, gone"])
+def test_limit_that_was_never_tried_on_an_open_belt_is_not_passed(ev, monkeypatch, capsys, val):
+    m = _model(ev.dir / "m.onnx", *GOOD)
+    more = {"only buckled": [(3, BRIGHT, "BUCKLED", "val")], "empty": [],
+            "one, not checked by a person": [(1, DARK, "UNBUCKLED", "val", {"label_source": "ai_assisted"})],
+            "public ones, gone": [(3, BRIGHT, "BUCKLED", "val"), (2, DARK, "UNBUCKLED", "val", {
+                "label_source": "ai_assisted", "source": "wikimedia_commons"})]}[val]
+    recs = _crops(ev, *more, (200, DARK, "UNBUCKLED", "test"), (3, BRIGHT, "BUCKLED", "test"), HIDDEN)
+    if val.startswith("public"):
+        for r in recs[3:5]:
+            (ev.dir / r["path"]).unlink()
+    e = _gate(ev, monkeypatch, m)
+    out = capsys.readouterr().out.splitlines()
+    assert e["false_buckled_human"] == 0 and e["n_human_unbuckled"] == 200  # all that the app counts is fine
+    if val.startswith("one"):  # the documented rule: at least 0.95, and it can pass
+        assert e["passed"] and e["threshold"] == 0.95 and out[-1] == "PASSED"
+        return
+    assert out[-1] == "NOT PASSED" and e["refused_because"] == ["real val has no UNBUCKLED crops, so no threshold was shown to work"]
+    assert not e["passed"] and e["threshold"] is None and not _app_gate(ev, monkeypatch, m).passed
+
+
 @pytest.mark.parametrize("source", ["ai_assisted", "open_images_bbox", "staged"])
 def test_labels_a_person_did_not_check_never_count(ev, monkeypatch, source):
     m = _model(ev.dir / "m.onnx", *GOOD)

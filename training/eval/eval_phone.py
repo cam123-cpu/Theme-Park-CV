@@ -10,7 +10,7 @@ model_table.py), so the missed phones are counted at both. With --write-gate it 
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
 entry gets no threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or
-NOT PASSED.
+NOT PASSED, after a warning when the human test pictures come from fewer than 2 filming days or photos.
 """
 
 from __future__ import annotations

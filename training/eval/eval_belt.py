@@ -12,12 +12,12 @@ nearly copies of each other.
 The threshold is chosen on REAL val, never on test: the smallest from 0.90 up with no false buckled. It is at least 0.95
 when val has no human-labelled UNBUCKLED crop. If val still has false buckled at 0.995, no threshold works: results are
 shown at 0.995 and the gate entry gets no threshold, which the app reads as not passed whatever the counts say.
-The gate entry also gets no threshold when the test has no human-labelled hidden belts, when too many of those are called
+The gate entry also gets no threshold when real val has no UNBUCKLED crop at all (the limit was never tried on one), when the test has no human-labelled hidden belts, when too many of those are called
 BUCKLED, or when too many UNBUCKLED crops with labels no person checked are (``refusals``).
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in
 training/eval/gate.json; the app re-checks the criteria from those counts (backend/app/vision/belt.py). The last line
-printed is PASSED or NOT PASSED.
+printed is PASSED or NOT PASSED, after a warning when the test pictures come from fewer than 2 filming days.
 """
 
 from __future__ import annotations
@@ -120,10 +120,12 @@ def arrays(net: C.OnnxModel, samples: list[C.Sample]) -> tuple[np.ndarray, np.nd
             np.array([str(s.label_source) for s in samples], str), np.array([str(s.group) for s in samples], str))
 
 
-def refusals(nv: dict, other: dict, thr_works: bool) -> list[str]:
+def refusals(nv: dict, other: dict, thr_works: bool, n_val_unbuckled: int) -> list[str]:
     """Reasons to give the gate entry no threshold, so the app cannot pass it. Stricter than contract and app: the app's
     own conditions count only false buckled on human labels."""
     out = [] if thr_works else ["no threshold works on real val"]
+    if not n_val_unbuckled:  # with some, also without a human label, the limit of at least 0.95 stands
+        out.append("real val has no UNBUCKLED crops, so no threshold was shown to work")
     if not nv["n"]:
         out.append("no human-labelled test crops where the belt is not visible: nobody knows what the model says there")
     elif nv["rate"] > B.GATE_MAX_FALSE_BUCKLED:
@@ -139,7 +141,7 @@ def gate_entry(report: dict, y: np.ndarray, p: np.ndarray, srcs: np.ndarray, gro
     called = called_buckled(p[h], thr)
     fb, nv = count(y[h], called, groups[h], UNBUCKLED), count(y[h], called, groups[h], NOT_VISIBLE)
     other = count(y[~h], called_buckled(p[~h], thr), groups[~h], UNBUCKLED)
-    refused = refusals(nv, other, thr_works)
+    refused = refusals(nv, other, thr_works, report["real_val_unbuckled"])
     n_test, n_unb, n_fb = int(h.sum()), fb["n"], fb["called_buckled"]
     passed = (not refused and n_test >= B.GATE_MIN_HUMAN_TEST and n_unb >= B.GATE_MIN_HUMAN_UNBUCKLED
               and n_fb / n_unb <= B.GATE_MAX_FALSE_BUCKLED)
@@ -221,7 +223,7 @@ def main() -> None:
         "task": "belt", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": C.public_path(model, C.REPO), "model_sha256": net.sha256, "data": stats, "split": where,
         "synth_labels_sha256": labels_sha, "trained_on_this_folder": leaked,
-        "threshold": thr, "threshold_rule": why, "threshold_works": works, "human": human, "overall": overall,
+        "threshold": thr, "threshold_rule": why, "threshold_works": works, "real_val_unbuckled": int((yv == UNBUCKLED).sum()), "human": human, "overall": overall,
         "by_label_source": {s: block(y[srcs == s], p[srcs == s], groups[srcs == s], thr) for s in SOURCES if (srcs == s).any()},
     }
     keep_earlier_report(REPORTS / f"belt_{a.name}_{tag}.json", report)

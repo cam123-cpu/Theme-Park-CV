@@ -15,6 +15,7 @@ has no OPEN/PARTIAL crops) — never on test.
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
 The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
 when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
+A warning stands right before it when the human test pictures, or those of one class, all come from one filming day or photo.
 """
 
 from __future__ import annotations
@@ -232,11 +233,24 @@ def main() -> None:
                            f"closed, {entry['n_human_test']} human test crops")
 
 
+def few_days(entry: dict) -> list[str]:
+    """Only a warning, it changes no limit: hundreds of pictures of one filming day are nearly copies of each other, so the
+    counts look like far more evidence than they are."""
+    n = entry["n_human_groups"]
+    if n < 2:
+        return [f"WARNING: all {entry['n_human_test']} human test pictures come from {n} filming day{'' if n == 1 else 's'} (or one photo). "
+                "This says nothing about another day, other light or other riders. Film at least one more test day before anyone relies on it"]
+    return [f"WARNING: all human test pictures of {c} come from 1 filming day (or one photo)"
+            for c, k in entry["n_human_groups_by_class"].items() if k == 1]
+
+
 def say_verdict(entry: dict, measured: str) -> None:
     """The end of every --write-gate run. The last line is the verdict and nothing else."""
     for why in entry["refused_because"]:
         print(f"REFUSED, the entry gets no threshold: {why}")
     print(f"gate entry written: {measured} (needed: {entry['criteria']})")
+    for line in few_days(entry):
+        print(line)
     print("PASSED" if entry["passed"] else "NOT PASSED", flush=True)
 
 
