@@ -28,6 +28,7 @@ import bench
 import film_day
 import record
 import rehearse
+import seen
 from rehearse import (
     BAR,
     BELT,
@@ -588,6 +589,11 @@ def main(argv: list[str] | None = None) -> int:
     print("Trained models:", *bench.model_report(), sep="\n", flush=True)
     lists = in_the_lists([path for path, _ in clips]) if a.day == 3 else {}
     models, loaded = bench.model_fingerprints(), load_models()
+    # The final test looks at everything again. The other days may be checked for every round of models.
+    memory = seen.Memory(a.better_phones) if a.day != 3 else None
+    if memory:
+        memory.forget_gone(record.FOLDER)
+        loaded = memory.wrap(loaded)
 
     rows: list[dict] = []
     swapped: list[str] = []
@@ -598,6 +604,8 @@ def main(argv: list[str] | None = None) -> int:
             minutes = (time.monotonic() - began) / done * (len(clips) - n + 1) / 60 if done else 0
             left = f", about {minutes:.0f} min to go" if minutes >= 1 else ""
             print(f"{n}/{len(clips)} {path.stem}{left}", flush=True)
+            if memory:
+                memory.open(path.stem)
             try:
                 mine = check_clip(path, clip, seats_of(a.day, int(clip[2])), loaded)
             except ValueError as e:
@@ -605,6 +613,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             done += 1
             rows += mine
+            if memory:
+                memory.keep(path.stem)
             if clip.string.endswith("_mixed") and looks_swapped(mine):
                 swapped.append(path.stem)
     except KeyboardInterrupt:

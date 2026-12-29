@@ -188,7 +188,9 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
    At the end it compares the models with your goals (task 8) and with the models before. A MET needs clips of all 10 setups,
-   so check the whole day (about 100 minutes). Send Cam that table too.
+   so check the whole day (about 100 minutes the first time). Send Cam that table too.
+   **The next rounds are faster:** it keeps what the ready-made parts saw (people, phones and hands), because Cam's new models do
+   not change that. After an update of the app, one round is slow again.
    **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one
    passed its gate, Cam's pull request for it is merged and you pulled it. Before that, the app still uses other limits than at
    the demo. The last lines say in how many checks the screen was right, and in how many it was dangerous (it looked fine while
@@ -278,6 +280,9 @@ python3 scripts/delete_pictures.py
 (Windows: `python scripts\delete_pictures.py`.) It shows what it found and asks first. While a copy of the app still runs,
 also the backup simulator, it deletes nothing and says so: that copy would keep the pictures. Do not delete
 `data/ctd.sqlite3` by hand: a copy that still runs keeps the pictures then, and nothing can notice it.
+
+The clip checker keeps body points of our filmed people in `data/bench/seen/`: numbers, no pictures. When somebody takes back
+their consent and you delete their clips from `data/footage/`, the next check of day 1 or 2 deletes their body points too.
 
 **Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
 your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder
