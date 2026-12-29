@@ -345,8 +345,10 @@ def test_the_model_it_went_on_from_must_have_kept_the_same_drawn_pictures(tmp_pa
     if earlier == "same share":
         S.require_same_share("belt", summary, 0.5)
         return
-    with pytest.raises(SystemExit, match="another share" if earlier == "another share" else "not known"):
+    with pytest.raises(SystemExit, match="another share" if earlier == "another share" else "not known") as stop:
         S.require_same_share("belt", summary, 0.5)
+    if earlier != "another share":
+        assert "leave out --synth-belt" in str(stop.value) and "no init_sha256" not in str(stop.value)
 
 
 def test_the_stress_test_itself_asks_what_the_earlier_model_kept_apart(data, tmp_path, monkeypatch):
@@ -358,6 +360,24 @@ def test_the_stress_test_itself_asks_what_the_earlier_model_kept_apart(data, tmp
         S.main()
     with pytest.raises(FileNotFoundError):
         data.report()
+
+
+def test_an_older_model_stops_with_advice_that_works(data, tmp_path, monkeypatch):
+    """Like the shipped lap-bar model: the run before is there and everything fits, but its file hash was not written down."""
+    monkeypatch.setattr(S, "REPO", tmp_path)
+    first = tmp_path / "data" / "runs" / "first"
+    first.mkdir(parents=True)
+    (first / "best.pt").write_bytes(b"first")
+    (first / "summary.json").write_text(json.dumps({"init": "imagenet", "data": data.summary["data"]}))
+    data.summary["init"] = "data\\runs\\first\\best.pt"
+    (tmp_path / "summary.json").write_text(json.dumps(data.summary))
+    before = list(data.argv)
+    data.argv += ["--synth-belt", str(data.folder)]
+    with pytest.raises(SystemExit, match="went on from first(?s:.*)no init_sha256(?s:.*)leave out --synth-belt"):
+        S.main()
+    monkeypatch.setattr(sys, "argv", before)  # what the message says
+    S.main()
+    assert data.report()["not_tested"]["belt, drawn"] == "no folder was given"
 
 
 @pytest.mark.parametrize("wrong", ["no summary", "another model", "another share", "changed", "folder is gone", "no val"])

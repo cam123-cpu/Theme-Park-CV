@@ -1,7 +1,7 @@
 """Bad pictures: where is a model confidently wrong when a picture is dark, blurred, tiny or half covered? (task 7)
 
     training/.venv/Scripts/python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name x \
-        --synth-restraint data/synth/restraint/r3 --synth-belt data/synth/belt/t3_b1
+        --synth-belt data/synth/belt/t3_b1
 
 Every usable VAL picture (never test) is spoiled in 8 ways at 5 strengths and read through the app's own classes. There are no
 real belt pictures yet, so the belt has drawn ones only; those show how the code behaves, not how good the model is.
@@ -18,6 +18,8 @@ then not scored as right or wrong but counted as "cannot_score" (a count that no
 Calling an open bar closed is a mistake either way.
 
 Drawn pictures: the training summary of the model tells which ones it was trained on; without it they are not used.
+The same goes for a model that went on from another one (--init): every earlier model must be known by its file hash too. The
+shipped lap-bar model is older than that rule, so it is tested on real pictures only: leave out --synth-restraint.
 What was not tested, and how many val pictures were left out and why, is written into the report.
 
 These results are for reading, not for choosing thresholds. Writes only totals, no pictures or names of pictures, to
@@ -298,10 +300,13 @@ def drawn_val_share(model, task: str) -> float:
 
 
 def require_same_share(task: str, summary: dict, share: float) -> None:
-    """The models this one went on from (--init) must have kept the same drawn pictures apart, or it has learned some."""
+    """The models this one went on from (--init) must have kept the same drawn pictures apart, or it has learned some.
+    A summary from before init_sha256 was written down stops too. That its number of drawn pictures fits the share proves
+    nothing about the earlier model: nobody can show which file it was, nor on which part of the pictures that one was trained."""
     done = set()
     while (init := summary.get("init", "imagenet")) not in run_record.FRESH:
         file = REPO / str(init).replace("\\", "/")
+        old = not summary.get("init_sha256")
         try:
             if init in done or hashlib.sha256(file.read_bytes()).hexdigest() != summary["init_sha256"]:
                 raise ValueError
@@ -309,8 +314,12 @@ def require_same_share(task: str, summary: dict, share: float) -> None:
             summary = json.loads((file.parent / "summary.json").read_text(encoding="utf-8"))
             same = summary["data"].get("synth_val_frac", 0.15 if task == "belt" else 0.05) == share
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            raise SystemExit(f"{task}: the model went on from {file.parent.name}, and what that one kept apart is not known; "
-                             "nothing written") from None
+            why = ("the summary of this training run does not say which file that was (no init_sha256), as in every run from before that was recorded"
+                   if old else "its best.pt or its summary.json is gone, was changed or cannot be read")
+            raise SystemExit(f"{task}: the model went on from {ascii(file.parent.name)[1:-1]}, and what that one kept apart is not known; "
+                             f"nothing written.\nWhy: {why}.\nWhat to do: leave out --synth-{task}, then the other pictures are still "
+                             "tested and the report lists this set as not tested. For drawn pictures too, train the model again with today's "
+                             "trainers.") from None
         if not same:
             raise SystemExit(f"{task}: the model went on from {file.parent.name}, which kept another share of the drawn pictures "
                              "apart; nothing written")
