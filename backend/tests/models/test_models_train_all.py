@@ -605,7 +605,7 @@ def test_run_step_uses_no_shell_and_any_failure_stops(ta, common, tmp_path):  # 
 
 
 @pytest.mark.parametrize("names,why", [
-    (("r1", "r2_synth"), "ends in _val, _test or _synth"), (("r1", "R2_VAL"), "ends in"), (("r1", "x_test"), "ends in"),
+    (("r1", "r2_synth"), "ends in _val, _test or _synth"), (("r1", "R2_VAL"), "ends in"), (("r1", "test"), "ends in"),
     (("r1", "a b"), "cannot be used in a file name"), (("r" * 60, "r2"), "cannot be used"), (("r1", "R1"), "the same name")])
 def test_a_stage_name_that_cannot_be_scored_stops_before_training(ta, repo, fakes, common, names, why):  # noqa: F811
     recipe = json.loads(json.dumps(RECIPE))

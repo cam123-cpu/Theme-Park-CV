@@ -75,9 +75,9 @@ def check_stage_names(C, recipe: dict) -> None:
             C.run_name(f"t4_20270101_000000_{n}_try9" + ("_final9" if last else ""))  # the longest that this script makes of it
         except C.UnsafeData as e:
             raise SystemExit(f"recipe.json: the lap-bar stage {n!r} cannot be used in a file name: {e}. Nothing was trained") from None
-        if last and n.casefold().endswith(("_val", "_test", "_synth")):
-            raise SystemExit(f"recipe.json: the last lap-bar stage is called {n!r}, and a name that ends in _val, _test or _synth cannot be "
-                             "scored. Give it another name. Nothing was trained")
+        if last and f"_{n}".casefold().endswith(("_val", "_test", "_synth")):
+            raise SystemExit(f"recipe.json: the last lap-bar stage is called {n!r}, and a run whose name ends in _val, _test or _synth cannot "
+                             "be scored. Give it another name. Nothing was trained")
     if len({n.casefold() for n in names}) < len(names):
         raise SystemExit("recipe.json: two lap-bar stages have the same name, so the second would never be trained. Nothing was trained")
 
