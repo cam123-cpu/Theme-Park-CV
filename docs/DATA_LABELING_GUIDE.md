@@ -98,8 +98,11 @@ Same seat crop, labelled separately from the bar. Label what you **see**, never 
 |---|---|
 | `UNBUCKLED` | you can see the belt is not fastened, also on an empty seat |
 | `BUCKLED` | you can see the buckle is fastened. A strap across the lap with the buckle hidden is not enough |
-| `no_belt_visible` | there is no seatbelt in the crop |
-| `unsure` | a belt is there but you cannot tell. Never guess `BUCKLED` |
+| `no_belt_visible` | no part of a seatbelt can be seen: there is none in the crop, or a jacket or bag covers all of it |
+| `unsure` | you can see part of a belt but cannot tell. Never guess `BUCKLED` |
+
+If a jacket or bag also covers the whole lap bar, its bar label is `no_restraint_visible`. If part of the bar shows but you
+cannot tell its position, choose `unsure`.
 
 ### 2.6 Second opinion
 A teammate labels 100 of our own pictures without seeing the first answers. Use `belt`, `restraint` or `phone`:
