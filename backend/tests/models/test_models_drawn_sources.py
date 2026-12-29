@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_models_belt_trainer import _torch_python
@@ -75,7 +76,7 @@ def test_clips_of_patches_are_named(world, tmp_path, renderer, key):
     bg = str(patch_folder(tmp_path / "bg", ("Clip_A", "clip_b")))
     _load(renderer).generate(12, 1, tmp_path / "t", {key: 1.0, "bg_dir": bg}, workers=1)
     s = sources(tmp_path / "t")
-    assert s["known"] and s["groups"] == ["clip:clip_a", "clip:clip_b"]
+    assert s["known"] and s["groups"] == s["parents"] == ["clip:clip_a", "clip:clip_b"]
     edit(tmp_path / "t" / "meta.json", lambda m: m | {"background_photos": {k: v for k, v in m["background_photos"].items() if k != "clips"}})
     assert not sources(tmp_path / "t")["known"]
 
@@ -111,6 +112,84 @@ def test_only_a_set_that_says_it_has_no_photos_is_known_to_have_none(world, tmp_
     for d in bad:
         s = sources(plain, d)
         assert not s["known"] and d.name in s["why"][0], d.name
+
+
+def listed(tmp_path, drawn):
+    """A made-up run with the real write_seen. Returns its folder and a function that asks for a gate on one test picture."""
+    def pic(i, group, parent=None):
+        return SimpleNamespace(rid=f"r{i}", sha256=f"{i:064x}", group=group, parent=parent, y=0)
+
+    out = tmp_path / "runs" / "m"
+    out.mkdir(parents=True)
+    (out / "best.pt").write_bytes(b"checkpoint")
+    (out / "m.onnx").write_bytes(b"model")
+    val = [pic(2, "day2")]
+    run_record.write_seen(out, {"train": [pic(1, "day1")], "val": val}, out / "m.onnx", out.parent, drawn=drawn)
+
+    def ask(group, parent=None):
+        run_record.require_honest_test("restraint", out / "m.onnx", _sha(b"model"), {"test": [pic(3, group, parent)], "val": val}, out.parent)
+
+    return out, ask
+
+
+def test_a_clip_inside_a_drawn_set_is_also_known_by_the_photo_of_a_crop(world, tmp_path):
+    """dedupe_split.py gives crops of two clips that look alike one group, so a crop of clip b can have the group of clip a."""
+    draw, sources, _, _ = world
+    _, ask = listed(tmp_path, sources(draw("t", real_bg=1000.0, bg_dir=str(patch_folder(tmp_path / "bg", ("clip_b",))))))
+    for group, parent in (("clip:clip_b", "clip:clip_b"), ("clip:clip_a", "clip:clip_b"), ("clip:clip_b", None)):
+        with pytest.raises(SystemExit, match="1 test pictures"):
+            ask(group, parent)
+    ask("clip:clip_a", "clip:clip_a")
+
+
+def test_a_drawn_set_nobody_can_vouch_for_reaches_the_list(tmp_path):
+    none = {k: [] for k in run_record.KEYS}
+    out, ask = listed(tmp_path, {"known": False, "why": ["made up"], **none, "groups": ["day7"]})
+    seen = json.loads((out / run_record.SEEN).read_text(encoding="utf-8"))
+    assert (seen["known"], seen["why"]) == (False, ["made up"]) and "day7" in seen["groups"] and "day7" in seen["trained"]["groups"]
+    with pytest.raises(SystemExit, match="nobody can tell .*made up"):
+        ask("day4")
+
+
+@pytest.mark.parametrize("why", [None, 5])
+def test_a_list_from_before_drawn_sets_were_checked_is_not_trusted(tmp_path, why):
+    """Older code wrote known=true without looking inside the drawn sets."""
+    out, ask = listed(tmp_path, None)
+    ask("day4")
+    edit(out / run_record.SEEN, lambda s: {k: v for k, v in (s | {"why": why}).items() if v is not None})
+    with pytest.raises(SystemExit, match="nobody can tell .*before drawn sets were checked"):
+        ask("day4")
+    seen = run_record.find_seen(out / "best.pt", _sha(b"checkpoint"), out.parent, "checkpoint_sha256")
+    assert seen["known"] is False  # so a model that goes on from this one is not known either
+
+
+BELT = """
+import sys
+from pathlib import Path
+training, t = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(training / "train"), str(training)]
+import common as C, train_belt
+C.REPO, C.DATA_TRAIN, C.MANIFESTS, C.RUNS = t, t / "data" / "train", t, t / "data" / "runs"
+sys.argv = ["x", "--name", "b", "--synth", "a", "old", "--no-pretrained", "--epochs", "1", "--samples-per-epoch", "16", "--bs", "8", "--workers", "0"]
+train_belt.main()
+"""
+
+
+def test_the_belt_trainer_lists_what_is_inside_its_drawn_sets(tmp_path):
+    """A real, short training: one set names its clip, the other does not say where its photos come from."""
+    py = _torch_python()
+    if py is None:
+        pytest.skip("no Python with torch here")
+    B = _load("belt_synth")
+    for seed, (name, clip) in enumerate((("a", "clip_a"), ("old", "clip_b")), 1):
+        B.generate(60, seed, tmp_path / name, {"real_bg": 1.0, "bg_dir": str(patch_folder(tmp_path / f"bg_{name}", (clip,)))}, workers=1)
+    edit(tmp_path / "old" / "meta.json", lambda m: {k: v for k, v in m.items() if k != "background_photos"})
+    r = subprocess.run([py, "-c", BELT, str(TRAINING), str(tmp_path)], capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "CTD_TORCH_THREADS": "2"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    seen = json.loads((tmp_path / "data" / "runs" / "b" / run_record.SEEN).read_text(encoding="utf-8"))
+    assert not seen["known"] and "drawn set old" in seen["why"][0] and len(seen["why"]) == 1
+    assert seen["groups"] == seen["trained"]["groups"] == ["clip:clip_a"]
 
 
 SCRIPT = """
