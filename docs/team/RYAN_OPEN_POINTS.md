@@ -1,10 +1,9 @@
 # Ryan: open points from the reviews (task 15)
 
-Everything here was still open on 2026-12-28, also on the branch `ryan/task-13-review-gaps`. Only Ryan works on this list: every file in it
+Everything here was still open on 2026-12-28. Task 13 is in `main` now (pull request 93) and does not contain these points. Only Ryan works on this list: every file in it
 is Ryan's.
 
-**First** open the pull request for task 13 (see [RYAN.md](RYAN.md)), because these points build on it. **Until it is merged,** start your new
-branch from `ryan/task-13-review-gaps`, not from `main`.
+Start your new branches from the latest `main`.
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
 Look at the code first: if a point is already fixed, say so in the pull request and go on. Line numbers can have moved.
