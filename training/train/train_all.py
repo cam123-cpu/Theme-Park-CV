@@ -1,5 +1,6 @@
 """One command: check the data, train the lap-bar, belt and phone models, score them, print one table.
 
+    training/.venv/Scripts/python training/train/train_all.py --draw          # once: draws the practice pictures
     training/.venv/Scripts/python training/train/train_all.py                 # scores on val
     ... --check-only                 only the data check: listed, found and missing pictures per task
     ... --tasks belt phone           leave a task out
@@ -9,7 +10,8 @@
 
 It runs the existing train_*.py and eval_*.py with the settings in recipe.json. Every run gets a new folder
 data/runs/t4_<time>/ with run.json (what went in, what came out), a log per step and the table. It stops, with an exit
-code other than 0, when a listed picture is missing or any step fails. It never copies a model into models/ and never
+code other than 0, when a listed picture is missing or any step fails. Only a public picture may be missing (not a val or
+test picture whose label a person confirmed): it is left out and counted. It never copies a model into models/ and never
 writes gate.json. Test pictures are not opened without --final-test; only whether the files exist is looked up.
 """
 
@@ -30,7 +32,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from train import data_checks as D  # noqa: E402
+from train import draw as W  # noqa: E402
 from train import results_table as T  # noqa: E402
+from train import run_record  # noqa: E402
 from train.run_files import git_commit, only_window, write_json  # noqa: E402
 from train.tasks import TASKS  # noqa: E402
 
@@ -121,33 +125,54 @@ def require_same_data(key: str, want: dict, data: dict) -> None:
 # --------------------------------------------------------------------------- checks
 
 
-def check_task(C, task: str, recipe: dict, final: bool) -> dict:
-    """All checks of one task, printed. Missing pictures are only counted here: the caller stops for all tasks at once."""
+def check_task(C, task: str, recipe: dict, final: bool, finished_models: bool = False) -> dict:
+    """All checks of one task, printed. Missing pictures and drawn sets with other settings are only noted here: the caller
+    stops for all tasks at once. ``finished_models``: nothing will be trained, so how a set was drawn no longer matters."""
     print(f"\n== {task} ==", flush=True)
     real = D.check_real(C, task, C.SPLITS if final else ("train", "val"))
     drawn_only = task == "belt" and real["manifest_sha256"] is None
     n = {k: sum(f[k] for f in real["files"].values()) for k in ("listed", "found", "missing")}
-    info = {"task": task, "real": real, "drawn_only": drawn_only, "missing": n["missing"], "synth": {}, "skip": None}
+    info = {"task": task, "real": real, "drawn_only": drawn_only, "missing": n["missing"], "synth": {}, "skip": None, "bad_sets": []}
     print(f"{task} real pictures: listed={n['listed']} found={n['found']} missing={n['missing']}"
           + ("" if final else f" (of these test={real['files']['test']['listed']}, not opened)"), flush=True)
+    if gone := {s: f["public_missing"] for s, f in real["files"].items() if f.get("public_missing")}:
+        print(f"{task} LEFT OUT: {sum(gone.values())} public pictures that are not on this disk ("
+              + ", ".join(f"{s} {k}" for s, k in gone.items()) + "). Nothing is trained or scored on them.", flush=True)
+    own = D.own_footage(C, task)
+    print(f"{task} own footage: listed {own['listed']}, found {own['found']}\n{task} pictures under {own['folder']} that no "
+          f"{task} label lists: {len(own['unlisted'])}", flush=True)
+    if own["unlisted"]:
+        print(f"WARNING: they are NOT used, e.g. {D.shown(own['unlisted'][:2])}. New pictures need Ryan's new labels (git merge "
+              "origin/main); pictures that were taken back must be deleted here.", flush=True)
     if real["manifest_sha256"] is None and not drawn_only:
         info["skip"] = f"there is no training/data/{task}_manifest.jsonl"
         return info
+    asked = {s["out"]: s for _, s in W.sets(recipe, [task])}
     for folder in synth_folders(recipe, task, drawn_only):
+        if folder not in asked:
+            print(f"note: recipe.json does not say how {folder} was drawn, so its settings were not checked", flush=True)
+        elif not finished_models and not W.absent(C.REPO / folder) and (why := W.why_not(task, C.REPO / folder, asked[folder])):
+            info["bad_sets"].append(f"{folder}: {why}")
+            continue
         s = info["synth"][folder] = D.check_synth(C, task, folder)
         info["missing"] += s["missing"]
         print(f"{task} drawn pictures, {folder}: listed={s['listed']} found={s['found']} missing={s['missing']}", flush=True)
     if drawn_only:
         print("belt: there is no training/data/belt_manifest.jsonl, so ONLY DRAWN belts are used. The scores say nothing "
               "about real belts.", flush=True)
-    if info["missing"]:
+    if info["missing"] or info["bad_sets"]:
         return info
     if info["synth"]:
         frac = {"restraint": 0.05, "belt": 0.15}[task]  # the trainers' defaults; a wrong one is noticed after training
         args = train_steps(recipe, task, drawn_only)[0]["args"]
         if "--synth-val-frac" in args:
             frac = float(args[args.index("--synth-val-frac") + 1])
-        D.check_usable(C, task, info["synth"], recipe[task]["synth_test"] if drawn_only else None, frac)
+        scored_only = recipe[task]["synth_test"] if drawn_only else None
+        D.check_usable(C, task, info["synth"], scored_only, frac)
+        # the trainer says this too, but hours later: a model made from these sets would be refused by the gate and the final test
+        drawn = run_record.drawn_sources([C.REPO / f for f in info["synth"] if f != scored_only], C.MANIFESTS, C.DATA_TRAIN, C.REPO)
+        run_record.warn_unknown(drawn)
+        run_record.warn_reused(C, task, drawn)
     info["skip"] = D.not_enough(task, TASKS[task], real, drawn_counts(info), drawn_only)
     if info["skip"] is None:
         for why, ids in D.picture_warnings(C, real["samples"]["train"] + real["samples"]["val"]).items():
@@ -173,10 +198,11 @@ def times_tested(C, task: str) -> int:
     recs = [r for r in recs if r.get("task") == task]
     scored = [r for r in recs if r.get("kind") == "eval"
               and (r["split"] in ("test", "real test") if "split" in r else r.get("test_n") is not None)]
-    done = {(r["model_sha256"], r.get("manifest_sha256")) for r in scored}
-    # the note this script makes before an evaluation is the same look as the evaluation; a mining run is its own look
+    done = {(r["model_sha256"], r.get("manifest_sha256"), n) for r in scored for n in (r.get("name"), None)}
+    # the note this script makes before an evaluation is the same look as the evaluation; a mining run is its own look.
+    # The name of the report tells two tests with the same lists apart (older notes have no name).
     return len(scored) + sum(r.get("kind") == "test_use" and (
-        "by" in r or (r["model_sha256"], r["manifest_sha256"]) not in done) for r in recs)
+        "by" in r or (r["model_sha256"], r["manifest_sha256"], r.get("name")) not in done) for r in recs)
 
 
 # --------------------------------------------------------------------------- running
@@ -259,6 +285,29 @@ class Run:
                 self.finish(key, name=new, onnx_sha256=s["onnx_sha256"], best_sha256=D.file_sha256(best), selection_on=s["selection_on"], best_epoch=s["best_epoch"])
             names[stage] = self.state["steps"][key]
 
+    def report(self, task: str, name: str, split: str) -> Path:
+        tag = {"synth": "_synth", "val": "_val", "test": "_test" if task == "belt" else ""}[split]
+        return self.C.REPO / "training" / "eval" / "reports" / f"{task}_{name}{tag}.json"
+
+    def val_step(self, task: str, model_sha256: str) -> str | None:
+        """The step in which this run scored this very model on val, whatever the lists looked like then."""
+        return next((k for k, s in self.state["steps"].items() if k.startswith(f"eval:{task}:val:") and s["model_sha256"] == model_sha256), None)
+
+    def test_name(self, task: str, key: str, name: str) -> str:
+        """The --name of a final test. One on other pictures than an earlier one gets a name that no report has, so the
+        earlier report stays. After a crash the same test keeps its name, unless it had already written its report: the
+        lists can have changed since, and then that name would be refused for ever."""
+        for t in reversed(self.state["tested"].get(task, [])):
+            if t.get("key") == key and (key in self.state["steps"] or not self.report(task, t["name"], "test").exists()):
+                return t["name"]
+        if key in self.state["steps"]:
+            return name  # tested before names were written down
+        n, new = 1, name
+        while self.report(task, new, "test").exists() or any(t.get("name") == new for t in self.state["tested"].get(task, [])):
+            n += 1
+            new = f"{name}_final{n}"
+        return new
+
     def score(self, info: dict, recipe: dict, split: str) -> dict:
         """The evaluation report of the last model of a task, made by eval_<task>.py and checked against what went in."""
         C, task = self.C, info["task"]
@@ -266,18 +315,25 @@ class Run:
         model, sha = self.model(task, last), self.state["steps"][last]["onnx_sha256"]
         name, manifest = self.state["steps"][last]["name"], info["real"]["manifest_sha256"]
         key = f"eval:{task}:{split}:{(manifest or 'drawn')[:16]}"
-        tag = {"synth": "_synth", "val": "_val", "test": "_test" if task == "belt" else ""}[split]
-        path = C.REPO / "training" / "eval" / "reports" / f"{task}_{name}{tag}.json"
+        if split == "val":  # the lists can grow after training, but val itself was checked to be the same: never score it twice
+            key = self.val_step(task, sha) or key
+        elif split == "test":
+            old = key  # as the first version named it: by the lists
+            if old not in self.state["steps"] or info["real"]["files"]["test"].get("public_missing"):
+                key = f"eval:{task}:test:{D.test_identity(info['real']['samples']['test'])}"
+            name = self.test_name(task, key, name)
+        path = self.report(task, name, split)
         if key not in self.state["steps"]:
             args = ["--model", C.public_path(model, C.REPO), "--name", name]
             args += ["--synth", recipe[task]["synth_test"]] if split == "synth" else ["--split", split]
             if split == "test":  # noted before a test picture is scored, so a crash cannot hide it
-                val = self.state["steps"][f"eval:{task}:val:{manifest[:16]}"]
+                val = self.state["steps"][self.val_step(task, sha)]
                 self.state["tested"].setdefault(task, []).append({
+                    "key": key, "name": name,
                     "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "manifest_sha256": manifest, "code_sha256": code_sha256(C.REPO),
                     "left_out": info["real"]["left_out"], "pictures": D.labels_of(info["real"]["samples"]["test"])})
                 self.save()
-                C.append_history({"kind": "test_use", "task": task, "run": self.dir.name, "model_sha256": sha,
+                C.append_history({"kind": "test_use", "task": task, "run": self.dir.name, "name": name, "model_sha256": sha,
                                   "manifest_sha256": manifest, "threshold": val["threshold"], "test_listed": info["real"]["files"]["test"]["listed"],
                                   "left_out": info["real"]["left_out"], "git_commit": git_commit(C.REPO),
                                   "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
@@ -383,6 +439,10 @@ def table(run: Run, infos: dict[str, dict], reports: dict[str, dict], split: str
         drawn = drawn_counts({"synth": d["synth"]})
         body += T.rows(t, TASKS[t], reports[t], d["classes"]["train"], drawn, None if i["drawn_only"] else i["real"]["classes"][split])
         first += T.warnings(t, reports[t]) + ([] if i["drawn_only"] else left_out(t, i, split))
+        gone = {s: d["files"][s] for s in ("train", "val")}  # when the model was made
+        if n := sum(f.get("public_missing", 0) for f in gone.values()):
+            first.append(f"{t}: this model was made without {n} of the {sum(f['listed'] for f in gone.values())} listed train and val pictures, "
+                         f"public ones that were not on this disk{D.many_left_out(gone, run.C.MANY_LEFT_OUT)}.")
     if smoke:  # the word "real" must not stand beside a drawn picture
         body = [tuple(c.replace(" real (", " stand-in (") for c in r) for r in body]
     if split == "val":
@@ -392,8 +452,9 @@ def table(run: Run, infos: dict[str, dict], reports: dict[str, dict], split: str
     return T.render(f"{SMOKE_BANNER + chr(10) if smoke else ''}RESULTS ON {split.upper()} ({run.dir.name})", body, [
         *first,
         "'up to X%': the true rate can still be that high (95 % limit), counting each filming day or photo as one piece of evidence.",
-        "'Best guess' is the model's likeliest answer. 'At the app's limit' is what the app would report if the model had passed the "
-        "safety gate. No model has passed it because of this run.",
+        "'Best guess' is the model's likeliest answer. For the lap bar and the belt, 'at the app's limit' is what the app would report "
+        "if the model had passed the safety gate. For phones both limits are shown, each with its name. No model has passed the gate "
+        "because of this run.",
         "A model that always says 'open' or 'unbuckled' makes no dangerous mistake either: look at RIGHT and 'accepted' too.",
         "Only labels marked human count for the safety gate."])
 
@@ -416,11 +477,12 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tasks", nargs="+", choices=list(TASKS), help="default: all three")
     ap.add_argument("--resume", metavar="RUN", help="go on with data/runs/RUN")
     ap.add_argument("--check-only", action="store_true", help="only check the data")
+    ap.add_argument("--draw", action="store_true", help="draw the practice pictures that are not there yet, then stop")
     ap.add_argument("--final-test", action="store_true", help="also score on the TEST split. Once, with your final models (use --resume)")
     ap.add_argument("--smoke", action="store_true", help="tiny run on drawn pictures in a temporary copy")
     a = ap.parse_args(argv)
     if a.smoke:
-        if a.tasks or a.resume or a.check_only or a.final_test:
+        if a.tasks or a.resume or a.check_only or a.final_test or a.draw:
             ap.error("--smoke goes alone")
         from train.smoke import run_smoke
 
@@ -428,6 +490,8 @@ def main(argv: list[str] | None = None) -> None:
         return run_smoke()
     if a.check_only and (a.final_test or a.resume):
         ap.error("--check-only does not go with --final-test or --resume")
+    if a.draw and (a.final_test or a.resume or a.check_only):
+        ap.error("--draw goes alone, or with --tasks")
     if a.final_test:
         print(FINAL_WARNING, flush=True)
         if not a.resume:
@@ -437,6 +501,9 @@ def main(argv: list[str] | None = None) -> None:
     except ModuleNotFoundError as e:
         raise SystemExit(f"{e}. Run this with the training Python: training/.venv/Scripts/python (Mac: training/.venv/bin/python)") from e
 
+    if a.draw:
+        recipe = json.loads((C.REPO / "training" / "train" / "recipe.json").read_bytes())
+        return W.draw(C, recipe, [t for t in TASKS if t in (a.tasks or TASKS)])
     with contextlib.ExitStack() as held:
         run_all(C, a, held)
 
@@ -460,16 +527,24 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
     if a.final_test:
         for t in tasks:
             print(f"{t}: the test split was scored at least {times_tested(C, t)} times before", flush=True)
-    infos = {t: check_task(C, t, recipe, a.final_test) for t in tasks}
+    infos = {t: check_task(C, t, recipe, a.final_test, old_models) for t in tasks}
+    if bad := [b for i in infos.values() for b in i["bad_sets"]]:
+        raise SystemExit("\nSTOPPED, nothing was trained: drawn pictures cannot be used:\n  " + "\n  ".join(bad) + f"\n{W.HOW}")
     if lost := {t: i["missing"] for t, i in infos.items() if i["missing"]}:
         raise SystemExit("\nSTOPPED, nothing was trained: pictures are listed but not on this disk ("
                          + ", ".join(f"{t}: {n} missing" for t, n in lost.items())
-                         + "). Get them (Ryan's zip, unpacked in the project folder) and run this again.")
+                         + "). Our own are in Ryan's zip (unpack it in the project folder); a public val or test picture that a person "
+                         "confirmed has to be downloaded again. Then run this again.")
     for t, i in infos.items():
         if i["skip"]:
             print(f"\nSKIPPING {t}: {i['skip']}", flush=True)
     todo = {t: i for t, i in infos.items() if not i["skip"]}
     if a.check_only:
+        for t, i in todo.items():
+            if n := sum(f.get("public_missing", 0) for f in i["real"]["files"].values()):
+                of = sum(f["listed"] for f in i["real"]["files"].values())
+                print(f"\n{t}: {n} of {of} listed pictures are LEFT OUT, public ones that are not on this disk"
+                      + D.many_left_out(i["real"]["files"], C.MANY_LEFT_OUT), flush=True)
         print(f"\ncheck passed: 0 missing. Ready to train: {', '.join(todo) or 'nothing'}", flush=True)
         return
     if not todo:
@@ -485,10 +560,12 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
             D.require_unseen(t, i["real"]["samples"]["test"], run.state["seen"][t])
             D.require_same_val(t, i["real"]["samples"]["val"], run.state["seen"][t])
         if inp["code_sha256"] != run.state["inputs"]["code_sha256"]:
-            notes.append("THE CODE CHANGED since these models were trained; the scores come from the new code.")
+            notes.append("THE CODE CHANGED since these models were trained; the test scores come from the new code.")
             print(f"note: {notes[0]}", flush=True)
     else:
         require_same(run.state["inputs"], inp)
+        for t, i in infos.items():
+            D.require_same_pictures(t, i["real"], run.state["seen"][t])
     print(f"\nrun folder: data/runs/{run.dir.name}", flush=True)
     if not old_models:
         for i in todo.values():
@@ -497,10 +574,31 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
     publish(run, "val", table(run, infos, val, "val", smoke, notes))
     if a.final_test:
         final_test(run, infos, todo, recipe, smoke, notes)
+    print(files_to_send(run, infos, todo, recipe, smoke), flush=True)
+
+
+def files_to_send(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool) -> str:
+    """The last lines of a run: the model file of each task, still exactly the file that was scored."""
+    lines = ["MODEL FILES OF THE SMOKE RUN (do not send them, they learned nothing real):" if smoke else
+             "FILES FOR JOSEPH (put them on the private drive, never on GitHub):"]
+    for t in TASKS:
+        if t not in todo:
+            lines.append(f"  {t}: no file, the table says why")
+            continue
+        last = train_steps(recipe, t, infos[t]["drawn_only"])[-1]["key"]
+        path, sha = run.model(t, last), run.state["steps"][last]["onnx_sha256"]
+        lines.append(f"  {t}: {run.C.public_path(path, run.C.REPO)} (sha256 {sha[:16]}"
+                     + (", trained on DRAWN belts only)" if infos[t]["drawn_only"] else ")"))
+    return "\n".join(lines)
 
 
 def final_test(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool, notes: list[str]) -> None:
     reports, notes = {}, list(notes)
+    for t, i in todo.items():  # all tasks first: nothing is scored, and no use of the test is noted, for a model that could never pass
+        if not i["drawn_only"] and i["real"]["files"]["test"]["listed"]:
+            model = run.model(t, train_steps(recipe, t, False)[-1]["key"])
+            seen = run_record.require_honest_test(t, model, D.file_sha256(model), i["real"]["samples"], run.C.RUNS, "--final-test")
+            run_record.require_no_copies(i["real"]["samples"], seen["pixels"], "--final-test")
     for t, i in infos.items():
         if t in todo and (i["drawn_only"] or not i["real"]["files"]["test"]["listed"]):
             infos = {**infos, t: {**i, "skip": "there are no real test pictures"}}

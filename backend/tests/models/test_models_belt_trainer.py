@@ -142,6 +142,7 @@ def test_good_model_on_enough_human_crops_passes_here_and_in_the_app(ev, monkeyp
     out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("belt ")]  # after the loader's file counts
     assert out[0] == ("FALSE BUCKLED, real test, human labels: 0 of 200 crops, up to 1.49%; "
                       "0 of 200 independent groups, up to 1.49%")
+    assert out[-1] == "PASSED"
 
 
 def test_gate_refuses_a_trained_day_that_was_moved_to_test(ev, monkeypatch):
@@ -162,11 +163,12 @@ def test_class_order_swap_fails(ev, monkeypatch):
     assert not e["passed"] and e["false_buckled_human"] == 200 and not _app_gate(ev, monkeypatch, m).passed
 
 
-def test_model_that_fails_val_at_every_threshold_fails_even_with_a_clean_test(ev, monkeypatch):
+def test_model_that_fails_val_at_every_threshold_fails_even_with_a_clean_test(ev, monkeypatch, capsys):
     m = _model(ev.dir / "m.onnx", *GOOD)
     _crops(ev, (1, BRIGHT, "UNBUCKLED", "val"), (200, DARK, "UNBUCKLED", "test"))
     e = _gate(ev, monkeypatch, m)
     assert not e["passed"] and e["false_buckled_human"] == 0 and e["threshold"] is None
+    assert capsys.readouterr().out.splitlines()[-1] == "NOT PASSED"
     g = _app_gate(ev, monkeypatch, m)
     assert not g.passed and "malformed" in g.reason
 

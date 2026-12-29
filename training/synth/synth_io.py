@@ -177,7 +177,7 @@ def load_patches(folder: Path, allow_eval: bool = False) -> tuple[list[tuple[str
     if (folder / PATCH_LIST).is_file():
         listed = json.loads((folder / PATCH_LIST).read_text(encoding="utf-8"))["patches"]
     elif allow_eval:
-        listed = [{"name": p.name, "clip": p.stem.rsplit("_", 1)[0]} for p in sorted(folder.glob("*.jpg"))]
+        listed = [{"name": p.name} for p in sorted(folder.glob("*.jpg"))]  # the clip is not recorded, so it is not known
     else:
         raise SynthError(f"{folder} has no {PATCH_LIST}, so nobody knows which clips its pictures come from; "
                          "make a new set with training/synth/bg_patches.py")
@@ -200,4 +200,5 @@ def load_patches(folder: Path, allow_eval: bool = False) -> tuple[list[tuple[str
             raise SynthError(f"{path.name}: {w}x{h} is too large for a background picture")
         out.append((path.name, read_image(path, r.get("sha256"))))
         digest.update(f"{path.name}:{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
-    return out, {"folder": folder.name, "patches": len(out), "sha256": digest.hexdigest(), "eval_clips_allowed": allow_eval}
+    return out, {"folder": folder.name, "patches": len(out), "sha256": digest.hexdigest(), "eval_clips_allowed": allow_eval,
+                 "clips": {str(r["name"]): r.get("clip") for r in listed}}

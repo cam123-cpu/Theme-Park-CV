@@ -30,8 +30,15 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
 
 **What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
 it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
-reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again and compare `manifest_sha256`, `model_sha256` and
+reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
 `per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
+It also refuses a model when nobody can tell which real pictures it has seen, and so does `train_all.py --final-test`, before
+the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
+r3_hardneg: those sets do not say which photos are inside them, and those runs have no `seen.json`.
+A `seen.json` from older code, which did not look inside the drawn sets, is not trusted either. `train_all.py --check-only` and the
+trainers warn before the training.
+The last line that `--write-gate` prints is PASSED or NOT PASSED. It is NOT PASSED, and the entry gets no threshold (which the app also
+refuses), when no threshold worked on val, when val has no OPEN or PARTIAL picture to try one on, or when the model recognised none of the human-labelled closed bars.
 The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
 that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
 
@@ -63,7 +70,8 @@ turns LOCKED into CLOSED, a hidden restraint becomes NOT_VISIBLE. Domain randomi
   r1–r4 used their patches as backgrounds, r3 and r4 also as photo textures, so the test numbers below may be
   too good. The size of the effect was not measured. The renderer now draws procedural backgrounds by default
   and refuses patches of any clip that a manifest tests on. All current demo clips are test clips, so
-  rebuilding r3 stops with that error. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
+  `recipe.json` no longer asks for photo textures: `train_all.py --draw` makes r1, r2 and r3 without any photo, and they
+  are not the sets this model was trained on. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
   old sets (r3 checked: the first 40 images are byte-identical).
 
 Sets r1 (plain), r2 (+ rider framing and standing-person negatives), r3 (+ photo textures, up-weighted dark /
@@ -89,7 +97,7 @@ safety-relevant error with any precision.
 ## Training (`training/train/train_restraint.py`)
 CPU only (6 torch threads), batch 64, 8,000 samples per epoch drawn class-balanced within each domain (real
 share 30 % from r2 on), AdamW + one-cycle, label smoothing 0.05, augmentation on the uint8 crop before the
-backend preprocessing. Selection and early stopping use REAL val only when it has ≥ 2 classes with ≥ 10 crops
+backend preprocessing (with a random crop up to round 5; without one since task 14). Selection and early stopping use REAL val only when it has ≥ 2 classes with ≥ 10 crops
 AND ≥ 10 OPEN/PARTIAL crops. Real val never met that (3 OPEN), so selection was "mixed" = ½ real-val accuracy
 + ½ synthetic-val balanced accuracy. Temperature scaling used real val + synthetic val (flagged in the run
 summary).
@@ -207,6 +215,34 @@ What would help is real OPEN and PARTIAL crops from the target ride. No recipe c
 **How many crops the gate really needs:** the gate's 200 OPEN / PARTIAL crops are a minimum, not proof of 0.5 %. With 0
 errors in 200, the true error rate can still be 1.49 % (one-sided 95 % limit). Showing 0.5 % or less takes 598
 independent crops without one error; frames of the same moment are not independent. The gate itself is unchanged.
+
+## Task 14, point 8: no more random crop
+Until now the trainer could cut away up to 40 % of a picture and keep its label, so it could learn "OPEN" from a picture
+without the bar. It now keeps the whole picture in view. **This is a correction of the labels. It is not a better score.**
+
+Two runs, one seed each, that differ only in this: from `r2_mixed`, with the settings of the last recipe stage (sets r1 to r3,
+57,000 drawn and 1,155 real train crops). Scored by `val_compare.py`, val only; the test set was not used.
+
+| val crops | with crop (`t14_crop_s0`) | without (`t14_nocrop_s0`) |
+|---|---|---|
+| real OPEN called secure at 0.9 / 0.5 (3 crops of 1 photo) | 1 / 2 | 0 / 1 |
+| real OPEN called a hazard | 0 of 3 | 0 of 3 |
+| real CLOSED called CLOSED (5 photos) | 9 of 10 | 9 of 10 |
+| real NOT_VISIBLE called secure at 0.9 / 0.5 | 0 / 3 of 220 | 0 / 1 of 220 |
+| drawn OPEN called a hazard | 399 of 439 | **362 of 439** |
+| drawn PARTIAL called a hazard | 495 of 597 | **470 of 597** |
+| drawn OPEN called secure at 0.9 / 0.5 | 0 / 9 of 439 | **1 / 14** of 439 |
+| drawn PARTIAL called secure at 0.9 / 0.5 | 1 / 45 of 597 | **6 / 46** of 597 |
+| drawn CLOSED / LOCKED called a hazard (false alarm) | 94 of 1,139 | 48 of 1,139 |
+| balanced accuracy, drawn | 0.716 | 0.751 |
+
+* **By our own rule the run without the crop is not eligible against the run with it:** it misses more drawn open and halfway
+  bars. It also gives fewer false alarms. Watch the missed bars in the first real training.
+* **Real val cannot tell the two apart.** It has one open bar (3 crops of 1 photo), no halfway bar, and no label that a person
+  checked. Drawn pictures only show that the code runs.
+* One run each, and the changes to the pictures are not repeatable even with the same seed, so part of any difference is
+  chance. The run with the crop kept epoch 1 and stopped after 4 of 8; the other kept epoch 6. How large the chance part is was not measured.
+* The shipped model is unchanged. Both runs are practice only: neither can pass the gate.
 
 ## Honest conclusions
 * **The sim-to-real gap is not closed.** Synthetic-only training (r1) was near chance on real crops and called

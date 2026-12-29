@@ -201,13 +201,42 @@ def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: di
     return recs
 
 
+#: Pictures from the internet, by the "source" of their record. They can disappear there. Everything else, also a record
+#: without a source, is treated as our own.
+PUBLIC_SOURCES = ("clip", "wikimedia_commons", "open_images")
+MANY_LEFT_OUT = 0.05  # only a louder warning: so many are not "gone from the internet" but never downloaded
+
+
+def can_do_without(r: dict) -> bool:
+    """May this record be left out when its picture is not on this disk? Only a public one, and never a val or test
+    picture whose label a person confirmed: those choose the limit and count for the safety gate."""
+    public = r.get("source") in PUBLIC_SOURCES and "own" not in str(r["path"]).casefold().split("/") and not (
+        str(r.get("license")).casefold().startswith("own footage"))
+    return public and not (r["split"] != "train" and r.get("label_source") == "human")
+
+
+def count_absent(r: dict, n: dict) -> None:
+    """Counts a picture that is not on this disk: as ``missing``, which stops, or as ``public_missing`` (the key is only
+    there when there is one), which is left out. listed = found + missing + public_missing."""
+    k = "public_missing" if can_do_without(r) else "missing"
+    n[k] = n.get(k, 0) + 1
+
+
+def said_left_out(n: dict) -> str:
+    k = n.get("public_missing", 0)
+    return "" if not k else f"; LEFT OUT: {k} public pictures that are not on this disk" + (
+        ". WARNING: that is many, were they downloaded at all (training/data/fetch_*.py)?" if k > MANY_LEFT_OUT * n["listed"] else "")
+
+
 def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = None) -> dict[str, list[Sample]]:
     """Real crops by split (which records are usable: ``_checked_records``).
 
     Only files of the requested ``splits`` are opened (the others stay empty lists); the manifest checks cover
     every usable record. Each file must match its manifest sha256. ``stats[split]`` is filled with
     {listed, found, missing}, and ``stats["manifest"]`` with the manifest's sha256, the number of records left out
-    per reason and the usable records per split. Missing files are reported, not fatal (--write-gate refuses them)."""
+    per reason and the usable records per split. Missing files are reported, not fatal (the callers and --write-gate
+    refuse them). A public picture that is not there (``can_do_without``) is counted apart, as ``public_missing``, also
+    among the records left out, so every report and gate entry names it."""
     if bad := set(splits) - set(SPLITS):
         raise ValueError(f"unknown splits: {sorted(bad)}")
     lab_map = TASKS[task].label_map
@@ -232,7 +261,7 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
         try:
             path = safe_data_path(r["path"], [DATA_TRAIN], base=REPO)
             if not path.is_file():
-                stats[split]["missing"] += 1
+                count_absent(r, stats[split])
                 continue
             read_verified(path, r["sha256"])
             real = os.path.normcase(path)
@@ -245,11 +274,14 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
         out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _fold(r["group_id"]), r["id"],
                                  r.get("crop_method"), r.get("sha256"),
                                  None if r.get("parent_image_id") is None else _fold(r["parent_image_id"])))
+    for s in splits:
+        if k := stats[s].get("public_missing"):
+            by_split[s]["public_missing"] = k
     print(f"{task} records left out: " + " ".join(f"{k}={v}" for k, v in skipped.items()), flush=True)
     for s in splits:
         n = stats[s]
         print(f"{task} {s}: listed={n['listed']} found={n['found']} missing={n['missing']}"
-              + ("  WARNING: files are missing" if n["missing"] else ""), flush=True)
+              + ("  WARNING: files are missing" if n["missing"] else "") + said_left_out(n), flush=True)
     return out
 
 
@@ -345,20 +377,29 @@ def onnx_scores(model: OnnxModel | Path, samples: list[Sample], pre, k: int) -> 
 def load_ckpt(path: Path, sha256: str | None = None) -> dict:
     """A training checkpoint, read once: the bytes that are hashed are the bytes that are loaded, and only
     tensors and plain values are unpickled (never code)."""
+    return _load_ckpt(path, sha256)[0]
+
+
+def _load_ckpt(path: Path, sha256: str | None) -> tuple[dict, str]:
     data = Path(path).read_bytes()
     if sha256 is not None:
         try:
             check_sha256(data, sha256, Path(path).name)
         except UnsafeData as e:
             raise SystemExit(f"checkpoint refused: {e}") from e
-    return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True), hashlib.sha256(data).hexdigest()
 
 
 def load_init(path: Path, sha256: str | None = None) -> dict:
     """``load_ckpt`` for --init: a checkpoint from outside data/runs must come with its sha256."""
+    return load_init_hashed(path, sha256)[0]
+
+
+def load_init_hashed(path: Path, sha256: str | None = None) -> tuple[dict, str]:
+    """``load_init`` with the hash of the very bytes that were loaded: the file can be moved or replaced later."""
     if sha256 is None and not Path(path).resolve().is_relative_to(RUNS.resolve()):
         raise SystemExit(f"--init {path} is outside data/runs: give its hash with --init-sha256")
-    return load_ckpt(path, sha256)
+    return _load_ckpt(path, sha256)
 
 
 # --------------------------------------------------------------------------- augmentation
@@ -379,8 +420,9 @@ def zoom_out(img: np.ndarray, rng: np.random.Generator, max_scale: float = 2.0) 
 
 def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3,
             crop_min_area: float = 0.6) -> np.ndarray:
-    """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation (no label-changing
-    occlusion: a cutout over a restraint could turn CLOSED into 'not visible')."""
+    """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation, for phones only: the random crop cuts
+    away up to 1 - ``crop_min_area`` of the picture. The bar and the belt have versions of their own that cut nothing
+    (train_restraint.augment_restraint, train_belt.augment_belt)."""
     h, w = img.shape[:2]
     # random resized crop (seat-box jitter)
     area = rng.uniform(crop_min_area, 1.0)
@@ -395,8 +437,11 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
         hh, ww = img.shape[:2]
         M = cv2.getRotationMatrix2D((ww / 2, hh / 2), rng.uniform(-10, 10), rng.uniform(1.0, 1.1))
         img = cv2.warpAffine(img, M, (ww, hh), borderMode=cv2.BORDER_REFLECT)
-    if not strong:
-        return img
+    return photometric(img, rng, lowres_p) if strong else img
+
+
+def photometric(img: np.ndarray, rng: np.random.Generator, lowres_p: float = 0.3) -> np.ndarray:
+    """Light, colour, blur, resolution, noise and JPEG: the part of ``augment`` that moves and cuts nothing."""
     f = img.astype(np.float32)
     f = f * rng.uniform(0.6, 1.4) + rng.uniform(-30, 30)  # brightness / contrast
     if rng.random() < 0.8:
@@ -434,12 +479,15 @@ class CropDataset(torch.utils.data.Dataset):
     def __len__(self) -> int:
         return len(self.samples)
 
+    def augment_crop(self, img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        return augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+
     def __getitem__(self, i: int):
         s = self.samples[i]
         img = read_image(s)
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
-            img = augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+            img = self.augment_crop(img, rng)
             if self.zoomout_p > 0 and rng.random() < self.zoomout_p:
                 img = zoom_out(img, rng)
             if self.degrade_p > 0 and rng.random() < self.degrade_p:

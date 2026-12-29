@@ -150,6 +150,7 @@ def main() -> None:
     synth_dirs = [C.REPO / d for d in a.synth]
     synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
     syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=a.synth_val_frac, classes=C.B_CLASSES, need_sha256=True)
+    drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS, C.DATA_TRAIN, C.REPO)  # real pictures inside the drawn ones
     stats: dict = {}
     real = C.load_real(TASK, splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
@@ -178,12 +179,15 @@ def main() -> None:
 
     model = C.make_model(K, pretrained=not a.no_pretrained and a.init is None)
     init_sha = None if a.no_pretrained else C.IMAGENET_SHA256
+    earlier = None
     if a.init is not None:
-        ck = C.load_init(a.init, a.init_sha256)
+        ck, init_sha = C.load_init_hashed(a.init, a.init_sha256)
         if tuple(ck.get("classes", ())) != C.B_CLASSES:
             raise SystemExit(f"--init {a.init.name} has classes {ck.get('classes')}, not {C.B_CLASSES}")
         model.load_state_dict(ck["state_dict"])
-        init_sha = a.init_sha256 or C.sha256_file(a.init)
+        earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)
+    seen_note = run_record.warn_unknown(drawn, earlier)
+    run_record.warn_reused(C, TASK, drawn, earlier)
     out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     ds = BeltDataset(train, TASK, train=True, seed=a.seed)
     w = sampler_weights(train, real_frac, K)
@@ -247,10 +251,10 @@ def main() -> None:
         "val_false_buckled@0.9": val,  # on the crops that also chose the epoch, so it flatters the model
         "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs, "temperature": T, "calibration": final,
         "onnx": C.public_path(onnx_path, C.REPO), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
-        "init": C.public_path(a.init, C.REPO) if a.init else ("random" if a.no_pretrained else "imagenet"),
+        "seen": seen_note, "init": C.public_path(a.init, C.REPO) if a.init else ("random" if a.no_pretrained else "imagenet"),
         "init_sha256": init_sha,
     }
-    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, drawn, earlier)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     for name, v in val.items():
