@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from train import data_checks as D
 from train.safe_io import UnsafeData, json_records
@@ -169,9 +170,39 @@ def warn_unknown(*parts: dict | None) -> dict:
     makes hours of training useless for the gate and for the final test."""
     why = [w for p in parts if p is not None and not p["known"] for w in p["why"]]
     if why:
-        print("\n" + "!" * 100 + "\nWARNING: this model can never pass a safety gate or take the final test, because nobody can tell "
-              "which real pictures it has seen:\n" + "".join(f"  - {w}\n" for w in why) + f"{ADVICE}\n" + "!" * 100 + "\n", flush=True)
+        _loud("WARNING: this model can never pass a safety gate or take the final test, because nobody can tell "
+              "which real pictures it has seen:\n" + "".join(f"  - {w}\n" for w in why) + ADVICE)
     return {"known": not why, "why": why}
+
+
+def _loud(text: str) -> None:
+    print("\n" + "!" * 100 + f"\n{text}\n" + "!" * 100 + "\n", flush=True)
+
+
+def warn_reused(C, task: str, *parts: dict | None) -> list[str]:
+    """Before the training: are the pictures inside the drawn sets, or those of the earlier model, val or test pictures today?
+    The gate and the final test would refuse the finished model. Their own rule is used, on the text of the manifest alone:
+    no picture is opened. ``C`` is training/train/common.py."""
+    path, why = C.MANIFESTS / f"{task}_manifest.jsonl", []
+    parts = [p for p in parts if p is not None]
+    if not parts or not path.is_file():
+        return why
+    skipped: dict = {s: {} for s in (*C.SPLITS, "no split")}
+    recs = C._checked_records(task, path.read_bytes(), C.TASKS[task].label_map, skipped)
+    for split in ("test", "val"):
+        now = [SimpleNamespace(rid=r["id"], sha256=r["sha256"], group=_fold(r["group_id"]),
+                               parent=None if r.get("parent_image_id") is None else _fold(r["parent_image_id"]))
+               for r in recs if r["split"] == split]
+        for p in parts:
+            try:
+                D.require_unseen(task, now, p if split == "test" else p.get("trained", p), split)
+            except SystemExit as e:
+                why.append(str(e))
+    if why:
+        _loud("WARNING: with today's list the safety gate and the final test will refuse this model, because real pictures inside its drawn "
+              "sets,\nor pictures of the model it goes on from, are val or test pictures now:\n" + "".join(f"  - {w}\n" for w in why)
+              + "  Draw the sets again from today's train pictures, in a new folder, and train without --init.")
+    return why
 
 
 def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: Path | None = None,

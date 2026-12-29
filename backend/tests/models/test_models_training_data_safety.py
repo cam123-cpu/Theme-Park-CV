@@ -477,6 +477,7 @@ def test_every_trainer_writes_the_list():
         # the earlier model's list is looked up right after loading it, by the hash of the loaded bytes, before training
         load, look, warn, train = (text.index(x) for x in ("ck, init_sha = C.load_init_hashed(a.init, a.init_sha256)",
                                    "earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)", "run_record.warn_unknown(", "for ep in range(a.epochs)"))
+        assert text.count(f"run_record.warn_reused(C, {'TASK' if task == 'belt' else chr(34) + task + chr(34)}, ") == 1 and warn < text.index("run_record.warn_reused(") < train
         assert load < look < warn < train and text.count('"seen": seen_note') == 1
 
 

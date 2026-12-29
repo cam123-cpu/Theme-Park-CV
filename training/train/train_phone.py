@@ -81,6 +81,7 @@ def main() -> None:
         model.load_state_dict(ck["state_dict"])
         earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)
     seen_note = run_record.warn_unknown(earlier)
+    run_record.warn_reused(C, "phone", earlier)
     ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p, degrade_p=a.degrade_p,
                        zoomout_p=a.zoomout_p, crop_min_area=a.crop_min_area)
     loss_fn = make_loss(a.loss, gamma=a.focal_gamma)

@@ -148,7 +148,12 @@ def check_task(C, task: str, recipe: dict, final: bool) -> dict:
         args = train_steps(recipe, task, drawn_only)[0]["args"]
         if "--synth-val-frac" in args:
             frac = float(args[args.index("--synth-val-frac") + 1])
-        D.check_usable(C, task, info["synth"], recipe[task]["synth_test"] if drawn_only else None, frac)
+        scored_only = recipe[task]["synth_test"] if drawn_only else None
+        D.check_usable(C, task, info["synth"], scored_only, frac)
+        # the trainer says this too, but hours later: a model made from these sets would be refused by the gate and the final test
+        drawn = run_record.drawn_sources([C.REPO / f for f in info["synth"] if f != scored_only], C.MANIFESTS)
+        run_record.warn_unknown(drawn)
+        run_record.warn_reused(C, task, drawn)
     info["skip"] = D.not_enough(task, TASKS[task], real, drawn_counts(info), drawn_only)
     if info["skip"] is None:
         for why, ids in D.picture_warnings(C, real["samples"]["train"] + real["samples"]["val"]).items():

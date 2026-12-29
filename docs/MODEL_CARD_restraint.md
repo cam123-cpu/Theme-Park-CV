@@ -35,6 +35,8 @@ reading's detail shows `restraint_gate_file_override` when that variable is in u
 It also refuses a model when nobody can tell which real pictures it has seen, and so does `train_all.py --final-test`, before
 the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
 r3_hardneg: those sets do not say which photos are inside them, and those runs have no `seen.json`.
+A `seen.json` from older code, which did not look inside the drawn sets, is not trusted either. `train_all.py --check-only` and the
+trainers warn before the training.
 The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
 that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
 

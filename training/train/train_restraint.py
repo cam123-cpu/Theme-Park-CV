@@ -182,6 +182,7 @@ def main() -> None:
         model.load_state_dict(ck["state_dict"])
         earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)
     seen_note = run_record.warn_unknown(drawn, earlier)
+    run_record.warn_reused(C, "restraint", drawn, earlier)
     ds = RestraintDataset(train, "restraint", train=True, seed=a.seed, degrade_p=a.degrade_p)
     w = sampler_weights(train, real_frac, k)
     loss_fn = make_loss(a.loss, gamma=a.focal_gamma, unsafe_secure_penalty=a.unsafe_secure_penalty,

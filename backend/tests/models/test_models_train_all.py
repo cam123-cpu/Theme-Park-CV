@@ -287,6 +287,21 @@ def test_final_test_is_not_spent_on_a_model_nobody_can_vouch_for(ta, repo, fakes
     assert ta.times_tested(common, "phone") == 1
 
 
+def test_check_only_says_when_a_drawn_set_makes_the_model_useless(ta, repo, fakes, capsys):
+    def check():
+        ta.main(["--check-only"])
+        out = capsys.readouterr().out
+        assert "Ready to train: restraint, belt, phone" in out
+        return out
+
+    assert "WARNING" not in check()
+    forget_sources(repo / "data" / "synth" / "b2")  # belts are only scored on this one, so it is not inside the model
+    assert "WARNING" not in check()
+    forget_sources(repo / "data" / "synth" / "r")
+    out = check()
+    assert out.count("WARNING: this model can never pass a safety gate or take the final test") == 1 and "in the drawn set r can have a real photo" in out
+
+
 def test_final_test_needs_the_list_of_every_model(ta, repo, fakes, common):  # noqa: F811
     write_manifest(repo, "phone", test="ok")
     ta.main(["--tasks", "phone"])

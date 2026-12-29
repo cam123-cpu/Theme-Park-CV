@@ -187,6 +187,7 @@ def main() -> None:
         model.load_state_dict(ck["state_dict"])
         earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)
     seen_note = run_record.warn_unknown(drawn, earlier)
+    run_record.warn_reused(C, TASK, drawn, earlier)
     out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     ds = BeltDataset(train, TASK, train=True, seed=a.seed)
     w = sampler_weights(train, real_frac, K)

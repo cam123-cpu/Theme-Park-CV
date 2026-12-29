@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_models_belt_trainer import _torch_python
-from test_models_training_data_safety import _png, _rec, _sha
+from test_models_training_data_safety import _png, _rec, _sha, common  # noqa: F401 (common is a fixture)
 from test_synth_safety import _load, patch_folder
 
 TRAINING = Path(__file__).resolve().parents[3] / "training"
@@ -163,6 +163,29 @@ def test_a_list_from_before_drawn_sets_were_checked_is_not_trusted(tmp_path, why
     assert seen["known"] is False  # so a model that goes on from this one is not known either
 
 
+def test_pictures_that_are_val_or_test_today_are_named_before_training(common, tmp_path, monkeypatch, capsys):  # noqa: F811
+    recs = [_rec(tmp_path, f"{s}.png", s, data=_png(90, i), label="OPEN", group_id=f"Day {s}", parent_image_id=f"Photo {s}")
+            for i, s in enumerate(("train", "val", "test"))]
+    for r in recs:
+        (tmp_path / r["path"]).unlink()  # only the text of the list is read
+    man = tmp_path / "restraint_manifest.jsonl"
+    man.write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    none = {"known": True, "why": [], **{k: [] for k in run_record.KEYS}}
+
+    def warned(*parts):
+        why = run_record.warn_reused(common, "restraint", *parts)
+        assert ("WARNING: with today's list" in capsys.readouterr().out) == bool(why)
+        return why
+
+    assert warned() == warned(None, None) == warned(none, None) == warned(none | {"groups": ["day train"]}) == []
+    for part in ({"sha256": [recs[2]["sha256"]]}, {"groups": ["day test"]}, {"parents": ["photo test"]}):
+        assert "1 test pictures" in warned(None, none | part)[0]
+    assert "1 val pictures" in warned(none | {"groups": ["day val"]})[0]
+    assert warned(none | {"groups": ["day val"], "trained": none}) == []  # an earlier model may have the same val pictures
+    man.write_text("\n".join(json.dumps(r | {"excluded": "taken back"}) for r in recs), encoding="utf-8")
+    assert warned(none | {"groups": ["day test"]}) == []
+
+
 BELT = """
 import sys
 from pathlib import Path
@@ -246,6 +269,8 @@ def test_a_day_behind_drawn_bars_that_is_moved_to_test_is_refused(tmp_path):
                        env={**os.environ, "CTD_TORCH_THREADS": "2"})
     assert r.returncode == 0, r.stderr[-2000:]
     out = json.loads((tmp_path / "out.json").read_text())
+    warned = r.stdout.index("WARNING: with today's list the safety gate and the final test will refuse")
+    assert "restraint: 6 test pictures" in r.stdout[warned:] and warned < r.stdout.index('"epoch": 0')  # said before the training
     assert "refused: restraint: 6 test pictures" in out["attack"] and not out["gate_after_attack"]
     assert out["control"] == "written"
     model = (tmp_path / "data" / "runs" / "m" / "restraint_classifier.onnx").read_bytes()
