@@ -452,19 +452,21 @@ def test_one_clip_gives_no_rate_and_no_limit(mine, capsys):
 
 def test_records_left_out_are_in_both_files(mine):
     recs = _crops(mine, "belt", (1, BRIGHT, "UNBUCKLED", "train"), (2, BRIGHT, "unsure", "train"), (4, BRIGHT, "BUCKLED", "train"),
-                  (1, BRIGHT, "BUCKLED", "train", {"label_source": "staged"}), (5, BRIGHT, "unsure", "val"))
-    (mine.dir / recs[0]["path"]).unlink()
+                  (1, BRIGHT, "BUCKLED", "train", {"label_source": "staged"}), (5, BRIGHT, "unsure", "val"),
+                  (1, DARK, "BUCKLED", "train", {"excluded": ""}))
+    for r in (recs[0], recs[-1]):  # the second is excluded (the key counts, not its value), so it is not a missing picture
+        (mine.dir / r["path"]).unlink()
     out = mine.run("belt")
     d = json.loads((out / "mistakes.json").read_text())["real"]
     assert (d["listed"], d["missing"], d["missing_by_label"]) == (5, 1, {"UNBUCKLED": 1})
-    assert d["left_out"] == {"unsure": 2, "staged": 1}
+    assert d["left_out"] == {"unsure": 2, "staged": 1, "excluded": 1}
     text = (out / "summary.txt").read_text()
-    assert "left out: unsure 2, staged 1" in text and "1 of 5 listed pictures are missing" in text and "UNBUCKLED 1" in text
+    assert "left out: unsure 2, staged 1, excluded 1" in text and "1 of 5 listed pictures are missing" in text and "UNBUCKLED 1" in text
     for r in recs:
         (mine.dir / r["path"]).unlink(missing_ok=True)
     out = mine.run("belt", "--synth", _synth(mine))
     d = json.loads((out / "mistakes.json").read_text())["real"]
-    assert (d["n"], d["listed"], d["missing"], d["left_out"]) == (0, 5, 5, {"unsure": 2, "staged": 1})
+    assert (d["n"], d["listed"], d["missing"], d["left_out"]) == (0, 5, 5, {"unsure": 2, "staged": 1, "excluded": 1})
 
 
 def test_secured_where_nothing_can_be_seen_has_its_own_line_and_frame(mine, capsys):
