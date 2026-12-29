@@ -8,7 +8,8 @@ For each task (restraint = lap bar, belt, phone) it prints:
   1. our own images per label and split, and how many a person confirmed
   2. the filming days, clips and cameras in each split
   3. images listed in the manifest but missing on disk
-  4. READY, or NOT READY with every reason
+  4. pictures listed twice (Cam's training refuses such a list)
+  5. READY, or NOT READY with every reason
 
 What counts:
   * Only our own footage (source "own_footage"). Internet pictures are also in the manifests; they are
@@ -17,8 +18,9 @@ What counts:
     "ai_assisted" do not: a safety gate needs a person (docs/team/CONTRACTS.md, section 1).
   * A record with an "excluded" key never counts, whatever its value.
 
-READY needs a train, a val and a test day with confirmed images, no day in two splits, none of our own
-images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. A missing or unreadable
+READY needs a train, a val and a test day with confirmed images, no day in two splits, no picture listed twice,
+none of our own images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. Fewer than the numbers in
+TEST_DAY_WARN_BELOW gives a WARNING but can still be READY. A missing or unreadable
 manifest is NOT READY. Exit code 0 only when every task is READY.
 """
 
@@ -44,9 +46,15 @@ LABELS = {
 # The test day needs at least this many confirmed images: (what, labels that count, how many).
 TEST_DAY_NEEDS = {
     "restraint": [("OPEN or PARTIAL", ("OPEN", "PARTIAL"), 200)],
-    "belt": [("UNBUCKLED", ("UNBUCKLED",), 200)],
+    # Without a hidden belt on the test day, the belt gate (training/eval/eval_belt.py) gives the model no threshold.
+    "belt": [("UNBUCKLED", ("UNBUCKLED",), 200), ("no_belt_visible (hidden belt)", ("no_belt_visible",), 1)],
     "phone": [("wrist crops (phone or no_phone)", ("phone", "no_phone"), 200), ("phone", ("phone",), 50)],
 }
+# Enough to be READY, but risky below this number: (what, labels that count, how many, why).
+TEST_DAY_WARN_BELOW = {
+    "belt": [("no_belt_visible (hidden belt)", ("no_belt_visible",), 200,
+              "with fewer, a single wrong answer fails the belt gate")],
+}  # fmt: skip
 NO_LABEL = "(no label)"
 SHOW_MISSING = 10
 
@@ -115,6 +123,15 @@ def missing_on_disk(recs: list[dict], root: Path) -> tuple[list[str], int]:
     return sorted(set(own)), other
 
 
+def listed_twice(recs: list[dict]) -> list[list[str]]:
+    """Ids of records (not excluded, any source) that hold the very same picture."""
+    ids: dict[str, list[str]] = defaultdict(list)
+    for r in recs:
+        if not is_excluded(r) and r.get("sha256"):
+            ids[str(r["sha256"]).lower()].append(str(r.get("id")))
+    return [i for i in ids.values() if len(i) > 1]
+
+
 def check_task(
     task: str, recs: list[dict], problem: str | None, leaks: dict[str, list[str]], root: Path
 ) -> dict:
@@ -151,6 +168,16 @@ def check_task(
         if not problem and have < need:
             reasons.append(f"the test day has {have} confirmed {what}, needs at least {need}")
 
+    warnings = []
+    for what, labels, enough, why in TEST_DAY_WARN_BELOW.get(task, []):
+        have = sum(confirmed.get((lab, "test"), 0) for lab in labels)
+        if 0 < have < enough:  # 0 is already a reason above
+            warnings.append(f"the test day has {have} confirmed {what}; aim for {enough}: {why}")
+
+    if twice := listed_twice(recs):
+        reasons.append(f"{len(twice)} pictures are listed twice, for example {' and '.join(twice[0][:2])}. "
+                       "Exclude the extra ones with x in the label tool")  # fmt: skip
+
     missing_own, missing_other = missing_on_disk(recs, root)
     if missing_own:
         reasons.append(f"{len(missing_own)} of our images are listed but missing on disk")
@@ -159,6 +186,7 @@ def check_task(
         "task": task, "own": len(own), "excluded": len(own) - len(live), "other": len(recs) - len(own),
         "counts": counts, "confirmed": confirmed, "per_split": per_split, "test_needs": test_needs,
         "missing_own": missing_own, "missing_other": missing_other, "reasons": reasons,
+        "warnings": warnings,
     }  # fmt: skip
 
 
@@ -192,6 +220,7 @@ def report(res: dict) -> str:
         lines.append(f"  ... and {len(res['missing_own']) - SHOW_MISSING} more")
     if res["missing_other"]:
         lines.append(f"  ({res['missing_other']} internet images are not on this computer; not counted)")
+    lines += [f"WARNING: {w}" for w in res["warnings"]]
     if res["reasons"]:
         lines.append("NOT READY, because:")
         lines += [f"  - {r}" for r in res["reasons"]]
