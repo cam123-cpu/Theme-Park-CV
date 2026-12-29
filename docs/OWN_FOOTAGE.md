@@ -35,7 +35,12 @@ Each seat picture is saved once and listed in two files, `restraint_manifest.jso
 the belt are labelled separately. The import also cuts a picture around the hands of each rider for the phone AI
 (`phone_manifest.jsonl`). It warns when it saw people but cut no such picture.
 
-An exact copy of a picture that is already listed is left out, and the import prints how many.
+An exact copy of a picture that is already listed is left out. The import prints how many, and which clip holds them. **Keep
+that line:** undoing the new clip does not take out pictures that are listed under the other one. The last line of the import
+names the clip id, which `undo_import.py --clip` also takes instead of the file.
+
+One filming date goes into one split, also when you type another ride name. A file named `day1_...` only goes into `train`,
+`day2_...` into `val` and `day3_...` into `test`, also when it is called `Copy of day1_...`.
 
 ### Wrong date, split or seat map? Undo the import
 
@@ -53,11 +58,18 @@ what goes and asks first. Labels that a person confirmed for those pictures go t
 Then import again the right way. If it prints pictures that a person had excluded, exclude them again.
 
 **Somebody took back their consent?** Excluding pictures is not enough. Run this for every clip of the setups the person was in,
-**before** you delete the clips, because the command needs the files. It takes many at once:
+**before** you delete the clips, because the command needs the files. It takes many at once, on Windows too:
 
 ```bash
-.venv/bin/python training/data/undo_import.py --clip data/footage/day1_setup03_*.mp4
+.venv/bin/python training/data/undo_import.py --clip data/footage/day1_setup03_*.mp4 --consent-withdrawn
 ```
+
+`--consent-withdrawn` also writes the ids of these clips, never a name, into `training/data/withdrawn_clips.txt`. The import
+refuses those clips from then on, also under another file name. Put that file into the pull request together with the lists. It
+also works when you took the pictures out earlier and only the clip is left. It knows the exact file only: a clip that was cut or
+converted by another program is a new file, so delete those copies too. If you marked a clip by mistake, take its line out again.
+
+Without `--consent-withdrawn`, an undone clip can be imported again. That is right for a wrong date.
 
 Then delete the clips and the old zips, and tell Cam and Joseph: the other steps are in [team/RYAN.md](team/RYAN.md).
 

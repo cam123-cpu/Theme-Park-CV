@@ -3,16 +3,21 @@
     .venv/bin/python training/data/zip_images.py [--out data/handoff/own_images.zip]
 
 (Windows: .venv\\Scripts\\python.) Labels travel through GitHub (the manifests); images cannot, because the repository
-is public. This puts the images in one zip. Cam unzips it in the project folder and every file lands where the
-manifests say: each file is stored under its manifest path (data/train/...).
+is public. This puts the images in one zip. Cam keeps the zip in data/handoff/ or outside the project, and extracts only
+the pictures into the project folder: each file is stored under its manifest path (data/train/...), so it lands where
+the manifests say.
 
 What goes in:
   * Only our own footage (source "own_footage"), from the restraint, belt and phone manifests.
   * Never an excluded picture, nor the phone picture cut out of an excluded seat picture.
   * A picture listed in more than one manifest (the bar and the belt share each seat crop) goes in once.
 
-It refuses, and writes nothing, if a seat picture is excluded in the bar or the belt list only, if any listed image is missing, does not match its sha256, or lies outside
-data/train/, and if the zip would land where git could commit it. It only reads the manifests.
+It refuses, and writes nothing, if a seat picture is excluded in the bar or the belt list only, if any listed image is
+missing, does not match its sha256, or lies outside data/train/, and if the zip would land where git could commit it.
+After a refusal it says which old zip is still there. It never deletes one: a person does that.
+
+It also prints the excluded pictures as a delete list for Cam, and how many records Cam's check should list.
+It only reads the manifests.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parents[2]
 TASKS = ("restraint", "belt", "phone")
+SPLITS = ("train", "val", "test")
 OWN = "own_footage"
 IMAGE_ROOT = "data/train/"
 DEFAULT_OUT = Path("data") / "handoff" / "own_images.zip"  # data/ is git-ignored
@@ -66,8 +72,15 @@ def safe_path(path: object) -> bool:
     return path.startswith(IMAGE_ROOT) and not p.is_absolute() and ".." not in p.parts
 
 
-def collect(manifest_dir: Path) -> tuple[dict[str, str | None], Counter, set[str], list[str]]:
-    """(path -> sha256 of the images to zip, images per task, excluded paths left out, notes)."""
+def cam_lists(r: dict) -> bool:
+    """Does Cam's check count this record as "listed"? The rule of _checked_records in training/train/common.py."""
+    return (not r.get("excluded") and r.get("label") not in (None, "", "unsure")
+            and r.get("label_source") != "staged" and r.get("split") in SPLITS)  # fmt: skip
+
+
+def collect(manifest_dir: Path) -> tuple[dict[str, str | None], Counter, set[str], list[str], dict[str, dict]]:
+    """(path -> sha256 of the images to zip, images per task, excluded paths left out, notes,
+    task -> {split: records Cam's check lists, "not in zip": how many of them are left out})."""
     wanted: dict[str, str | None] = {}
     per_task: Counter = Counter()
     excluded: set[str] = set()
@@ -108,7 +121,12 @@ def collect(manifest_dir: Path) -> tuple[dict[str, str | None], Counter, set[str
             per_task[task] += 1
     if problems:
         raise Refused(listing("records are not safe to zip", problems))
-    return wanted, per_task, excluded, notes
+    cam = {}
+    for task, recs in own.items():
+        listed = [r for r in recs if cam_lists(r)]
+        cam[task] = {split: sum(r["split"] == split for r in listed) for split in SPLITS}
+        cam[task]["not in zip"] = sum(r.get("path") not in wanted for r in listed)
+    return wanted, per_task, excluded, notes, cam
 
 
 def check_files(wanted: dict[str, str | None], root: Path) -> None:
@@ -132,28 +150,71 @@ def listing(what: str, items: list[str]) -> str:
     return "\n".join(lines)
 
 
-def git_could_commit(out: Path, root: Path) -> bool:
-    """True if ``out`` is inside the git work tree at ``root`` and not git-ignored."""
+def delete_list(excluded: set[str]) -> str:
+    """Every excluded picture, never cut short. Only paths under data/train/: Cam deletes what stands here."""
+    paths = sorted(p for p in excluded if safe_path(p))
+    if not paths:
+        return ""
+    return "\n".join([
+        f"DELETE LIST FOR CAM: {len(paths)} excluded pictures. An older zip, and Cam's disk, can still hold them:",
+        *(f"  {p}" for p in paths),
+        "Pictures of an import that was undone are in no list any more, so they are not named here. To be sure, Cam deletes "
+        "data/train/restraint/own, data/train/phone/own and every older zip before unzipping the new one.",
+    ])  # fmt: skip
+
+
+def cam_numbers(cam: dict[str, dict]) -> str:
+    lines = ["Our own records that Cam's check should list (labelled, not unsure, not only suggested):"]
+    for task, n in cam.items():
+        total = sum(n[s] for s in SPLITS)
+        line = f"  {task}: listed={total} (" + " ".join(f"{s}={n[s]}" for s in SPLITS) + ")"
+        if n["not in zip"]:
+            line += f", but {n['not in zip']} of them not in this zip, so Cam's check calls them missing"
+        lines.append(line)
+    lines.append("Until Cam's check counts our footage apart, its numbers for restraint and phone also hold public pictures.")
+    return "\n".join(lines)
+
+
+def old_zips(out: Path, root: Path) -> list[Path]:
+    """Zips of an earlier run: where this one was going, and in the usual place."""
+    places = [out if out.is_absolute() else root / out, root / DEFAULT_OUT]
+    return [p for p in dict.fromkeys(places) if p.suffix.lower() == ".zip" and p.is_file()]
+
+
+def git_could_commit(out: Path) -> bool:
+    """False only if git ignores ``out``, or if ``out`` is in no git repository at all. Any failure of git counts as
+    True: the repository is public. The repository that is asked is the one the zip goes to."""
+    folder = out.parent.resolve()
+    target = folder / out.name  # not out.resolve(): a link is replaced itself, not the file it points to
+    while not folder.is_dir():
+        folder = folder.parent
+    # GIT_DIR and the like would send the question to another repository; LC_ALL keeps the answer in English
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"}
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, errors="replace", env=env)
+
     try:
-        out.resolve().relative_to(root.resolve())
-    except ValueError:
-        return False
-    r = subprocess.run(
-        ["git", "-C", str(root), "check-ignore", "-q", str(out.resolve())], capture_output=True
-    )
-    return r.returncode == 1  # 0: ignored, 1: not ignored, 128: not a git repository
+        inside = git("rev-parse", "--is-inside-work-tree")
+        if inside.returncode == 0:
+            return inside.stdout.strip() != "true" or git("check-ignore", "-q", str(target)).returncode != 0
+    except OSError:  # git is not installed or cannot start
+        return True
+    # A damaged repository gives the same message, but its .git is still there.
+    no_repo = "not a git repository (or any" in inside.stderr
+    return not no_repo or any(os.path.lexists(d / ".git") for d in (folder, *folder.parents))
 
 
 def make_zip(manifest_dir: Path, root: Path, out: Path) -> dict:
     out = out if out.is_absolute() else root / out
     if out.suffix.lower() != ".zip":
         raise Refused(f"{out} must end in .zip")
-    if git_could_commit(out, root):
-        raise Refused(f"{out} could be committed to git (this repository is public). Use a git-ignored folder "
+    if git_could_commit(out):
+        raise Refused(f"{out} could be committed to git, or git could not say (this repository is public). Use a git-ignored folder "
                       f"such as {DEFAULT_OUT.parent.as_posix()}/ or a folder outside the project.")  # fmt: skip
-    wanted, per_task, excluded, notes = collect(manifest_dir)
+    wanted, per_task, excluded, notes, cam = collect(manifest_dir)
     if not wanted:
-        raise Refused("no own-footage images to zip")
+        raise Refused("\n".join(filter(None, ["no own-footage images to zip", delete_list(excluded)])))
     check_files(wanted, root)
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.name + ".part")
@@ -171,8 +232,9 @@ def make_zip(manifest_dir: Path, root: Path, out: Path) -> dict:
         "out": out,
         "images": len(wanted),
         "per_task": per_task,
-        "excluded": len(excluded),
+        "excluded": excluded,
         "notes": notes,
+        "cam": cam,
     }
 
 
@@ -188,8 +250,11 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         res = make_zip(a.manifest_dir, a.root, a.out)
-    except Refused as e:
+    except (Refused, OSError) as e:
         print(f"REFUSED, nothing written. {e}", file=sys.stderr)
+        for old in old_zips(a.out, a.root):
+            print(f"\nThe OLD zip is still there: {old}\nIt can hold pictures that were taken out since. Delete it, and "
+                  "the copy on the private drive. This program never deletes it for you.", file=sys.stderr)  # fmt: skip
         return 1
     for n in res["notes"]:
         print(f"note: {n}")
@@ -197,8 +262,12 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"{res['images']} images in {res['out']} (listed in: {listed}; a picture in two lists is stored once)."
     )
-    print(f"{res['excluded']} excluded pictures left out.")
-    print("Put the zip on the private drive. Cam unzips it in the project folder; never commit it.")
+    print(f"{len(res['excluded'])} excluded pictures left out.")
+    print("\n" + cam_numbers(res["cam"]))
+    if res["excluded"]:
+        print("\n" + delete_list(res["excluded"]))
+    print("\nPut the zip on the private drive, in place of the old one. Cam keeps the zip itself in data/handoff/ or outside "
+          "the project. Only the pictures are extracted into the project folder. Never commit it.")  # fmt: skip
     return 0
 
 

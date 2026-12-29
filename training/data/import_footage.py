@@ -23,12 +23,14 @@ What it guarantees:
     as unscaled PNG, so the model trains on what it will see in the app.
   * One filming day of one ride is one group, and a group lives in exactly ONE split. You choose it;
     a second import of that day into another split is refused (it would leak test data into training).
-    All manifests are checked, not only the ones written here. A file named day1_... only goes into train, day2_...
-    into val and day3_... into test.
+    All manifests are checked, not only the ones written here, and one date is one day, also under two ride names.
+    A file named day1_... only goes into train, day2_... into val and day3_... into test.
   * A confirmed label never moves to a different picture: once a person has labelled or excluded a seat of a
     clip, importing that clip again with that seat drawn differently is refused.
   * One video is imported under one ride, day and camera only. The same file under another name is refused.
-  * No picture is listed twice: an exact copy of a listed picture is left out (training refuses copies).
+  * No picture is listed twice: an exact copy of a listed picture is left out (training refuses copies), and the import
+    prints which clip holds it.
+  * A clip whose people took back their consent (undo_import.py --consent-withdrawn) is refused, under any file name.
   * A wrong date or split can be undone: training/data/undo_import.py takes one day or one clip out of all lists.
   * Nothing is trainable until a person confirms it. ``--state`` and ``--belt-state`` only
     pre-fill a suggestion (label_source "staged"); press Enter in the label tool to confirm or a number key to correct.
@@ -43,6 +45,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -58,6 +61,7 @@ MAX_FPS = 2.0  # docs/DATA_LABELING_GUIDE.md 2.1: denser sampling only adds near
 SMALL_PX = 48
 DAY_SPLIT = {"1": "train", "2": "val", "3": "test"}  # docs/FILMING.md: what each filming day is for
 SAFE = re.compile(r"[A-Za-z0-9-]{1,40}")
+CLIP_ID = re.compile(r"[0-9a-f]{10}")  # the start of the video file's sha256
 
 
 def load_camera(path: Path, camera_id: str | None):
@@ -77,11 +81,45 @@ def load_camera(path: Path, camera_id: str | None):
     return CameraConfig(**cam)
 
 
+def command(script_and_options: str) -> str:
+    """To copy into a terminal in the project folder. sys.executable breaks when that folder has a space in its name."""
+    return (".venv\\Scripts\\python " if sys.platform == "win32" else ".venv/bin/python ") + script_and_options
+
+
 def check_name(video: Path, split: str) -> None:
-    m = re.match(r"day([123])_", video.name, re.IGNORECASE)
+    m = re.search(r"(?<![a-z0-9])day([123])_", video.name, re.IGNORECASE)  # also "Copy of day1_...", not "holiday1_"
     if m and DAY_SPLIT[m[1]] != split:
         raise SystemExit(f"{video.name} is from filming day {m[1]}, which belongs to '{DAY_SPLIT[m[1]]}', not '{split}'. "
                          "A wrong split spoils the final test.")  # fmt: skip
+
+
+def withdrawn_path() -> Path:
+    return C.MANIFEST_DIR / "withdrawn_clips.txt"
+
+
+def withdrawn_clips() -> set[str]:
+    """Clip ids that must never be imported again (written by undo_import.py --consent-withdrawn). No file: nobody took
+    back their consent yet. A file that cannot be read completely stops everything, because an id could be lost."""
+    p = withdrawn_path()
+    if not p.exists():
+        return set()
+    try:
+        lines = [x.strip().lower() for x in p.read_text(encoding="utf-8-sig").splitlines()]
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    ids = [x for x in lines if x and not x.startswith("#")]
+    if not ids or not all(CLIP_ID.fullmatch(x) for x in ids):
+        raise SystemExit(f"{p} is broken. It lists the clips of people who took back their consent, one clip id of 10 "
+                         "characters per line. Nothing was imported or changed. Repair the file first (its older versions "
+                         "are in git). Do not delete it: then those clips could be imported again.")  # fmt: skip
+    return set(ids)
+
+
+def check_consent(video: Path, clip: str) -> None:
+    if clip in withdrawn_clips():
+        raise SystemExit(f"{video.name} is refused: somebody in it took back their consent (clip {clip} is in "
+                         f"{withdrawn_path().name}). Nothing was imported from it. Delete this file, and every other clip "
+                         "of the same setup (docs/team/RYAN.md).")  # fmt: skip
 
 
 def warn_if_excluded(video: Path, clip: str) -> None:
@@ -91,22 +129,24 @@ def warn_if_excluded(video: Path, clip: str) -> None:
     if n:
         C.log(f"WARNING: A PERSON EXCLUDED {n} PICTURES OF {video.name}. New pictures of this clip are NOT excluded. If "
               "somebody took back their consent, stop here: take the clip out (training/data/undo_import.py --clip "
-              f"{clip}) and delete it.")  # fmt: skip
+              f"{clip} --consent-withdrawn) and delete it.")  # fmt: skip
 
 
 def undo_command(group: str, clip: str | None = None) -> str:
     _, ride, day = group.split(":")
     what = f"--clip {clip}" if clip else f"--day {day} --ride {ride}"
-    return f"{sys.executable} training/data/undo_import.py {what}"
+    return command(f"training/data/undo_import.py {what}")
 
 
 def check_split(group: str, split: str) -> None:
+    day = group.rsplit(":", 1)[1]
     for task in ALL_TASKS:
         for r in C.read_manifest(task):
-            if r.get("group_id") == group and r.get("split") != split:
-                raise SystemExit(f"{group} is already in split '{r.get('split')}' ({task} manifest). "
+            same_date = r.get("source") == SOURCE and r.get("capture_day") == day  # also under another ride name
+            if (r.get("group_id") == group or same_date) and r.get("split") != split:
+                raise SystemExit(f"{r['group_id']} is already in split '{r.get('split')}' ({task} manifest). "
                                  "A filming day cannot be in two splits. If the earlier import was the mistake, "
-                                 f"undo it: {undo_command(group)}")  # fmt: skip
+                                 f"undo it: {undo_command(r['group_id'])}")  # fmt: skip
 
 
 def check_seats_unchanged(group: str, camera_name: str, clip: str, polygons: dict[str, list]) -> None:
@@ -126,7 +166,7 @@ def check_clip_is_new(group: str, camera_name: str, clip: str) -> None:
     """The same video under two names gives the same pictures twice, and training refuses that."""
     for task in ALL_TASKS:
         for r in C.read_manifest(task):
-            if r.get("source") != SOURCE or r.get("clip_id") != clip or r.get("excluded"):
+            if r.get("source") != SOURCE or r.get("clip_id") != clip:
                 continue
             if (r.get("group_id"), r.get("camera_id")) != (group, camera_name):
                 raise SystemExit(f"this video is already imported as {r.get('group_id')}, camera {r.get('camera_id')} "
@@ -134,18 +174,35 @@ def check_clip_is_new(group: str, camera_name: str, clip: str) -> None:
                                  f"mistake, undo it: {undo_command(str(r.get('group_id')), clip)}")  # fmt: skip
 
 
-def listed_pictures(group: str, camera_name: str, clip: str, polygons: dict[str, list]) -> dict[str, dict[str, str]]:
-    """{"seat" or "phone": {sha256: record id}}. An exact copy of one of these, also of an excluded one, is never
+def listed_pictures(group: str, camera_name: str, clip: str, polygons: dict[str, list]) -> dict[str, dict[str, dict]]:
+    """{"seat" or "phone": {sha256: record}}. An exact copy of one of these, also of an excluded one, is never
     listed again. Pictures of this clip with seats drawn differently do not count: this import replaces them."""
-    out: dict[str, dict[str, str]] = {"seat": {}, "phone": {}}
+    out: dict[str, dict[str, dict]] = {"seat": {}, "phone": {}}
     for task in ALL_TASKS:
         for r in C.read_manifest(task):
             same_clip = (r.get("group_id"), r.get("camera_id"), r.get("clip_id")) == (group, camera_name, clip)
             seat = r.get("seat_id")
             if not r.get("sha256") or (same_clip and r.get("seat_polygon") != polygons.get(seat)):
                 continue
-            out["phone" if task == "phone" else "seat"][r["sha256"]] = r["id"]
+            out["phone" if task == "phone" else "seat"][r["sha256"]] = r
     return out
+
+
+def report_copies(holders: list[dict], clip: str) -> None:
+    """Whoever undoes this clip later must know that some of its pictures are listed under another one."""
+    C.log(f"{len(holders)} pictures left out: exact copies of a picture that is already listed.")
+    per_clip = Counter(r.get("clip_id") for r in holders)
+    groups = {r.get("clip_id"): r for r in holders}
+    for other, n in per_clip.items():
+        r = groups[other]
+        if other == clip:
+            C.log(f"  {n} are listed under this clip (nothing moved, or it was imported before).")
+        elif r.get("source") == SOURCE and other:
+            C.log(f"  {n} are listed under clip {other} ({r.get('group_id')}, camera {r.get('camera_id')}). Undoing this clip "
+                  "leaves them there. If somebody takes back their consent, take that clip out too:\n"
+                  f"    {undo_command(str(r.get('group_id')), other)} --consent-withdrawn")  # fmt: skip
+        else:
+            C.log(f"  {n} are listed as pictures from {r.get('source')}.")
 
 
 def phone_tools(no_phone: bool = False) -> tuple[object, object, str | None]:
@@ -206,7 +263,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     for name, v in (("--ride", ride), ("--camera", camera_name), ("--consent-ref", consent_ref)):
         if not SAFE.fullmatch(v):
             raise SystemExit(f"{name} may only use letters, digits and '-' (max 40)")
-    date.fromisoformat(day)
+    day = date.fromisoformat(day).isoformat()  # 20270105 is the same day as 2027-01-05
     if not 0 < fps <= MAX_FPS:
         raise SystemExit(f"--fps must be above 0 and at most {MAX_FPS:g}")
     if not camera.seat_regions:
@@ -223,14 +280,16 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     src_fps = cap.get(cv2.CAP_PROP_FPS)
     if not 1 <= src_fps <= 1000:
         src_fps = 30.0
-    clip = C.sha256_bytes(video.read_bytes())[:10]
+    clip = C.sha256_bytes(video.read_bytes())[:10]  # scripts/check_clips.py finds a clip by the same id
+    check_consent(video, clip)
     check_clip_is_new(group, camera_name, clip)
     warn_if_excluded(video, clip)
     max_w = PipelineSettings().max_width
     recs: dict[str, list[dict]] = {"restraint": [], "belt": [], "phone": []}
     with_phone = detector is not None and pose is not None
-    listed: dict[str, dict[str, str]] = {}
-    copies = people = 0
+    listed: dict[str, dict[str, dict]] = {}
+    copies: list[dict] = []  # the listed records that hold the pictures left out here
+    people = hand_copies = 0
     small: set[str] = set()
     checked = False
     fi, next_t = 0, start
@@ -271,8 +330,10 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
                 rel = f"data/train/restraint/own/{ride}_{day}/{rid}.png"
                 png = cv2.imencode(".png", crop)[1].tobytes()
                 sha = C.sha256_bytes(png)
-                if listed["seat"].setdefault(sha, rid) != rid:
-                    copies += 1  # and no wrist picture: it would have no seat picture to follow
+                me = dict(source=SOURCE, clip_id=clip)
+                if (holder := listed["seat"].setdefault(sha, {"id": rid, **me}))["id"] != rid:
+                    copies.append(holder)  # and no wrist picture: it would have no seat picture to follow
+                    hand_copies += seat in wrists
                     continue
                 out = C.REPO / rel
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -291,8 +352,9 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
                     wpng = cv2.imencode(".png", wcrop)[1].tobytes()
                     wid = f"{rid}_wrist"
                     wsha = C.sha256_bytes(wpng)
-                    if listed["phone"].setdefault(wsha, wid) != wid:
-                        copies += 1
+                    if (holder := listed["phone"].setdefault(wsha, {"id": wid, **me}))["id"] != wid:
+                        copies.append(holder)
+                        hand_copies += 1
                         continue
                     wrel = f"data/train/phone/own/{ride}_{day}/{wid}.png"
                     (C.REPO / wrel).parent.mkdir(parents=True, exist_ok=True)
@@ -306,7 +368,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
     if not checked:
         raise SystemExit("no frames in that time range")
     if copies:
-        C.log(f"{copies} pictures left out: exact copies of a picture that is already listed.")
+        report_copies(copies, clip)
     for task in ("restraint", "belt"):
         C.merge_records(task, recs[task])
     if recs["phone"]:
@@ -315,7 +377,7 @@ def import_clip(video: Path, camera, *, ride: str, day: str, camera_name: str, s
         recs["phone"] = [{**r, "excluded": gone[r["seat_crop_id"]]} if r["seat_crop_id"] in gone else r
                          for r in recs["phone"]]  # fmt: skip
         C.merge_records("phone", recs["phone"])
-    if people and not recs["phone"] and not copies:
+    if people and not recs["phone"] and not hand_copies:
         C.log(f"WARNING: NO PHONE (WRIST) CROPS, although people were seen in {video.name}. Check that each seat is drawn "
               "around its rider and that the hands are in the picture.")  # fmt: skip
     if small:
@@ -355,8 +417,9 @@ def main() -> None:
         if pose is not None:
             pose.close()
     phones = f"SKIPPED, {skipped}" if skipped else f"{len(recs['phone'])} wrist crops"
-    C.log(f"imported {len(recs['restraint'])} seat crops into '{a.split}' (lap bar and belt manifests); phone: {phones}. "
-          f"Next: {sys.executable} training/label_tool/server.py")  # fmt: skip
+    clip = C.sha256_bytes(a.video.read_bytes())[:10]
+    C.log(f"imported {len(recs['restraint'])} seat crops of clip {clip} into '{a.split}' (lap bar and belt "
+          f"manifests); phone: {phones}. Next: {command('training/label_tool/server.py')}")  # fmt: skip
 
 
 if __name__ == "__main__":

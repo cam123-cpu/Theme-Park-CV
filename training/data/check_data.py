@@ -16,7 +16,8 @@ What counts:
     shown as a single number and never count towards READY.
   * Only labels with label_source "human" count as confirmed. "staged" (a suggestion at import) and
     "ai_assisted" do not: a safety gate needs a person (docs/team/CONTRACTS.md, section 1).
-  * A record with an "excluded" key never counts, whatever its value.
+  * A record with an "excluded" key never counts, whatever its value. Nor does a phone picture whose seat picture is
+    excluded: zip_images.py leaves it out, so Cam never gets it.
 
 READY needs a train, a val and a test day with confirmed images, no day in two splits, no picture listed twice,
 none of our own images missing, and on the test day at least the numbers in TEST_DAY_NEEDS. Fewer than the numbers in
@@ -89,6 +90,16 @@ def is_own(r: dict) -> bool:
 
 def is_excluded(r: dict) -> bool:
     return "excluded" in r
+
+
+def without_gone_seats(loaded: dict[str, tuple[list[dict], str | None]]) -> int:
+    """Treat a phone picture as excluded when its seat picture is (as zip_images.py does). Only in memory.
+    Returns how many were not excluded themselves."""
+    gone = {r.get("id") for t in ("restraint", "belt") for r in loaded[t][0] if is_own(r) and is_excluded(r)} - {None}
+    recs, problem = loaded["phone"]
+    cut = [is_own(r) and not is_excluded(r) and r.get("seat_crop_id") in gone for r in recs]
+    loaded["phone"] = [{**r, "excluded": "seat_excluded"} if c else r for r, c in zip(recs, cut, strict=True)], problem
+    return sum(cut)
 
 
 def is_confirmed(r: dict) -> bool:
@@ -192,8 +203,14 @@ def check_task(
 
 def check(manifest_dir: Path, root: Path) -> list[dict]:
     loaded = {t: load(manifest_dir, t) for t in TASKS}
+    cut = without_gone_seats(loaded)
     leaks = days_in_two_splits({t: recs for t, (recs, _) in loaded.items()})
-    return [check_task(t, recs, problem, leaks, root) for t, (recs, problem) in loaded.items()]
+    results = [check_task(t, recs, problem, leaks, root) for t, (recs, problem) in loaded.items()]
+    if cut:
+        results[TASKS.index("phone")]["warnings"].append(
+            f"{cut} phone pictures are not counted, because their seat picture is excluded. Press x on them in the phone "
+            "list too, or Cam's training calls them missing")  # fmt: skip
+    return results
 
 
 def report(res: dict) -> str:
