@@ -32,6 +32,8 @@ import common as C
 from import_footage import CLIP_ID, withdrawn_clips, withdrawn_path
 
 SOURCE = "own_footage"
+COPIES = ("If the import said that pictures of a clip were left out as copies, they are listed under another clip. Undo "
+          "that one too: the import printed its clip id.")  # fmt: skip
 TASKS = ("restraint", "belt", "phone")
 WITHDRAWN_HEAD = (
     "# Clips of people who took back their consent. import_footage.py refuses them. Never delete this file.\n"
@@ -117,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     files = pictures(found, set(ids) or {str(r["clip_id"]) for r in every if r.get("clip_id")})
     if not every and not files and not a.consent_withdrawn:
         print(f"Nothing found for {a.day or ' '.join(a.clip)}. Nothing was changed.", file=sys.stderr)
+        if a.clip:
+            print(COPIES, file=sys.stderr)
         return 1
     rides = sorted({str(r.get("ride_id")) for r in every})
     if a.day and len(rides) > 1:
@@ -135,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     for clip, typed in ids.items():
         if clip not in listed:
             print(f"Not in any list: {typed}")
+    if set(ids) - listed:
+        print(COPIES)
     if a.consent_withdrawn:
         print("and never lets these clips be imported again:")
         for clip, typed in ids.items():
