@@ -14,12 +14,13 @@ import cv2
 import numpy as np
 
 from train import data_checks as D
-from train.safe_io import UnsafeData, json_records, picture_size, read_verified
+from train.safe_io import UnsafeData, json_records, picture_size, read_verified, safe_data_path
 
 FRESH = ("imagenet", "random")  # "init" of a run that did not start from another model of ours
 SEEN = "seen.json"  # in the run's private folder, never in history.jsonl: it holds the ids of the pictures
 KEYS = ("sha256", "groups", "parents")
 OLD_LIST = "its list was made before drawn sets were checked for real pictures"
+NO_PIXELS = "its list does not hold every decoded picture, so a copy of one in the test would not be noticed"
 NO_LIST = "it went on from a model without such a list"
 ADVICE = ("  Copying files does not help. Train it again: without --init, or from a model whose own list is complete, and on drawn "
           "sets made\n  with today's training/synth/ in a new folder.")
@@ -95,10 +96,11 @@ def _fold(text: object) -> str:
     return str(text).strip().casefold()  # as common.py folds the groups and photos of the manifest
 
 
-def drawn_sources(folders: list[Path], manifests: Path) -> dict:
+def drawn_sources(folders: list[Path], manifests: Path, data_train: Path | None = None, repo: Path | None = None) -> dict:
     """The real pictures inside drawn sets: whole train crops behind the drawn bars (``real_crop_bg``), and patches of
     clips (``real_bg``, ``real_texture``). {known, why, sha256, groups, parents}. "known" is false when a set has, or can
-    have, a real picture whose source is not recorded, as in every set drawn before the generator wrote it down."""
+    have, a real picture whose source is not recorded, as in every set drawn before the generator wrote it down. With
+    ``data_train`` and ``repo`` also "files": where those whole crops are now, also one that is no train picture any more."""
     found: dict[str, set] = {k: set() for k in KEYS}
     why: list[str] = []
     records = _by_hash(manifests / "restraint_manifest.jsonl") if folders else {}
@@ -112,7 +114,14 @@ def drawn_sources(folders: list[Path], manifests: Path) -> dict:
             continue
         if unknown:
             why.append(f"{unknown} of {len(rows)} pictures in the drawn set {d.name} can have a real photo in them whose source is not recorded")
-    return {"known": not why, "why": why, **{k: sorted(v) for k, v in found.items()}}
+    files = {}
+    for sha in found["sha256"] if data_train and repo else ():
+        for r in records[sha]:
+            try:
+                files[sha] = str(safe_data_path(r["path"], [data_train], base=repo))
+            except (OSError, UnsafeData, KeyError, TypeError):
+                continue
+    return {"known": not why, "why": why, "files": files, **{k: sorted(v) for k, v in found.items()}}
 
 
 def _meta(folder: Path) -> dict:
@@ -210,16 +219,19 @@ def warn_reused(C, task: str, *parts: dict | None) -> list[str]:
 
 def picture_pixels(real: dict[str, list], earlier: dict | None, went_on: bool, drawn: dict | None = None) -> dict | None:
     """{train, val: hashes of the decoded pictures}, so that a copy with another file hash is still found when the picture
-    itself is gone. None when one cannot be read, when a whole picture inside a drawn set (``drawn``) is not among them, or when the
-    earlier model has no such list."""
+    itself is gone. A whole picture inside a drawn set (``drawn``) that is no train picture any more is read from where it is
+    now. None when one is gone or cannot be read, or when the earlier model has no such list."""
     out = {}
     try:
-        if drawn is not None and not set(drawn["sha256"]) <= {s.sha256.lower() for s in real["train"]}:
-            raise UnsafeData("a picture inside a drawn set is not among the train pictures")
+        inside = set(drawn["sha256"]) - {s.sha256.lower() for s in real["train"]} if drawn is not None else set()
+        if gone := inside - drawn.get("files", {}).keys() if inside else None:
+            raise UnsafeData(f"{len(gone)} pictures inside a drawn set are not on this disk")
+        files = {"train": [(s.path, s.sha256) for s in real["train"]] + [(drawn["files"][k], k) for k in sorted(inside)],
+                 "val": [(s.path, s.sha256) for s in real["val"]]}
         for split in ("train", "val"):
             out[split] = set()
-            for s in real[split]:
-                data = read_verified(Path(s.path), s.sha256)
+            for path, sha in files[split]:
+                data = read_verified(Path(path), sha)
                 picture_size(data)
                 img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)  # as common.read_image
                 if img is None:
@@ -229,8 +241,8 @@ def picture_pixels(real: dict[str, list], earlier: dict | None, went_on: bool, d
             for split in out:
                 out[split] |= set(earlier["pixels"][split])
     except (OSError, UnsafeData, KeyError, TypeError) as e:
-        print(f"WARNING: {SEEN} has no list of decoded pictures ({type(e).__name__}); --write-gate refuses this model when one of its "
-              "train pictures is gone", flush=True)
+        print(f"WARNING: {SEEN} has no list of decoded pictures ({type(e).__name__}: {e}); --final-test and --write-gate refuse this "
+              "model", flush=True)
         return None
     return {k: sorted(v) for k, v in out.items()}
 
@@ -249,11 +261,20 @@ def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: P
         for k in KEYS:
             seen[k] = sorted({*seen[k], *p[k]})
             trained[k] = sorted({*trained[k], *p.get("trained", p)[k]})  # a drawn set is only trained on
-    record = {"known": all(p["known"] for p in parts), "why": [w for p in parts if not p["known"] for w in p["why"]],
+    pixels = picture_pixels(real, earlier, earlier is not None, drawn)
+    why = [w for p in parts if not p["known"] for w in p["why"]]
+    if pixels is None and not why:  # a copy with another file hash could then be in the test, and nobody would notice
+        why = [NO_PIXELS]
+    record = {"known": all(p["known"] for p in parts) and pixels is not None, "why": why,
               "onnx_sha256": _sha256(onnx), "checkpoint_sha256": _sha256(out / "best.pt"),
               **seen, "trained": {k: trained[k] for k in KEYS},
-              "pixels": picture_pixels(real, earlier, earlier is not None, drawn)}
+              "pixels": pixels}
     (out / SEEN).write_text(json.dumps(record, indent=1), encoding="utf-8")
+
+
+def _has_pixels(seen: dict) -> bool:
+    p = seen.get("pixels")
+    return isinstance(p, dict) and all(isinstance(p.get(k), list) for k in ("train", "val"))
 
 
 def find_seen(model: Path, model_sha256: str, runs: Path, key: str = "onnx_sha256") -> dict | None:
@@ -265,10 +286,23 @@ def find_seen(model: Path, model_sha256: str, runs: Path, key: str = "onnx_sha25
             s = json.loads(p.read_text(encoding="utf-8"))
             if s[key] == model_sha256 and type(s["known"]) is bool and isinstance(s["val"], dict) and all(
                     isinstance(part[k], list) for part in (s, s["trained"]) for k in KEYS):
-                return s if isinstance(s.get("why"), list) else {**s, "known": False, "why": [OLD_LIST]}
+                if not isinstance(s.get("why"), list):
+                    return {**s, "known": False, "why": [OLD_LIST]}
+                return s if _has_pixels(s) or not s["known"] else {**s, "known": False, "why": [NO_PIXELS]}
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             continue
     return None
+
+
+def require_no_copies(real: dict[str, list], learned: dict[str, list[str]], asked: str) -> None:
+    """Stop when a val picture was trained on, or a test picture was seen, as another file: saved again, it has another file
+    hash, its own record and its own day, so only the decoded picture gives it away."""
+    for split, of in (("val", ("train",)), ("test", ("train", "val"))):
+        known = {k for part in of for k in learned[part]}
+        for s in real[split]:
+            img = cv2.imdecode(np.frombuffer(read_verified(Path(s.path), s.sha256), np.uint8), cv2.IMREAD_COLOR)
+            if img is not None and D.pixels_sha256(img) in known:
+                raise SystemExit(f"{asked} refused: {split} record {s.rid!r} is the same picture as one this model was made with")
 
 
 def require_honest_test(task: str, model: Path, model_sha256: str, real: dict[str, list], runs: Path, asked: str = "--write-gate") -> dict:
@@ -276,14 +310,20 @@ def require_honest_test(task: str, model: Path, model_sha256: str, real: dict[st
     same photo or filming day, and that the limit is chosen on the val pictures of its own run. The manifest cannot show this:
     a day can be moved to another split after training."""
     seen = find_seen(model, model_sha256, runs)
+    if seen is not None and seen.get("why") == [NO_PIXELS]:  # what is on the list can still give a clearer reason
+        _require_unlearned(task, real, seen, asked)
     if seen is None or not seen["known"]:
         why = "; ".join(seen.get("why") or [NO_LIST]) if seen else "no list belongs to this exact file"
         advice = ADVICE.strip() if seen else f"Train it again, or copy its whole run folder, with {SEEN}, into data/runs"
         raise SystemExit(f"{asked} refused: nobody can tell which pictures {model.name} was trained on ({why}). {advice}")
+    _require_unlearned(task, real, seen, asked)
+    return seen
+
+
+def _require_unlearned(task: str, real: dict[str, list], seen: dict, asked: str) -> None:
     try:
         D.require_unseen(task, real["test"], seen)
         D.require_same_val(task, real["val"], seen)
         D.require_unseen(task, real["val"], seen["trained"], "val")
     except SystemExit as e:
         raise SystemExit(f"{asked} refused: {e}") from None
-    return seen

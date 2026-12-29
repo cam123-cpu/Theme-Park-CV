@@ -154,15 +154,39 @@ def test_a_drawn_set_nobody_can_vouch_for_reaches_the_list(tmp_path):
 
 
 def test_the_list_of_decoded_pictures_is_only_there_when_it_is_complete(tmp_path):
-    """The gate reads it when a public train picture is gone. A crop behind a drawn bar that is not a train picture any more
-    is not in it, so then there is no such list and the gate refuses."""
+    """The gate and the final test look for copies in it. A crop behind a drawn bar that is not a train picture any more is
+    not in it: then there is no such list, and what the model has seen counts as not known."""
     none = {"known": True, "why": [], **{k: [] for k in run_record.KEYS}}
     for name, sha, there in (("train", _sha(_png(100, 1)), True), ("moved", _sha(_png(100, 9)), False)):
         (tmp_path / name).mkdir()
         out, _ = listed(tmp_path / name, {**none, "sha256": [sha]})
         seen = json.loads((out / run_record.SEEN).read_text(encoding="utf-8"))
-        assert seen["known"] and sha in seen["sha256"] and (seen["pixels"] is not None) is there
+        assert seen["known"] is there and sha in seen["sha256"] and (seen["pixels"] is not None) is there
+        assert seen["why"] == ([] if there else [run_record.NO_PIXELS])
         assert not there or [len(seen["pixels"][k]) for k in ("train", "val")] == [1, 1]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_picture_behind_drawn_bars_that_was_excluded_since_is_still_on_the_list(world, tmp_path, gone):
+    """It is in neither train nor val any more, so only the drawn set still knows it. When its file is gone too, nobody can
+    say what a copy of it looks like."""
+    draw, _, recs, man = world
+    d = draw("a", real_crop_bg=1.0)
+    man.write_text("\n".join(json.dumps(r | {"excluded": "duplicate"}) for r in recs), encoding="utf-8")
+    if gone:
+        for r in recs:
+            (tmp_path / r["path"]).unlink()
+    drawn = run_record.drawn_sources([d], man.parent, tmp_path / "data" / "train", tmp_path)
+    out, _ = listed(tmp_path, drawn)
+    seen = json.loads((out / run_record.SEEN).read_text(encoding="utf-8"))
+    assert seen["known"] is not gone
+    if not gone:
+        import cv2
+        import numpy as np
+        from train import data_checks as D
+
+        copies = {D.pixels_sha256(cv2.imdecode(np.frombuffer((tmp_path / r["path"]).read_bytes(), np.uint8), cv2.IMREAD_COLOR)) for r in recs}
+        assert copies <= set(seen["pixels"]["train"])
 
 
 @pytest.mark.parametrize("complete", [True, False])

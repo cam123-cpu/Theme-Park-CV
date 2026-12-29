@@ -294,8 +294,13 @@ def test_the_gate_still_finds_a_copy_of_a_train_picture_that_is_gone(ev, monkeyp
     s = json.loads((ev.dir / "seen.json").read_text())
     for old in ({k: v for k, v in s.items() if k != "pixels"}, {**s, "pixels": None}):  # a list that cannot tell
         (ev.dir / "seen.json").write_text(json.dumps(old))
-        with pytest.raises(SystemExit, match="1 public train pictures are gone.*Train it again"):
+        with pytest.raises(SystemExit, match="a copy of one in the test would not be noticed.*Train it again"):
             _run(ev, monkeypatch, m, script=script, history=False)
+        # Also when no picture is gone: an excluded one is not in the lists either, and a copy of it would pass.
+        put(ev.dir, script, [x for x in recs[:-1] if x is not r])
+        with pytest.raises(SystemExit, match="a copy of one in the test would not be noticed"):
+            _run(ev, monkeypatch, m, script=script, history=False)
+        put(ev.dir, script, recs[:-1])
     assert not ev.gate.exists()
     (ev.dir / "seen.json").write_text(json.dumps(s))
     assert _run(ev, monkeypatch, m, script=script, history=False)["n_human_test"] == 200

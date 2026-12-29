@@ -90,11 +90,8 @@ def require_gate_data(stats: dict, real: dict[str, list[C.Sample]], task: str, m
         seen[key] = s.rid
         pixels["train" if i < n_train else "val" if i < n_train + len(real["val"]) else "test"][key] = s.rid
     known = run_record.require_honest_test(task, model, model_sha256, real, C.RUNS)
-    learned = known.get("pixels")
-    if learned is None and stats["train"].get("public_missing"):
-        raise SystemExit(f"--write-gate refused: {stats['train']['public_missing']} public train pictures are gone, and {run_record.SEEN} of this model "
-                         "does not say what they looked like, so nobody can tell whether a test picture is a copy of one. Train it again")
-    for split, of in (("val", ("train",)), ("test", ("train", "val"))) if learned else ():
+    learned = known["pixels"]  # always there: without it the model is not known
+    for split, of in (("val", ("train",)), ("test", ("train", "val"))):
         if again := pixels[split].keys() & {k for part in of for k in learned[part]}:
             raise SystemExit(f"--write-gate refused: {split} record {pixels[split][min(again)]!r} is the same picture as one this model was made with")
     stats["seen_sha256"] = hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()

@@ -556,7 +556,9 @@ def test_list_of_seen_pictures_covers_the_earlier_model_and_only_the_exact_file(
     from train import run_record as R
 
     def pic(i, group):
-        return ev.C.Sample("x", 0, "real", "human", group, f"r{i}", sha256=f"{i:064x}")
+        path = tmp_path / f"r{i}.png"
+        path.write_bytes(_png(100, i))
+        return ev.C.Sample(str(path), 0, "real", "human", group, f"r{i}", sha256=_sha(_png(100, i)))
 
     def run(name, train, val, init=None):
         out = tmp_path / "runs" / name
