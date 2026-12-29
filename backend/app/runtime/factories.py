@@ -24,8 +24,8 @@ log = logging.getLogger(__name__)
 
 VISION_SETUP_INSTRUCTIONS = (
     "Video mode needs the vision pipeline (backend/app/vision) and its model weights. "
-    "Install onnxruntime (pip install onnxruntime) and run `python scripts/download_models.py` "
-    "from the repo root, then restart the backend. Simulator mode works without them."
+    "From the repo root, run scripts/setup.sh again (Windows: scripts\\setup.ps1): it installs onnxruntime and "
+    "runs scripts/download_models.py. Then restart the backend. Simulator mode works without them."
 )
 
 
@@ -96,7 +96,8 @@ def _default_upload_dir() -> Path:
 class VideoSourcePolicy:
     """Which video sources a client may name (M6). Arbitrary server paths are never accepted.
 
-    * ``sample:<name>`` — a clip under ``sample_data/`` (name: ``[A-Za-z0-9_-]+``).
+    * ``sample:<name>`` — a clip under ``sample_data/`` (name: ``[A-Za-z0-9_-]+``). With ``CTD_ONLY_SAMPLE`` only that
+      one: ``scripts/run_bench.sh --clip`` starts the app with the seats of one clip.
     * ``upload:<filename>`` — a file previously stored by ``POST /api/video/upload``.
     * ``webcam:<index>`` — a local camera, only when ``allow_webcam`` (setting / env
       ``CTD_ALLOW_WEBCAM``; default **off** (L4) — ``scripts/run_bench.sh`` enables it).
@@ -104,6 +105,7 @@ class VideoSourcePolicy:
 
     upload_dir: Path = field(default_factory=_default_upload_dir)
     allow_webcam: bool = field(default_factory=lambda: _env_flag("CTD_ALLOW_WEBCAM", False))
+    only_sample: str | None = field(default_factory=lambda: os.environ.get("CTD_ONLY_SAMPLE") or None)
 
     def normalize(self, raw: str | None) -> str:
         """Validate a client-supplied source; returns the canonical form stored in the audit log."""
@@ -116,6 +118,13 @@ class VideoSourcePolicy:
             )
         kind, _, value = raw.strip().partition(":")
         if kind == "sample" and SAMPLE_NAME_RE.match(value):
+            if self.only_sample and value != self.only_sample:
+                raise RuntimeApiError(
+                    403,
+                    "OTHER_CLIP",
+                    f"This demo was started for the clip {self.only_sample}, with the seats of that clip. To play {value}, "
+                    f"stop it and run scripts/run_bench.sh --clip {value}.",
+                )
             return f"sample:{value}"
         if kind == "upload" and UPLOAD_NAME_RE.match(value):
             self.upload_path(value)  # containment check

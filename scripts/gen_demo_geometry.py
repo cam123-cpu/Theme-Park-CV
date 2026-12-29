@@ -15,7 +15,7 @@ are the overhead geometry mapped through it:
   seat (S2 seats partly behind S1 riders); the gates and the dispatch envelope are hidden
   behind the train, so it has no gates and no restricted zone.
 
-Run: python scripts/gen_demo_geometry.py  (prints YAML to stdout)
+Run: .venv/bin/python scripts/gen_demo_geometry.py  (prints YAML to stdout)
 """
 import yaml
 

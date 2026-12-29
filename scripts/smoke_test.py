@@ -12,7 +12,7 @@ autostart enabled, then exercises the main demo path over HTTP + WebSocket:
 Exits 0 on success, 1 on any failed check. Uses only stdlib + httpx + websockets
 (both are installed by backend/requirements.txt; websockets comes with uvicorn[standard]).
 
-Usage:  python scripts/smoke_test.py [--port N] [--keep-logs] [--hold-budget 1.5]
+Usage:  .venv/bin/python scripts/smoke_test.py [--port N] [--keep-logs] [--hold-budget 1.5]
 Simulated interlock only. Not a certified safety system.
 """
 
@@ -40,7 +40,7 @@ SEAT_ID = "C2-R1-S2"
 try:
     import httpx
 except ImportError:  # pragma: no cover
-    print("FAIL: httpx is not installed (pip install -r backend/requirements.txt)")
+    print("FAIL: httpx is not installed. Run scripts/setup.sh, then .venv/bin/python scripts/smoke_test.py")
     sys.exit(1)
 try:
     from websockets.sync.client import connect as ws_connect

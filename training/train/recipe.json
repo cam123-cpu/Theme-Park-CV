@@ -100,6 +100,41 @@
   ],
   "note": "p2 (--wrist-weight 3 --lowres-p 0.5) was tried and evaluated worse; p1 is the shipped phone model."
  },
+ "belt": {
+  "synth": [
+   {
+    "out": "data/synth/belt/t3_b1",
+    "n": 3000,
+    "seed": 9302,
+    "conditions": {
+     "dark": 0.3,
+     "glare": 0.5,
+     "blur": 0.5,
+     "occluded": 0.25,
+     "side": 0.05,
+     "buckled": 2.5,
+     "not_visible": 0.3,
+     "lapbar": 0.3,
+     "bag": 0.3,
+     "lowres": 0.15
+    }
+   },
+   {
+    "out": "data/synth/belt/t2_b2",
+    "n": 1000,
+    "seed": 1,
+    "conditions": {
+     "buckled": 4.0
+    }
+   }
+  ],
+  "args": [
+   "--synth",
+   "data/synth/belt/t3_b1"
+  ],
+  "synth_test": "data/synth/belt/t2_b2",
+  "note": "used by train_all.py; real crops are added when training/data/belt_manifest.jsonl exists. synth_test is only for a run without real belt pictures."
+ },
  "phone_final_run": "p1",
  "restraint_tried_not_shipped": "r4_realbg (synth r4 with real_crop_bg 0.6, seed 4) and r5_final_data (r1-r3 + final 1,155 real crops) were trained from r3 and scored lower on the val selection metric (0.859, 0.854 vs 0.862); see training/eval/history.jsonl."
 }

@@ -32,14 +32,20 @@ class OnnxRejected(ValueError):
 _MODEL_GRAPH, _MODEL_TRAINING_INFO, _MODEL_FUNCTIONS = 7, 20, 25
 _TRAINING_INIT, _TRAINING_ALGORITHM = 1, 2
 _GRAPH_NODE, _GRAPH_INITIALIZER, _GRAPH_SPARSE_INIT = 1, 5, 15
-_NODE_OP_TYPE, _NODE_ATTRIBUTE = 4, 5
+_NODE_OP_TYPE, _NODE_ATTRIBUTE, _NODE_DOMAIN = 4, 5, 7
 _FUNCTION_NODE, _FUNCTION_ATTRIBUTE_PROTO = 7, 11
+_ATTR_NAME, _ATTR_INTS = 1, 8
 _ATTR_T, _ATTR_G, _ATTR_TENSORS, _ATTR_GRAPHS, _ATTR_SPARSE, _ATTR_SPARSES = 5, 6, 10, 11, 22, 23
 _SPARSE_VALUES, _SPARSE_INDICES = 1, 2
 _TENSOR_EXTERNAL_DATA, _TENSOR_DATA_LOCATION = 13, 14
 _EXTERNAL = 1
 _MAX_DEPTH = 64
-_CONTROL_FLOW = (b"Loop", b"Scan", b"If")
+#: Every operator our crop classifiers are made of (read from the exported lap-bar, belt and phone models), plus
+#: Constant, Identity, ReduceMean and Reshape, which cannot enlarge anything. ConstantOfShape, Expand, Tile, Range, Resize, Pad and
+#: Random* can turn one number in a tiny file into gigabytes; Loop, Scan and If can run for ever.
+_CLASSIFIER_OPS = frozenset((b"Add", b"Constant", b"Conv", b"Div", b"Flatten", b"Gemm", b"GlobalAveragePool",
+                             b"HardSigmoid", b"HardSwish", b"Identity", b"Mul", b"ReduceMean", b"Relu", b"Reshape", b"Softmax"))
+_MAX_PAD = 16  # a convolution's padding is also just a number in the file; ours use at most 2
 #: Largest file read into memory (the biggest pinned model is 36 MB).
 MAX_MODEL_BYTES = 256 * 1024 * 1024
 
@@ -161,27 +167,54 @@ def check_onnx_bytes(data: bytes) -> None:
         raise OnnxRejected("no graph found (not an ONNX model?)")
 
 
-def check_classifier_ops(data: bytes) -> None:
-    """Extra check for the small crop classifiers (lap bar, belt, phone): refuse control flow and model-local functions.
+def _check_pads(attribute: memoryview) -> None:
+    name, values = b"", []
+    for f, wt, v in _fields(attribute):
+        if f == _ATTR_NAME and wt == 2:
+            name = bytes(v)
+        elif f == _ATTR_INTS and wt == 0:
+            values.append(v)
+        elif f == _ATTR_INTS and wt == 2:  # packed
+            i = 0
+            while i < len(v):
+                n, i = _varint(v, i)
+                values.append(n)
+    if name == b"pads" and any(n > _MAX_PAD for n in values):  # a negative number reads as a huge one
+        raise OnnxRejected(f"classifier model pads by more than {_MAX_PAD} pixels")
 
-    A 261-byte model with an endless Loop would block the station inside onnxruntime for ever, so it could not even
-    report UNKNOWN. A plain image classifier needs no Loop, Scan or If, no subgraph and no functions (nested functions
-    can also expand without limit when the model is loaded). Call it after ``check_onnx_bytes``."""
+
+def check_classifier_ops(data: bytes) -> None:
+    """Extra check for the small crop classifiers (lap bar, belt, phone): only the operators they are made of.
+
+    A 261-byte model with an endless Loop would block the station inside onnxruntime for ever, and a 351-byte one with
+    ConstantOfShape would take gigabytes of memory, so the app could not even report UNKNOWN. Refused: any operator not
+    in ``_CLASSIFIER_OPS``, other operator domains, subgraphs, functions (nested ones can expand without limit when the
+    model is loaded), sparse tensors (a few bytes can stand for a huge dense one) and large paddings. It is not a full
+    memory limit: large weights multiplied with each other can still grow. Call it after ``check_onnx_bytes``."""
     for f, wt, v in _fields(memoryview(data)):
         if f in (_MODEL_FUNCTIONS, _MODEL_TRAINING_INFO):
             raise OnnxRejected("classifier model contains functions or training graphs")
         if f != _MODEL_GRAPH or wt != 2:
             continue
         for gf, gwt, node in _fields(v):
+            if gf == _GRAPH_SPARSE_INIT:
+                raise OnnxRejected("classifier model contains sparse tensors")
             if gf != _GRAPH_NODE or gwt != 2:
                 continue
+            ops = []
             for nf, nwt, nv in _fields(node):
                 if nwt != 2:
                     continue
-                if nf == _NODE_OP_TYPE and bytes(nv) in _CONTROL_FLOW:
-                    raise OnnxRejected(f"classifier model uses control flow ({bytes(nv).decode()})")
-                if nf == _NODE_ATTRIBUTE and any(af in (_ATTR_G, _ATTR_GRAPHS) for af, _, _ in _fields(nv)):
-                    raise OnnxRejected("classifier model uses control flow (a node with a subgraph)")
+                if nf == _NODE_OP_TYPE:
+                    ops.append(bytes(nv))
+                elif nf == _NODE_DOMAIN and bytes(nv) not in (b"", b"ai.onnx"):
+                    raise OnnxRejected("classifier model uses operators from another domain")
+                elif nf == _NODE_ATTRIBUTE:
+                    if any(af in (_ATTR_G, _ATTR_GRAPHS, _ATTR_SPARSE, _ATTR_SPARSES) for af, _, _ in _fields(nv)):
+                        raise OnnxRejected("classifier model uses control flow or sparse tensors (a node with a subgraph)")
+                    _check_pads(nv)
+            if not ops or not _CLASSIFIER_OPS.issuperset(ops):
+                raise OnnxRejected(f"classifier model uses an operator that is not allowed: {ops[:3]!r:.80}")
 
 
 def load_checked_onnx(path: str | Path) -> bytes:

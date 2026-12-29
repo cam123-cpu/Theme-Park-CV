@@ -162,6 +162,28 @@ def test_a_dismissed_false_alarm_does_not_hide_another_phone_after_a_webcam_gap(
     assert pump(station, lambda: blocking_phones(station))
 
 
+def notes(m):
+    return m.run.source.latest_overlay.notes
+
+
+def test_coming_back_is_said_on_the_bench_screen_until_checks_begin_again(station, webcam):
+    """A Mac can come back on another camera with the same picture shape. Only a person can tell."""
+    begin_checks(station)
+    assert "webcam came back" not in notes(station)
+    webcam.plugged = False
+    assert pump(station, lambda: station.run.sm.state == StationState.FAULT)
+    webcam.plugged = True
+    assert pump(station, lambda: station.run.sm.state != StationState.FAULT)
+    assert pump(station, lambda: "webcam came back" in notes(station))
+    seen = station.run.source.latest_overlay.frame_id
+    assert pump(station, lambda: station.run.source.latest_overlay.frame_id >= seen + 5)
+    assert "webcam came back" in notes(station)  # it stays, picture after picture
+    begin_checks(station)
+    seen = station.run.source.latest_overlay.frame_id
+    assert pump(station, lambda: station.run.source.latest_overlay.frame_id > seen)
+    assert "webcam came back" not in notes(station)  # a person looked and went on
+
+
 def test_coming_back_is_written_to_the_log(station, webcam):
     begin_checks(station)
     webcam.plugged = False

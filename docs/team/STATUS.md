@@ -1,0 +1,65 @@
+# Who does what: the shared board
+
+**Every AI agent reads this page before it starts anything.** Last checked against GitHub: 2026-12-29.
+
+Three people, three separate lists. **A task has one owner, and nobody else works on it, not even to help or while waiting.**
+
+| Person | Works on | Never touches | Task list |
+|---|---|---|---|
+| **Joseph** | the demo app and its screen, the scripts, these team files, merging | training code, data tools | [JOSEPH.md](JOSEPH.md) |
+| **Cam** | the three AI models: training, testing, safety gates | the app, data tools, filming | [CAM.md](CAM.md), [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md) |
+| **Ryan** | the data: mock seat, filming, importing, labelling | the app, training code | [RYAN.md](RYAN.md), [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md) |
+
+You cannot break somebody else's work by accident. Every person has their own files, and GitHub refuses a pull request that changes
+the files of somebody else (the check `ownership`). The exact list is in [CONTRACTS.md](CONTRACTS.md).
+
+## Done: do not build these again
+
+| Who | What is in `main` |
+|---|---|
+| Joseph | Live screen for two chairs, seat map editor, face blur, phone on the right seat, demo script, filming helper (`film_day.py`), clip checker (`check_clips.py`), rehearsal (`rehearse.py`), demo-day check (`demo_day.py`), speed check (`speed.py`), backup clip, deleting pictures (`delete_pictures.py`) |
+| Cam | Tasks 1 to 8: belt model plug, drawn belts, trainers and tests for all three models, one command that trains everything (`train_all.py`), "see the mistakes" tool, speed test, licence list. Task 14, points 1 and 10. Task 15, part B (progress log) |
+| Ryan | Tasks 1 to 5 and 7: import of belt and phone pictures, belt labelling, data check, filming guide, zip for Cam. The tool of task 10 |
+
+## Still to do
+
+| Order | Joseph | Cam | Ryan |
+|---|---|---|---|
+| **1. Now** | Try the demo with a real webcam | Task 14, points 2 to 9 (1 and 10 are done) | Open the pull request for task 13. It is nearly finished on `ryan/task-13-review-gaps`. By hand meanwhile: start the mock seat |
+| **2. Before filming** | Fit the seat map to the mock seat, set the filming dates | Task 15, part A (part B is done) | Task 15, part A (consent). Finish the mock seat. Task 6: practice run with one real clip |
+| **3. While waiting** | Task 8: write down what is good enough. Rehearse the demo script | Task 15, parts C to E. Then task 16: stricter lap-bar gate | Task 15, parts B and C. Then task 16: what is still missing |
+| **4. Filming days** | Bring laptop and webcam, start the filming helper | Task 9: first real training, after day 2 | Tasks 8, 9, 11: film, import, label. Task 10: check labels |
+| **5. Final** | Put Cam's models in, rehearse, demo day | Tasks 10 to 12: improve, final test, safety gates | Fix labels that Cam finds wrong |
+| **Last** | Figma redesign | Task 13 | Task 12 |
+
+## Who waits for whom
+
+| Waiting | For | Until then |
+|---|---|---|
+| Filming day 1 | Ryan's task 13, Ryan's task 15 part A, the mock seat | Cam does task 14 |
+| Cam's task 9 | Cam's task 14, Cam's task 15 part A, and Ryan's filming days 1 and 2, labelled | Cam does task 15 |
+| Joseph's models on the screen | Cam's task 9 | Joseph rehearses with "No model yet" |
+
+## Four rules against double work
+
+1. **Look before you start:** this page, the open pull requests, and the branches on GitHub (`git ls-remote origin`). Is it there
+   already? Then do not build it.
+2. **Say that you started:** push your new branch at the beginning, with the task number in its name (`ryan/task-15-consent`).
+3. **Something in another person's files needs a change?** Do not change it. Write that person a message.
+4. **Out of tasks?** Tell Joseph. Never take one from another list. **Only Joseph hands out new tasks**, so that there is one list and
+   not three. Ideas for somebody else's tasks go to Joseph.
+
+## The message that keeps your Claude working
+
+Open the project in Claude Code and paste this. It works for all three:
+
+> Run `git config ctd.member` to see who I am, and `git fetch origin`. Read AGENTS.md, and `docs/team/STATUS.md` and my task list on
+> `origin/main`. Tell me in simple English which task is next and why nobody else is doing it. Then do my tasks one after another in the
+> order of the board: a new branch for each, with tests, the real test output, and its own pull request. Do not wait for the merge: go on
+> with the next task. Start its branch from `origin/main`, or from your previous branch if it needs that work. Change only my files.
+> Never merge anything. Stop when only things are left that a person must do, and list them for me.
+
+## Keeping this page true
+
+Joseph's Claude updates it after every merge. Cam and Ryan do not edit `docs/team/`: the title of a pull request ("Task 15, point 1: ...")
+says what is done. Cam also keeps the results in `docs/MODEL_CARD_progress.md`.

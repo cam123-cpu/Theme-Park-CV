@@ -330,6 +330,16 @@ export function humanizeText(text: string | null | undefined): string {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
+/**
+ * "Seat 2" for C1-R1-S2, as on the bench demo's picture and seat cards, when the whole ride is one row of one car.
+ * On any other ride "Seat 2" could be several seats, so there the text stays as it is. A check's own name
+ * (seat.C1-R1-S2.restraint) is never changed: people type and search for those.
+ */
+export function seatWords(text: string, seats: readonly { seat_id: string }[]): string {
+  if (seats.length === 0 || !seats.every((s) => /^C1-R1-S\d+$/.test(s.seat_id))) return text;
+  return text.replace(/(^|[^\w.-])(?:seat )?C1-R1-S(\d+)(?![\w-]|\.\w)/gi, "$1Seat $2");
+}
+
 export const ARTICLE_LOCATION_LABEL: Record<ArticleLocation, string> = {
   HAND: "in hand",
   LAP: "on lap",

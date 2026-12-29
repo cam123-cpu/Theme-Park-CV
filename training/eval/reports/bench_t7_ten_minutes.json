@@ -1,0 +1,125 @@
+{
+ "name": "t7_ten_minutes",
+ "time": "2026-12-24T16:53:59",
+ "computer": {
+  "computer_model": "LENOVO 83UL",
+  "cpu": "Intel(R) Core(TM) Ultra 7 355",
+  "logical_cpus": 8,
+  "power": "plugged in",
+  "os": "Windows 11",
+  "python": "3.13.17",
+  "onnxruntime": "1.32.0",
+  "opencv": "5.1.0",
+  "threads_per_model": 1
+ },
+ "models": {
+  "restraint": {
+   "file": "models/restraint_classifier.onnx",
+   "sha256": "da1457eecdcc131f2d0c6e9b8623c87bcac633f55c06aac291c74d6cfdd0d06a"
+  },
+  "belt": {
+   "file": "data/runs/t3_b2/belt_classifier.onnx",
+   "sha256": "e38702df43dab8b40625e8ca302b17f163453470cbb68bcf0e02f35f5d558adb"
+  },
+  "phone": {
+   "file": "models/phone_classifier.onnx",
+   "sha256": "ad3295d5af76c39ea236ba916e69d445fc63277727ba4c032c263ab869989405"
+  }
+ },
+ "seconds_per_run": 600.0,
+ "pace_ms": 0.0,
+ "not_included": "person detector, pose, tracking, reading the video",
+ "ms": {
+  "restraint": {
+   "n": 114654,
+   "median": 1.38,
+   "p90": 1.65,
+   "p95": 2.25,
+   "p99": 2.71,
+   "slowest": 18.09
+  },
+  "belt": {
+   "n": 114654,
+   "median": 1.36,
+   "p90": 1.62,
+   "p95": 2.23,
+   "p99": 2.67,
+   "slowest": 14.06
+  },
+  "phone": {
+   "n": 114654,
+   "median": 1.05,
+   "p90": 1.25,
+   "p95": 1.77,
+   "p99": 2.19,
+   "slowest": 25.06
+  },
+  "two_seats": {
+   "n": 57327,
+   "median": 7.61,
+   "p90": 8.93,
+   "p95": 12.34,
+   "p99": 15.09,
+   "slowest": 32.91
+  },
+  "restraint_model_only": {
+   "n": 57327,
+   "median": 0.73,
+   "p90": 0.85,
+   "p95": 1.22,
+   "p99": 1.5,
+   "slowest": 12.58
+  },
+  "belt_model_only": {
+   "n": 57327,
+   "median": 0.71,
+   "p90": 0.84,
+   "p95": 1.19,
+   "p99": 1.49,
+   "slowest": 13.42
+  },
+  "phone_model_only": {
+   "n": 57327,
+   "median": 0.67,
+   "p90": 0.8,
+   "p95": 1.18,
+   "p99": 1.5,
+   "slowest": 14.98
+  }
+ },
+ "target_ms": 50.0,
+ "two_seats_under_target": {
+  "median": true,
+  "p95": true,
+  "p99": true,
+  "slowest": true
+ },
+ "two_seats_rounds_at_or_over_target": 0,
+ "runs": [
+  {
+   "two_seats": {
+    "n": 57327,
+    "median": 7.61,
+    "p90": 8.93,
+    "p95": 12.34,
+    "p99": 15.09,
+    "slowest": 32.91
+   },
+   "first_round_ms": 8.2,
+   "load_all_models_ms": 289.2,
+   "other_programs_cpu_percent": 13.3,
+   "median_by_tenth_of_the_run": [
+    7.52,
+    7.54,
+    7.56,
+    7.55,
+    7.55,
+    7.55,
+    7.56,
+    7.64,
+    8.47,
+    8.12
+   ]
+  }
+ ]
+}

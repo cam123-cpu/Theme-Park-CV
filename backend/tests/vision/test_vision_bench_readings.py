@@ -6,6 +6,7 @@ import importlib.util
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,7 +14,7 @@ from _overlay_fakes import PHONE_IN_A_HAND, RIDER_A, RIDER_B, FakePose, textured
 
 from app.domain.models import BeltState, RestraintState
 from app.vision.overlay import seat_readings, vision_message
-from app.vision.pipeline import PipelineSettings, VideoSource
+from app.vision.pipeline import PipelineSettings, VideoSource, _bar_note
 
 OPEN = {"OPEN": 0.97, "PARTIAL": 0.01, "CLOSED": 0.01, "LOCKED": 0.0, "UNKNOWN": 0.01}
 LOCKED = {"OPEN": 0.0, "PARTIAL": 0.0, "CLOSED": 0.01, "LOCKED": 0.99, "UNKNOWN": 0.0}
@@ -33,6 +34,70 @@ def test_bad_scores_and_misaligned_seats_are_not_shown():
     assert r.restraint_probs is None and r.restraint_gate == "not passed"
     assert r.belt_probs is None and r.belt_gate is None  # no belt model
     assert seat_readings({"restraint_probs": OPEN, "calibration": "calibration mismatch"}).restraint_probs is None
+
+
+def test_a_model_file_that_did_not_load_is_not_shown_as_no_model():
+    """Without this the screen says "No model yet" while the file sits in the models folder."""
+    broken = seat_readings({"restraint_model": "placeholder-unknown", "restraint_model_error": "restraint_classifier.onnx unavailable: bad file"})
+    assert (broken.restraint_not_loaded, broken.belt_not_loaded) == (True, False)  # there is no belt file at all
+    # The gate keeps the contract's words ("passed" / "not passed" / absent): Cam's tests rely on that.
+    assert (broken.restraint_gate, broken.belt_gate) == (None, None)
+    belt = seat_readings({"belt_model": "none", "belt_model_error": "belt_classifier.onnx unavailable: x"})
+    assert (belt.belt_not_loaded, belt.belt_gate, belt.restraint_not_loaded) == (True, None, False)
+    assert seat_readings({"restraint_model_error": ""}).restraint_not_loaded is False  # an empty text is no error
+    assert seat_readings({"restraint_model_error": 7}).restraint_not_loaded is False
+    # a real gate word wins, and an empty or odd error is no error
+    assert seat_readings({"restraint_gate": "not passed", "restraint_model_error": "x"}).restraint_gate == "not passed"
+    assert seat_readings({"restraint_model_error": ""}).restraint_gate is None
+    assert seat_readings({"restraint_model_error": 7}).restraint_gate is None
+
+
+@pytest.mark.parametrize(
+    ("file", "model", "says"),
+    [
+        (False, None, {"phone_gate": None, "phone_not_loaded": False}),
+        (True, None, {"phone_gate": None, "phone_not_loaded": True}),  # a damaged file, or another task's model
+        (True, SimpleNamespace(gate=SimpleNamespace(passed=False)), {"phone_gate": "not passed", "phone_not_loaded": False}),
+        (True, SimpleNamespace(gate=SimpleNamespace(passed=True)), {"phone_gate": "passed", "phone_not_loaded": False}),
+        (True, SimpleNamespace(gate=SimpleNamespace(passed="yes")), {"phone_gate": "not passed", "phone_not_loaded": False}),
+    ],
+)
+def test_the_screen_is_told_which_phone_model_is_looking(monkeypatch, tmp_path, ride_config, fake_detector, file, model, says):
+    """A phone model that did not load gave a plain "No phone detected", with nothing but a log line about it."""
+    monkeypatch.setattr("app.vision.phone_classifier.models_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.vision.phone_classifier.get_phone_classifier", lambda *_: model)
+    if file:
+        (tmp_path / "phone_classifier.onnx").write_bytes(b"not a model")
+    src = _source(ride_config, fake_detector())
+    try:
+        src._process(textured_frame(seed=0), 0.0, 0.0, time.monotonic())
+        seats = vision_message(src.latest_overlay)["data"]["seats"]
+    finally:
+        src.close()
+    assert seats and all({k: s["readings"][k] for k in says} == says for s in seats)
+
+
+def test_the_live_notes_do_not_say_that_a_loaded_lap_bar_model_is_missing(ride_config, fake_detector):
+    """"no trained restraint model" was written there whatever was loaded, which sends the reader after a missing file."""
+    src = _source(ride_config, fake_detector())  # with a lap-bar model
+    try:
+        src._process(textured_frame(seed=0), 0.0, 0.0, time.monotonic())
+        assert src.latest_overlay.notes[0] == "restraint: fake (not validated: it can only make a seat stricter)"
+    finally:
+        src.close()
+    assert _bar_note({"restraint_gate": "passed"}) == "it passed its gate"
+    assert _bar_note({"restraint_model_error": "bad file"}) == "the model file did not load: UNKNOWN"
+    assert _bar_note({}) == "no trained restraint model: UNKNOWN"
+
+
+def test_what_the_app_decided_travels_with_the_scores_and_not_for_a_seat_it_cannot_see():
+    detail = {"restraint_probs": OPEN, "restraint_gate": "not passed"}
+    seen = seat_readings(detail, None, "OPEN", "NOT_VISIBLE")
+    assert (seen.restraint_state, seen.belt_state) == ("OPEN", "NOT_VISIBLE")
+    assert (seat_readings(detail).restraint_state, seat_readings(detail).belt_state) == (None, None)
+    hidden = seat_readings(detail, "seat blocked from view", "OPEN", "UNBUCKLED")
+    assert (hidden.restraint_probs, hidden.restraint_state, hidden.belt_state) == (None, None, None)
+    assert seat_readings({**detail, "calibration": "mismatch"}, None, "OPEN", "UNBUCKLED").restraint_state is None
 
 
 def test_scores_travel_from_the_models_to_the_browser_message(ride_config, test_video, fake_detector):
@@ -56,6 +121,8 @@ def test_scores_travel_from_the_models_to_the_browser_message(ride_config, test_
         src.close()
     assert seats and all(s["readings"]["belt_probs"] == {"UNBUCKLED": 0.9, "BUCKLED": 0.1} for s in seats)
     assert all(s["readings"]["belt_gate"] == "not passed" for s in seats)
+    # what the app decided: the fake belt says NOT_VISIBLE, and there is no lap-bar model
+    assert all((s["readings"]["belt_state"], s["readings"]["restraint_state"]) == ("NOT_VISIBLE", "UNKNOWN") for s in seats)
 
 
 @pytest.mark.parametrize("probs", [OPEN, LOCKED])
@@ -133,3 +200,17 @@ def test_a_phone_lands_on_the_right_seat_and_clears_when_it_is_gone(ride_config)
         src.close()
     assert shown[5] == {"C1-R1-S1"}  # rider A's seat, not rider B's
     assert shown[-1] == set()
+
+
+def test_the_feed_says_when_the_pictures_come_from_a_file(ride_config, test_video, fake_detector):
+    """The bench screen must never pass a clip off as the live camera (test_vision_webcam_reconnect.py: a webcam does
+    not get this note)."""
+    src = VideoSource(ride_config, "platform_cam_1", str(test_video), detector=fake_detector(), enable_pose=False)
+    try:
+        t0 = time.monotonic()
+        while src.latest_overlay is None and time.monotonic() - t0 < 6:
+            src.next_frame(time.time())
+            time.sleep(0.005)
+        assert vision_message(src.latest_overlay)["data"]["notes"].count("recorded clip") == 1
+    finally:
+        src.close()

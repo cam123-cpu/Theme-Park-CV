@@ -339,6 +339,62 @@ def test_load_shedding_drops_optional_work_not_detection(ride_config):
         vs.close()
 
 
+def shed_levels(vs, costs: list[float], pictures: int, first: float) -> list[int]:
+    """The level after each picture, if a picture takes ``costs[level]`` ms and the very first ones ``first`` ms."""
+    out = []
+    for fid in range(1, pictures + 1):
+        vs.last_process_ms = first if fid <= 10 else costs[vs.shed_level]
+        vs._update_shedding(fid)
+        out.append(vs.shed_level)
+    return out
+
+
+def test_the_look_at_the_hands_comes_back_after_a_busy_start(ride_config):
+    """Two people in the chairs on an ordinary laptop: everything fits (80 ms of 100), but the start was slow. Without
+    the hands it still takes 62 ms. The app used to wait for less than 50, so it never looked at the hands again."""
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True, shed_target_fps=10.0)
+    try:
+        levels = shed_levels(vs, [82, 78, 62, 50], 200, first=200)
+        assert max(levels) == 3 and levels[-1] == 1  # 1: still looks at the hands
+        assert levels.index(1, levels.index(3)) <= 80  # within 10 seconds, at 8 pictures a second
+        assert set(levels[80:]) == {1}  # and it stays
+    finally:
+        vs.close()
+
+
+def test_a_computer_that_is_fast_enough_for_the_ride_keeps_looking_at_the_hands(ride_config):
+    """Two people, added up from steps timed on 2026-12-28: about 130 ms a picture with one look at the hands, 80
+    without. The ride needs 5 pictures a second, but the app aimed for 10 and never looked at the hands."""
+    need = ride_config.system_health.min_fps
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
+    try:
+        s = vs.settings
+        slowest = s.shed_high_frac * vs._frame_budget_ms()  # above this, work is dropped
+        assert 1000 / slowest >= 1.4 * need  # with room to spare
+        assert set(shed_levels(vs, [150, 132, 80, 60], 300, first=150)[60:]) == {1}
+        vs.shed_level = 3
+        for ms, slow in ((149, False), (151, True)):  # the limit for "processing too slow" has not moved
+            vs._proc_ema = ms
+            assert bool(vs._too_slow_message()) is slow
+    finally:
+        vs.close()
+
+
+# The dearer the work, the deeper the fall after a try: from level 3 the way back is two waits long.
+@pytest.mark.parametrize(("costs", "longest"), [([130, 110, 62, 50], 160), ([200, 180, 62, 50], 320), ([260, 160, 69, 60], 320)])
+def test_work_that_does_not_fit_is_tried_less_and_less_often(ride_config, costs, longest):
+    """Otherwise the screen would switch between a reading and "hand check paused" every few seconds."""
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True, shed_target_fps=10.0)
+    try:
+        levels = shed_levels(vs, costs, 1500, first=200)
+        tries = [i for i in range(1, len(levels)) if (levels[i - 1], levels[i]) == (2, 1)]
+        waits = [b - a for a, b in zip(tries, tries[1:], strict=False)]
+        assert len(waits) >= 4 and waits[1] > 1.5 * waits[0] and waits == sorted(waits) and longest <= waits[-1] <= longest + 20
+        assert levels.count(1) / len(levels) < 0.1
+    finally:
+        vs.close()
+
+
 def test_processing_too_slow_is_stated_in_health(ride_config):
     class SlowDetector(FakeDetector):
         def detect(self, frame_bgr):
@@ -354,3 +410,80 @@ def test_processing_too_slow_is_stated_in_health(ride_config):
         assert "processing too slow" in (h.error or "") and h.status.value in ("DEGRADED", "STALE", "FAILED")
     finally:
         vs.close()
+
+
+# ---------------------------------------------------------------- the picture of the bench demo
+
+
+def words_on_the_picture(monkeypatch, ride_config, detector, frame=None, **settings):
+    from app.vision import annotation
+
+    drawn = []
+    put = annotation._put
+    vs = offline(ride_config, detector, **settings)
+    with monkeypatch.context() as m:
+        m.setattr(annotation, "_put", lambda img, text, *a, **kw: drawn.append(text) or put(img, text, *a, **kw))
+        try:
+            vs._process(textured_frame(seed=0) if frame is None else frame, 0.0, 0.0, time.monotonic())
+        finally:
+            vs.close()
+    return drawn
+
+
+def test_the_bench_picture_says_seat_1_and_has_no_technical_lines(monkeypatch, ride_config):
+    """An audience looks at it. The lines lay over the faces, and "C1-R1-S1 UNKNOWN (...)" ran into the next seat."""
+    normal = words_on_the_picture(monkeypatch, ride_config, FakeDetector(ALL), plain_picture=False)
+    assert any("infer " in w for w in normal) and any(w.startswith("C1-R1-S1 ") for w in normal)
+    plain = words_on_the_picture(monkeypatch, ride_config, FakeDetector(ALL), plain_picture=True)
+    assert "Seat 1" in plain and "Seat 2" in plain
+    assert not [w for w in plain if "infer " in w or "pose:" in w or "light " in w or "train:" in w or w.startswith("C1-R1-S")]
+    assert "MODEL INFERENCE - decision support only" in plain  # what it must always say
+    people = [w for w in normal if " person " in w]
+    assert people and people == [w for w in plain if " person " in w]
+
+
+def test_the_bench_picture_never_paints_a_seat_in_the_colour_of_its_state(ride_config):
+    """An occupied seat is green on the station picture, with its state in words. Without them green looks like "safe"."""
+    from app.vision.annotation import render_annotated, state_color
+    from app.vision.calibration import CameraCalibration
+
+    calib = CameraCalibration(ride_config.camera("platform_cam_1"), 640, 360)
+    tags = {sid: "Seat" for sid in calib.seat_polygons}
+    frame = np.full((360, 640, 3), 90, np.uint8)
+
+    def picture(state, **kw):
+        return render_annotated(frame, calib, [], dict.fromkeys(calib.seat_polygons, state), face_blur=False, **kw)
+
+    def has(img, color):
+        return bool((img == np.array(color, np.uint8)).all(axis=2).any())
+
+    states = ("OCCUPIED", "EMPTY", "UNKNOWN")
+    assert has(picture("OCCUPIED"), state_color("OCCUPIED"))  # the station picture keeps its colours
+    assert not np.array_equal(picture("OCCUPIED"), picture("UNKNOWN"))
+    plain = [picture(s, seat_tags=tags) for s in states]
+    assert np.array_equal(plain[0], plain[1]) and np.array_equal(plain[0], plain[2])
+    assert not has(plain[0], state_color("OCCUPIED"))
+
+
+def test_the_bench_picture_keeps_its_warnings(monkeypatch, ride_config):
+    broken = words_on_the_picture(monkeypatch, ride_config, UnavailableDetector("no model"), plain_picture=True)
+    assert [w for w in broken if w.endswith(" UNAVAILABLE")]
+    square = textured_frame(seed=0)[:, :360]  # another shape than the seats were drawn for
+    moved = words_on_the_picture(monkeypatch, ride_config, FakeDetector(ALL), square, plain_picture=True)
+    assert "CALIBRATION MISMATCH - seats unverifiable" in moved
+
+
+@pytest.mark.parametrize(("value", "plain"), [("1", True), ("0", False), (None, False)])
+def test_only_the_bench_launcher_switches_the_plain_picture_on(monkeypatch, value, plain):
+    if value is None:
+        monkeypatch.delenv("CTD_PLAIN_PICTURE", raising=False)
+    else:
+        monkeypatch.setenv("CTD_PLAIN_PICTURE", value)
+    assert PipelineSettings().plain_picture is plain
+
+
+def test_other_seats_keep_their_whole_id():
+    from app.vision.pipeline import bench_seat_name
+
+    names = [bench_seat_name(i) for i in ("C1-R1-S1", "C1-R1-S12", "C2-R1-S1", "C1-R2-S1", "C1-R1-S", "A")]
+    assert names == ["Seat 1", "Seat 12", "Seat C2-R1-S1", "Seat C1-R2-S1", "Seat C1-R1-S", "Seat A"]

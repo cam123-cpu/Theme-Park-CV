@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../lib/AppContext";
 import type { StationSnapshot, VisionOverlay } from "../../lib/contracts";
 import { useLivePicture } from "../../lib/useLivePicture";
+import { useScreenOn } from "../../lib/useScreenOn";
 import { Icon } from "../Icon";
 import {
   beltReading,
@@ -13,12 +14,29 @@ import {
   personText,
   phoneReading,
   restraintReading,
+  seatName,
+  RECORDED,
+  RECORDED_LABEL,
+  WEBCAM_BACK,
   type BlockedMemory,
   type Reading,
 } from "./readings";
 
 export const BENCH_BANNER = "BENCH DEMO: UNVALIDATED MODEL, NOT A SAFETY DECISION";
 const REFRESH_MS = 200;
+const BIG_KEY = "ctd.bench.big";
+
+/** Remembered for this browser tab only, so a reload during the demo does not change the screen. */
+function readBig(): boolean {
+  try {
+    return window.sessionStorage.getItem(BIG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Two places, rounded down: 0.996 shows as 0.99, and only a full 1 shows as 1.00. */
+export const shownScore = (score: number) => (Math.floor(score * 100 + 1e-9) / 100).toFixed(2);
 
 function Row({ label, r }: { label: string; r: Reading }) {
   return (
@@ -26,8 +44,13 @@ function Row({ label, r }: { label: string; r: Reading }) {
       <dt>{label}</dt>
       <dd>
         <span className="bench-text">{r.text}</span>
-        {r.score !== null && <span className="bench-score tnum">{Math.round(r.score * 100)}%</span>}
-        {r.note && <span className="bench-note">{r.note}</span>}
+        {(r.note || r.score !== null) && (
+          <span className="bench-small">
+            {r.note && <span className="bench-note">{r.note}</span>}
+            {/* A raw model score, not a chance of being right: no percent sign, and never rounded up. */}
+            {r.score !== null && <span className="bench-score tnum">score {shownScore(r.score)}</span>}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -40,6 +63,17 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
     stale: vision.isStale(),
   }));
   const picture = useLivePicture(snapshot);
+  useScreenOn();
+  const [big, setBig] = useState(readBig);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(BIG_KEY, big ? "1" : "0");
+    } catch {
+      /* storage unavailable: a reload goes back to the normal view */
+    }
+  }, [big]);
+  // Warnings that wait are a list of their own, and Big picture hides that one too.
+  const open = snapshot.blocking_reasons.length + snapshot.pending_warnings.length;
   const blocked = useRef<BlockedMemory>(new Map());
 
   // Every overlay counts for "Can't see", also the ones that arrive between two looks of the timer below.
@@ -57,10 +91,22 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
 
   const { o, stale } = view;
   return (
-    <div className="bench">
-      <div className="bench-banner" role="note">
-        {BENCH_BANNER}
+    // "bench-big" also hides the station's own list and seat strip (styles.css). The decision above always stays.
+    <div className={`bench ${big ? "bench-big" : ""}`}>
+      <div className="bench-top">
+        <div className="bench-banner" role="note">
+          {BENCH_BANNER}
+        </div>
+        <button type="button" className="btn" onClick={() => setBig((b) => !b)}>
+          {big ? "Normal view" : "Big picture"}
+        </button>
       </div>
+      {/* Never hidden without a word: how many reasons and waiting warnings there are, and where the list is. */}
+      {big && open > 0 && (
+        <p className="bench-open" role="note">
+          {open === 1 ? "1 thing needs" : `${open} things need`} attention at this station. For the list, press Normal view.
+        </p>
+      )}
       <div className="bench-body">
         <div className={`bench-video ${stale || !o || picture.frozen ? "is-stale" : ""}`}>
           {picture.src ? (
@@ -78,19 +124,31 @@ export function BenchView({ snapshot }: { snapshot: StationSnapshot }) {
               <p>No picture yet. Waiting for the camera…</p>
             </div>
           )}
+          {o?.notes.includes(RECORDED) && <p className="bench-recorded">{RECORDED_LABEL}</p>}
+          {/* On the picture, because the picture is what he must look at. It takes no room from the seats. */}
+          {!stale && o?.notes.includes(WEBCAM_BACK) && (
+            <p className="bench-warn" role="alert">
+              The webcam was lost and came back. Check that it is the right camera and that it still points at
+              the seats. Then press Begin checks.
+            </p>
+          )}
         </div>
         <div className="bench-seats">
           {stale || !o ? (
             <p className="bench-wait" role="status">
-              No live readings. Waiting for the camera…
+              {snapshot.paused
+                ? "Paused. Press Play in Demo controls."
+                : "No live readings. Waiting for the camera…"}
             </p>
           ) : o.seats.length === 0 ? (
             <p className="bench-wait">No seats are mapped for this camera.</p>
           ) : (
             o.seats.map((s) => (
-              <section key={s.seat_id} className="bench-seat" aria-label={`Seat ${s.seat_id}`}>
+              <section key={s.seat_id} className="bench-seat" aria-label={seatName(s.seat_id)}>
                 <h3>
-                  {s.seat_id}
+                  <b>
+                    {seatName(s.seat_id)} <small>{s.seat_id}</small>
+                  </b>
                   <span>{personText(s, o)}</span>
                 </h3>
                 <dl>

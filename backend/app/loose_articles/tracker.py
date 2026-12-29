@@ -32,7 +32,9 @@ from app.domain.models import (
 from .geometry import iou
 
 CONFIDENCE_HISTORY_CAP = 50
-TRANSITION_HISTORY_CAP = 200
+# Every live message and every saved picture's record carries this list. With 200 steps, the history of two flickering
+# bags was about 80% of each record. The event log keeps every step as its own ARTICLE_TRANSITION event: nothing is lost.
+TRANSITION_HISTORY_CAP = 20
 RESOLVED_CAP = 200
 
 _NON_EXPIRING = (ArticleTrackStatus.HOLD, ArticleTrackStatus.RECHECK)
@@ -55,6 +57,7 @@ class TrackState:
     hold_seats: list[str] = field(default_factory=list)  # seats implicated at last HOLD frame
     hold_station: bool = False  # last HOLD was a station (unassociated) object
     peak_conf: float = 0.0
+    transitions: int = 0  # all of them, also those no longer in track.history
     escalated: bool = False
     current_seats: list[str] = field(default_factory=list)
     hold_reason: str = ""  # last explanation while HOLD (kept during RECHECK)
@@ -74,6 +77,7 @@ class TrackState:
         self.peak_conf = max(self.peak_conf, conf)
 
     def push_transition(self, tr: ArticleTransition) -> None:
+        self.transitions += 1
         hist = self.track.history
         hist.append(tr)
         if len(hist) > TRANSITION_HISTORY_CAP:

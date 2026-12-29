@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from app.config import load_ride_config
 from app.vision.calibration import CameraCalibration
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "scripts"))  # bench.py imports the scripts next to it
 _spec = importlib.util.spec_from_file_location("ctd_bench", REPO / "scripts" / "bench.py")
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
@@ -82,10 +84,15 @@ def test_no_camera_gives_help_and_starts_nothing(monkeypatch, tmp_path, capsys):
     assert "Privacy & Security > Camera" in capsys.readouterr().err
 
 
-def test_model_report_says_missing_or_refused(tmp_path):
-    *lines, people = bench.model_report(tmp_path)
-    assert all("no model yet" in line for line in lines) and "nobody will be seen" in people
-    (tmp_path / "yolox_nano.onnx").write_bytes(b"x")  # the people finder is there: no warning about it
+def test_model_report_says_missing_or_refused(tmp_path, monkeypatch):
+    *lines, people, hands = bench.model_report(tmp_path)
+    assert all("no model yet" in line for line in lines) and "nobody will be seen" in people and "misses more phones" in hands
+    for name in ("yolox_nano.onnx", "pose_landmarker_lite.task"):  # cut off while downloading: as good as not there
+        (tmp_path / name).write_bytes(b"x")
+    assert bench.model_report(tmp_path)[3:] == [people, hands]
+    monkeypatch.setattr("app.vision.model_table.verify", lambda path, spec: None)  # the real files: no warning about them
+    for name in ("yolox_nano.onnx", "pose_landmarker_lite.task"):
+        (tmp_path / name).write_bytes(b"the real one")
     for name in ("restraint", "belt", "phone"):
         (tmp_path / f"{name}_classifier.onnx").write_bytes(b"not a model")
     lines = bench.model_report(tmp_path)
@@ -170,6 +177,7 @@ def test_bad_seat_file_is_not_remembered(monkeypatch, tmp_path, capsys):
     assert bench.main(["--port", "8997", "--no-browser", "--seats", str(bad)]) == 1
     assert "Seat map problem" in capsys.readouterr().err
     assert not (tmp_path / "bench" / "seats.json").exists()
+    assert bench.last_camera() is None  # nothing was shown, so the filming tools have no camera to follow
 
 
 @pytest.mark.parametrize("text", ["", "null", "[" * 100_000, "{", "x" * 200_000])
@@ -215,6 +223,7 @@ def test_another_copy_answering_on_the_port_is_not_ours():
 
 def test_without_a_built_screen_it_says_what_to_install(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(bench, "DASHBOARD", tmp_path / "missing.html")
+    monkeypatch.setattr(bench, "node_version", lambda: "")
     monkeypatch.setattr(bench, "probe", lambda *a, **k: pytest.fail("must stop before the camera"))
     assert bench.main(["--port", "8997"]) == 1
     assert "Install Node" in capsys.readouterr().err
@@ -283,6 +292,167 @@ def test_better_phones_uses_the_large_detector_only_if_it_is_there(monkeypatch, 
     assert started.get("CTD_DETECTOR") == wanted
     assert started["CTD_CORS_ORIGINS"] == ""  # no other site on this laptop may read the pictures
     assert ("normal one is used" in capsys.readouterr().err) is not downloaded
+
+
+@pytest.mark.parametrize(
+    ("before", "args", "noted"),
+    [(None, ["--camera", "2"], 2), (None, [], 0), (None, ["--sample", "synthetic_station"], None),
+     (1, [], 1), (1, ["--camera", "0"], 0), (1, ["--sample", "synthetic_station"], 1)],
+)  # fmt: skip
+def test_a_webcam_start_notes_its_camera_for_the_filming_tools(monkeypatch, tmp_path, capsys, before, args, noted):
+    """Without --camera it is the one of last time: the command the screen gives after drawing the seats has no number,
+    and seats drawn on camera 1 were put on the picture of camera 0."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    if before is not None:
+        bench.remember_camera(before)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: SimpleNamespace(poll=lambda: 1, stderr=io.BytesIO()))
+    assert bench.main(["--port", "8997", "--no-browser", *args]) == 1  # the pretend app stops at once
+    assert bench.last_camera() == noted
+    assert ("Camera 1, the one you used last" in capsys.readouterr().out) is (before == 1 and not args)
+
+
+def test_two_demos_do_not_share_their_seats(monkeypatch, tmp_path):
+    """The second one overwrote the file before the app of the first one had read it."""
+    from types import SimpleNamespace
+
+    used = []
+
+    def popen(_cmd, env, **_kw):
+        used.append(Path(env["CTD_RIDE_CONFIG"]))
+        return SimpleNamespace(poll=lambda: 1, stderr=io.BytesIO())
+
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "Popen", popen)
+    for port in ("8996", "8997"):
+        bench.main(["--port", port, "--no-browser"])
+    assert len(set(used)) == 2 and all(p.is_file() for p in used)
+
+
+@pytest.mark.parametrize("changed", [None, "src/deep/App.tsx", "package-lock.json"])
+def test_a_screen_that_is_older_than_its_code_is_named_right_above_the_address(monkeypatch, tmp_path, capsys, changed):
+    """Without internet the new screen is not built, and the demo started with the old one as if nothing was wrong."""
+    from types import SimpleNamespace
+
+    (tmp_path / "bench").mkdir()
+    (tmp_path / "frontend" / "src" / "deep").mkdir(parents=True)
+    for name in ("index.html", "src/deep/App.tsx", "package-lock.json"):
+        (tmp_path / "frontend" / name).write_text("x")
+        os.utime(tmp_path / "frontend" / name, (1000, 1000))
+    (tmp_path / "built.html").write_text("x")
+    os.utime(tmp_path / "built.html", (2000, 2000))
+    if changed:
+        os.utime(tmp_path / "frontend" / changed, (3000, 3000))
+    monkeypatch.setattr(bench, "REPO", tmp_path)
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path / "bench")
+    monkeypatch.setattr(bench, "DASHBOARD", tmp_path / "built.html")
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    app = SimpleNamespace(poll=lambda: 0, wait=lambda *a: 0, stderr=io.BytesIO())
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: app)
+    monkeypatch.setattr(bench, "wait_ready", lambda *a, **k: True)
+    monkeypatch.setattr(bench, "start_video", lambda *a: None)
+    pages = []
+    monkeypatch.setattr(bench.webbrowser, "open", pages.append)
+    assert bench.main(["--port", "8997"]) == bench.main(["--port", "8997"]) == 0
+    assert all(p.startswith("http://127.0.0.1:8997/?view=bench&start=") for p in pages) and len(set(pages)) == 2
+    assert ("WARNING: The screen is older than its code" in capsys.readouterr().err) is bool(changed)
+
+
+@pytest.mark.parametrize(
+    ("args", "camera", "better_phones"),
+    [([], 0, False), (["--camera", "2", "--better-phones"], 2, True), (["--sample", "synthetic_station"], None, None)],
+)
+def test_a_webcam_start_notes_what_it_runs_with(monkeypatch, tmp_path, args, camera, better_phones):
+    """scripts/demo_day.py compares this with what was rehearsed. A recording is not the demo, so it gets no note."""
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(poll=lambda: 0, wait=lambda *a: 0, stderr=io.BytesIO())
+    seat_map = {"width": 640, "height": 360, "seats": {"a": LEFT, "b": RIGHT}}
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "belt_classifier.onnx").write_bytes(b"model")
+    (tmp_path / "seats.json").write_text(json.dumps(seat_map))
+    monkeypatch.setenv("CTD_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: app)
+    monkeypatch.setattr(bench, "wait_ready", lambda *a, **k: True)
+    monkeypatch.setattr(bench, "start_video", lambda *a: None)
+    assert bench.main(["--port", "8997", "--no-browser", *args]) == 0
+    note = tmp_path / "running_8997.json"
+    assert note.is_file() is (camera is not None)
+    if camera is not None:
+        assert json.loads(note.read_text())["setup"] == {
+            **bench.setup_now(seat_map), "camera": camera, "better_phones": better_phones}  # fmt: skip
+
+
+def test_a_window_closed_right_after_the_start_still_stops_the_app(monkeypatch, tmp_path):
+    """The app kept running, with the camera, when the window closed before its messages were being read."""
+    from types import SimpleNamespace
+
+    calls = []
+
+    def closed(thread):
+        raise KeyboardInterrupt
+
+    app = SimpleNamespace(poll=lambda: None, terminate=lambda: calls.append("stopped"), wait=lambda *a: 0, stderr=io.BytesIO())
+    monkeypatch.setattr(bench, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(bench, "probe", lambda *a, **k: (640, 360))
+    monkeypatch.setattr(bench.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bench.subprocess, "Popen", lambda *a, **k: app)
+    monkeypatch.setattr(bench.threading.Thread, "start", closed)
+    assert bench.main(["--port", "8997", "--no-browser"]) == 0 and calls == ["stopped"]
+
+
+def test_the_fingerprint_of_the_app_changes_with_its_code_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(bench, "REPO", tmp_path)
+    monkeypatch.setattr(bench, "THE_APP", ("app", "settings.txt"))
+    (tmp_path / "app" / "__pycache__").mkdir(parents=True)
+    (tmp_path / "app" / "main.py").write_text("a = 1")
+    (tmp_path / "settings.txt").write_text("x")
+    was = bench.app_fingerprint()
+    for name in ("app/.DS_Store", "app/__pycache__/main.pyc", "notes.txt"):  # what a computer adds by itself
+        (tmp_path / name).write_text("new")
+    assert bench.app_fingerprint() == was
+    seen = {was}
+    for name, text in (("app/main.py", "a = 2"), ("settings.txt", "y"), ("app/more.py", "")):
+        (tmp_path / name).write_text(text)
+        seen.add(bench.app_fingerprint())
+    (tmp_path / "app" / "more.py").rename(tmp_path / "app" / "other.py")
+    assert len(seen | {bench.app_fingerprint()}) == 5
+
+
+def test_the_fingerprint_of_the_app_covers_real_files():
+    assert all((REPO / place).exists() for place in bench.THE_APP)
+
+
+def test_a_new_limit_for_a_model_counts_as_a_changed_app(monkeypatch, tmp_path):
+    """The gate file decides from which score a trained model may say "Bar looks down". After a pull that only changed this
+    file, demo_day.py said that nothing had changed since the rehearsal."""
+    from app.vision.restraint import GATE_FILE_ENV, gate_file
+
+    monkeypatch.delenv(GATE_FILE_ENV, raising=False)
+    place = gate_file().relative_to(REPO)
+    gate = tmp_path / place
+    gate.parent.mkdir(parents=True)
+    gate.write_text('{"threshold": 0.9}')
+    monkeypatch.setattr(bench, "REPO", tmp_path)
+    was = bench.app_fingerprint()
+    gate.write_text('{"threshold": 0.5}')
+    assert bench.app_fingerprint() != was
+
+
+def test_a_seat_map_has_the_same_fingerprint_however_it_is_written():
+    one = {"width": 640, "height": 360, "seats": {"a": LEFT, "b": RIGHT}}
+    same = json.loads(json.dumps({"seats": {"b": RIGHT, "a": LEFT}, "height": 360, "width": 640}, indent=2))
+    assert bench.setup_now(one)["seats"] == bench.setup_now(same)["seats"] != bench.setup_now(None)["seats"]
 
 
 def test_ctrl_c_during_the_download_is_calm(monkeypatch, tmp_path, capsys):

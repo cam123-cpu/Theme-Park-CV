@@ -181,7 +181,7 @@ export class MockBackend implements Api {
       model_version: "",
       pose_available: false,
       error: "Mock mode — no backend",
-      setup_instructions: "Start the backend, then run: python scripts/download_models.py",
+      setup_instructions: "Start the backend, then run from the repo root: .venv/bin/python scripts/download_models.py",
       samples: [],
     };
   }
