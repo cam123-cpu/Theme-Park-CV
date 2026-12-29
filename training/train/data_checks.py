@@ -155,6 +155,13 @@ def labels_of(samples: list) -> dict[str, list]:
     return {s.sha256.lower(): [s.rid, s.y] for s in samples}
 
 
+def test_identity(samples: list) -> str:
+    """The same for the same test pictures with the same labels, whatever else changed in the lists. Who labelled a picture and
+    its group count too: the report says how many a person labelled and how many groups there are."""
+    rows = sorted([s.sha256.lower(), s.y, str(s.label_source), str(s.group)] for s in samples)
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
+
+
 def shown(ids: list) -> str:
     """The first ids, for the terminal and the table. They are free text from another person: a line break or an
     escape code in one must not forge or hide a line."""
@@ -166,6 +173,26 @@ def require_unseen(task: str, test: list, used: dict, split: str = "test") -> No
     if bad := [s.rid for s in test if s.sha256.lower() in sha or s.group in groups or s.parent in parents]:
         raise SystemExit(f"{task}: {len(bad)} {split} pictures, or others of their filming day or photo, were train"
                          f"{' or val' if split == 'test' else ''} pictures when this model was made (e.g. {bad[0]!r}); its {split} score would not be honest")
+
+
+def require_same_pictures(task: str, real: dict, used: dict) -> None:
+    """Before a run goes on with training or scoring: the lists can be the same while a public picture went away or came
+    back. The model would then learn a picture that the run does not count as seen, or be chosen and scored on different val pictures."""
+    if (now := used_pictures(real)) != used:
+        new, old = set(now["sha256"]), set(used["sha256"])
+        raise SystemExit(f"cannot go on with this run: the {task} train and val pictures on this disk are not the ones it started with "
+                         f"({len(old - new)} are gone, {len(new - old)} came back). Start a new run")
+
+
+def many_left_out(files: dict, share: float) -> str:
+    """'; WARNING...' when more than this share of the listed pictures of any split was left out."""
+    return "; WARNING: that is many, were they downloaded at all?" if any(
+        f.get("public_missing", 0) > share * f["listed"] for f in files.values()) else ""
+
+
+def pixels_sha256(img) -> str:
+    """The same for a picture and for a copy of it that was saved again without loss."""
+    return hashlib.sha256(repr(img.shape).encode() + img.tobytes()).hexdigest()
 
 
 def require_same_val(task: str, val: list, used: dict) -> None:
