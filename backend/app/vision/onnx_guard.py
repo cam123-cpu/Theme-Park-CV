@@ -29,7 +29,8 @@ class OnnxRejected(ValueError):
 
 
 # Field numbers from onnx.proto (IR v3+).
-_MODEL_GRAPH, _MODEL_TRAINING_INFO, _MODEL_FUNCTIONS = 7, 20, 25
+_MODEL_GRAPH, _MODEL_METADATA, _MODEL_TRAINING_INFO, _MODEL_FUNCTIONS = 7, 14, 20, 25
+_ENTRY_KEY, _ENTRY_VALUE = 1, 2
 _TRAINING_INIT, _TRAINING_ALGORITHM = 1, 2
 _GRAPH_NODE, _GRAPH_INITIALIZER, _GRAPH_SPARSE_INIT = 1, 5, 15
 _NODE_OP_TYPE, _NODE_ATTRIBUTE, _NODE_DOMAIN = 4, 5, 7
@@ -215,6 +216,41 @@ def check_classifier_ops(data: bytes) -> None:
                     _check_pads(nv)
             if not ops or not _CLASSIFIER_OPS.issuperset(ops):
                 raise OnnxRejected(f"classifier model uses an operator that is not allowed: {ops[:3]!r:.80}")
+
+
+#: Where export_onnx (training/train/common.py) writes the names of a model's scores, in order: "UNBUCKLED,BUCKLED,NOT_VISIBLE".
+CLASS_NAMES_KEY = "ctd_class_names"
+ORDER_CONFIRMED = "confirmed"
+ORDER_NOT_CONFIRMED = "class order not confirmed"  # the file does not say it, like every model from before 2026-12-29
+
+
+def class_order(data: bytes, *accepted: tuple[str, ...]) -> str:
+    """ORDER_CONFIRMED when the file names its scores in one of the ``accepted`` orders, ORDER_NOT_CONFIRMED when it names
+    none, OnnxRejected when it says anything else: every score would then be read as another class.
+
+    Whoever made the file wrote this text. So it is only compared, byte for byte, and never shown or logged, except when it
+    consists of nothing but our own names. Read from the bytes and not from onnxruntime, whose map hides a key that is there twice."""
+    found = []
+    for f, wt, entry in _fields(memoryview(data)):
+        if f != _MODEL_METADATA or wt != 2:
+            continue
+        parts = [(ef, ev) for ef, ewt, ev in _fields(entry) if ewt == 2 and ef in (_ENTRY_KEY, _ENTRY_VALUE)]
+        if any(ef == _ENTRY_KEY and ev == CLASS_NAMES_KEY.encode() for ef, ev in parts):
+            if sorted(ef for ef, _ in parts) != [_ENTRY_KEY, _ENTRY_VALUE]:
+                raise OnnxRejected("the class names in the model file are damaged")
+            found += [ev for ef, ev in parts if ef == _ENTRY_VALUE]
+    if not found:
+        return ORDER_NOT_CONFIRMED
+    if len(found) > 1:
+        raise OnnxRejected("the model file names its classes more than once")
+    if any(found[0] == ",".join(names).encode() for names in accepted):
+        return ORDER_CONFIRMED
+    reads = ", ".join(accepted[0])
+    if len(found[0]) <= max(len(",".join(names)) for names in accepted):
+        said = bytes(found[0]).decode("ascii", "replace").split(",")
+        if any(sorted(said) == sorted(names) for names in accepted):  # our own names, so safe to show
+            raise OnnxRejected(f"the model gives its scores in another class order ({', '.join(said)}) than the app reads ({reads})")
+    raise OnnxRejected(f"the model names other classes than the app reads ({reads})")
 
 
 def load_checked_onnx(path: str | Path) -> bytes:

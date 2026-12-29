@@ -9,7 +9,8 @@ Expected ONNX IO:
   input  float32 [1, 3, 128, 128], RGB, ImageNet mean/std, wrist crop resized with cv2.INTER_AREA
          (``preprocess_phone_crop``; the trainer imports this function)
   output float32 [1, 2] logits or probabilities, class order (no_phone, phone)
-Validated at load with a dummy inference (exactly 2 finite values) else unavailable.
+Validated at load with a dummy inference (exactly 2 finite values) else unavailable. A file that names its classes in
+another order (``onnx_guard.class_order``) is unavailable too; one without names is used, and ``class_order`` says so.
 
 A crop the model cannot judge (not an HxWx3 uint8 image, an inference error, or anything other than 2
 finite scores) is **unknown, not "no phone"**: ``phone_probability`` returns NaN, which no comparison
@@ -35,7 +36,7 @@ import cv2
 import numpy as np
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import check_classifier_ops, load_checked_onnx
+from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import models_dir
 from .restraint import (
     GATE_MIN_HUMAN_TEST,
@@ -124,6 +125,8 @@ class OnnxPhoneClassifier:
         out = np.asarray(self._session.run(None, {self._input: preprocess_phone_crop(np.full((64, 64, 3), 128, np.uint8))})[0])
         if out.size != len(PHONE_CLASSES) or not np.all(np.isfinite(out)):
             raise ValueError(f"phone model output has shape {tuple(out.shape)}; expected 2 finite scores (no_phone, phone)")
+        self.class_order = class_order(model_bytes, PHONE_CLASSES)  # raises when it is another one
+        log.info("phone classifier: class order: %s", self.class_order)
         # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
         self.sha256 = hashlib.sha256(model_bytes).hexdigest()
         self.gate = phone_gate(

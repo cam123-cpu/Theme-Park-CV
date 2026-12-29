@@ -22,6 +22,8 @@ The app verifies size + SHA-256 against the pinned table in `backend/app/vision/
 using a people detector or pose file; an unverified one is treated as missing (the next verified model is tried).
 A lap-bar, belt or phone model that is not in that table is still used, but it can only make a seat stricter: it can raise an open
 bar, an open belt or a phone, and never says closed or buckled.
+Our trainers write the names of the scores, in order, into such a model file. The app does not load a file that gives another order, and
+reports "class order not confirmed" in the seat's details for one without names (every model made before 2026-12-29). That one is used as before.
 `CTD_ALLOW_UNVERIFIED_MODELS=1` also allows an unverified people detector or pose file, and the model is then reported with version `unverified`.
 `download_models.py --allow-unpinned` keeps a file whose hash does not match, but the app still refuses it
 without that variable.

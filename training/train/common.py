@@ -38,7 +38,7 @@ import torchvision  # noqa: E402
 from degrade import degrade  # noqa: E402  (training/train/degrade.py, numpy / OpenCV only)
 
 from app.vision.belt import preprocess_belt_crop  # noqa: E402
-from app.vision.onnx_guard import check_classifier_ops, load_checked_onnx  # noqa: E402
+from app.vision.onnx_guard import CLASS_NAMES_KEY, check_classifier_ops, load_checked_onnx  # noqa: E402
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
 from train.safe_io import (  # noqa: E402, F401
@@ -548,6 +548,11 @@ class Calibrated(nn.Module):
 
 
 def export_onnx(net: nn.Module, temperature: float, path: Path, size: int = 128) -> None:
+    """Writes the model with the names of its scores, in order, inside the file: the app refuses a file whose order is not
+    its own (onnx_guard.class_order). The file name says which of our three models it is."""
+    classes = next((t.classes for t in TASKS.values() if t.onnx == path.name), None)
+    if classes is None:
+        raise ValueError(f"{path.name} is not the file name of one of our models: its class names are not known")
     path.parent.mkdir(parents=True, exist_ok=True)
     m = Calibrated(net, temperature).eval()
     tmp = path.with_suffix(".tmp.onnx")
@@ -556,10 +561,13 @@ def export_onnx(net: nn.Module, temperature: float, path: Path, size: int = 128)
     import onnx
 
     model = onnx.load(str(tmp))
+    tmp.unlink(missing_ok=True)
     onnx.checker.check_model(model)
+    if (k := model.graph.output[0].type.tensor_type.shape.dim[1].dim_value) != len(classes):
+        raise ValueError(f"the model has {k} scores, but {path.name} needs {len(classes)}")
+    onnx.helper.set_model_props(model, {CLASS_NAMES_KEY: ",".join(classes)})
     # all weights embedded (onnx_guard refuses external data); strip doc noise for stable bytes
     onnx.save_model(model, str(path), save_as_external_data=False)
-    tmp.unlink(missing_ok=True)
 
 
 def sha256_file(p: Path) -> str:

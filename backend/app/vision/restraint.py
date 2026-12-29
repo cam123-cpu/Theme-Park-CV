@@ -18,7 +18,9 @@ Expected ONNX IO for ``models/restraint_classifier.onnx``:
                         visible engaged indicator, UNKNOWN = restraint not visible / not judgeable.
 The output shape is validated at load time with a dummy inference: anything other than exactly 4 or
 5 values per crop makes the model unavailable (placeholder, always UNKNOWN), so a wrong model can
-never be silently mapped onto the class order. At run time a crop whose output is not exactly that many
+never be silently mapped onto the class order. The file can also name its classes in order (``onnx_guard.class_order``,
+written by our exporter): another order makes the model unavailable too, and without names it is used as before and
+``detail()["restraint_class_order"]`` says "class order not confirmed". At run time a crop whose output is not exactly that many
 finite values, an unusable crop (not an HxWx3 uint8 image) or any inference error gives (UNKNOWN, 0.0),
 never an exception; the reason is logged and shown as ``detail()["restraint_read_error"]``.
 
@@ -67,7 +69,7 @@ import numpy as np
 from app.domain.models import RestraintState
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import check_classifier_ops, load_checked_onnx
+from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import REPO_ROOT, models_dir
 
 log = logging.getLogger(__name__)
@@ -87,6 +89,9 @@ RESTRAINT_CLASSES_V2: tuple[RestraintState, ...] = (  # 5-score contract (CLOSED
     RestraintState.UNKNOWN,
 )
 CLASS_CONTRACTS: dict[int, tuple[RestraintState, ...]] = {4: RESTRAINT_CLASSES, 5: RESTRAINT_CLASSES_V2}
+#: The names a model file may give its scores. The trainer calls the last one NOT_VISIBLE (training/train/tasks.py).
+CLASS_NAMES: dict[int, tuple[tuple[str, ...], ...]] = {
+    k: (tuple(c.value for c in cs), (*(c.value for c in cs[:-1]), "NOT_VISIBLE")) for k, cs in CLASS_CONTRACTS.items()}
 HAZARD_STATES = frozenset({RestraintState.OPEN, RestraintState.PARTIAL})
 SECURE_STATES = frozenset({RestraintState.CLOSED, RestraintState.LOCKED})
 CROP_SIZE = 128
@@ -288,6 +293,8 @@ class OnnxRestraintClassifier:
         self.hazard_min = hazard_min
         self.name = f"onnx:{self.model_path.name}"
         self.classes = self._validate_output()
+        self.class_order = class_order(model_bytes, *CLASS_NAMES[len(self.classes)])  # raises when it is another one
+        log.info("restraint classifier: class order: %s", self.class_order)
         # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
         self.sha256 = hashlib.sha256(model_bytes).hexdigest()
         g = restraint_gate(
@@ -343,6 +350,7 @@ class OnnxRestraintClassifier:
     def detail(self) -> dict:
         d = {
             "restraint_model": self.name,
+            "restraint_class_order": self.class_order,
             "restraint_min_conf": self.min_confidence,
             "restraint_gate": "passed" if self.gate.passed else "not passed",
             "restraint_gate_reason": self.gate.reason,

@@ -25,6 +25,9 @@ from test_models_training_data_safety import (  # noqa: F401 (common is a fixtur
 
 from app.domain.models import BeltState
 from app.vision import belt as B
+from app.vision import phone_classifier as P
+from app.vision import restraint as R
+from app.vision.model_table import ModelSpec, sha256_of, verify
 from app.vision.overlay import seat_readings
 from app.vision.phone_classifier import preprocess_phone_crop
 from app.vision.restraint import RESTRAINT_CLASSES_V2
@@ -414,9 +417,61 @@ def test_fake_pictures_in_belt_model_out_and_the_app_reports_scores(ev, monkeypa
     d = c.detail()
     assert set(d["belt_probs"]) == {"UNBUCKLED", "BUCKLED", "NOT_VISIBLE"} and abs(sum(d["belt_probs"].values()) - 1) < 0.01
     assert d["belt_gate"] == "not passed" and state != BeltState.BUCKLED
+    assert d["belt_class_order"] == "confirmed"  # export_onnx wrote the names into the file
     shown = seat_readings(d)  # what the bench screen receives
     assert shown.belt_probs == d["belt_probs"] and shown.belt_gate == "not passed"
     _gate_of_a_trained_model(ev, monkeypatch, ev.m.main, "belt", recs, tmp_path / "data" / "runs" / "fake" / B.BELT_MODEL_FILE)
+
+
+def test_exported_models_carry_the_order_they_were_trained_in(tmp_path, monkeypatch):
+    """export_onnx itself, with untrained weights: our order is confirmed by the app and by the hash the gate is tied to,
+    another order in the class table is refused, and a model with another number of scores is not written."""
+    py = _torch_python()
+    if py is None:
+        pytest.skip("no Python with torch here")
+    run = (
+        "import sys; from pathlib import Path; from dataclasses import replace; sys.path[:0] = [sys.argv[1]]; t = Path(sys.argv[2])\n"
+        "import numpy as np, torch, common as C\n"
+        "for order in ('ours', 'other'):\n"
+        "    for task, s in list(C.TASKS.items()):\n"
+        "        if order == 'other':\n"
+        "            C.TASKS[task] = replace(s, classes=(s.classes[1], s.classes[0], *s.classes[2:]))\n"
+        "        net, out = C.make_model(len(s.classes), pretrained=False).eval(), t / order / s.onnx\n"
+        "        C.export_onnx(net, 1.0, out)\n"
+        "        x = np.random.default_rng(0).normal(size=(1, 3, 128, 128)).astype(np.float32)\n"  # the parity check of the trainers
+        "        m = C.load_onnx(out)\n"
+        "        with torch.no_grad():\n"
+        "            gap = C.prob_gap(C.Calibrated(net, 1.0)(torch.from_numpy(x)).numpy(), m.session.run(None, {m.input: x})[0])\n"
+        "        assert gap < 1e-4 and m.sha256 == C.sha256_file(out)\n"
+        "for k, name in ((4, 'belt_classifier.onnx'), (3, 'x.onnx')):\n"
+        "    try:\n"
+        "        C.export_onnx(C.make_model(k, pretrained=False), 1.0, t / 'bad' / name)\n"
+        "    except ValueError as e:\n"
+        "        print('refused', e)\n"
+    )
+    r = subprocess.run([py, "-c", run, str(TRAINING / "train"), str(tmp_path)], capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "CTD_TORCH_THREADS": "2"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert r.stdout.count("refused") == 2 and not list((tmp_path / "bad").glob("*"))
+    ours, other = tmp_path / "ours", tmp_path / "other"
+    assert B.create_belt_classifier(ours).detail()["belt_class_order"] == "confirmed"
+    assert R.create_restraint_classifier(ours).detail()["restraint_class_order"] == "confirmed"
+    assert P.OnnxPhoneClassifier(ours / P.PHONE_MODEL_FILE).class_order == "confirmed"
+    assert "another class order" in B.create_belt_classifier(other).detail()["belt_model_error"]
+    assert "another class order" in R.create_restraint_classifier(other).detail()["restraint_model_error"]
+    assert P.get_phone_classifier(other) is None
+    # the pinned hash covers the names too: a file whose names were changed is another file
+    m = ours / B.BELT_MODEL_FILE
+    spec = ModelSpec(m.name, "", m.stat().st_size, sha256_of(m), "test", False, "test", "local")
+    monkeypatch.setattr(B, "LOCAL_BY_FILENAME", {m.name: spec})
+    (tmp_path / "gate.json").write_text(json.dumps({"models": {m.name: {
+        "model_sha256": spec.sha256, "seen_sha256": "5" * 64, "threshold": 0.95, "n_human_test": 600, "n_human_unbuckled": 400,
+        "false_buckled_human": 0}}}))
+    assert verify(m, spec) is None and B.OnnxBeltClassifier(m, gate_path=tmp_path / "gate.json").gate.passed
+    data = m.read_bytes()
+    assert data.count(b"UNBUCKLED,BUCKLED") == 1
+    m.write_bytes(data.replace(b"UNBUCKLED,BUCKLED", b"BUCKLED,UNBUCKLED"))
+    assert "sha256" in verify(m, spec) and not B.create_belt_classifier(ours).trained
 
 
 def test_phone_model_is_trained_and_then_gated_on_a_new_day_only(ev, monkeypatch, tmp_path):
