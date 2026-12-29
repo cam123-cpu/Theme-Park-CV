@@ -44,6 +44,11 @@ NO_WARRANT = 0.95  # threshold when no human-labelled UNBUCKLED val crop support
 _MODE = re.compile(r"[a-z_]{1,32}")
 
 
+def absent(files: dict) -> int:
+    """Pictures that are not on this disk, with the public ones that may be left out."""
+    return files["missing"] + files.get("public_missing", 0)
+
+
 def called_buckled(p: np.ndarray, thr: float) -> np.ndarray:
     """What the app would report as BUCKLED at this threshold if the model were gated (``belt.decide`` itself)."""
     gate = B.GateDecision(True, thr, "evaluation")
@@ -187,7 +192,7 @@ def main() -> None:
         if bad := [s.rid for s in real["test"] if not B._usable_crop(C.read_image(s))]:
             raise SystemExit(f"--write-gate refused: the app would not even look at crop {bad[0]!r} (too small)")
     yv, pv, sv, gv = arrays(net, real["val"])
-    thr, why, works = choose_threshold(yv, pv, sv, stats["val"]["missing"])
+    thr, why, works = choose_threshold(yv, pv, sv, absent(stats["val"]))
     labels_sha = leaked = None
     if a.synth:
         folder = C.REPO / a.synth
@@ -216,8 +221,8 @@ def main() -> None:
     lines = [] if a.synth else [f"FALSE BUCKLED, {where}, human labels: {text(human.get('false_buckled', empty))}"]
     lines.append(f"FALSE BUCKLED, {where}{'' if a.synth else ', all labels'}: {text(overall.get('false_buckled', empty))}")
     files = None if a.synth else stats[a.split]
-    if files and files["missing"]:
-        lines = [f"{x}; INCOMPLETE: {files['missing']} of {files['listed']} listed pictures missing" for x in lines]
+    if files and absent(files):
+        lines = [f"{x}; INCOMPLETE: {absent(files)} of {files['listed']} listed pictures missing" for x in lines]
     if a.synth and leaked is None:
         lines.append("no record of everything this model was trained on: unknown whether it was trained on these crops")
     if a.synth:

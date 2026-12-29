@@ -31,7 +31,8 @@ def summary(samples: list, classes: tuple[str, ...]) -> dict:
 
 
 def test_files(C, task: str, raw: bytes) -> dict:
-    """{listed, found, missing} of the test split, from the file names alone: no test picture is opened."""
+    """{listed, found, missing} of the test split, from the file names alone: no test picture is opened. A public picture
+    that may be left out is counted apart, as in ``load_real``."""
     skipped: dict = {s: {} for s in (*C.SPLITS, "no split")}
     n = {"listed": 0, "found": 0, "missing": 0}
     for r in C._checked_records(task, raw, C.TASKS[task].label_map, skipped):
@@ -41,7 +42,10 @@ def test_files(C, task: str, raw: bytes) -> dict:
                 there = C.safe_data_path(r["path"], [C.DATA_TRAIN], base=C.REPO).is_file()
             except C.UnsafeData as e:
                 raise SystemExit(f"{task} manifest, record {r['id']!r}: {e}; refusing to use this data") from e
-            n["found" if there else "missing"] += 1
+            if there:
+                n["found"] += 1
+            else:
+                C.count_absent(r, n)
     return n
 
 
@@ -170,7 +174,7 @@ def require_same_val(task: str, val: list, used: dict) -> None:
     new, old = labels_of(val), used["val"]
     if bad := [v[0] for s, v in (old | new).items() if s not in old or s not in new or old[s][1] != new[s][1]]:
         raise SystemExit(f"{task}: the val pictures are not the ones this run started with ({len(bad)} differ, e.g. "
-                         f"{shown(bad[:1])}), so its limit would be chosen on other pictures; start a new run")
+                         f"{shown(bad[:1])}; one that is not on this disk now, or was not then, differs too), so its limit would be chosen on other pictures; start a new run")
 
 
 def changed_since(earlier: list[dict], now: list) -> list[str]:

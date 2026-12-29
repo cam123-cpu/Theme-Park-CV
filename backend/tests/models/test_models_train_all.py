@@ -126,7 +126,8 @@ class Fakes:
             labels = _sha((C.REPO / opt["--synth"] / "labels.jsonl").read_bytes())
         else:
             recs = [json.loads(x) for x in m.read_text().splitlines()]
-            y = [self.ta.TASKS[task].label_map[r["label"]] for r in recs if r["split"] == split]
+            y = [self.ta.TASKS[task].label_map[r["label"]] for r in recs
+                 if r["split"] == split and (C.REPO / r["path"]).is_file()]
             n = [y.count(i) for i in range(k)]
         cm = [[0] * k for _ in range(k)]
         for i in range(k):
