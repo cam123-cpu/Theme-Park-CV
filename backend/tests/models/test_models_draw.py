@@ -76,6 +76,10 @@ def change(folder: Path, how: str) -> str:
         (folder / "labels.jsonl").unlink()
     elif how == "short":
         (folder / "labels.jsonl").write_text((folder / "labels.jsonl").read_text().splitlines()[0] + "\n")
+    elif how.startswith("row "):  # valid JSON, but not a record
+        rows = (folder / "labels.jsonl").read_text().splitlines()
+        (folder / "labels.jsonl").write_text("\n".join([how[4:], *rows[1:]]) + "\n")
+        return "its labels.jsonl cannot be used"
     elif how == "gone":
         next(folder.glob("*.jpg")).unlink()
     (folder / "meta.json").write_text("" if how == "no meta" else json.dumps(meta))
@@ -84,7 +88,8 @@ def change(folder: Path, how: str) -> str:
             "gone": "1 of its pictures are gone", "no meta": "no readable meta.json"}[how]
 
 
-@pytest.mark.parametrize("how", ["conditions", "old generator", "n", "seed", "marker", "no labels", "short", "gone", "no meta"])
+@pytest.mark.parametrize("how", ["conditions", "old generator", "n", "seed", "marker", "no labels", "short", "gone", "no meta",
+                                 "row [1]", "row 5", "row null"])
 def test_a_set_that_is_not_the_one_asked_for_is_named_and_never_touched(ta, drawing, here, how):  # noqa: F811
     ta.main(["--draw", "--tasks", "restraint"])
     why = change(drawing / "restraint" / "n1", how)
