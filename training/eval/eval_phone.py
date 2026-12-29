@@ -23,6 +23,7 @@ import common as C  # noqa: E402
 from eval_restraint import (  # noqa: E402
     REPORTS,
     SOURCES,
+    absent,
     evidence,
     keep_earlier_report,
     report_run_name,
@@ -82,6 +83,8 @@ def main() -> None:
             works = True
             thr, why = float(t), "smallest threshold >= 0.5 with >= 95 % phone precision on real val"
             break
+    if n := absent(stats["val"]):  # no floor here: a higher limit would only miss more phones
+        why += f" ({n} val pictures are missing)"
     test = real[a.split]
     y, p1 = (yv, pv) if a.split == "val" else (np.array([s.y for s in test], int), onnx_p(net, test))
     srcs = np.array([s.label_source for s in test])

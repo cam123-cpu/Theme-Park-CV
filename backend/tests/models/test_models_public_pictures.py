@@ -16,6 +16,7 @@ from test_models_training_data_safety import (  # noqa: F401 (fixtures)
     DARK_OPEN_BRIGHT_LOCKED,
     _crops,
     _model,
+    _png,
     _rec,
     _run,
     common,
@@ -169,3 +170,118 @@ def test_the_mistakes_tool_counts_them_too(common, repo, monkeypatch):  # noqa: 
     lines, d = mf.left_out("phone", "val", stats, real, {r["id"]: r for r in recs})
     assert (d["listed"], d["missing"], d["missing_by_label"]) == (10, 1, {lost["label"]: 1})
     assert any("1 of 10 listed pictures are missing" in x for x in lines)
+
+
+# ------------------------------------------------------------------ a public picture that goes or comes back in between
+
+
+@pytest.mark.parametrize("split", ["train", "val"])
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_a_run_never_goes_on_with_other_pictures(ta, repo, fakes, monkeypatch, split, comes_back):  # noqa: F811
+    """It would learn a picture that the run does not count as seen (the final test could then score it), or be scored on
+    other val pictures than those it was chosen on. The lists are the same, so only the pictures show it."""
+    monkeypatch.setattr(ta.D, "MIN_VAL", 9)
+    recs = write_manifest(repo, "phone", train=22)
+    r = next(r for r in recs if r["split"] == split)
+    r.update(PUBLIC)
+    put(repo, "phone", recs)
+    f = repo / r["path"]
+    data = f.read_bytes()
+    if comes_back:
+        f.unlink()
+    fakes.break_at = "train_phone" if comes_back else "eval_phone"
+    with pytest.raises(SystemExit, match="FAILED"):
+        ta.main(["--tasks", "phone"])
+    fakes.break_at = None
+    fakes.calls.clear()
+    if comes_back:
+        f.write_bytes(data)
+    else:
+        f.unlink()
+    with pytest.raises(SystemExit, match="phone train and val pictures on this disk are not the ones it started with.*Start a new run"):
+        ta.main(["--resume", run_name(repo)])
+    assert not fakes.calls
+    if comes_back:
+        f.unlink()
+    else:
+        f.write_bytes(data)
+    ta.main(["--resume", run_name(repo)])  # as it was: the run goes on
+    assert fakes.calls
+
+
+def test_the_end_of_the_check_and_the_table_say_how_many_are_left_out(ta, repo, fakes, capsys):  # noqa: F811
+    recs = write_manifest(repo, "phone", train=40)
+    for _ in range(20):
+        lose(repo, recs, "train", **PUBLIC)
+    for _ in range(20):
+        lose(repo, list(reversed(recs)), "train", **PUBLIC)
+    put(repo, "phone", recs)
+    ta.main(["--check-only", "--tasks", "phone"])
+    end = capsys.readouterr().out.rstrip().splitlines()[-3:]
+    assert end[0] == ("phone: 40 of 96 listed pictures are LEFT OUT, public ones that are not on this disk; WARNING: that is many, "
+                      "were they downloaded at all?")
+    assert end[2] == "check passed: 0 missing. Ready to train: phone"
+    ta.main(["--tasks", "phone"])
+    out = capsys.readouterr().out
+    assert "* phone: this model was made without 40 of the 90 listed train and val pictures" in out[out.index("RESULTS ON"):]
+
+
+def test_a_left_out_val_picture_never_lowers_the_lap_bar_limit(ev, monkeypatch):  # noqa: F811
+    m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
+    recs = _crops(ev, (200, 10, "OPEN"), (6, 10, "OPEN", "val"), (3, 10, "OPEN", "train"))
+    e = _run(ev, monkeypatch, m)
+    assert e["threshold"] == 0.9 and e["threshold_rule"].startswith("smallest threshold >= 0.90")
+    lose(ev.dir, recs, "val", **PUBLIC)
+    put(ev.dir, "restraint", recs)
+    ev.gate.unlink()
+    (ev.restraint.REPORTS / "restraint_t.json").unlink()
+    e = _run(ev, monkeypatch, m)
+    assert e["threshold"] == 0.95 and "1 val pictures are missing" in e["threshold_rule"]
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone"])
+def test_the_gate_still_finds_a_copy_of_a_train_picture_that_is_gone(ev, monkeypatch, script):  # noqa: F811
+    label = {"restraint": "OPEN", "phone": "no_phone"}[script]
+    m = _model(ev.dir / "m.onnx", *(DARK_OPEN_BRIGHT_LOCKED if script == "restraint" else ([-1, 1], [0, 0])))
+    recs = _crops(ev, (200, 10, label), (3, 10, label, "train"), task=script)
+    data = {r["path"]: (ev.dir / r["path"]).read_bytes() for r in recs}
+    write_history(ev, m, script)
+    r = lose(ev.dir, recs, "train", **PUBLIC)
+    recs.append(_rec(ev.dir, "copy.png", "test", data=data[r["path"]] + b"saved again", label=label))
+    put(ev.dir, script, recs)
+    with pytest.raises(SystemExit, match="'copy.png' is the same picture as one this model was made with"):
+        _run(ev, monkeypatch, m, script=script, history=False)
+    put(ev.dir, script, recs[:-1])
+    s = json.loads((ev.dir / "seen.json").read_text())
+    for old in ({k: v for k, v in s.items() if k != "pixels"}, {**s, "pixels": None}):  # a list that cannot tell
+        (ev.dir / "seen.json").write_text(json.dumps(old))
+        with pytest.raises(SystemExit, match="1 public train pictures are gone.*Train it again"):
+            _run(ev, monkeypatch, m, script=script, history=False)
+    assert not ev.gate.exists()
+    (ev.dir / "seen.json").write_text(json.dumps(s))
+    assert _run(ev, monkeypatch, m, script=script, history=False)["n_human_test"] == 200
+
+
+def test_the_list_of_decoded_pictures_goes_on_to_the_next_model(common, tmp_path, capsys):  # noqa: F811
+    from train import run_record as R
+
+    def run(name, sample, init=None):
+        out = tmp_path / "runs" / name
+        out.mkdir(parents=True)
+        (out / "best.pt").write_bytes(name.encode())
+        (out / "m.onnx").write_bytes(name.encode() + b"onnx")
+        R.write_seen(out, {"train": [sample], "val": []}, out / "m.onnx", tmp_path / "runs", init)
+        return json.loads((out / R.SEEN).read_text())["pixels"]
+
+    pics = []
+    for i in range(3):
+        f = tmp_path / f"{i}.png"
+        f.write_bytes(_png(10, i))
+        pics.append(common.Sample(str(f), 0, "real", "human", f"g{i}", f"r{i}", sha256=common.sha256_file(f)))
+    first = run("first", pics[0])
+    second = run("second", pics[1], tmp_path / "runs/first/best.pt")
+    assert len(first["train"]) == 1 and len(second["train"]) == 2 and set(first["train"]) < set(second["train"])
+    assert "WARNING" not in capsys.readouterr().out
+    (tmp_path / "2.png").unlink()
+    assert run("third", pics[2]) is None and "WARNING" in capsys.readouterr().out
+    assert run("fourth", pics[1], tmp_path / "runs/third/best.pt") is None  # "cannot tell" is passed on
