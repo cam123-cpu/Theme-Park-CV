@@ -69,6 +69,8 @@ place, `GATE_MIN_HUMAN_PARTIAL` and `GATE_MIN_HUMAN_COVERED` in `backend/app/vis
 mistakes in 100 still allow a true rate of 2.95 % (one-sided 95 % limit) if the pictures were independent. Pictures of one clip
 are nearly copies, so the real limit is higher, and one filming day says nothing about another day. The check finds a model that is blind to such bars; it
 does not prove 0.5 %. When the app refuses for one of these, `restraint_gate_reason` says which.
+The app also checks again that at least one closed bar was recognised, and that the open, halfway, covered and closed bars add up to the
+number of human test pictures.
 
 `detail.restraint_probs` shows the raw probabilities. `detail.restraint_gate` / `restraint_gate_reason` show
 why the model is ungated. A rebuilt file has a different SHA-256, so it is not the pinned file and stays

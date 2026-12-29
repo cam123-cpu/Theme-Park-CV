@@ -23,7 +23,8 @@ SHA = hashlib.sha256(MODEL).hexdigest()
 COMMON = {"model_sha256": SHA, "seen_sha256": "5" * 64, "refused_because": [], "passed": True, "criteria": "text",
           "evaluated": "2027-01-10T10:00:00", "n_human_test": 600}
 MODELS = {
-    R.RESTRAINT_MODEL_FILE: (R, R.restraint_gate, {**COMMON, "threshold": 0.95, "n_human_unsafe": 400, "false_secure_human": 0,
+    R.RESTRAINT_MODEL_FILE: (R, R.restraint_gate, {**COMMON, "threshold": 0.95, "n_human_test": 700, "n_human_unsafe": 400, "false_secure_human": 0,
+                                                       "n_human_closed": 100, "recognised_human_closed": 90,
                                                        "n_human_open": 200, "false_secure_human_open": 0, "n_human_partial": 200,
                                                        "false_secure_human_partial": 0, "n_human_not_visible": 200,
                                                        "not_visible_called_secure_human": 0}),
