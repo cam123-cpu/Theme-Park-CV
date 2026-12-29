@@ -388,7 +388,7 @@ def left_out(task: str, split: str, stats: dict, real: list, rows: dict) -> tupl
         lines.append("  left out: " + ", ".join(f"{k} {v}" for k, v in out.items()))
     if loose := skipped.get("no split", {}):
         lines.append("  left out, in no split: " + ", ".join(f"{k} {v}" for k, v in loose.items()))
-    if n := stats[split]["missing"]:
+    if n := stats[split]["missing"] + stats[split].get("public_missing", 0):
         lines.append(f"  WARNING: {n} of {stats[split]['listed']} listed pictures are missing on this computer ({by_label(task, missing)}); "
                      "mistakes on them are not counted")
     return lines, {"listed": stats[split]["listed"], "missing": n, "left_out": out, "left_out_no_split": loose,
