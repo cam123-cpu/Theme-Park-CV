@@ -33,7 +33,7 @@ it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim 
 reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
 `per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
 The last line it prints is PASSED or NOT PASSED. It is NOT PASSED, and the entry gets no threshold (which the app also
-refuses), when no threshold worked on val or when the model recognised none of the human-labelled closed bars.
+refuses), when no threshold worked on val, when val has no OPEN or PARTIAL picture to try one on, or when the model recognised none of the human-labelled closed bars.
 The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
 that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
 
