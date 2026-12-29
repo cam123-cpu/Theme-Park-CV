@@ -70,7 +70,7 @@ def problem(C, task: str, spec: dict) -> str | None:
         return why
     try:
         gone = D.check_synth(C, task, spec["out"])["missing"]
-    except (SystemExit, ValueError, KeyError) as e:
+    except (SystemExit, ValueError, KeyError, TypeError) as e:  # TypeError: a line that is not a record, such as [1]
         return f"its labels.jsonl cannot be used ({e})"
     return f"{gone} of its pictures are gone" if gone else None
 
