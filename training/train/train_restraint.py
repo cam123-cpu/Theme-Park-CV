@@ -146,7 +146,6 @@ def main() -> None:
     synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
     syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=SYNTH_VAL_FRAC)
     drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)  # real pictures inside the drawn ones
-    run_record.warn_unknown(drawn["why"])
     stats: dict = {}
     real = C.load_real("restraint", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
@@ -177,9 +176,12 @@ def main() -> None:
     out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     model = C.make_model(k)
     init_sha = C.IMAGENET_SHA256
+    earlier = None
     if a.init is not None:
-        model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
-        init_sha = a.init_sha256 or C.sha256_file(a.init)
+        ck, init_sha = C.load_init_hashed(a.init, a.init_sha256)
+        model.load_state_dict(ck["state_dict"])
+        earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)
+    seen_note = run_record.warn_unknown(drawn, earlier)
     ds = RestraintDataset(train, "restraint", train=True, seed=a.seed, degrade_p=a.degrade_p)
     w = sampler_weights(train, real_frac, k)
     loss_fn = make_loss(a.loss, gamma=a.focal_gamma, unsafe_secure_penalty=a.unsafe_secure_penalty,
@@ -253,12 +255,12 @@ def main() -> None:
         "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs,
         "temperature": T, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
-        "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha,
+        "seen": seen_note, "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha,
         "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
                    "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs,
                    "augment": "augment_restraint (no crop)"},
     }
-    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, drawn)
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, drawn, earlier)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))

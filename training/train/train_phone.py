@@ -75,9 +75,12 @@ def main() -> None:
     out = C.new_run_dir(a.name)  # after the data checks, so a refused run does not use up the name
     model = C.make_model(k)
     init_sha = C.IMAGENET_SHA256
+    earlier = None
     if a.init is not None:
-        model.load_state_dict(C.load_init(a.init, a.init_sha256)["state_dict"])
-        init_sha = a.init_sha256 or C.sha256_file(a.init)
+        ck, init_sha = C.load_init_hashed(a.init, a.init_sha256)
+        model.load_state_dict(ck["state_dict"])
+        earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)
+    seen_note = run_record.warn_unknown(earlier)
     ds = C.CropDataset(train, "phone", train=True, seed=a.seed, lowres_p=a.lowres_p, degrade_p=a.degrade_p,
                        zoomout_p=a.zoomout_p, crop_min_area=a.crop_min_area)
     loss_fn = make_loss(a.loss, gamma=a.focal_gamma)
@@ -149,12 +152,12 @@ def main() -> None:
                    "zoomout_p": a.zoomout_p, "crop_min_area": a.crop_min_area,
                    "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None, "lpft_epochs": a.lpft_epochs, "seed": a.seed,
                    "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha},
-        "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T,
+        "seen": seen_note, "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T,
         "calibration": {"nll_raw": nll(y, softmax(logits)), "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0],
                         "ece_cal": ece(y, p)[0], "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k))},
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
     }
-    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, earlier=earlier)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_score", "temperature", "calibration")}))

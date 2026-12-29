@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from train import data_checks as D  # noqa: E402
 from train import results_table as T  # noqa: E402
+from train import run_record  # noqa: E402
 from train.run_files import git_commit, only_window, write_json  # noqa: E402
 from train.tasks import TASKS  # noqa: E402
 
@@ -501,6 +502,10 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
 
 def final_test(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool, notes: list[str]) -> None:
     reports, notes = {}, list(notes)
+    for t, i in todo.items():  # all tasks first: nothing is scored, and no use of the test is noted, for a model that could never pass
+        if not i["drawn_only"] and i["real"]["files"]["test"]["listed"]:
+            model = run.model(t, train_steps(recipe, t, False)[-1]["key"])
+            run_record.require_honest_test(t, model, D.file_sha256(model), i["real"]["samples"], run.C.RUNS, "--final-test")
     for t, i in infos.items():
         if t in todo and (i["drawn_only"] or not i["real"]["files"]["test"]["listed"]):
             infos = {**infos, t: {**i, "skip": "there are no real test pictures"}}

@@ -471,9 +471,13 @@ def test_list_of_seen_pictures_covers_the_earlier_model_and_only_the_exact_file(
 def test_every_trainer_writes_the_list():
     for task in ("belt", "restraint", "phone"):
         text = (Path(__file__).resolve().parents[3] / "training" / "train" / f"train_{task}.py").read_text(encoding="utf-8")
-        drawn = "" if task == "phone" else ", drawn"  # phones are never trained on drawn pictures
+        drawn = ", earlier=earlier" if task == "phone" else ", drawn, earlier"  # phones are never trained on drawn pictures
         assert text.count(f"run_record.write_seen(out, real, onnx_path, C.RUNS, a.init{drawn})") == 1
-        assert text.count("drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)") == bool(drawn)
+        assert text.count("drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)") == (task != "phone")
+        # the earlier model's list is looked up right after loading it, by the hash of the loaded bytes, before training
+        load, look, warn, train = (text.index(x) for x in ("ck, init_sha = C.load_init_hashed(a.init, a.init_sha256)",
+                                   "earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)", "run_record.warn_unknown(", "for ep in range(a.epochs)"))
+        assert load < look < warn < train and text.count('"seen": seen_note') == 1
 
 
 def test_model_with_the_wrong_number_of_scores_is_not_evaluated(ev, monkeypatch):
@@ -575,6 +579,7 @@ def test_checkpoint_is_read_once_hashed_and_never_fully_unpickled(common, tmp_pa
     inside.parent.mkdir(parents=True)
     inside.write_bytes(b"ckpt")
     assert common.load_init(inside) == want
+    assert common.load_init_hashed(inside) == common.load_init_hashed(p, _sha(b"ckpt").upper()) == (want, _sha(b"ckpt"))
 
 
 def test_no_training_script_calls_torch_load_directly():

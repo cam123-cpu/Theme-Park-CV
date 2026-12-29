@@ -1,4 +1,4 @@
-"""Task 15, point 1: the list of pictures a model has seen also names the real pictures inside its drawn sets. Pictures
+"""Task 15, points 1 and 2: the list of pictures a model has seen also names the real pictures inside its drawn sets. Pictures
 are made up; the generator, the trainer and the gate script are the real ones."""
 
 from __future__ import annotations
@@ -172,3 +172,46 @@ def test_a_day_behind_drawn_bars_that_is_moved_to_test_is_refused(tmp_path):
     model = (tmp_path / "data" / "runs" / "m" / "restraint_classifier.onnx").read_bytes()
     entry = json.loads((tmp_path / "gate.json").read_text())["models"]["restraint_classifier.onnx"]
     assert entry["model_sha256"] == _sha(model) and entry["n_human_test"] == 6 and len(entry["seen_sha256"]) == 64
+
+
+GO_ON = """
+import sys
+from pathlib import Path
+training, t = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(training / "train"), str(training)]
+import common as C, train_restraint
+C.REPO, C.DATA_TRAIN, C.MANIFESTS, C.RUNS = t, t / "data" / "train", t, t / "data" / "runs"
+make, export = C.make_model, C.export_onnx
+C.make_model = lambda k: make(k, pretrained=False)  # offline
+def train(*args):
+    sys.argv = ["x", "--real", "--epochs", "1", "--samples-per-epoch", "16", "--bs", "8", "--workers", "0", *args]
+    train_restraint.main()
+def moved(*a):  # somebody tidies up while the training runs
+    (C.RUNS / "old" / "best.pt").unlink()
+    export(*a)
+train("--name", "old")
+(C.RUNS / "old" / "seen.json").unlink()  # like every model from before the list
+C.export_onnx = moved
+train("--name", "new", "--init", str(C.RUNS / "old" / "best.pt"))
+"""
+
+
+def test_going_on_from_a_model_without_a_list_warns_before_training(tmp_path):
+    py = _torch_python()
+    if py is None:
+        pytest.skip("no Python with torch here")
+    (tmp_path / "data" / "train").mkdir(parents=True)
+    recs = [_rec(tmp_path, f"i{i}.png", "train" if i % 2 else "val", data=_png(20 + 5 * i, i), group_id=f"day{i % 2}",
+                 label=("OPEN", "CLOSED_UNVERIFIED")[i // 2 % 2]) for i in range(24)]
+    (tmp_path / "restraint_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    r = subprocess.run([py, "-c", GO_ON, str(TRAINING), str(tmp_path)], capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "CTD_TORCH_THREADS": "2"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert r.stdout.count("WARNING: this model can never pass") == 1
+    assert '"epoch": 0' in r.stdout.split("WARNING: this model can never pass")[1]  # said before the training, not after it
+    why = {"known": False, "why": ["it went on from a model without such a list"]}
+    runs = tmp_path / "data" / "runs"
+    assert json.loads((runs / "new" / "summary.json").read_text())["seen"] == why
+    assert json.loads((runs / "old" / "summary.json").read_text())["seen"] == {"known": True, "why": []}
+    seen = json.loads((runs / "new" / "seen.json").read_text())
+    assert {k: seen[k] for k in why} == why and len(seen["sha256"]) == 24

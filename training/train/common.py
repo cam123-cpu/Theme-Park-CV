@@ -345,20 +345,29 @@ def onnx_scores(model: OnnxModel | Path, samples: list[Sample], pre, k: int) -> 
 def load_ckpt(path: Path, sha256: str | None = None) -> dict:
     """A training checkpoint, read once: the bytes that are hashed are the bytes that are loaded, and only
     tensors and plain values are unpickled (never code)."""
+    return _load_ckpt(path, sha256)[0]
+
+
+def _load_ckpt(path: Path, sha256: str | None) -> tuple[dict, str]:
     data = Path(path).read_bytes()
     if sha256 is not None:
         try:
             check_sha256(data, sha256, Path(path).name)
         except UnsafeData as e:
             raise SystemExit(f"checkpoint refused: {e}") from e
-    return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True), hashlib.sha256(data).hexdigest()
 
 
 def load_init(path: Path, sha256: str | None = None) -> dict:
     """``load_ckpt`` for --init: a checkpoint from outside data/runs must come with its sha256."""
+    return load_init_hashed(path, sha256)[0]
+
+
+def load_init_hashed(path: Path, sha256: str | None = None) -> tuple[dict, str]:
+    """``load_init`` with the hash of the very bytes that were loaded: the file can be moved or replaced later."""
     if sha256 is None and not Path(path).resolve().is_relative_to(RUNS.resolve()):
         raise SystemExit(f"--init {path} is outside data/runs: give its hash with --init-sha256")
-    return load_ckpt(path, sha256)
+    return _load_ckpt(path, sha256)
 
 
 # --------------------------------------------------------------------------- augmentation
