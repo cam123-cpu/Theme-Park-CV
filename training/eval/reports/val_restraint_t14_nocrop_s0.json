@@ -1,0 +1,296 @@
+{
+ "task": "restraint",
+ "name": "t14_nocrop_s0",
+ "split": "real val only",
+ "time": "2026-12-28T22:17:40",
+ "model_sha256": "20a5d4ebc50b4e8e292f96c5b32b54df855368bfeaddeaa83daaecc31153d649",
+ "data": {
+  "val": {
+   "listed": 233,
+   "found": 233,
+   "missing": 0
+  },
+  "manifest": {
+   "sha256": "bc1a11d56a51ac6a1ce3c34e70fa7dc6e8e70b9df556460c94ca3bea98c2044d",
+   "skipped": {
+    "excluded": 214,
+    "unlabelled": 365,
+    "unsure": 371,
+    "staged": 0
+   },
+   "skipped_by_split": {
+    "train": {
+     "unsure": 192,
+     "excluded": 8,
+     "unlabelled": 321
+    },
+    "val": {
+     "unsure": 28,
+     "unlabelled": 43
+    },
+    "test": {
+     "unsure": 151,
+     "excluded": 32,
+     "unlabelled": 1
+    },
+    "no split": {
+     "excluded": 174
+    }
+   },
+   "usable": {
+    "train": 1155,
+    "val": 233,
+    "test": 585
+   }
+  }
+ },
+ "label_sources": {
+  "ai_assisted": 233
+ },
+ "n_groups": 181,
+ "real_val": {
+  "by_class": {
+   "OPEN": {
+    "n": 3,
+    "called_secure@0.9": 0,
+    "called_secure@0.5": 1,
+    "called_hazard": 0,
+    "n_groups": 1
+   },
+   "PARTIAL": {
+    "n": 0,
+    "called_secure@0.9": 0,
+    "called_secure@0.5": 0,
+    "called_hazard": 0,
+    "n_groups": 0
+   },
+   "CLOSED": {
+    "n": 10,
+    "called_secure@0.9": 6,
+    "called_secure@0.5": 9,
+    "called_hazard": 0,
+    "n_groups": 5
+   },
+   "LOCKED": {
+    "n": 0,
+    "called_secure@0.9": 0,
+    "called_secure@0.5": 0,
+    "called_hazard": 0,
+    "n_groups": 0
+   },
+   "NOT_VISIBLE": {
+    "n": 220,
+    "called_secure@0.9": 0,
+    "called_secure@0.5": 1,
+    "called_hazard": 0,
+    "n_groups": 176
+   }
+  },
+  "n": 233,
+  "class_support": {
+   "OPEN": 3,
+   "PARTIAL": 0,
+   "CLOSED": 10,
+   "LOCKED": 0,
+   "NOT_VISIBLE": 220
+  },
+  "acc": 0.9785407725321889,
+  "bal_acc_present_classes": 0.6318181818181818,
+  "confusion": [
+   [
+    0,
+    0,
+    1,
+    0,
+    2
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    9,
+    0,
+    1
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    1,
+    0,
+    219
+   ]
+  ],
+  "ece": 0.02515202044417423,
+  "false_secure@0.9": {
+   "threshold": 0.9,
+   "n_unsafe": 3,
+   "false_secure": 0,
+   "false_secure_rate": 0.0,
+   "n_claimed_secure": 6,
+   "secure_coverage": 0.6
+  },
+  "false_secure@0.5": {
+   "threshold": 0.5,
+   "n_unsafe": 3,
+   "false_secure": 1,
+   "false_secure_rate": 0.3333333333333333,
+   "n_claimed_secure": 11,
+   "secure_coverage": 0.9
+  },
+  "unsafe_called_hazard": 0,
+  "n_unsafe": 3,
+  "secure_called_hazard": 0,
+  "n_secure": 10,
+  "closed_recall": 0.9,
+  "not_visible_called_secure": 1
+ },
+ "val_threshold": 0.9,
+ "val_threshold_rule": "smallest threshold >= 0.90 with zero false-secure on real val",
+ "synth_val": {
+  "by_class": {
+   "OPEN": {
+    "n": 439,
+    "called_secure@0.9": 1,
+    "called_secure@0.5": 14,
+    "called_hazard": 362
+   },
+   "PARTIAL": {
+    "n": 597,
+    "called_secure@0.9": 6,
+    "called_secure@0.5": 46,
+    "called_hazard": 470
+   },
+   "CLOSED": {
+    "n": 582,
+    "called_secure@0.9": 332,
+    "called_secure@0.5": 476,
+    "called_hazard": 41
+   },
+   "LOCKED": {
+    "n": 557,
+    "called_secure@0.9": 443,
+    "called_secure@0.5": 526,
+    "called_hazard": 7
+   },
+   "NOT_VISIBLE": {
+    "n": 825,
+    "called_secure@0.9": 10,
+    "called_secure@0.5": 71,
+    "called_hazard": 93
+   }
+  },
+  "n": 3000,
+  "class_support": {
+   "OPEN": 439,
+   "PARTIAL": 597,
+   "CLOSED": 582,
+   "LOCKED": 557,
+   "NOT_VISIBLE": 825
+  },
+  "acc": 0.7526666666666667,
+  "bal_acc_present_classes": 0.75123461636843,
+  "confusion": [
+   [
+    344,
+    22,
+    13,
+    4,
+    56
+   ],
+   [
+    27,
+    462,
+    40,
+    8,
+    60
+   ],
+   [
+    11,
+    39,
+    384,
+    97,
+    51
+   ],
+   [
+    4,
+    9,
+    110,
+    419,
+    15
+   ],
+   [
+    47,
+    52,
+    49,
+    28,
+    649
+   ]
+  ],
+  "ece": 0.026388116588195176,
+  "false_secure@0.9": {
+   "threshold": 0.9,
+   "n_unsafe": 1036,
+   "false_secure": 7,
+   "false_secure_rate": 0.006756756756756757,
+   "n_claimed_secure": 792,
+   "secure_coverage": 0.6804214223002634
+  },
+  "false_secure@0.5": {
+   "threshold": 0.5,
+   "n_unsafe": 1036,
+   "false_secure": 60,
+   "false_secure_rate": 0.05791505791505792,
+   "n_claimed_secure": 1133,
+   "secure_coverage": 0.8797190517998245
+  },
+  "unsafe_called_hazard": 832,
+  "n_unsafe": 1036,
+  "secure_called_hazard": 48,
+  "n_secure": 1139,
+  "closed_recall": 0.6597938144329897,
+  "not_visible_called_secure": 77,
+  "sets": [
+   {
+    "dir": "data/synth/restraint/r1",
+    "n": 1000
+   },
+   {
+    "dir": "data/synth/restraint/r2",
+    "n": 1000
+   },
+   {
+    "dir": "data/synth/restraint/r3",
+    "n": 1000
+   }
+  ]
+ },
+ "mixed_score": 0.8648876944503094,
+ "mixed_score_note": "hardly sees OPEN crops: read called_secure and versus_base first",
+ "versus_base": {
+  "base": "t14_crop_s0",
+  "base_sha256": "75d611963ddca22a54fc0f3141d8d35f0b4bead101268d99c43058fd3a8be83c",
+  "eligible": false,
+  "worse_on": [
+   "synth_val OPEN called_secure@0.9: 1 of 439, base 0",
+   "synth_val OPEN called_secure@0.5: 14 of 439, base 9",
+   "synth_val PARTIAL called_secure@0.9: 6 of 597, base 1",
+   "synth_val PARTIAL called_secure@0.5: 46 of 597, base 45"
+  ],
+  "no_data": [
+   "real_val PARTIAL"
+  ]
+ }
+}
