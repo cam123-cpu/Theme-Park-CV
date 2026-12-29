@@ -116,6 +116,12 @@ else. `film_day.py` gives these names by itself. Never change them: they say wha
 4. A suggestion is not a label: a person confirms every picture in the label tool (`docs/OWN_FOOTAGE.md`, step 4).
 5. Run `training/data/check_data.py`, then `training/data/zip_images.py` for Cam's zip, and open a pull request with the lists.
    Send Cam the numbers and the delete list that the zip command prints. If it says "The OLD zip is still there", delete that zip.
+6. Before the next filming day, see which combinations are still missing. The command only reads. It ends with the five
+   emptiest ones, such as "film more: bar halfway, belt off, dark":
+
+```bash
+.venv/bin/python training/data/whats_missing.py
+```
 
 ### Emergency only: the webcam or the laptop fails
 

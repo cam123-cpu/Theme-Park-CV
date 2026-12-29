@@ -32,6 +32,7 @@ the image store under `data/train/` (gitignored) with the commands below.
 | `training/data/dedupe_split.py` | Perceptual-hash near-duplicate removal, then group-aware splits |
 | `training/data/ai_label.py` | Contact sheets for batch viewing, and `apply` for AI-assisted labels |
 | `training/data/check_data.py` | Do we have enough of our own confirmed pictures? READY or NOT READY, with every reason |
+| `training/data/whats_missing.py` | Counts bar x belt x light (and phone x light) in our own footage, and names the five emptiest combinations |
 | `training/data/zip_images.py` | Zips our own pictures for Cam, and prints what Cam must delete and which numbers Cam's check should show |
 | `training/data/stats.py` | Prints the count tables in this file |
 | `training/label_tool/` | Local web tool for human verification (`server.py` and `index.html`, stdlib only) |
