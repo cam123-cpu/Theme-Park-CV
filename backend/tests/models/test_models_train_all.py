@@ -719,10 +719,11 @@ def test_smoke_does_not_say_all_ran_when_a_task_was_skipped(ta, repo, fakes, tmp
 
 def test_missing_torch_is_explained():
     """Also when the Python of these tests has torch: a None in sys.modules makes the import fail as if it were not there."""
-    code = "import runpy, sys; sys.modules['torch'] = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    code = ("import os, runpy, sys; sys.modules['torch'] = None; sys.argv = sys.argv[1:]; sys.path[0] = os.path.dirname(sys.argv[0]); "
+            "runpy.run_path(sys.argv[0], run_name='__main__')")
     r = subprocess.run([sys.executable, "-c", code, str(TRAINING / "train" / "train_all.py"), "--check-only"],
                        capture_output=True, text=True, timeout=120)
-    assert r.returncode == 1 and "Run this with the training Python" in r.stderr and "Traceback" not in r.stderr
+    assert r.returncode == 1 and "torch" in r.stderr and "Run this with the training Python" in r.stderr and "Traceback" not in r.stderr
 
 
 # ------------------------------------------------------------------ the learning curve
