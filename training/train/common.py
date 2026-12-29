@@ -162,7 +162,7 @@ def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: di
         raise SystemExit(f"{e}; refusing to use this data") from None
     for r in rows:
         rid, label, source = r.get("id"), r.get("label"), r.get("label_source")
-        if r.get("excluded"):
+        if "excluded" in r:  # the key counts, whatever its value (contract 1), as in check_data.py and zip_images.py
             leave_out(r, "excluded")
         elif label is None or label == "":
             leave_out(r, "unlabelled")
