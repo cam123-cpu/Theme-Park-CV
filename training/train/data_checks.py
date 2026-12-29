@@ -155,6 +155,13 @@ def labels_of(samples: list) -> dict[str, list]:
     return {s.sha256.lower(): [s.rid, s.y] for s in samples}
 
 
+def test_identity(samples: list) -> str:
+    """The same for the same test pictures with the same labels, whatever else changed in the lists. Who labelled a picture and
+    its group count too: the report says how many a person labelled and how many groups there are."""
+    rows = sorted([s.sha256.lower(), s.y, str(s.label_source), str(s.group)] for s in samples)
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
+
+
 def shown(ids: list) -> str:
     """The first ids, for the terminal and the table. They are free text from another person: a line break or an
     escape code in one must not forge or hide a line."""

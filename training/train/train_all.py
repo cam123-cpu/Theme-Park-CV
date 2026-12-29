@@ -186,10 +186,11 @@ def times_tested(C, task: str) -> int:
     recs = [r for r in recs if r.get("task") == task]
     scored = [r for r in recs if r.get("kind") == "eval"
               and (r["split"] in ("test", "real test") if "split" in r else r.get("test_n") is not None)]
-    done = {(r["model_sha256"], r.get("manifest_sha256")) for r in scored}
-    # the note this script makes before an evaluation is the same look as the evaluation; a mining run is its own look
+    done = {(r["model_sha256"], r.get("manifest_sha256"), n) for r in scored for n in (r.get("name"), None)}
+    # the note this script makes before an evaluation is the same look as the evaluation; a mining run is its own look.
+    # The name of the report tells two tests with the same lists apart (older notes have no name).
     return len(scored) + sum(r.get("kind") == "test_use" and (
-        "by" in r or (r["model_sha256"], r["manifest_sha256"]) not in done) for r in recs)
+        "by" in r or (r["model_sha256"], r["manifest_sha256"], r.get("name")) not in done) for r in recs)
 
 
 # --------------------------------------------------------------------------- running
@@ -304,8 +305,9 @@ class Run:
         if split == "val":  # the lists can grow after training, but val itself was checked to be the same: never score it twice
             key = self.val_step(task, sha) or key
         elif split == "test":
-            if info["real"]["files"]["test"].get("public_missing"):  # the same lists, and yet other pictures
-                key += ":" + hashlib.sha256(json.dumps(sorted(D.labels_of(info["real"]["samples"]["test"]))).encode()).hexdigest()[:16]
+            old = key  # as the first version named it: by the lists
+            if old not in self.state["steps"] or info["real"]["files"]["test"].get("public_missing"):
+                key = f"eval:{task}:test:{D.test_identity(info['real']['samples']['test'])}"
             name = self.test_name(task, key, name)
         path = self.report(task, name, split)
         if key not in self.state["steps"]:
@@ -318,7 +320,7 @@ class Run:
                     "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "manifest_sha256": manifest, "code_sha256": code_sha256(C.REPO),
                     "left_out": info["real"]["left_out"], "pictures": D.labels_of(info["real"]["samples"]["test"])})
                 self.save()
-                C.append_history({"kind": "test_use", "task": task, "run": self.dir.name, "model_sha256": sha,
+                C.append_history({"kind": "test_use", "task": task, "run": self.dir.name, "name": name, "model_sha256": sha,
                                   "manifest_sha256": manifest, "threshold": val["threshold"], "test_listed": info["real"]["files"]["test"]["listed"],
                                   "left_out": info["real"]["left_out"], "git_commit": git_commit(C.REPO),
                                   "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
