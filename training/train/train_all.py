@@ -424,6 +424,10 @@ def table(run: Run, infos: dict[str, dict], reports: dict[str, dict], split: str
         drawn = drawn_counts({"synth": d["synth"]})
         body += T.rows(t, TASKS[t], reports[t], d["classes"]["train"], drawn, None if i["drawn_only"] else i["real"]["classes"][split])
         first += T.warnings(t, reports[t]) + ([] if i["drawn_only"] else left_out(t, i, split))
+        gone = {s: d["files"][s] for s in ("train", "val")}  # when the model was made
+        if n := sum(f.get("public_missing", 0) for f in gone.values()):
+            first.append(f"{t}: this model was made without {n} of the {sum(f['listed'] for f in gone.values())} listed train and val pictures, "
+                         f"public ones that were not on this disk{D.many_left_out(gone, run.C.MANY_LEFT_OUT)}.")
     if smoke:  # the word "real" must not stand beside a drawn picture
         body = [tuple(c.replace(" real (", " stand-in (") for c in r) for r in body]
     if split == "val":
@@ -520,6 +524,11 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
             print(f"\nSKIPPING {t}: {i['skip']}", flush=True)
     todo = {t: i for t, i in infos.items() if not i["skip"]}
     if a.check_only:
+        for t, i in todo.items():
+            if n := sum(f.get("public_missing", 0) for f in i["real"]["files"].values()):
+                of = sum(f["listed"] for f in i["real"]["files"].values())
+                print(f"\n{t}: {n} of {of} listed pictures are LEFT OUT, public ones that are not on this disk"
+                      + D.many_left_out(i["real"]["files"], C.MANY_LEFT_OUT), flush=True)
         print(f"\ncheck passed: 0 missing. Ready to train: {', '.join(todo) or 'nothing'}", flush=True)
         return
     if not todo:
@@ -539,6 +548,8 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
             print(f"note: {notes[0]}", flush=True)
     else:
         require_same(run.state["inputs"], inp)
+        for t, i in infos.items():
+            D.require_same_pictures(t, i["real"], run.state["seen"][t])
     print(f"\nrun folder: data/runs/{run.dir.name}", flush=True)
     if not old_models:
         for i in todo.values():

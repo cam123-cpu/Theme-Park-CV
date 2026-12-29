@@ -168,6 +168,26 @@ def require_unseen(task: str, test: list, used: dict, split: str = "test") -> No
                          f"{' or val' if split == 'test' else ''} pictures when this model was made (e.g. {bad[0]!r}); its {split} score would not be honest")
 
 
+def require_same_pictures(task: str, real: dict, used: dict) -> None:
+    """Before a run goes on with training or scoring: the lists can be the same while a public picture went away or came
+    back. The model would then learn a picture that the run does not count as seen, or be chosen and scored on different val pictures."""
+    if (now := used_pictures(real)) != used:
+        new, old = set(now["sha256"]), set(used["sha256"])
+        raise SystemExit(f"cannot go on with this run: the {task} train and val pictures on this disk are not the ones it started with "
+                         f"({len(old - new)} are gone, {len(new - old)} came back). Start a new run")
+
+
+def many_left_out(files: dict, share: float) -> str:
+    """'; WARNING...' when more than this share of the listed pictures of any split was left out."""
+    return "; WARNING: that is many, were they downloaded at all?" if any(
+        f.get("public_missing", 0) > share * f["listed"] for f in files.values()) else ""
+
+
+def pixels_sha256(img) -> str:
+    """The same for a picture and for a copy of it that was saved again without loss."""
+    return hashlib.sha256(repr(img.shape).encode() + img.tobytes()).hexdigest()
+
+
 def require_same_val(task: str, val: list, used: dict) -> None:
     """The final test chooses the limit on val again, so val must still be what it was: pictures the model was fitted to
     would give a limit that looks safe and is not."""
