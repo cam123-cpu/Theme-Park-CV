@@ -24,7 +24,7 @@ import common as C  # noqa: E402
 import torch  # noqa: E402
 from eval.metrics import balanced_accuracy, confusion, ece, fit_temperature, nll, softmax  # noqa: E402
 from losses import make_loss  # noqa: E402
-from train_restraint import evaluate, lpft_warmup, onnx_parity, sampler_weights  # noqa: E402
+from train_restraint import evaluate, export_checked, lpft_warmup, sampler_weights  # noqa: E402
 
 from train import run_record  # noqa: E402
 
@@ -58,6 +58,8 @@ def main() -> None:
     ap.add_argument("--init", type=Path, default=None)
     ap.add_argument("--init-sha256", default=None, help="required when --init is outside data/runs")
     ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
+    ap.add_argument("--allow-temperature-below-1", action="store_true",
+                    help="let the exported model be surer of itself than it was trained to be; a person decides this")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.P_CLASSES)
@@ -139,11 +141,10 @@ def main() -> None:
     model.load_state_dict(C.load_ckpt(out / "best.pt")["state_dict"])
     logits = C.predict_logits(model, val, "phone")
     y = np.array([s.y for s in val])
-    T = fit_temperature(logits, y)
+    T, search = fit_temperature(logits, y, a.allow_temperature_below_1)
     p = softmax(logits / T)
     onnx_path = out / "phone_classifier.onnx"
-    C.export_onnx(model, T, onnx_path)
-    parity = onnx_parity(model, T, onnx_path, val[:64], C.preprocess_phone_crop)
+    parity = export_checked(model, T, onnx_path, val[:64], C.preprocess_phone_crop)
     summary = {
         "task": "phone", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"n_real_train": len(train), "n_real_val": len(val), "n_real_test": n_test, "manifest": stats.get("manifest"),
@@ -152,8 +153,9 @@ def main() -> None:
         "recipe": {"wrist_weight": a.wrist_weight, "noisy_pos_weight": a.noisy_pos_weight, "lowres_p": a.lowres_p, "degrade_p": a.degrade_p,
                    "zoomout_p": a.zoomout_p, "crop_min_area": a.crop_min_area,
                    "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None, "lpft_epochs": a.lpft_epochs, "seed": a.seed,
+                   "lr": a.lr, "epochs": a.epochs, "bs": a.bs, "samples_per_epoch": a.samples_per_epoch, "patience": a.patience,
                    "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha},
-        "seen": seen_note, "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T,
+        "seen": seen_note, "selection_on": "real", "best_epoch": best_ep, "best_sel_score": best, "selection_metric": "0.5*bal_acc(real val) + 0.5*bal_acc(wrist-style real val)", "epochs": epochs, "temperature": T, "temperature_search": search,
         "calibration": {"nll_raw": nll(y, softmax(logits)), "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0],
                         "ece_cal": ece(y, p)[0], "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k))},
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,

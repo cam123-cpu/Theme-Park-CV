@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from collections import Counter
@@ -139,6 +140,8 @@ def main() -> None:
     ap.add_argument("--degrade-p", type=float, default=0.0, help="second-order camera degradation probability; 0 = off (r3)")
     ap.add_argument("--lpft-epochs", type=int, default=0, help="head-only warm-up epochs; 0 = off (r3)")
     ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
+    ap.add_argument("--allow-temperature-below-1", action="store_true",
+                    help="let the exported model be surer of itself than it was trained to be; a person decides this")
     a = ap.parse_args()
     C.seed_all(a.seed)
     k = len(C.R_CLASSES)
@@ -235,13 +238,12 @@ def main() -> None:
     cal_set = real["val"] if use_real_val else (real["val"] + syn_va[:1500])
     logits = C.predict_logits(model, cal_set, "restraint")
     y = np.array([s.y for s in cal_set])
-    T = fit_temperature(logits, y)
+    T, search = fit_temperature(logits, y, a.allow_temperature_below_1)
     p = softmax(logits / T)
     final = {"n": len(y), "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), k)), "nll_raw": nll(y, softmax(logits)),
              "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0], "ece_cal": ece(y, p)[0]}
     onnx_path = out / "restraint_classifier.onnx"
-    C.export_onnx(model, T, onnx_path)
-    parity = onnx_parity(model, T, onnx_path, (real["val"] or syn_va)[:64], C.preprocess_restraint_crop)
+    parity = export_checked(model, T, onnx_path, (real["val"] or syn_va)[:64], C.preprocess_restraint_crop)
     summary = {
         "task": "restraint", "name": a.name, "round": a.round, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "data": {"synth_dirs": [C.public_path(d, C.REPO) for d in a.synth], "n_synth_train": len(syn_tr),
@@ -254,10 +256,11 @@ def main() -> None:
                  "n_real_val": len(real["val"]), "n_real_test": n_test, "manifest": stats.get("manifest")},
         "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
         "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs,
-        "temperature": T, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
+        "temperature": T, "temperature_search": search, "calibration_set": "real_val" if use_real_val else "real_val+synthetic_val", "calibration": final,
         "onnx": str(onnx_path.relative_to(C.REPO)), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
         "seen": seen_note, "init": C.public_path(a.init, C.REPO) if a.init else "imagenet", "init_sha256": init_sha,
-        "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
+        "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "bs": a.bs, "samples_per_epoch": a.samples_per_epoch,
+                   "patience": a.patience, "loss": a.loss, "focal_gamma": a.focal_gamma if a.loss == "focal" else None,
                    "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs,
                    "augment": "augment_restraint (no crop)"},
     }
@@ -265,6 +268,17 @@ def main() -> None:
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))
+
+
+def export_checked(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) -> float:
+    """Export, compare with torch, and only then give the file its final name. A file that fails stays in ``unchecked/`` to look
+    at: no other script takes a model from there."""
+    tmp = onnx_path.parent / "unchecked" / onnx_path.name
+    C.export_onnx(model, T, tmp)
+    parity = onnx_parity(model, T, tmp, samples, pre)
+    os.replace(tmp, onnx_path)
+    tmp.parent.rmdir()
+    return parity
 
 
 def onnx_parity(model, T: float, onnx_path: Path, samples: list[C.Sample], pre) -> float:

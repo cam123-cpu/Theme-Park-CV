@@ -116,11 +116,29 @@ def upper95(k: int, n: int) -> float | None:
     return hi
 
 
-def fit_temperature(logits: np.ndarray, y: np.ndarray, grid: np.ndarray | None = None) -> float:
-    """Temperature minimising NLL on (logits, y); 1-D search, robust and dependency-free."""
+T_RANGE = (0.25, 10.0)
+
+
+def fit_temperature(logits: np.ndarray, y: np.ndarray, below_one: bool = False) -> tuple[float, dict]:
+    """(temperature minimising NLL on (logits, y), how it was found, for summary.json). A 1-D search.
+
+    A temperature below 1 makes the exported model surer than it was trained to be, and the few val pictures it is fitted on
+    also chose the epoch. So 1.0 is the lowest unless a person asks for less (``below_one``). The best value at an end of
+    the range is no real optimum: that is said, because the number goes into the exported model."""
     if len(y) == 0:
-        return 1.0
-    grid = np.exp(np.linspace(np.log(0.25), np.log(10.0), 400)) if grid is None else grid
+        return 1.0, {"best_in_search": None, "at_edge": False, "below_one_allowed": below_one}
+    best_t = _best_temperature(logits, y, np.exp(np.linspace(*np.log(T_RANGE), 400)))
+    at_edge = bool(np.isclose(best_t, T_RANGE).any())
+    if at_edge:
+        print(f"WARNING: the temperature search ended at the edge of its range ({best_t:g}; {T_RANGE[0]:g} to {T_RANGE[1]:g}), so the best value may "
+              "lie outside it. Do not trust the confidence of this model before you know why", flush=True)
+    if best_t < 1.0 and not below_one:
+        print(f"note: temperature {best_t:.3f} fits val best, but 1.0 is used: a lower one makes the model surer of itself, and only a "
+              "person may decide that (--allow-temperature-below-1)", flush=True)
+    return (best_t if below_one else max(1.0, best_t)), {"best_in_search": best_t, "at_edge": at_edge, "below_one_allowed": below_one}
+
+
+def _best_temperature(logits: np.ndarray, y: np.ndarray, grid: np.ndarray) -> float:
     best, best_t = np.inf, 1.0
     for t in grid:
         z = logits / t
