@@ -399,9 +399,33 @@ def test_an_invisible_character_in_a_text_field_does_not_break_a_list(common, tm
 def test_the_gate_of_the_same_model_can_be_refreshed_after_the_list_changed(common, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setitem(sys.modules, "common", common)
     b = _load("ctd_build_models_under_test", TRAIN / "build_models.py")
-    m = tmp_path / "restraint_manifest.jsonl"
-    m.write_bytes(b"one\n")
-    old = b.gate_report_name("restraint", "a" * 64, m)
-    assert old == b.gate_report_name("restraint", "a" * 64, m) != b.gate_report_name("restraint", "b" * 64, m)
-    m.write_bytes(b"one\ntwo\n")
-    assert b.gate_report_name("restraint", "a" * 64, m) != old and common.run_name(old)
+    monkeypatch.setattr(b, "parity_reference", lambda *a: None)
+    b.RECIPE = tmp_path / "recipe.json"
+    b.RECIPE.write_text(json.dumps({"restraint_final_run": "r", "phone_final_run": "p"}))
+    gate = tmp_path / "training" / "eval" / "gate.json"
+    for d in (gate.parent, tmp_path / "models", common.RUNS / "r", common.RUNS / "p"):
+        d.mkdir(parents=True, exist_ok=True)
+    names = []
+
+    def scored(script, *args):  # in place of eval_*.py
+        assert args[-3:] == ("--split", "test", "--write-gate")
+        names.append(common.run_name(args[args.index("--name") + 1]))
+        sha = common.sha256_file(tmp_path / args[args.index("--model") + 1])
+        gate.write_text(json.dumps({"models": {args[1].replace("\\", "/").split("/")[-1]: {"model_sha256": sha}}}))
+
+    monkeypatch.setattr(b, "run", scored)
+    monkeypatch.setattr(sys, "argv", ["x", "--promote-only"])
+    lists = {t: common.MANIFESTS / f"{t}_manifest.jsonl" for t in ("restraint", "phone")}
+
+    def build(model, listed):
+        for (t, m), run in zip(lists.items(), "rp", strict=True):
+            m.write_bytes(listed)
+            (common.RUNS / run / f"{t}_classifier.onnx").write_bytes(model)
+        names.clear()
+        b.main()
+        return tuple(names)
+
+    first = build(b"model", b"one\n")
+    assert len(set(first)) == 2 and first == build(b"model", b"one\n")
+    for other in (build(b"model", b"one\ntwo\n"), build(b"other model", b"one\n")):
+        assert not {*other} & {*first}
