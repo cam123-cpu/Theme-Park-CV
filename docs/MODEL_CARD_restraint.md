@@ -63,7 +63,8 @@ turns LOCKED into CLOSED, a hidden restraint becomes NOT_VISIBLE. Domain randomi
   r1–r4 used their patches as backgrounds, r3 and r4 also as photo textures, so the test numbers below may be
   too good. The size of the effect was not measured. The renderer now draws procedural backgrounds by default
   and refuses patches of any clip that a manifest tests on. All current demo clips are test clips, so
-  rebuilding r3 stops with that error. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
+  `recipe.json` no longer asks for photo textures: `train_all.py --draw` makes r1, r2 and r3 without any photo, and they
+  are not the sets this model was trained on. `"real_bg": 1.0, "allow_eval_bg": true` in the conditions rebuilds the
   old sets (r3 checked: the first 40 images are byte-identical).
 
 Sets r1 (plain), r2 (+ rider framing and standing-person negatives), r3 (+ photo textures, up-weighted dark /
