@@ -32,6 +32,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import common as C  # noqa: E402
+from train import data_checks as D  # noqa: E402
 from train import run_record  # noqa: E402
 
 from eval.metrics import balanced_accuracy, claimed_secure, confusion, ece, false_secure, per_class, tally  # noqa: E402
@@ -67,21 +68,36 @@ def onnx_probs(model: C.OnnxModel | Path, samples: list[C.Sample]) -> np.ndarray
     return C.onnx_scores(model, samples, C.preprocess_restraint_crop, len(C.R_CLASSES))
 
 
+def absent(files: dict) -> int:
+    """Pictures that are not on this disk, with the public ones that may be left out."""
+    return files["missing"] + files.get("public_missing", 0)
+
+
 def require_gate_data(stats: dict, real: dict[str, list[C.Sample]], task: str, model: Path, model_sha256: str) -> None:
     """--write-gate only: the model never saw the test pictures (run_record.require_honest_test), every listed picture is there, and no val or test picture is a second copy of another one or
-    of a train picture (compared after decoding, because a picture saved again has another file hash)."""
+    of a train picture (compared after decoding, because a picture saved again has another file hash). A public train picture
+    may be gone by now: then it is compared through the list that the trainer made of its decoded pictures."""
     missing = {s: stats[s]["missing"] for s in C.SPLITS if stats[s]["missing"]}
     if missing:
         raise SystemExit(f"--write-gate refused: listed pictures are not on this disk: {missing}")
     seen: dict[str, str] = {}
+    pixels: dict[str, dict[str, str]] = {s: {} for s in C.SPLITS}
     n_train = len(real["train"])
     for i, s in enumerate(real["train"] + real["val"] + real["test"]):
         img = C.read_image(s)
-        key = hashlib.sha256(repr(img.shape).encode() + img.tobytes()).hexdigest()
+        key = D.pixels_sha256(img)
         if key in seen and i >= n_train:  # two copies inside train do not touch the evidence
             raise SystemExit(f"--write-gate refused: records {seen[key]!r} and {s.rid!r} are the same picture")
         seen[key] = s.rid
+        pixels["train" if i < n_train else "val" if i < n_train + len(real["val"]) else "test"][key] = s.rid
     known = run_record.require_honest_test(task, model, model_sha256, real, C.RUNS)
+    learned = known.get("pixels")
+    if learned is None and stats["train"].get("public_missing"):
+        raise SystemExit(f"--write-gate refused: {stats['train']['public_missing']} public train pictures are gone, and {run_record.SEEN} of this model "
+                         "does not say what they looked like, so nobody can tell whether a test picture is a copy of one. Train it again")
+    for split, of in (("val", ("train",)), ("test", ("train", "val"))) if learned else ():
+        if again := pixels[split].keys() & {k for part in of for k in learned[part]}:
+            raise SystemExit(f"--write-gate refused: {split} record {pixels[split][min(again)]!r} is the same picture as one this model was made with")
     stats["seen_sha256"] = hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()
 
 
@@ -97,12 +113,15 @@ def evidence(stats: dict, samples: list[C.Sample], p: np.ndarray, classes: tuple
             "per_crop_results_sha256": hashlib.sha256(rows.encode()).hexdigest()}
 
 
-def choose_threshold(y: np.ndarray, p: np.ndarray) -> tuple[float, str]:
+def choose_threshold(y: np.ndarray, p: np.ndarray, missing: int = 0) -> tuple[float, str]:
+    """``missing``: val pictures that are not on this disk. One of them could have asked for a higher limit, so then it is
+    never below the default, as for the belt."""
     if not np.isin(y, C.R_UNSAFE).any():
         return 0.95, "default 0.95 (real val has no OPEN/PARTIAL crops to choose on)"
-    for t in np.round(np.arange(0.90, 0.9999, 0.005), 4):
+    for t in np.round(np.arange(0.95 if missing else 0.90, 0.9999, 0.005), 4):
         if false_secure(y, p, C.R_UNSAFE, C.R_SECURE, float(t))["false_secure"] == 0:
-            return float(t), "smallest threshold >= 0.90 with zero false-secure on real val"
+            return float(t), (f"at least 0.95, because {missing} val pictures are missing; zero false-secure on the other real val pictures"
+                              if missing else "smallest threshold >= 0.90 with zero false-secure on real val")
     return NO_THRESHOLD, "no threshold < 0.9999 had zero false-secure on real val"
 
 
@@ -166,7 +185,7 @@ def main() -> None:
         require_gate_data(stats, real, "restraint", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)
     pv = onnx_probs(net, real["val"])
-    thr, why = choose_threshold(yv, pv)
+    thr, why = choose_threshold(yv, pv, absent(stats["val"]))
     test = real[a.split]
     y, p = (yv, pv) if a.split == "val" else (np.array([s.y for s in test], int), onnx_probs(net, test))
     srcs = np.array([s.label_source for s in test])
