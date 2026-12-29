@@ -137,6 +137,12 @@ def check_task(C, task: str, recipe: dict, final: bool, finished_models: bool = 
     if gone := {s: f["public_missing"] for s, f in real["files"].items() if f.get("public_missing")}:
         print(f"{task} LEFT OUT: {sum(gone.values())} public pictures that are not on this disk ("
               + ", ".join(f"{s} {k}" for s, k in gone.items()) + "). Nothing is trained or scored on them.", flush=True)
+    own = D.own_footage(C, task)
+    print(f"{task} own footage: listed {own['listed']}, found {own['found']}\n{task} pictures under {own['folder']} that no "
+          f"{task} label lists: {len(own['unlisted'])}", flush=True)
+    if own["unlisted"]:
+        print(f"WARNING: they are NOT used, e.g. {D.shown(own['unlisted'][:2])}. New pictures need Ryan's new labels (git merge "
+              "origin/main); pictures that were taken back must be deleted here.", flush=True)
     if real["manifest_sha256"] is None and not drawn_only:
         info["skip"] = f"there is no training/data/{task}_manifest.jsonl"
         return info

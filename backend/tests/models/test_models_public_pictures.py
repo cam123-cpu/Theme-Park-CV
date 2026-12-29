@@ -15,7 +15,9 @@ from test_models_train_all import fakes, repo, run_name, ta, write_manifest  # n
 from test_models_training_data_safety import (  # noqa: F401 (fixtures)
     DARK_OPEN_BRIGHT_LOCKED,
     _crops,
+    _load,
     _model,
+    _png,
     _rec,
     _run,
     common,
@@ -127,8 +129,6 @@ def test_the_gate_goes_on_without_public_pictures_but_never_without_ours(ev, mon
         with pytest.raises(SystemExit, match=f"not on this disk: {{'{split}': 1}}"):
             _run(ev, monkeypatch, m, script=script)
         i = int(r["id"][1:-4])
-        from test_models_training_data_safety import _png
-
         (ev.dir / r["path"]).write_bytes(_png(10, i))
     assert not ev.gate.exists()
 
@@ -158,8 +158,6 @@ def test_a_left_out_val_picture_never_lowers_the_belt_limit(belt_ev, monkeypatch
 
 def test_the_mistakes_tool_counts_them_too(common, repo, monkeypatch):  # noqa: F811
     monkeypatch.setitem(sys.modules, "common", common)
-    from test_models_training_data_safety import _load
-
     mf = _load("ctd_mine_under_test", TRAINING / "eval" / "mine_failures.py")
     recs = write_manifest(repo, "phone", test=None)
     lost = lose(repo, recs, "val", **PUBLIC)
@@ -169,3 +167,30 @@ def test_the_mistakes_tool_counts_them_too(common, repo, monkeypatch):  # noqa: 
     lines, d = mf.left_out("phone", "val", stats, real, {r["id"]: r for r in recs})
     assert (d["listed"], d["missing"], d["missing_by_label"]) == (10, 1, {lost["label"]: 1})
     assert any("1 of 10 listed pictures are missing" in x for x in lines)
+
+
+# ------------------------------------------------------------------ task 15, point 3: our own pictures that no label lists
+
+
+def test_own_pictures_that_no_label_lists_are_said(ta, repo, fakes, capsys):  # noqa: F811
+    own = repo / "data" / "train" / "restraint" / "own" / "ride_day1"
+    own.mkdir(parents=True)
+    recs = [json.loads(x) for x in (repo / "restraint_manifest.jsonl").read_text().splitlines()]
+    recs += [_rec(repo, "restraint/own/ride_day1/a.png", "train", data=_png(40, 1) + b"own", **OWN),
+             _rec(repo, "restraint/own/ride_day1/B.png", "test", data=b"never open me", **OWN),
+             _rec(repo, "restraint/own/ride_day1/c.png", "train", label="unsure", **OWN)]
+    recs[-2]["path"] = recs[-2]["path"].replace("B.png", "b.png")  # one file on Windows and on a Mac
+    if not (repo / recs[-2]["path"]).is_file():
+        recs[-2]["path"] = recs[-2]["path"].replace("b.png", "B.png")
+    put(repo, "restraint", recs)
+    (own / "note.txt").write_text("not a picture")
+    ta.main(["--check-only", "--tasks", "restraint", "phone"])
+    out = capsys.readouterr().out
+    assert "restraint own footage: listed 2, found 2\nrestraint pictures under data/train/restraint/own that no restraint label lists: 0" in out
+    assert "phone own footage: listed 0, found 0" in out and "NOT used" not in out
+    (own / "d.png").write_bytes(b"new, and the labels are old")
+    ta.main(["--check-only"])
+    out = capsys.readouterr().out
+    assert "that no restraint label lists: 1\nWARNING: they are NOT used, e.g. 'data/train/restraint/own/ride_day1/d.png'" in out
+    assert "belt own footage: listed 0, found 0\nbelt pictures under data/train/restraint/own that no belt label lists: 4\nWARNING" in out
+    assert "check passed: 0 missing" in out and not fakes.calls
