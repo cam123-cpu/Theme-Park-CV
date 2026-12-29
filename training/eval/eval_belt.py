@@ -150,7 +150,7 @@ def gate_entry(report: dict, y: np.ndarray, p: np.ndarray, srcs: np.ndarray, gro
         "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": report["threshold_rule"],
         "n_human_test": n_test, "n_human_unbuckled": n_unb, "false_buckled_human": n_fb,
         "refused_because": refused,  # each of these alone leaves the threshold empty
-        # recorded for the reviewer
+        # recorded for the reviewer; the app also checks that the unbuckled, buckled and hidden ones add up to n_human_test
         "false_buckled_upper95": fb["upper95"], "n_human_unbuckled_groups": fb["n_groups"],
         "false_buckled_groups": fb["groups_with_any"], "false_buckled_groups_upper95": fb["groups_upper95"],
         "n_human_buckled": int((h & (y == BUCKLED)).sum()),
