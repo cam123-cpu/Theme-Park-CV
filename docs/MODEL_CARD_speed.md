@@ -108,7 +108,7 @@ spoiling it already called 2 of the 3 closed, but less surely. All three are cut
 hidden bar closed, confidently, in 1 of 220 pictures at each of six settings: motion blur 4, out of focus 3, 4 and 5,
 covered 1 and glare 3.
 
-**Lap bar, drawn:** open or partial called closed, confidently, in 2 of 325 before spoiling and at most 8 of 325 after (motion
+**Lap bar, drawn** (these numbers can no longer be made again, see the end of this card)**:** open or partial called closed, confidently, in 2 of 325 before spoiling and at most 8 of 325 after (motion
 blur level 4). Counting unsure answers too, it was 30 before and at most 70 after (motion blur level 4), 68 in strong
 glare. A hidden bar was called closed, confidently, in 5 of 291 before and at most 9 after. Mistakes in the safer direction (a bar
 called open or partial when it was not), confidently: 15 of 675 before and at most 28 after (tiny, level 4). On the real pictures
@@ -143,5 +143,11 @@ the old answer is not scored as right or wrong. At 50 % covered:
 Neither script replaces an earlier report, so choose a new name each time. Run it again (first line with the app's Python, second with the training one):
 ```bash
 python training/eval/bench_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_laptop --pace-ms 100
-python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_check --synth-restraint data/synth/restraint/r3 --synth-belt data/synth/belt/t3_b1
+python training/eval/stress_models.py --belt data/runs/t3_b2/belt_classifier.onnx --name my_check --synth-belt data/synth/belt/t3_b1
 ```
+**The "Lap bar, drawn" numbers cannot be made again for the shipped model.** They stand in `stress_t7_2.json`, which an earlier version
+of the script wrote. The script now stops when `--synth-restraint` is given for this model ("what that one kept apart is not
+known"). The model was trained in three steps, each going on from the one before, and the older training summaries do not hold the
+file hash (`init_sha256`) of the step before. So nobody can prove that the 1,000 drawn pictures were new to all three steps, and
+those numbers may look better than they should. Without `--synth-restraint` everything else is tested, and the report lists
+"restraint, drawn" as not tested. A lap-bar model that is trained again with today's trainers has no such gap.

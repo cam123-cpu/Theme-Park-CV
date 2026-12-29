@@ -10,7 +10,7 @@ model_table.py), so the missed phones are counted at both. With --write-gate it 
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
 entry gets no threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or
-NOT PASSED.
+NOT PASSED, after a warning when the human test pictures come from fewer than 2 filming days or photos.
 """
 
 from __future__ import annotations
@@ -107,10 +107,10 @@ def main() -> None:
     if a.write_gate:
         read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
+    net = C.load_onnx(model, "phone")  # read once: the same bytes are hashed and score both splits; before any picture is opened
     stats: dict = {}
     real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
                        stats=stats)
-    net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
     if a.write_gate:
         require_gate_data(stats, real, "phone", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)

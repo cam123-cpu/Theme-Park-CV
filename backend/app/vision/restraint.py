@@ -18,7 +18,9 @@ Expected ONNX IO for ``models/restraint_classifier.onnx``:
                         visible engaged indicator, UNKNOWN = restraint not visible / not judgeable.
 The output shape is validated at load time with a dummy inference: anything other than exactly 4 or
 5 values per crop makes the model unavailable (placeholder, always UNKNOWN), so a wrong model can
-never be silently mapped onto the class order. At run time a crop whose output is not exactly that many
+never be silently mapped onto the class order. The file can also name its classes in order (``onnx_guard.class_order``,
+written by our exporter): another order makes the model unavailable too, and without names it is used as before and
+``detail()["restraint_class_order"]`` says "class order not confirmed". At run time a crop whose output is not exactly that many
 finite values, an unusable crop (not an HxWx3 uint8 image) or any inference error gives (UNKNOWN, 0.0),
 never an exception; the reason is logged and shown as ``detail()["restraint_read_error"]``.
 
@@ -39,7 +41,9 @@ video mode stricter than having no model at all.
 Safety gate: the model may certify CLOSED/LOCKED only if ALL hold, re-checked here from raw counts
 (the committed ``training/eval/gate.json`` is evidence, its "passed" flag is not trusted):
   1. the model file matches a pinned locally-built entry in ``model_table.LOCAL_MODELS`` (sha256);
-  2. ``gate.json`` has an entry for this file whose ``model_sha256`` equals the file's sha256;
+  2. ``gate.json`` has an entry for this file whose ``model_sha256`` equals the file's sha256, and whose
+     ``seen_sha256`` is the hash of the list of pictures the model was trained on (an entry without it was
+     written by older code, which did not check that the test pictures were new to the model);
   3. that entry was measured on >= ``GATE_MIN_HUMAN_TEST`` (200) HUMAN-labelled real test crops,
      including >= ``GATE_MIN_HUMAN_UNSAFE`` (200) truly OPEN/PARTIAL ones (a 0.5 % rate is not
      resolvable on fewer), and
@@ -54,6 +58,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -64,7 +69,7 @@ import numpy as np
 from app.domain.models import RestraintState
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import check_classifier_ops, load_checked_onnx
+from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import REPO_ROOT, models_dir
 
 log = logging.getLogger(__name__)
@@ -84,6 +89,9 @@ RESTRAINT_CLASSES_V2: tuple[RestraintState, ...] = (  # 5-score contract (CLOSED
     RestraintState.UNKNOWN,
 )
 CLASS_CONTRACTS: dict[int, tuple[RestraintState, ...]] = {4: RESTRAINT_CLASSES, 5: RESTRAINT_CLASSES_V2}
+#: The names a model file may give its scores. The trainer calls the last one NOT_VISIBLE (training/train/tasks.py).
+CLASS_NAMES: dict[int, tuple[tuple[str, ...], ...]] = {
+    k: (tuple(c.value for c in cs), (*(c.value for c in cs[:-1]), "NOT_VISIBLE")) for k, cs in CLASS_CONTRACTS.items()}
 HAZARD_STATES = frozenset({RestraintState.OPEN, RestraintState.PARTIAL})
 SECURE_STATES = frozenset({RestraintState.CLOSED, RestraintState.LOCKED})
 CROP_SIZE = 128
@@ -113,6 +121,15 @@ def _int(v) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+NO_SEEN_LIST = "gate.json entry has no seen_sha256: nothing shows that the test pictures were new to the model"
+
+
+def _has_seen_list(entry: dict) -> bool:
+    v = entry.get("seen_sha256")
+    return isinstance(v, str) and _SHA256.fullmatch(v) is not None
+
+
 def _threshold_ok(thr) -> bool:
     return isinstance(thr, (int, float)) and not isinstance(thr, bool) and 0.5 <= thr <= 1.0
 
@@ -132,6 +149,8 @@ def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256:
         return GateDecision(False, None, entry)
     if entry.get("model_sha256") != sha:
         return GateDecision(False, None, "gate.json was measured on a different model file (sha256 mismatch)")
+    if not _has_seen_list(entry):
+        return GateDecision(False, None, NO_SEEN_LIST)
     n_test, n_unsafe, n_fs = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unsafe", "false_secure_human"))
     thr = entry.get("threshold")
     if n_test is None or n_unsafe is None or n_fs is None or not _threshold_ok(thr):
@@ -274,6 +293,8 @@ class OnnxRestraintClassifier:
         self.hazard_min = hazard_min
         self.name = f"onnx:{self.model_path.name}"
         self.classes = self._validate_output()
+        self.class_order = class_order(model_bytes, *CLASS_NAMES[len(self.classes)])  # raises when it is another one
+        log.info("restraint classifier: class order: %s", self.class_order)
         # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
         self.sha256 = hashlib.sha256(model_bytes).hexdigest()
         g = restraint_gate(
@@ -329,6 +350,7 @@ class OnnxRestraintClassifier:
     def detail(self) -> dict:
         d = {
             "restraint_model": self.name,
+            "restraint_class_order": self.class_order,
             "restraint_min_conf": self.min_confidence,
             "restraint_gate": "passed" if self.gate.passed else "not passed",
             "restraint_gate_reason": self.gate.reason,

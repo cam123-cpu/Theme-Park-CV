@@ -4,9 +4,22 @@ Models are hand-encoded protobuf (the ``onnx`` package is not a dependency)."""
 
 from __future__ import annotations
 
+import logging
+import struct
+import tracemalloc
+
 import pytest
 
-from app.vision.onnx_guard import OnnxRejected, check_classifier_ops, check_onnx_bytes, load_checked_onnx
+from app.vision.onnx_guard import (
+    CLASS_NAMES_KEY,
+    ORDER_CONFIRMED,
+    ORDER_NOT_CONFIRMED,
+    OnnxRejected,
+    check_classifier_ops,
+    check_onnx_bytes,
+    class_order,
+    load_checked_onnx,
+)
 
 
 def _varint(n: int) -> bytes:
@@ -310,3 +323,165 @@ def test_plain_classifiers_pass_the_loop_check():
     for name in ("restraint_classifier.onnx", "phone_classifier.onnx"):
         if (models_dir() / name).is_file():
             check_classifier_ops((models_dir() / name).read_bytes())
+
+
+# ------------------------------------------------------------------ the class names inside a model file
+
+BELT = ("UNBUCKLED", "BUCKLED", "NOT_VISIBLE")
+
+
+def _named(value: bytes | str, key: bytes | str = CLASS_NAMES_KEY) -> bytes:
+    k, v = (x.encode() if isinstance(x, str) else x for x in (key, value))
+    return _ld(14, _ld(1, k) + _ld(2, v))
+
+
+def test_class_names_are_read_as_onnxruntime_reads_them():
+    ort = pytest.importorskip("onnxruntime")
+    data = _model() + _named("x", "producer") + _named(",".join(BELT))
+    check_onnx_bytes(data)
+    check_classifier_ops(data)
+    assert class_order(data, BELT) == ORDER_CONFIRMED
+    meta = ort.InferenceSession(data, providers=["CPUExecutionProvider"]).get_modelmeta().custom_metadata_map
+    assert meta[CLASS_NAMES_KEY] == ",".join(BELT)
+
+
+@pytest.mark.parametrize("extra", [b"", _named("BUCKLED,UNBUCKLED,NOT_VISIBLE", "names"), _named("", ""), _vi(14, 5), _ld(14, b"")])
+def test_a_file_without_our_class_names_is_not_confirmed(extra):
+    assert class_order(_model() + extra, BELT) == ORDER_NOT_CONFIRMED
+
+
+def test_another_class_order_is_refused_and_named():
+    with pytest.raises(OnnxRejected, match=r"another class order \(BUCKLED, UNBUCKLED, NOT_VISIBLE\) than the app reads \(UNBUCKLED, "):
+        class_order(_model() + _named("BUCKLED,UNBUCKLED,NOT_VISIBLE"), BELT)
+    with pytest.raises(OnnxRejected, match="another class order"):  # a second accepted spelling of the names
+        class_order(_model() + _named("B,X"), ("A", "B"), ("X", "B"))
+
+
+GOOD_NAMES = ",".join(BELT)
+HOSTILE = {
+    "empty": _named(""), "too few": _named("UNBUCKLED,BUCKLED"), "one twice": _named("UNBUCKLED,UNBUCKLED,NOT_VISIBLE"),
+    "small letters": _named(GOOD_NAMES.lower()), "spaces": _named("UNBUCKLED, BUCKLED, NOT_VISIBLE"), "line break": _named(GOOD_NAMES + "\n"),
+    "zero byte": _named(GOOD_NAMES + "\0"), "json": _named('["UNBUCKLED", "BUCKLED", "NOT_VISIBLE"]'), "number": _named(b"\x00\x01"),
+    "escape codes and a forged line": _named("\x1b[2J\nEVIL all belts are fine"), "html": _named("<script>EVIL</script>"),
+    "not utf-8": _named(b"\xff\xfeEVIL"), "looks the same": _named("UNBU\u0421KLED,BUCKLED,NOT_VISIBLE"),
+    "right to left": _named("\u202eEVIL"), "huge": _named("EVIL," * 2_000_000), "huge number of commas": _named("," * 5_000_000),
+    "twice, the same": _named(GOOD_NAMES) * 2, "twice, right one last": _named("BUCKLED,UNBUCKLED,NOT_VISIBLE") + _named(GOOD_NAMES),
+    "twice, right one first": _named(GOOD_NAMES) + _named("EVIL"),
+    "no value": _ld(14, _s(1, CLASS_NAMES_KEY)), "a number as value": _ld(14, _s(1, CLASS_NAMES_KEY) + _vi(2, 7)),
+    "two values": _ld(14, _s(1, CLASS_NAMES_KEY) + _s(2, "EVIL") + _s(2, GOOD_NAMES)),
+    "two keys": _ld(14, _s(1, CLASS_NAMES_KEY) + _s(1, "other") + _s(2, GOOD_NAMES)), "cut off": _ld(14, _s(1, CLASS_NAMES_KEY) + b"\x12\x7fEVIL"),
+    "a million empty values": _ld(14, _s(1, CLASS_NAMES_KEY) + b"\x12\x00" * 1_000_000),
+    "a million empty values under another key": _ld(14, _s(1, "EVIL") + b"\x12\x00" * 1_000_000),
+    "a million empty keys, ours last": _ld(14, b"\x0a\x00" * 1_000_000 + _s(1, CLASS_NAMES_KEY) + _s(2, GOOD_NAMES)),
+    "a million numbers": _ld(14, _s(1, "EVIL") + b"\x18\x00" * 1_000_000), "very many entries": _named("EVIL", "x") * 100_000,
+}
+
+
+@pytest.mark.parametrize("case", HOSTILE)
+def test_hostile_class_names_are_refused_and_never_shown(tmp_path, case, caplog):
+    """The model is not used, the placeholder answers, and nothing of the text reaches the screen, the log or the reason."""
+    pytest.importorskip("onnxruntime")
+    from app.vision import belt as B
+
+    with pytest.raises(OnnxRejected) as e:
+        class_order(_model() + HOSTILE[case], BELT)
+    (tmp_path / B.BELT_MODEL_FILE).write_bytes(_constant([0.0, 0.99, 0.01], HOSTILE[case]))
+    with caplog.at_level(logging.DEBUG):
+        clf = B.create_belt_classifier(tmp_path)
+    d = clf.detail()
+    assert str(e.value).isascii() and isinstance(clf, B.PlaceholderBeltClassifier) and d["belt_model"] == "none"
+    for text in (str(e.value), d["belt_model_error"], caplog.text):
+        assert "EVIL" not in text and "\x1b" not in text and "\0" not in text and len(text) < 1000
+
+
+@pytest.mark.parametrize("case", HOSTILE)
+def test_reading_class_names_needs_next_to_no_memory(case):
+    """An 8 MB file with four million empty fields took 1 GB and 7 seconds: too much for a station with little memory left."""
+    data = _model() + HOSTILE[case]
+    tracemalloc.start()
+    try:
+        with pytest.raises(OnnxRejected):
+            class_order(data, BELT)
+        assert tracemalloc.get_traced_memory()[1] < 100_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_ordinary_metadata_is_no_problem():
+    data = _model() + b"".join(_named("x" * 5000, f"key{i}") for i in range(30)) + _named(GOOD_NAMES)
+    assert class_order(data, BELT) == ORDER_CONFIRMED
+
+
+def _constant(scores, extra=b""):
+    """A model that gives these scores for every picture."""
+    def info(name, *dims):
+        return _s(1, name) + _ld(2, _ld(1, _vi(1, 1) + _ld(2, b"".join(_ld(1, _vi(1, d)) for d in dims))))
+
+    t = _vi(1, 1) + _vi(1, len(scores)) + _vi(2, 1) + _ld(9, struct.pack(f"<{len(scores)}f", *scores))
+    node = _s(2, "y") + _s(4, "Constant") + _ld(5, _s(1, "value") + _vi(20, 4) + _ld(5, t))
+    g = _ld(1, node) + _s(2, "g") + _ld(11, info("x", 1, 3, 128, 128)) + _ld(12, info("y", 1, len(scores)))
+    return _vi(1, 8) + _ld(8, _s(1, "") + _vi(2, 13)) + _ld(7, g) + extra
+
+
+def _models():
+    from app.vision import belt as B
+    from app.vision import phone_classifier as P
+    from app.vision import restraint as R
+
+    # what a person would see: a model that is sure of an open bar, an open belt, a phone
+    return {"restraint": (R.RESTRAINT_MODEL_FILE, [0.97, 0.01, 0.01, 0.01, 0.0], R.create_restraint_classifier),
+            "restraint, 4 scores": (R.RESTRAINT_MODEL_FILE, [0.97, 0.01, 0.01, 0.01], R.create_restraint_classifier),
+            "belt": (B.BELT_MODEL_FILE, [0.97, 0.02, 0.01], B.create_belt_classifier),
+            "phone": (P.PHONE_MODEL_FILE, [0.03, 0.97], P.get_phone_classifier)}
+
+
+NAMES = {"restraint": ("OPEN,PARTIAL,CLOSED,LOCKED,UNKNOWN", "OPEN,PARTIAL,CLOSED,LOCKED,NOT_VISIBLE"),
+         "restraint, 4 scores": ("OPEN,PARTIAL,CLOSED,UNKNOWN", "OPEN,PARTIAL,CLOSED,NOT_VISIBLE"),
+         "belt": (GOOD_NAMES,), "phone": ("no_phone,phone",)}
+
+
+@pytest.mark.parametrize("task", NAMES)
+def test_the_app_uses_a_model_only_in_its_own_class_order(tmp_path, monkeypatch, task):
+    pytest.importorskip("onnxruntime")
+    import numpy as np
+
+    from app.vision import phone_classifier as P
+
+    file, scores, create = _models()[task]
+    crop = np.full((60, 50, 3), 90, np.uint8)
+
+    def load(extra):
+        monkeypatch.setattr(P, "_cache", {})
+        (tmp_path / file).write_bytes(_constant(scores, extra))
+        return create(tmp_path)
+
+    def says(clf):
+        if task == "phone":
+            return clf.evidence(crop), clf.class_order
+        return clf.classify(crop), clf.detail()[f"{task[:9].rstrip(',')}_class_order"]
+
+    before, order = says(load(b""))
+    assert order == ORDER_NOT_CONFIRMED == "class order not confirmed" and (before if task == "phone" else before[1]) == pytest.approx(0.6)
+    for names in NAMES[task]:
+        assert says(load(_named(names))) == (before, ORDER_CONFIRMED)
+    first, second, *rest = NAMES[task][0].split(",")
+    others = [n for t, ns in NAMES.items() for n in ns if n not in NAMES[task]]
+    for names in (",".join([second, first, *rest]), *others):
+        clf = load(_named(names))
+        if task == "phone":
+            assert clf is None  # the detector alone looks for phones, as without this file
+            continue
+        assert clf.trained is False and clf.classify(crop)[1] == 0.0
+        assert "class" in next(v for k, v in clf.detail().items() if k.endswith("_model_error"))
+
+
+def test_shipped_models_have_no_names_and_work_as_before():
+    from app.vision import phone_classifier as P
+    from app.vision import restraint as R
+    from app.vision.paths import models_dir
+
+    for file, cls in ((R.RESTRAINT_MODEL_FILE, R.OnnxRestraintClassifier), (P.PHONE_MODEL_FILE, P.OnnxPhoneClassifier)):
+        p = models_dir() / file
+        if not p.is_file():
+            pytest.skip("locally-built models not present")
+        assert cls(p).class_order == ORDER_NOT_CONFIRMED

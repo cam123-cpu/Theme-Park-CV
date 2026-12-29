@@ -38,8 +38,9 @@ import torchvision  # noqa: E402
 from degrade import degrade  # noqa: E402  (training/train/degrade.py, numpy / OpenCV only)
 
 from app.vision.belt import preprocess_belt_crop  # noqa: E402
-from app.vision.onnx_guard import check_classifier_ops, load_checked_onnx  # noqa: E402
+from app.vision.onnx_guard import CLASS_NAMES_KEY, OnnxRejected, check_classifier_ops, class_order, load_checked_onnx  # noqa: E402
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
+from app.vision.restraint import CLASS_NAMES as RESTRAINT_NAMES  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
 from train.safe_io import (  # noqa: E402, F401
     UnsafeData,
@@ -350,12 +351,18 @@ class OnnxModel:
     sha256: str  # of the bytes the session was built from
 
 
-def load_onnx(path: Path) -> OnnxModel:
-    """A classifier read once and checked like the app does: the hashed bytes are the scored bytes."""
+def load_onnx(path: Path, task: str | None = None) -> OnnxModel:
+    """A classifier read once and checked like the app does: the hashed bytes are the scored bytes. With ``task`` a file whose
+    class names the app would refuse stops here too, so no evaluation can praise a model that the app does not load."""
     import onnxruntime as ort
 
     data = load_checked_onnx(path)
     check_classifier_ops(data)
+    if task is not None:
+        try:
+            class_order(data, *(RESTRAINT_NAMES[len(R_CLASSES)] if task == "restraint" else (TASKS[task].classes,)))
+        except OnnxRejected as e:  # the reason never holds text from the file
+            raise SystemExit(f"the app would not load {Path(path).name}: {e}") from None
     sess = ort.InferenceSession(data, providers=["CPUExecutionProvider"])
     return OnnxModel(sess, sess.get_inputs()[0].name, hashlib.sha256(data).hexdigest())
 
@@ -548,6 +555,11 @@ class Calibrated(nn.Module):
 
 
 def export_onnx(net: nn.Module, temperature: float, path: Path, size: int = 128) -> None:
+    """Writes the model with the names of its scores, in order, inside the file: the app refuses a file whose order is not
+    its own (onnx_guard.class_order). The file name says which of our three models it is."""
+    classes = next((t.classes for t in TASKS.values() if t.onnx == path.name), None)
+    if classes is None:
+        raise ValueError(f"{path.name} is not the file name of one of our models: its class names are not known")
     path.parent.mkdir(parents=True, exist_ok=True)
     m = Calibrated(net, temperature).eval()
     tmp = path.with_suffix(".tmp.onnx")
@@ -556,10 +568,13 @@ def export_onnx(net: nn.Module, temperature: float, path: Path, size: int = 128)
     import onnx
 
     model = onnx.load(str(tmp))
+    tmp.unlink(missing_ok=True)
     onnx.checker.check_model(model)
+    if (k := model.graph.output[0].type.tensor_type.shape.dim[1].dim_value) != len(classes):
+        raise ValueError(f"the model has {k} scores, but {path.name} needs {len(classes)}")
+    onnx.helper.set_model_props(model, {CLASS_NAMES_KEY: ",".join(classes)})
     # all weights embedded (onnx_guard refuses external data); strip doc noise for stable bytes
     onnx.save_model(model, str(path), save_as_external_data=False)
-    tmp.unlink(missing_ok=True)
 
 
 def sha256_file(p: Path) -> str:
