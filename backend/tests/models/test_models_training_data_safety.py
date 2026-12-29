@@ -455,7 +455,9 @@ def test_phone_limit_in_the_report_is_the_one_after_the_entry_is_pinned(ev, monk
     _pin_phone(ev, monkeypatch, m, ev.gate)
     e = _run(ev, monkeypatch, m, script="phone")
     after = _app_gate(ev, monkeypatch, m, "phone")
-    assert e["passed"] and after.passed and e["threshold"] == after.threshold > 0.9
+    # its limit is above 0.9: with it the app would find fewer phones than without a gate, so it does not pass
+    assert not e["passed"] and not after.passed and e["threshold"] > after.threshold == 0.9 and "fewer phones" in after.reason
+    assert capsys.readouterr().out.splitlines()[-1] == "NOT PASSED"
     rep = json.loads((ev.phone.REPORTS / "phone_t.json").read_text())
     assert (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
 

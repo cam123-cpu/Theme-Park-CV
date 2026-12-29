@@ -11,7 +11,8 @@ reviewed and pinned (the run prints the line for model_table.py).
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
 entry gets no threshold, which the app reads as not passed, when none worked on val. A model that finds fewer than half of the
-phones does not pass either, but keeps its threshold, so that the app does not find fewer. The last line printed is PASSED or
+phones does not pass either, but keeps its threshold, so that the app does not find fewer. Nor does one with a threshold above 0.9: the app
+would find fewer phones with it than without a gate. The last line printed is PASSED or
 NOT PASSED, after a warning when the human test pictures come from fewer than 2 filming days or photos.
 """
 
@@ -42,6 +43,7 @@ from eval_restraint import (  # noqa: E402
 )
 
 from app.vision.phone_classifier import (  # noqa: E402
+    DEFAULT_THRESHOLD,
     GATE_MIN_HUMAN_POSITIVE,
     GATE_MIN_HUMAN_TEST,
     GATE_MIN_PRECISION,
@@ -98,9 +100,11 @@ def gate_entry(y: np.ndarray, p1: np.ndarray, srcs: np.ndarray, thr: float, why:
         "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
         "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
         "criteria": f">= {GATE_MIN_HUMAN_TEST} human test crops, >= {GATE_MIN_HUMAN_POSITIVE} human positives, "
-                    f"phone precision >= {GATE_MIN_PRECISION * 100:.0f} %, at least {GATE_MIN_RECALL * 100:.0f} % of the phones found",
+                    f"phone precision >= {GATE_MIN_PRECISION * 100:.0f} %, at least {GATE_MIN_RECALL * 100:.0f} % of the phones found, "
+                    f"limit <= {DEFAULT_THRESHOLD}",
         # Too few phones found does not empty the threshold: the app would then use 0.9 and might find even fewer.
-        "passed": bool(not refused and bh["n"] >= GATE_MIN_HUMAN_TEST and bh["n_positive"] >= GATE_MIN_HUMAN_POSITIVE
+        # The same for a limit above 0.9, with which the app would find fewer phones than without a gate.
+        "passed": bool(not refused and thr <= DEFAULT_THRESHOLD and bh["n"] >= GATE_MIN_HUMAN_TEST and bh["n_positive"] >= GATE_MIN_HUMAN_POSITIVE
                        and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= GATE_MIN_PRECISION
                        and bh["tp"] / bh["n_positive"] >= GATE_MIN_RECALL),
         "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
@@ -185,7 +189,7 @@ def main() -> None:
               f"{missed['at_limit']['k']} of {ov['n_positive']} at the model's own limit {thr:g}")
     if entry:
         write_gate("phone_classifier.onnx", entry)
-        say_verdict(entry, f"{entry['tp_human']} of {entry['n_human_positive']} human phones found, {entry['fp_human']} false alarms, "
+        say_verdict(entry, f"{entry['tp_human']} of {entry['n_human_positive']} human phones found at the limit {thr:g}, {entry['fp_human']} false alarms, "
                            f"{entry['n_human_test']} human test crops")
 
 

@@ -34,7 +34,12 @@ lifted. Even gated, the classifier only ever adds evidence. A gate entry that ha
 of 50 phones without a false alarm passed. The number is a judgement, not from a standard: 25 of 50 found shows a true rate of at least
 37.6 % (one-sided 95 % limit) if the crops are independent, and frames of one clip are not. It stands in one place, `GATE_MIN_RECALL` in
 `backend/app/vision/phone_classifier.py`. A model refused for this keeps its threshold (at most 0.9) and the cap, so no phone is
-hidden. The shipped model finds 69 of 124 phones on val, whose labels no person checked. It stays not gated: no human-labelled test, and no
+hidden.
+
+**A limit above 0.9 does not pass either (task 16).** Without a passed gate the app uses at most 0.9. The test script may pick a limit up to
+0.98, so passing the gate could have made the app find fewer phones than before. The app then stays at 0.9 with the cap and says why.
+
+The shipped model finds 69 of 124 phones on val, whose labels no person checked. It stays not gated: no human-labelled test, and no
 threshold reached 95 % precision on val.
 
 **Two pins, both in `backend/app/vision/model_table.py`.** The model file (`sha256`) and its exact entry in `gate.json`

@@ -144,6 +144,20 @@ def test_gate_needs_half_of_the_phones(tmp_path, monkeypatch, tp, passed):
     assert passed or tp == 0 or f"finds {tp} of 120" in d.reason
 
 
+@pytest.mark.parametrize(("thr", "passed"), [(0.5, True), (0.9, True), (0.91, False), (0.98, False)])
+def test_passing_the_gate_never_makes_the_app_find_fewer_phones(tmp_path, monkeypatch, thr, passed):
+    """Without a passed gate the app uses at most 0.9. An entry with a higher limit would silence phones that it reports today."""
+    crop = np.zeros((40, 40, 3), np.uint8)
+    for p in (0.4, 0.6, 0.9, 0.905, 0.95, 0.99):
+        _fake_ort(monkeypatch, [1 - p, p])
+        m, g = _pin_and_gate(tmp_path, monkeypatch, **dict(GOOD, threshold=thr))
+        with_entry = P.OnnxPhoneClassifier(m, gate_path=g)
+        without = P.OnnxPhoneClassifier(m, gate_path=tmp_path / "none.json")
+        assert with_entry.gate.passed is passed and with_entry.gate.threshold <= P.DEFAULT_THRESHOLD
+        assert passed or "fewer phones" in with_entry.gate.reason
+        assert without.evidence(crop) is None or with_entry.evidence(crop) >= without.evidence(crop)
+
+
 def test_a_refused_recall_hides_no_phone(tmp_path, monkeypatch):
     """Not passing only puts the cap back. Every phone that the model would report when gated is still reported."""
     crop = np.zeros((40, 40, 3), np.uint8)

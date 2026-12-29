@@ -23,6 +23,7 @@ file (sha256, pinned in ``model_table.LOCAL_MODELS``), with the hash of the list
 on (``seen_sha256``), measured on >= 200 HUMAN-labelled real test
 wrist crops with phone precision >= ``GATE_MIN_PRECISION`` and >= ``GATE_MIN_RECALL`` of the phones found at the entry's
 threshold (re-computed here from the raw counts), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
+An entry with a threshold above ``DEFAULT_THRESHOLD`` does not pass: the app would report fewer phones than without a gate.
 """
 
 from __future__ import annotations
@@ -110,6 +111,8 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
     if tp / n_pos < GATE_MIN_RECALL:
         return PhoneGate(False, threshold, f"finds {tp} of {n_pos} phones on human test crops (< {GATE_MIN_RECALL:.0%})")
+    if thr > DEFAULT_THRESHOLD:  # its precision was measured at that limit, so using a lower one and calling it passed is no way out
+        return PhoneGate(False, threshold, f"its limit {thr:.2f} is above {DEFAULT_THRESHOLD}: the app would find fewer phones than without a gate")
     if not as_if_pinned and (problem := gate_entry_problem(spec, entry)):
         return PhoneGate(False, threshold, problem)
     return PhoneGate(True, float(thr), f"gated: precision {prec:.1%}, finds {tp} of {n_pos} phones, on {n_test} human test crops at {thr:.2f}")
