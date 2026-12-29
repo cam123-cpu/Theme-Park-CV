@@ -153,8 +153,8 @@ def _gate(tmp_path: Path, **entry) -> Path:
     return g
 
 
-GOOD = dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=600, n_human_unsafe=400, false_secure_human=2,
-            refused_because=[], n_human_open=200, false_secure_human_open=2, n_human_partial=200,
+GOOD = dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=700, n_human_unsafe=400, false_secure_human=2,
+            refused_because=[], n_human_closed=100, recognised_human_closed=90, n_human_open=200, false_secure_human_open=2, n_human_partial=200,
             false_secure_human_partial=0, n_human_not_visible=200, not_visible_called_secure_human=0)
 
 
@@ -169,7 +169,7 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
         dict(GOOD, threshold=0.3),
         dict(GOOD, n_human_test="600"),
         dict(GOOD, false_secure_human=-1),
-        dict(GOOD, n_human_unsafe=700),  # more unsafe than test crops: inconsistent
+        dict(GOOD, n_human_unsafe=800),  # more unsafe than test crops: inconsistent
     ]
     for e in bad:
         d = R.restraint_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e))
@@ -185,8 +185,8 @@ def _entry(**change) -> dict:
     (dict(n_human_open=400, n_human_partial=0), "only 0 human-labelled halfway bars"),
     (dict(n_human_open=301, n_human_partial=99), "only 99 human-labelled halfway bars"),
     (dict(n_human_open=300, n_human_partial=100, false_secure_human=1, false_secure_human_partial=1), "halfway bars called closed or locked: 1 of 100"),
-    (dict(n_human_not_visible=0), "only 0 human-labelled covered bars"),
-    (dict(n_human_not_visible=99), "only 99 human-labelled covered bars"),
+    (dict(n_human_not_visible=0, n_human_closed=300), "only 0 human-labelled covered bars"),
+    (dict(n_human_not_visible=99, n_human_closed=201), "only 99 human-labelled covered bars"),
     (dict(not_visible_called_secure_human=200), "covered bars called closed or locked: 200 of 200"),
     (dict(not_visible_called_secure_human=2), "covered bars called closed or locked: 2 of 200"),
     # counts that contradict each other
@@ -194,11 +194,19 @@ def _entry(**change) -> dict:
     (dict(false_secure_human_partial=1), "do not add up"),
     (dict(false_secure_human_open=1), "do not add up"),
     (dict(n_human_not_visible=201), "do not add up"),
-    (dict(n_human_not_visible=100, not_visible_called_secure_human=101), "do not add up"),
+    (dict(n_human_not_visible=100, n_human_closed=200, not_visible_called_secure_human=101), "do not add up"),
     (dict(n_human_open=399, n_human_partial=1, false_secure_human=2, false_secure_human_partial=2), "do not add up"),
+    (dict(n_human_open=0, n_human_partial=400, false_secure_human=2, false_secure_human_open=2), "do not add up"),
+    (dict(recognised_human_closed=101), "do not add up"),
+    (dict(n_human_closed=500, recognised_human_closed=400), "do not add up"),  # more than the test has left
+    (dict(n_human_closed=99), "do not add up"),
+    (dict(n_human_test=701), "do not add up"),
+    # it makes no dangerous mistake, because it never says closed
+    (dict(recognised_human_closed=0), "recognised 0 of 100 closed bars"),
+    (dict(n_human_test=600, n_human_closed=0, recognised_human_closed=0), "recognised 0 of 0 closed bars"),
     *((dict([("refused_because", v)]), "refused_because") for v in (["recognised 0 of 40 closed bars"], None, "", False, "gone")),
     *((dict([(k, v)]), "malformed") for k in ("n_human_open", "false_secure_human_open", "n_human_partial", "false_secure_human_partial",
-                                             "n_human_not_visible", "not_visible_called_secure_human")
+                                             "n_human_not_visible", "not_visible_called_secure_human", "n_human_closed", "recognised_human_closed")
       for v in (None, "100", -1, True, 100.0, "gone")),
 ])
 def test_the_app_refuses_a_model_that_is_blind_to_halfway_or_covered_bars(tmp_path, monkeypatch, change, reason):
@@ -213,7 +221,7 @@ def test_the_smallest_halfway_and_covered_counts_that_pass(tmp_path, monkeypatch
     m = _model_file(tmp_path)
     sha = _pin(monkeypatch, m)
     assert (R.GATE_MIN_HUMAN_PARTIAL, R.GATE_MIN_HUMAN_COVERED) == (100, 100)
-    for change in (dict(n_human_open=300, n_human_partial=100, n_human_not_visible=100),
+    for change in (dict(n_human_open=300, n_human_partial=100, n_human_not_visible=100, n_human_closed=200, recognised_human_closed=1),
                    dict(false_secure_human=1, false_secure_human_partial=1, not_visible_called_secure_human=1)):  # 1 of 200 is 0.5 %
         assert R.restraint_gate(m, _gate(tmp_path, model_sha256=sha, **_entry(**change))).passed, change
 
@@ -274,7 +282,7 @@ def _readers():
     from app.vision import phone_classifier as P
 
     return {R.RESTRAINT_MODEL_FILE: (R, R.restraint_gate, GOOD),
-            B.BELT_MODEL_FILE: (B, B.belt_gate, dict(threshold=0.95, n_human_test=600, n_human_unbuckled=400, false_buckled_human=0,
+            B.BELT_MODEL_FILE: (B, B.belt_gate, dict(threshold=0.95, n_human_test=600, n_human_unbuckled=400, n_human_buckled=100, false_buckled_human=0,
                                                           refused_because=[], n_human_not_visible=100, not_visible_called_buckled_human=0, n_non_human_unbuckled=0, false_buckled_non_human=0)),
             P.PHONE_MODEL_FILE: (P, P.phone_gate, dict(threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=0))}
 

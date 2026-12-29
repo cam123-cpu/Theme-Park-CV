@@ -51,7 +51,8 @@ Safety gate: the model may certify CLOSED/LOCKED only if ALL hold, re-checked he
      (false secure = truly OPEN/PARTIAL predicted CLOSED/LOCKED with secure >= threshold);
   5. halfway and covered bars counted apart (``blind_spots``), because many easy OPEN crops hide them: >=
      ``GATE_MIN_HUMAN_PARTIAL`` human-labelled PARTIAL and >= ``GATE_MIN_HUMAN_COVERED`` covered bars (NOT_VISIBLE), and of each
-     at most ``GATE_MAX_FALSE_SECURE`` called CLOSED/LOCKED; and ``eval_restraint.py`` refused nothing (``refused_because``), and
+     at most ``GATE_MAX_FALSE_SECURE`` called CLOSED/LOCKED; and ``eval_restraint.py`` refused nothing (``refused_because``),
+     at least one closed bar was recognised, and all human counts add up to ``n_human_test``, and
   6. exactly this entry is pinned beside the model (``gate_entry_sha256`` in ``model_table.LOCAL_MODELS``).
 ``CTD_MODEL_GATE_FILE`` names another gate file, for a review only: without ``CTD_MODEL_GATE_REVIEW=1`` no evidence is read at
 all, and with it the entry must still be the pinned one.
@@ -185,12 +186,12 @@ def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256:
     if not _has_seen_list(entry):
         return GateDecision(False, None, NO_SEEN_LIST)
     n_test, n_unsafe, n_fs = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unsafe", "false_secure_human"))
-    n_open, fs_open, n_part, fs_part, n_cov, cov_secure = (_int(entry.get(k)) for k in (
+    n_open, fs_open, n_part, fs_part, n_cov, cov_secure, n_closed, n_recognised = (_int(entry.get(k)) for k in (
         "n_human_open", "false_secure_human_open", "n_human_partial", "false_secure_human_partial",
-        "n_human_not_visible", "not_visible_called_secure_human"))
+        "n_human_not_visible", "not_visible_called_secure_human", "n_human_closed", "recognised_human_closed"))
     thr = entry.get("threshold")
     if n_test is None or n_unsafe is None or n_fs is None or not _threshold_ok(thr) or None in (
-            n_open, fs_open, n_part, fs_part, n_cov, cov_secure):
+            n_open, fs_open, n_part, fs_part, n_cov, cov_secure, n_closed, n_recognised):
         return GateDecision(False, None, "gate.json entry malformed (needs integer human counts and a threshold in [0.5, 1])")
     if n_test < GATE_MIN_HUMAN_TEST:
         return GateDecision(False, None, f"only {n_test} human-labelled real test crops (< {GATE_MIN_HUMAN_TEST})")
@@ -202,10 +203,12 @@ def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256:
     if refused := _refusal(entry):
         return GateDecision(False, None, refused)
     if (n_open + n_part != n_unsafe or fs_open + fs_part != n_fs or fs_open > n_open or fs_part > n_part
-            or n_unsafe + n_cov > n_test or cov_secure > n_cov):
+            or n_unsafe + n_cov + n_closed != n_test or cov_secure > n_cov or n_recognised > n_closed):
         return GateDecision(False, None, "gate.json entry: the counts do not add up")
     if blind := blind_spots(n_part, fs_part, n_cov, cov_secure):
         return GateDecision(False, None, "; ".join(blind))
+    if not n_recognised:
+        return GateDecision(False, None, f"recognised 0 of {n_closed} closed bars: a model that never says closed makes no dangerous mistake")
     if problem := gate_entry_problem(spec, entry):
         return GateDecision(False, None, problem)
     return GateDecision(True, float(thr), f"gated: false-secure {n_fs}/{n_unsafe} on {n_test} human test crops at {thr:.3f}")
