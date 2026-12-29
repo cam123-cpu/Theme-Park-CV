@@ -252,7 +252,7 @@ def test_the_end_of_the_check_and_the_table_say_how_many_are_left_out(ta, repo, 
 
 def test_a_left_out_val_picture_never_lowers_the_lap_bar_limit(ev, monkeypatch):  # noqa: F811
     m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
-    recs = _crops(ev, (200, 10, "OPEN"), (6, 10, "OPEN", "val"), (3, 10, "OPEN", "train"))
+    recs = _crops(ev, (200, 10, "OPEN"), (5, 245, "LOCKED"), (6, 10, "OPEN", "val"), (3, 10, "OPEN", "train"))
     e = _run(ev, monkeypatch, m)
     assert e["threshold"] == 0.9 and e["threshold_rule"].startswith("smallest threshold >= 0.90")
     lose(ev.dir, recs, "val", **PUBLIC)
@@ -261,6 +261,21 @@ def test_a_left_out_val_picture_never_lowers_the_lap_bar_limit(ev, monkeypatch):
     (ev.restraint.REPORTS / "restraint_t.json").unlink()
     e = _run(ev, monkeypatch, m)
     assert e["threshold"] == 0.95 and "1 val pictures are missing" in e["threshold_rule"]
+
+
+def test_the_lap_bar_is_not_passed_when_every_open_val_picture_is_left_out(ev, monkeypatch, capsys):  # noqa: F811
+    m = _model(ev.dir / "m.onnx", *DARK_OPEN_BRIGHT_LOCKED)
+    recs = _crops(ev, (200, 10, "OPEN"), (5, 245, "LOCKED"), (5, 245, "LOCKED", "val"), (3, 10, "OPEN", "train"))
+    assert _run(ev, monkeypatch, m)["passed"] is True
+    open_val = [r for r in recs if r["split"] == "val" and r["label"] == "OPEN"]
+    for _ in open_val:
+        lose(ev.dir, open_val, "val", **PUBLIC)
+    put(ev.dir, "restraint", recs)
+    ev.gate.unlink()
+    (ev.restraint.REPORTS / "restraint_t.json").unlink()
+    e = _run(ev, monkeypatch, m)
+    assert capsys.readouterr().out.splitlines()[-1] == "NOT PASSED"
+    assert e["passed"] is False and e["threshold"] is None and "no OPEN/PARTIAL" in " ".join(e["refused_because"])
 
 
 @pytest.mark.parametrize("script", ["restraint", "phone"])
