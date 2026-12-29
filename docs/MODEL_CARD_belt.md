@@ -35,7 +35,8 @@ in the git history (commit `3d9d5ed`); the new ones also hold the counts that th
 `training/eval/eval_belt.py` prints false buckled first (an UNBUCKLED belt the app would call BUCKLED), as a count, with
 the highest rate that still fits it (exact one-sided 95 % limit) and per filming day. It uses val unless told
 `--split test`; `--write-gate` needs test. The threshold is chosen on val: at least 0.90, or 0.95 without human-labelled
-UNBUCKLED val crops. If no threshold works on val, the gate entry gets none and the app refuses it.
+UNBUCKLED val crops. If no threshold works on val, or real val has no UNBUCKLED picture at all, the gate entry gets none
+and the app refuses it. The app also refuses an entry without `seen_sha256`.
 * Only `human` labels count for the gate. Repeated pictures (also a training picture saved again), missing files, a
   filming day in two splits ("day1" and "Day1" are one day) and a record without its hash or `group_id` stop it.
 * The entry also gets no threshold when the test has no human-labelled hidden belts, when more than 0.5 % of those are
@@ -60,7 +61,8 @@ UNBUCKLED val crops. If no threshold works on val, the gate entry gets none and 
 * a val or test picture is a copy of another one, also when it was saved again (the decoded pictures are compared);
 * one of our own listed pictures is missing (also a train picture), or a public val or test picture that a person confirmed;
 * `gate.json` is damaged;
-* a test crop is so small that the app would not even look at it.
+* a val or test crop is so small that the app would not even look at it;
+* the model file names its classes in another order than the app, or its list of names is damaged.
 
 ## Limits of the synthetic crops
 * **Side views prove nothing.** A side view is never BUCKLED (the latch cannot be checked), and in practice almost

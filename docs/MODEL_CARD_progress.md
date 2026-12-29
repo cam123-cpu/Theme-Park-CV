@@ -90,7 +90,8 @@ Merged with pull request 44:
    * Models trained before that, today's phone and lap-bar models included, can never get a gate. Train again.
    * A model that starts from one of those (`--init`) cannot get a gate either.
    * A val picture or val label that changes after the final training also stops the gate.
-   * **Still open (task 15, point 1):** the list leaves out real pictures used as the background of drawn ones.
+   * Real pictures inside drawn ones are on the list too (task 15, point 1). Drawn sets made before that do not name their
+     pictures, so a model trained on them cannot get a gate: draw them again with `train_all.py --draw`.
    * Never move a day from one split to another after training.
 2. **Phones are missed.** At the app's 0.9 limit the phone model misses 55 of 124 real val phones, and all 124 in the
    darkest version of the pictures. Silence never means "no phone". It needs better pictures, not a lower limit.
