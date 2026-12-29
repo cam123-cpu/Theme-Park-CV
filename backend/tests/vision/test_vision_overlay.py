@@ -352,7 +352,7 @@ def shed_levels(vs, costs: list[float], pictures: int, first: float) -> list[int
 def test_the_look_at_the_hands_comes_back_after_a_busy_start(ride_config):
     """Two people in the chairs on an ordinary laptop: everything fits (80 ms of 100), but the start was slow. Without
     the hands it still takes 62 ms. The app used to wait for less than 50, so it never looked at the hands again."""
-    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True, shed_target_fps=10.0)
     try:
         levels = shed_levels(vs, [82, 78, 62, 50], 200, first=200)
         assert max(levels) == 3 and levels[-1] == 1  # 1: still looks at the hands
@@ -362,11 +362,29 @@ def test_the_look_at_the_hands_comes_back_after_a_busy_start(ride_config):
         vs.close()
 
 
+def test_a_computer_that_is_fast_enough_for_the_ride_keeps_looking_at_the_hands(ride_config):
+    """Two people, added up from steps timed on 2026-12-28: about 130 ms a picture with one look at the hands, 80
+    without. The ride needs 5 pictures a second, but the app aimed for 10 and never looked at the hands."""
+    need = ride_config.system_health.min_fps
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
+    try:
+        s = vs.settings
+        slowest = s.shed_high_frac * vs._frame_budget_ms()  # above this, work is dropped
+        assert 1000 / slowest >= 1.4 * need  # with room to spare
+        assert set(shed_levels(vs, [150, 132, 80, 60], 300, first=150)[60:]) == {1}
+        vs.shed_level = 3
+        for ms, slow in ((149, False), (151, True)):  # the limit for "processing too slow" has not moved
+            vs._proc_ema = ms
+            assert bool(vs._too_slow_message()) is slow
+    finally:
+        vs.close()
+
+
 # The dearer the work, the deeper the fall after a try: from level 3 the way back is two waits long.
 @pytest.mark.parametrize(("costs", "longest"), [([130, 110, 62, 50], 160), ([200, 180, 62, 50], 320), ([260, 160, 69, 60], 320)])
 def test_work_that_does_not_fit_is_tried_less_and_less_often(ride_config, costs, longest):
     """Otherwise the screen would switch between a reading and "hand check paused" every few seconds."""
-    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True)
+    vs = offline(ride_config, FakeDetector(ALL), load_shedding=True, shed_target_fps=10.0)
     try:
         levels = shed_levels(vs, costs, 1500, first=200)
         tries = [i for i in range(1, len(levels)) if (levels[i - 1], levels[i]) == (2, 1)]

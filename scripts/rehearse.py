@@ -153,7 +153,7 @@ def top_word(probs, gate, kind: tuple, state=None, not_loaded=False) -> str:
     decided. "Not secured" wins: when the app decided so, or when those classes reach HAZARD_MIN together. Then
     the class with the highest score, except that a model which passed its gate only says "secured" when the app
     decided so too (below the model's own limit the app says unknown, and so does the screen; a message that
-    does not say what the app decided is no decision either)."""
+    does not say what the app decided is no decision either), and that "secured" needs at least half of the score."""
     words, hazards, secure = kind
     probs = probs if isinstance(probs, dict) else {}
     ok = {k: probs[k] for k in _screen_order(probs) if type(probs[k]) in (int, float) and 0 <= probs[k] <= 1}
@@ -169,6 +169,8 @@ def top_word(probs, gate, kind: tuple, state=None, not_loaded=False) -> str:
     top = max(ok, key=ok.get)
     if gate == "passed" and top in secure and state not in secure:
         return NOT_SURE
+    if top in secure and ok[top] < HAZARD_MIN:  # less than half sure: no reassuring words, and never "and locked"
+        return words[secure[0]] if sum(ok.get(k, 0) for k in secure) >= HAZARD_MIN else NOT_SURE
     return words.get(top, NOT_SURE)
 
 

@@ -480,7 +480,8 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(main())
+        with bench.without_chatter():
+            raise SystemExit(main())
     except KeyboardInterrupt:  # Ctrl+C before the first clip
         print("\nStopped.", file=sys.stderr)
         raise SystemExit(130) from None

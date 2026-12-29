@@ -7,6 +7,8 @@
 
 ## Where your list stands
 
+What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every merge, your Claude updates that page.
+
 | Task | Status |
 |---|---|
 | 1. Two-chair camera | Built and tested with a pretend webcam. **You:** try it with a real one |
@@ -16,6 +18,14 @@
 | 5. Phone on the right seat | Built. Many real phones are missed; `--better-phones` helps. Cam's trained phone model should help more |
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
+| 8. Write down what is good enough | New (Cam's idea). See below |
+
+**Task 8.** Task 10 trains up to five rounds, and nobody has written down when a model is good enough for the demo.
+1. **You, with Cam and Ryan:** agree on one number per line of the demo, such as "bar halfway: right in 16 of 20 clips", and
+   "dangerous mistakes: 0". Do it after your first webcam try and before Cam's first real models. These numbers are for the
+   demo only. They never replace a safety gate.
+2. **Your Claude:** let `check_clips.py` print MET or NOT YET beside each line on the clips of day 2, and better or worse than
+   the round before. Never use day 3 for this.
 
 ## What only you can do
 
@@ -229,6 +239,7 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 | "No phone detected" with "only the general detector is looking" | There is no trained phone model, or its file did not load (Terminal says which). Many real phones are missed until Cam's model is in |
 | "No phone detected" with "hands not seen" or "not all hands seen" | A hand is hidden, for example behind the bar or under a jacket, so Cam's phone model could not look at it. It also counts everybody else with a hand in this seat, like a helper or the rider next to it. Show both hands, or let the helper step back |
 | "Not sure" with "score is below this model's limit" | A tested model was not sure enough to call the bar down or the belt buckled. That is the model's own limit working, not a fault |
+| "Not sure" with "the model is less than half sure" | The model leans towards "down" or "buckled", but gives it less than 50%. The screen does not say something reassuring on such a weak guess. If it happens often, tell Cam |
 | "Not sure" with "the app did not say what it decided" | The page and the app are not the same version. Press Ctrl+C, start the app again and reload the page |
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |
 | "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |

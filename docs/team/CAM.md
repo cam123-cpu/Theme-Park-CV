@@ -8,9 +8,10 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 
 **You own the GitHub repo, so do "Repo settings" at the bottom today.**
 
-## Where your list stands (2026-12-28)
+## Where your list stands (2026-12-29)
 
-**Read this before you start a task.** "Done" means that it is in `main`: do not build it again.
+**Who does what, and who waits for whom:** [STATUS.md](STATUS.md). Read it before you start a task.
+"Done" means that it is in `main`: do not build it again.
 
 | Task | Status |
 |---|---|
@@ -22,15 +23,15 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 | 6. See the mistakes | Done (37) |
 | 7. Is it fast enough? | Done (38). Yes, for the three models alone |
 | 8. Can we sell this? | Done (19). The answer is "not yet": a lawyer has to look at some licences |
-| 14. Close the gaps a review found | **Your next task.** Nothing of it is in `main` yet. Start with point 1, Ryan needs it |
+| 14. Close the gaps a review found | **Your next task: points 2 to 9.** Points 1 and 10 are done (91) |
+| 15. Open points from the reviews | After task 14. 29 open points in [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md). Part A before the first real training. Part B is done (91) |
+| 16. Close two blind spots of the lap-bar gate | After task 14 and part C of task 15, before task 12 |
 | 9 to 12. Train, improve, final test, safety gate | Waiting for Ryan's filming days |
 | 13. Pick with Joseph | After the demo |
 
 **Also open for you:**
 - Approve Joseph's pull requests. Only you or Ryan can.
 - Close pull requests 35 and 36 without merging. Everything in them came in with 44. Do not resolve their conflicts.
-- Correct `docs/MODEL_CARD_progress.md` (pull request 45). It still says that tasks 3 to 7 wait for review, and the note
-  that Joseph sends you lists nine more corrections.
 
 **Already built by Joseph, so please do not build it:** `scripts/check_clips.py` plays filmed clips through the demo with your
 models and lists the dangerous mistakes. The bench screen shows your models' answers as soon as the files are there.
@@ -104,7 +105,7 @@ merged yet, make the new branch from your previous branch instead of origin/main
 | Stage | Tasks | When |
 |---|---|---|
 | A. Build the tools on fake data | 1 to 4 | days 1 to 5 |
-| B. Make them better while you wait for footage | 14 first, then 5 to 8 | any spare time before footage |
+| B. Make them better while you wait for footage | 14 first, then 15 (5 to 8 are done) | any spare time before footage |
 | C. Train on real footage | 9 to 12 | from the first filming day |
 | D. After the demo | 13 | later |
 
@@ -196,8 +197,8 @@ a replacement for each risky one. Write it in the model cards.
 better than they are.
 **What to do:** one small pull request per point, titled "Task 14, point 1: ..." and so on. The task is done when all ten are
 merged.
-1. **One line for Ryan (5 minutes, today).** Add a dataset row with the exact words `own footage, consented` to
-   `docs/MODEL_CARD_licences.md`. Without it, a test fails on Ryan's first pull request with real labels.
+1. **Done (pull request 91):** the dataset row `own footage, consented` in `docs/MODEL_CARD_licences.md`, which Ryan's first
+   real labels need.
 2. **Draw the practice pictures with one command.** `train_all.py` needs five drawn sets (in `recipe.json`: r1, r2 and r3 for
    the lap bar, t3_b1 and t2_b2 for the belt), and nothing says how to make them. Set r3 cannot be made at all: its
    `real_texture` needs photo textures from clips, and all our demo clips are test clips. Take `real_texture` out of r3, and
@@ -226,15 +227,26 @@ merged.
    picture and keep its label. Give the lap-bar trainer its own version without the crop, as `augment_belt` in
    `train_belt.py` is for the belt. A milder crop is not enough: its random shape still cuts one side. Compare on `val`.
 9. **End with the files to send.** Let `train_all.py` end with the paths of the three `.onnx` files for Joseph.
-10. **Three lines in `models/README.md`:** a Mac has no plain `python` (write `.venv/bin/python scripts/...`); a lap-bar model
-   may also have 5 classes; and a lap-bar, belt or phone model that is not in `model_table.py` is used, but can only make a
-   seat stricter. It is not "treated as missing".
+10. **Done (pull request 91):** the three lines in `models/README.md`.
 
 **Done when:** in a fresh clone with the public pictures rebuilt, and one public `train` and one public `test` picture (not
 confirmed by a person) deleted, `train_all.py --draw` and then `train_all.py --check-only` end with "Ready to train: restraint,
 belt, phone", and neither a trainer nor a gate command of task 12 stops because of those two; with one of our own pictures
-missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. Joseph
-also has a list of smaller points from earlier reviews. Ask for it.
+missing, all of them still stop; a lap-bar model that always says open is NOT PASSED; and points 2 to 8 each have a test. The smaller
+points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md).
+
+### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
+**Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
+while it calls a bar under a jacket "closed".
+**When:** after task 14 and part C of task 15, because they change the same files. Before task 12.
+**What to do**
+1. Agree on the numbers with Joseph and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
+2. Let the gate also need human-labelled halfway bars (`PARTIAL`) and covered bars (`no_restraint_visible`).
+3. Refuse a model that calls covered bars closed or locked too often. Start from the rule of the belt gate.
+4. Check the same things again in the app (`restraint.py`), as for the open bars. This only makes the gate stricter.
+
+**Done when:** tests show that a model without halfway bars in its test, and one that calls covered bars closed, are both
+refused by the script and by the app.
 
 ## Stage C: real footage
 

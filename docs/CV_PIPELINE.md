@@ -461,13 +461,13 @@ pipeline cheaper and keep it real-time, not to relax the rule:
 * only the newest frame is ever processed (single-slot capture, unchanged); frames that arrive during processing
   are counted as budget-skipped, never queued;
 * **load shedding** (`PipelineSettings.load_shedding`, on by default): when the smoothed processing time exceeds
-  85 % of the frame budget (100 ms at 10 fps) the optional work is dropped step by step: level 1 no tiled pass and
+  85 % of the time budget (167 ms: `shed_target_fps` is 6, and every ride needs 5) the optional work is dropped step by step: level 1 no tiled pass and
   one wrist crop; level 2 no wrist crops and one pose crop per frame (seated riders first); level 3 pose every
-  other frame. It steps back down below 50 %. Detection, tracking, seats, blur and the observation are never shed.
+  other frame. It steps back down below 70 %. Detection, tracking, seats, blur and the observation are never shed.
   The overlay notes state the level;
 * the pose and wrist-crop budgets are predictive (a crop that would overrun the budget by the running average is
   not started);
-* if processing is still slower than 1.5x the budget at level 3, `CameraHealth.error` says **"processing too slow:
+* if processing is still slower than 150 ms at level 3 (this limit does not follow the shedding budget), `CameraHealth.error` says **"processing too slow:
   N ms/frame for a 100 ms budget (X fps possible on this CPU; optional work already shed)"**, the camera is
   DEGRADED, and if fps falls below `min_fps` / frames age past 500 ms the freshness check FAULTs as it should.
 

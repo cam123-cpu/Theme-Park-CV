@@ -679,6 +679,24 @@ def test_ctrl_c_right_at_the_start_is_calm(script):
     assert done.returncode in (0, 130)
 
 
+def test_only_the_chatter_of_the_hand_finder_is_left_out():
+    """49 of 69 lines were start-up chatter in a try on 2026-12-28. A real error must still be seen, also at the end."""
+    run = (
+        "import os, sys; sys.path.insert(0, 'scripts'); import bench\n"
+        "with bench.without_chatter():\n"
+        "    os.write(2, b'WARNING: [model_load.cc:462] Sparsity tensors may not yet be fully supported.\\n' * 5000)\n"
+        "    os.write(2, b'ERROR: the model is damaged\\n')\n"
+        "    print('a warning of ours', file=sys.stderr)\n"
+        "    os.write(2, b'no line end')\n"
+        "print('after', file=sys.stderr)\n"
+        "with bench.without_chatter():\n"
+        "    raise SystemExit(3)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", run], cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert done.stderr.splitlines() == ["ERROR: the model is damaged", "a warning of ours", "no line endafter"]
+    assert done.returncode == 3
+
+
 # ---------------------------------------------------------------- honest about what the day may be used for
 
 
