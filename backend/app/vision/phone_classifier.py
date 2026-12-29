@@ -18,7 +18,8 @@ stand exactly as they would without this classifier), the reason is logged and k
 
 Confidence: UNGATED (the default) a positive is capped at ``UNGATED_CONF_CAP`` (0.6). The cap is
 lifted only if the committed gate file (``training/eval/gate.json``) has an entry for this exact
-file (sha256, pinned in ``model_table.LOCAL_MODELS``) measured on >= 200 HUMAN-labelled real test
+file (sha256, pinned in ``model_table.LOCAL_MODELS``), with the hash of the list of pictures it was trained
+on (``seen_sha256``), measured on >= 200 HUMAN-labelled real test
 wrist crops with phone precision >= ``GATE_MIN_PRECISION`` at the entry's threshold (re-computed here
 from the raw counts). Even gated, the classifier only ever ADDS evidence.
 """
@@ -38,8 +39,10 @@ from .onnx_guard import check_classifier_ops, load_checked_onnx
 from .paths import models_dir
 from .restraint import (
     GATE_MIN_HUMAN_TEST,
+    NO_SEEN_LIST,
     UNGATED_CONF_CAP,
     _gate_entry,
+    _has_seen_list,
     _int,
     _threshold_ok,
     _to_probs,
@@ -90,6 +93,8 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
     threshold = min(float(thr), DEFAULT_THRESHOLD) if thr_ok else DEFAULT_THRESHOLD
     if entry.get("model_sha256") != sha:
         return PhoneGate(False, threshold, "gate.json was measured on a different model file (sha256 mismatch)")
+    if not _has_seen_list(entry):
+        return PhoneGate(False, threshold, NO_SEEN_LIST)
     n_test, n_pos, tp, fp = (_int(entry.get(k)) for k in ("n_human_test", "n_human_positive", "tp_human", "fp_human"))
     if None in (n_test, n_pos, tp, fp) or not thr_ok:
         return PhoneGate(False, threshold, "gate.json entry malformed")

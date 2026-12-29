@@ -28,12 +28,13 @@ Safety gate: the model may report BUCKLED only if ALL hold, re-checked here from
 committed ``training/eval/gate.json`` is evidence; its "passed" flag is not trusted):
   1. the loaded model bytes match a pinned locally-built entry in ``model_table.LOCAL_MODELS`` (sha256
      of the exact bytes handed to onnxruntime, so the file cannot be swapped between load and gate);
-  2. ``gate.json`` has an entry for ``belt_classifier.onnx`` whose ``model_sha256`` equals that sha256;
+  2. ``gate.json`` has an entry for ``belt_classifier.onnx`` whose ``model_sha256`` equals that sha256, and which
+     has the hash of the list of pictures the model was trained on (``seen_sha256``);
   3. that entry was measured on >= ``GATE_MIN_HUMAN_TEST`` (200) HUMAN-labelled real test crops,
      including >= ``GATE_MIN_HUMAN_UNBUCKLED`` (200) truly UNBUCKLED ones, and
   4. false-buckled count / unbuckled count <= ``GATE_MAX_FALSE_BUCKLED`` (0.5 %) at the entry's threshold
      (false buckled = truly UNBUCKLED predicted BUCKLED with p[BUCKLED] >= threshold).
-Gate entry keys: ``model_sha256``, ``threshold``, ``n_human_test``, ``n_human_unbuckled``,
+Gate entry keys: ``model_sha256``, ``seen_sha256``, ``threshold``, ``n_human_test``, ``n_human_unbuckled``,
 ``false_buckled_human``. AI-assisted or other non-human labels never count toward the gate.
 """
 
@@ -52,7 +53,16 @@ from app.domain.models import BeltState
 from .model_table import LOCAL_BY_FILENAME, sha256_of
 from .onnx_guard import check_classifier_ops, load_checked_onnx
 from .paths import models_dir
-from .restraint import CROP_SIZE, GATE_FILE_ENV, GateDecision, _gate_entry, _int, preprocess_restraint_crop
+from .restraint import (
+    CROP_SIZE,
+    GATE_FILE_ENV,
+    NO_SEEN_LIST,
+    GateDecision,
+    _gate_entry,
+    _has_seen_list,
+    _int,
+    preprocess_restraint_crop,
+)
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +119,8 @@ def belt_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str 
         return GateDecision(False, None, entry)
     if entry.get("model_sha256") != sha:
         return GateDecision(False, None, "gate.json was measured on a different model file (sha256 mismatch)")
+    if not _has_seen_list(entry):
+        return GateDecision(False, None, NO_SEEN_LIST)
     n_test, n_unb, n_fb = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unbuckled", "false_buckled_human"))
     thr = entry.get("threshold")
     if (

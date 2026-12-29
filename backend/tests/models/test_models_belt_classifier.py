@@ -97,7 +97,7 @@ def _gate(d: Path, **entry) -> Path:
     return g
 
 
-GOOD = dict(threshold=0.95, n_human_test=600, n_human_unbuckled=400, false_buckled_human=2)
+GOOD = dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=600, n_human_unbuckled=400, false_buckled_human=2)
 
 
 @pytest.fixture
@@ -337,9 +337,9 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
         dict(GOOD, n_human_unbuckled=700),  # more unbuckled than test crops: inconsistent
         dict(GOOD, false_buckled_human=500),  # more false buckled than unbuckled: inconsistent
         # restraint-style keys are not belt evidence
-        dict(threshold=0.95, n_human_test=600, n_human_unsafe=400, false_secure_human=0),
+        dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=600, n_human_unsafe=400, false_secure_human=0),
         # AI-assisted counts never count
-        dict(threshold=0.95, n_human_test=0, n_human_unbuckled=0, false_buckled_human=0, n_ai_assisted_test=5000),
+        dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=0, n_human_unbuckled=0, false_buckled_human=0, n_ai_assisted_test=5000),
     ]
     for e in bad:
         assert not B.belt_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e)).passed, e
@@ -348,7 +348,7 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
 def test_gate_passed_flag_in_file_is_not_trusted(tmp_path, monkeypatch):
     m = _stub_file(tmp_path)
     sha = _pin(monkeypatch, m)
-    g = _gate(tmp_path, model_sha256=sha, passed=True, threshold=0.95, n_human_test=10, n_human_unbuckled=5,
+    g = _gate(tmp_path, model_sha256=sha, passed=True, seen_sha256="5" * 64, threshold=0.95, n_human_test=10, n_human_unbuckled=5,
               false_buckled_human=0)
     assert not B.belt_gate(m, g).passed
 
