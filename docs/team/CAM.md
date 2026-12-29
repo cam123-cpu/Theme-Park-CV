@@ -24,8 +24,8 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 | 7. Is it fast enough? | Done (38). Yes, for the three models alone |
 | 8. Can we sell this? | Done (19). The answer is "not yet": a lawyer has to look at some licences |
 | 14. Close the gaps a review found | Done (91 and 99 to 110) |
-| 15. Open points from the reviews | **Your next task: part C** of [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md), then task 16, then parts D and E. Parts A and B are done (91, 103, 108 to 110) |
-| 16. Close two blind spots of the lap-bar gate | After part C of task 15, before task 12 |
+| 15. Open points from the reviews | Done, all 38 points (91, 103, 108 to 120) |
+| 16. Close two blind spots of the lap-bar gate | **Your next task.** Agree on the numbers with Joseph and Ryan first |
 | 9 to 12. Train, improve, final test, safety gate | Waiting for Ryan's filming days |
 | 13. Pick with Joseph | After the demo |
 
@@ -239,7 +239,7 @@ points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md
 ### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
 **Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
 while it calls a bar under a jacket "closed".
-**When:** after part C of task 15, because it changes the same files. Before task 12.
+**When:** now. Before task 12.
 **What to do**
 1. Agree on the numbers with Joseph and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
 2. Let the gate also need human-labelled halfway bars (`PARTIAL`) and covered bars (`no_restraint_visible`).

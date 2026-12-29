@@ -1,6 +1,6 @@
 # Ryan: open points from the reviews (task 15)
 
-**Done, all 16 points: do not build them again.** Points 1 and 2 are pull request 94, points 3, 10 and 12 to 15 are 95, and points
+**Points 1 to 16 are done: do not build them again. Point 17 is new and small (at the end).** Points 1 and 2 are pull request 94, points 3, 10 and 12 to 15 are 95, and points
 4 to 9, 11 and 16 are 97. The list below stays as the record of what was asked.
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
@@ -36,3 +36,10 @@ Look at the code first: if a point is already fixed, say so in the pull request 
 15. **`training/data/zip_images.py`**: print the own-footage records per task and split, the same numbers that Cam's check prints. Then both of you compare one number.
 16. **`training/data/import_footage.py:149`** (already on `main`): `--day` is checked to be a valid date but stored as typed. The same filming day written another way is accepted into a second split, and no check notices.
    - Change: `day = date.fromisoformat(day).isoformat()` before the group id and the paths are built.
+
+## New on 2026-12-29
+
+17. **`training/data/import_footage.py:277`**: `import_clip` opens the video before it checks the consent, and does not close it when it refuses the clip. Nothing is imported, so nobody is at risk.
+   But on Windows an open file cannot be renamed, so `test_a_withdrawn_clip_cannot_come_back` fails on Cam's computer (seen by Cam on `main`; the open file was measured on Linux).
+   - Change: work out `clip` and call `check_consent`, `check_clip_is_new` and `warn_if_excluded` before `cv2.VideoCapture`, or close the video on every way out.
+   - Test: after a refusal the video is closed. Ask Cam to run that one test on Windows.

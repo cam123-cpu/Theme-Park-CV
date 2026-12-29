@@ -25,13 +25,13 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 6. A full practice run | Half done. Joseph's Claude went from drawn clips to import, undo and zip. **You:** do it once with your real 1-minute clip and only the guide |
 | 7. Handing images to Cam | Done (32) |
 | 13. Close the gaps a review found | Done (93), all 11 points |
-| 15. Open points from the reviews | Done (94, 95, 97), all 16 points |
+| 15. Open points from the reviews | Points 1 to 16 are done (94, 95, 97). **Point 17 is new and small**, in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md) |
 | 16. What is still missing after a filming day | Done (96). **You:** run it after every filming day |
 | 8, 9 and 11. The three filming days | After the mock seat |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
 | 12. Pick with Joseph | After the demo |
 
-**All code before filming is done.** Next, by hand: finish the mock seat, and do the practice run (task 6) with your real clip.
+**All code before filming is done, except one small point** (task 15, point 17). Next, by hand: finish the mock seat, and do the practice run (task 6) with your real clip.
 Tell Joseph how far the mock seat is: the first filming day waits for it.
 
 You do not need your branches `ryan/same-video-twice` and `ryan/covered-belt-clips` any more (both came in with task 13), nor `ryan/task-10-label-check` (an older version of the same check).
