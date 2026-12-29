@@ -459,6 +459,32 @@ def test_the_warning_is_true_when_no_person_checked_a_test_picture(ev, monkeypat
     assert sum(x.startswith("WARNING") for x in out) == 1
 
 
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_a_model_the_app_refuses_for_its_class_names_is_refused_before_a_test_picture_is_opened(ev, monkeypatch, script):
+    """Its scores are in our order, only the names in the file are not: this used to end with PASSED."""
+    from app.vision.onnx_guard import CLASS_NAMES_KEY
+
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    plain, names = m.read_bytes(), ev.C.TASKS[script].classes
+
+    def write(names):
+        m.write_bytes(plain + _pb(14, _pb(1, CLASS_NAMES_KEY) + _pb(2, ",".join(names))))
+
+    _crops(ev, *enough[script], task=script)
+    write([names[1], names[0], *names[2:]])
+    write_history(ev, m, script)
+    load, opened = ev.C.load_real, []
+    monkeypatch.setattr(ev.C, "load_real", lambda *a, **kw: opened.append(kw["splits"]) or load(*a, **kw))
+    for extra in (["--split", "test", "--write-gate"], ["--split", "test"], []):
+        monkeypatch.setattr(sys, "argv", ["x", "--model", str(m), "--name", "t", *extra])
+        with pytest.raises(SystemExit, match="the app would not load m.onnx: the model gives its scores in another class order"):
+            getattr(ev, script).main()
+    assert not opened and not ev.gate.exists() and not (ev.dir / "reports").exists()
+    write(names)
+    assert _run(ev, monkeypatch, m, script=script)["passed"] and opened
+
+
 @pytest.mark.parametrize("split", ["val", "test"])
 @pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
 def test_a_picture_the_app_would_not_look_at_is_no_evidence(ev, monkeypatch, script, split):

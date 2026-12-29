@@ -38,8 +38,9 @@ import torchvision  # noqa: E402
 from degrade import degrade  # noqa: E402  (training/train/degrade.py, numpy / OpenCV only)
 
 from app.vision.belt import preprocess_belt_crop  # noqa: E402
-from app.vision.onnx_guard import CLASS_NAMES_KEY, check_classifier_ops, load_checked_onnx  # noqa: E402
+from app.vision.onnx_guard import CLASS_NAMES_KEY, OnnxRejected, check_classifier_ops, class_order, load_checked_onnx  # noqa: E402
 from app.vision.phone_classifier import preprocess_phone_crop  # noqa: E402
+from app.vision.restraint import CLASS_NAMES as RESTRAINT_NAMES  # noqa: E402
 from app.vision.restraint import preprocess_restraint_crop  # noqa: E402
 from train.safe_io import (  # noqa: E402, F401
     UnsafeData,
@@ -350,12 +351,18 @@ class OnnxModel:
     sha256: str  # of the bytes the session was built from
 
 
-def load_onnx(path: Path) -> OnnxModel:
-    """A classifier read once and checked like the app does: the hashed bytes are the scored bytes."""
+def load_onnx(path: Path, task: str | None = None) -> OnnxModel:
+    """A classifier read once and checked like the app does: the hashed bytes are the scored bytes. With ``task`` a file whose
+    class names the app would refuse stops here too, so no evaluation can praise a model that the app does not load."""
     import onnxruntime as ort
 
     data = load_checked_onnx(path)
     check_classifier_ops(data)
+    if task is not None:
+        try:
+            class_order(data, *(RESTRAINT_NAMES[len(R_CLASSES)] if task == "restraint" else (TASKS[task].classes,)))
+        except OnnxRejected as e:  # the reason never holds text from the file
+            raise SystemExit(f"the app would not load {Path(path).name}: {e}") from None
     sess = ort.InferenceSession(data, providers=["CPUExecutionProvider"])
     return OnnxModel(sess, sess.get_inputs()[0].name, hashlib.sha256(data).hexdigest())
 

@@ -107,10 +107,10 @@ def main() -> None:
     if a.write_gate:
         read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
+    net = C.load_onnx(model, "phone")  # read once: the same bytes are hashed and score both splits; before any picture is opened
     stats: dict = {}
     real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
                        stats=stats)
-    net = C.load_onnx(model)  # read once: the same bytes are hashed and score both splits
     if a.write_gate:
         require_gate_data(stats, real, "phone", model, net.sha256)
     yv = np.array([s.y for s in real["val"]], int)
