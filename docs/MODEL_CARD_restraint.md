@@ -28,9 +28,15 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
    the reading an overridable "degraded" observation (the evaluator refuses overrides below 0.2). The model must
    not loosen video mode compared with having no model.
 
-**What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
-it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
-reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256`,
+**Two pins, both in `backend/app/vision/model_table.py`.** The model file (`sha256`) and its exact entry in `gate.json`
+(`gate_entry_sha256`). After a passed gate `--write-gate` prints the second line; [models/README.md](../models/README.md) says who puts
+it there and when. An entry that is not pinned, or in which any field was changed, added or removed, gates nothing. Today no entry is
+pinned. `CTD_MODEL_GATE_FILE` alone gates nothing: the app then reads no evidence at all. With `CTD_MODEL_GATE_REVIEW=1` it reads
+that file, for a review, and the entry must still be the pinned one.
+
+**What the pin does not protect against.** It stops a stray, damaged or later edited `gate.json`. It does not stop somebody who can
+change both files, or the app's code: only code review does. It also does not show that the counts were measured. The
+reading's detail shows `restraint_gate_file_override` when that variable is set. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256`,
 `seen_sha256` and `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
 pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub. The app also refuses an entry without `seen_sha256`.
 
@@ -56,7 +62,7 @@ that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops
 
 `detail.restraint_probs` shows the raw probabilities. `detail.restraint_gate` / `restraint_gate_reason` show
 why the model is ungated. A rebuilt file has a different SHA-256, so it is not the pinned file and stays
-ungated until it is re-evaluated and re-pinned.
+ungated until it is re-evaluated, and both the file and its new gate entry are pinned.
 
 ## Data
 

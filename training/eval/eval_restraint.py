@@ -12,7 +12,8 @@ REAL VAL split (smallest threshold with zero false-secure on val, floor 0.9, def
 has no OPEN/PARTIAL crops) — never on test.
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
-the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
+the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py). After a passed gate it also prints
+the line to pin in backend/app/vision/model_table.py: until a person puts it there, the app does not accept the entry.
 The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
 when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
 A warning stands right before it when the human test pictures, or those of one class, all come from one filming day or photo.
@@ -259,6 +260,12 @@ def say_verdict(entry: dict, measured: str) -> None:
     for why in entry["refused_because"]:
         print(f"REFUSED, the entry gets no threshold: {why}")
     print(f"gate entry written: {measured} (needed: {entry['criteria']})")
+    if entry["passed"]:
+        from app.vision.model_table import gate_entry_hash
+
+        print("the app does not accept this entry yet. After the review, put this line into the entry of this model in LOCAL_MODELS "
+              f"(backend/app/vision/model_table.py), beside the sha256 {entry['model_sha256']}:")
+        print(f'        gate_entry_sha256="{gate_entry_hash(entry)}",')
     for line in few_days(entry):
         print(line)
     print("PASSED" if entry["passed"] else "NOT PASSED", flush=True)

@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import types
@@ -391,17 +392,68 @@ def test_gate_counts_and_evidence(ev, monkeypatch, capsys):
 
 
 def _app_gate(ev, monkeypatch, model, script):
-    """What the app decides about the written entry once the model is pinned in model_table.py."""
+    """What the app decides about the written entry once the model and that entry are pinned in model_table.py."""
     from app.vision import phone_classifier, restraint
+    from app.vision.model_table import gate_entry_hash
 
     sha, name = _sha(model.read_bytes()), f"{script}_classifier.onnx"
-    monkeypatch.setitem(restraint.LOCAL_BY_FILENAME, name, types.SimpleNamespace(sha256=sha))
+    pin = gate_entry_hash(json.loads(ev.gate.read_text())["models"][name])
+    monkeypatch.setitem(restraint.LOCAL_BY_FILENAME, name, types.SimpleNamespace(sha256=sha, gate_entry_sha256=pin))
     gate = restraint.restraint_gate if script == "restraint" else phone_classifier.phone_gate
     return gate(ev.dir / name, ev.gate, file_sha256=sha)
 
 
 ENOUGH = {"restraint": ((200, 10, "OPEN"), (3, 245, "CLOSED_UNVERIFIED"), (2, 245, "LOCKED")),
           "phone": ((150, 10, "no_phone"), (50, 245, "phone"), (1, 245, "phone", "val"))}
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_the_line_to_pin_is_what_the_app_asks_for(ev, monkeypatch, capsys, script):
+    """The run prints the line for model_table.py. Until a person puts it there, the new entry gates nothing."""
+    from app.vision import belt, phone_classifier, restraint
+    from app.vision.model_table import LOCAL_BY_FILENAME
+
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    _crops(ev, *enough[script], task=script)
+    _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    pins = [x for y in out if (x := re.fullmatch(r' +gate_entry_sha256="([0-9a-f]{64})",', y))]
+    assert out[-1] == "PASSED" and len(pins) == 1
+    gate = {"restraint": restraint.restraint_gate, "phone": phone_classifier.phone_gate, "belt": belt.belt_gate}[script]
+    sha, name = _sha(m.read_bytes()), f"{script}_classifier.onnx"
+    for pin, want in (("", False), ("0" * 64, False), (pins[0][1], True)):
+        monkeypatch.setitem(LOCAL_BY_FILENAME, name, types.SimpleNamespace(sha256=sha, gate_entry_sha256=pin))
+        assert gate(ev.dir / name, ev.gate, file_sha256=sha).passed is want
+    for r in (recs := _crops(ev, *enough[script], task=script)):  # nothing to pin when it did not pass
+        r["label_source"] = "human" if r["split"] == "val" else "ai_assisted"
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    for old in (ev.dir / "reports").glob("*.json"):
+        old.unlink()
+    _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == "NOT PASSED" and "gate_entry_sha256" not in out
+
+
+def test_phone_limit_in_the_report_is_the_one_after_the_entry_is_pinned(ev, monkeypatch, capsys):
+    m = _model(ev.dir / "m.onnx", [0, 1.0], [0, 1.0])  # 0.95 for a phone; a bright bottle in val gets 0.93
+    _crops(ev, *ENOUGH["phone"], (3, 210, "no_phone", "val"), task="phone")
+    _pin_phone(ev, monkeypatch, m, ev.gate)
+    e = _run(ev, monkeypatch, m, script="phone")
+    after = _app_gate(ev, monkeypatch, m, "phone")
+    assert e["passed"] and after.passed and e["threshold"] == after.threshold > 0.9
+    rep = json.loads((ev.phone.REPORTS / "phone_t.json").read_text())
+    assert (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
+
+
+def test_phone_report_of_a_passed_run_says_what_the_app_says_once_it_is_pinned(ev, monkeypatch):
+    m = _model(ev.dir / "m.onnx", *SCORES["phone"])
+    _crops(ev, *ENOUGH["phone"], task="phone")
+    _pin_phone(ev, monkeypatch, m, ev.gate)  # the model is pinned, the new entry is not
+    assert _run(ev, monkeypatch, m, script="phone")["passed"]
+    after = _app_gate(ev, monkeypatch, m, "phone")
+    rep = json.loads((ev.phone.REPORTS / "phone_t.json").read_text())
+    assert after.passed and (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
 
 
 @pytest.mark.parametrize("script", ["restraint", "phone"])
@@ -520,8 +572,9 @@ def _pin_phone(ev, monkeypatch, model, gate):
     from app.vision import phone_classifier as P
 
     sha = _sha(model.read_bytes())
-    monkeypatch.setitem(P.LOCAL_BY_FILENAME, P.PHONE_MODEL_FILE, types.SimpleNamespace(sha256=sha))
+    monkeypatch.setitem(P.LOCAL_BY_FILENAME, P.PHONE_MODEL_FILE, types.SimpleNamespace(sha256=sha, gate_entry_sha256=""))
     monkeypatch.setenv("CTD_MODEL_GATE_FILE", str(gate))
+    monkeypatch.setenv("CTD_MODEL_GATE_REVIEW", "1")
     return sha
 
 

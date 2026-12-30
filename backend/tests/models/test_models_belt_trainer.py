@@ -27,7 +27,7 @@ from app.domain.models import BeltState
 from app.vision import belt as B
 from app.vision import phone_classifier as P
 from app.vision import restraint as R
-from app.vision.model_table import ModelSpec, sha256_of, verify
+from app.vision.model_table import ModelSpec, gate_entry_hash, sha256_of, verify
 from app.vision.overlay import seat_readings
 from app.vision.phone_classifier import preprocess_phone_crop
 from app.vision.restraint import RESTRAINT_CLASSES_V2
@@ -124,9 +124,10 @@ def _gate(ev, monkeypatch, model):
 
 
 def _app_gate(ev, monkeypatch, model):
-    """What the app decides about this entry when the model is pinned."""
+    """What the app decides about this entry when the model and the entry are pinned."""
     sha = ev.C.sha256_file(model)
-    monkeypatch.setitem(B.LOCAL_BY_FILENAME, B.BELT_MODEL_FILE, types.SimpleNamespace(sha256=sha))
+    pin = gate_entry_hash(json.loads(ev.gate.read_text())["models"][B.BELT_MODEL_FILE])
+    monkeypatch.setitem(B.LOCAL_BY_FILENAME, B.BELT_MODEL_FILE, types.SimpleNamespace(sha256=sha, gate_entry_sha256=pin))
     return B.belt_gate(ev.dir / B.BELT_MODEL_FILE, ev.gate, file_sha256=sha)
 
 
@@ -462,11 +463,12 @@ def test_exported_models_carry_the_order_they_were_trained_in(tmp_path, monkeypa
     assert P.get_phone_classifier(other) is None
     # the pinned hash covers the names too: a file whose names were changed is another file
     m = ours / B.BELT_MODEL_FILE
-    spec = ModelSpec(m.name, "", m.stat().st_size, sha256_of(m), "test", False, "test", "local")
+    entry = {"model_sha256": sha256_of(m), "seen_sha256": "5" * 64, "threshold": 0.95, "n_human_test": 600, "n_human_unbuckled": 400,
+             "n_human_buckled": 100, "false_buckled_human": 0, "refused_because": [], "n_human_not_visible": 100, "not_visible_called_buckled_human": 0,
+             "n_non_human_unbuckled": 0, "false_buckled_non_human": 0}
+    spec = ModelSpec(m.name, "", m.stat().st_size, sha256_of(m), "test", False, "test", "local", gate_entry_hash(entry))
     monkeypatch.setattr(B, "LOCAL_BY_FILENAME", {m.name: spec})
-    (tmp_path / "gate.json").write_text(json.dumps({"models": {m.name: {
-        "model_sha256": spec.sha256, "seen_sha256": "5" * 64, "threshold": 0.95, "n_human_test": 600, "n_human_unbuckled": 400,
-        "false_buckled_human": 0}}}))
+    (tmp_path / "gate.json").write_text(json.dumps({"models": {m.name: entry}}))
     assert verify(m, spec) is None and B.OnnxBeltClassifier(m, gate_path=tmp_path / "gate.json").gate.passed
     data = m.read_bytes()
     assert data.count(b"UNBUCKLED,BUCKLED") == 1

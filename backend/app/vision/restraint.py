@@ -46,9 +46,12 @@ Safety gate: the model may certify CLOSED/LOCKED only if ALL hold, re-checked he
      written by older code, which did not check that the test pictures were new to the model);
   3. that entry was measured on >= ``GATE_MIN_HUMAN_TEST`` (200) HUMAN-labelled real test crops,
      including >= ``GATE_MIN_HUMAN_UNSAFE`` (200) truly OPEN/PARTIAL ones (a 0.5 % rate is not
-     resolvable on fewer), and
+     resolvable on fewer);
   4. false-secure count / unsafe count <= ``GATE_MAX_FALSE_SECURE`` (0.5 %) at the entry's threshold
-     (false secure = truly OPEN/PARTIAL predicted CLOSED/LOCKED with secure >= threshold).
+     (false secure = truly OPEN/PARTIAL predicted CLOSED/LOCKED with secure >= threshold), and
+  5. exactly this entry is pinned beside the model (``gate_entry_sha256`` in ``model_table.LOCAL_MODELS``).
+``CTD_MODEL_GATE_FILE`` names another gate file, for a review only: without ``CTD_MODEL_GATE_REVIEW=1`` no evidence is read at
+all, and with it the entry must still be the pinned one.
 AI-assisted or Open-Images-derived labels never count toward the gate.
 """
 
@@ -68,7 +71,7 @@ import numpy as np
 
 from app.domain.models import RestraintState
 
-from .model_table import LOCAL_BY_FILENAME, sha256_of
+from .model_table import LOCAL_BY_FILENAME, gate_entry_problem, sha256_of
 from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import REPO_ROOT, models_dir
 
@@ -103,11 +106,16 @@ GATE_MIN_HUMAN_TEST = 200
 GATE_MIN_HUMAN_UNSAFE = 200
 GATE_MAX_FALSE_SECURE = 0.005
 GATE_FILE_ENV = "CTD_MODEL_GATE_FILE"
+GATE_REVIEW_ENV = "CTD_MODEL_GATE_REVIEW"
+GATE_FILE_REFUSED = f"{GATE_FILE_ENV} is set without {GATE_REVIEW_ENV}=1 (for a review only): no gate evidence is read"
 
 
-def gate_file() -> Path:
+def gate_file() -> Path | None:
+    """The file with the evidence, or None when another one is named without saying that this is a review."""
     env = os.environ.get(GATE_FILE_ENV)
-    return Path(env) if env else REPO_ROOT / "training" / "eval" / "gate.json"
+    if not env:
+        return REPO_ROOT / "training" / "eval" / "gate.json"
+    return Path(env) if os.environ.get(GATE_REVIEW_ENV, "").strip() == "1" else None
 
 
 @dataclass(frozen=True)
@@ -128,6 +136,11 @@ NO_SEEN_LIST = "gate.json entry has no seen_sha256: nothing shows that the test 
 def _has_seen_list(entry: dict) -> bool:
     v = entry.get("seen_sha256")
     return isinstance(v, str) and _SHA256.fullmatch(v) is not None
+
+
+def _refusal(entry: dict) -> str | None:
+    """The evaluation lists here why it refused a model. Anything but an empty list gates nothing."""
+    return None if entry.get("refused_because") == [] else "the evaluation refused this model, or does not say that it did not (refused_because)"
 
 
 def _threshold_ok(thr) -> bool:
@@ -162,11 +175,15 @@ def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256:
     rate = n_fs / n_unsafe
     if rate > GATE_MAX_FALSE_SECURE:
         return GateDecision(False, None, f"false-secure rate {rate:.2%} > {GATE_MAX_FALSE_SECURE:.1%} on human test crops")
+    if problem := gate_entry_problem(spec, entry):
+        return GateDecision(False, None, problem)
     return GateDecision(True, float(thr), f"gated: false-secure {n_fs}/{n_unsafe} on {n_test} human test crops at {thr:.3f}")
 
 
 def _gate_entry(gate_path: Path | None, filename: str) -> dict | str:
     p = Path(gate_path) if gate_path is not None else gate_file()
+    if p is None:
+        return GATE_FILE_REFUSED
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
