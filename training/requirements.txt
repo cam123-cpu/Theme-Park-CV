@@ -3,20 +3,21 @@
 #   py -3.13 -m venv training/.venv
 #   training/.venv/Scripts/python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2
 #   training/.venv/Scripts/python -m pip install -r training/requirements.txt
-# CPU-only wheels (no CUDA). Versions are the ones the shipped models were built with.
+# CPU-only wheels (no CUDA). The shipped models (2026-12-13) were built with these versions, except onnx, which was 1.23.2:
+# onnx 1.24.0 writes the same file, byte for byte, for the same weights (checked 2026-12-29 with made-up weights, all three models).
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.15.0
 torchvision==0.29.2
-onnx==1.23.2
+onnx==1.24.0  # 1.23.2 and older: GHSA-45c2-8qgc-cgpc, GHSA-2hf9-3p9h-w7ch, GHSA-vp4x-w727-9g9v
 onnxscript==0.7.2
 onnxruntime==1.32.0
 opencv-python-headless==5.1.0.95
 numpy==2.5.4
 matplotlib==3.11.2
 setuptools>=84.1.0  # torch needs setuptools; older versions have published security advisories
-# pillow (pulled in by torchvision/matplotlib): 13.0.0 is the newest on PyPI and has an open advisory (GHSA-rr9w-vmjp-9cg9,
-# crafted TIFF + ImageMath, neither used here). Add pillow>=13.1.0 once that version is published.
-pyyaml>=6
+# pillow (pulled in by torchvision/matplotlib): on 2026-12-29 13.0.0 is still the newest on PyPI and has an open advisory
+# (GHSA-rr9w-vmjp-9cg9, crafted TIFF + ImageMath, neither used here). Add pillow>=13.1.0 once that version is published.
+pyyaml>=6.0.5  # 6.0.4 and older: CVE-2026-142207
 # scikit-learn is installed for convenience but NOT imported by the training/eval code:
 # on the build machine Windows Smart App Control blocks a SciPy DLL it needs, so the
 # metrics (confusion matrix, P/R, ECE) are implemented in numpy in training/eval/metrics.py.
