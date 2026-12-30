@@ -1,6 +1,6 @@
 # Cam: open points from the reviews (task 15)
 
-**Done, all 38 points: do not build them again.** Next is task 16 in [CAM.md](CAM.md).
+**Done, all 38 points: do not build them again.** Task 16 in [CAM.md](CAM.md) is built too and only waits for its numbers.
 
 | Points | Pull request |
 |---|---|

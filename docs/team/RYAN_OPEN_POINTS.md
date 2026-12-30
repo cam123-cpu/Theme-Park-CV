@@ -1,6 +1,6 @@
 # Ryan: open points from the reviews (task 15)
 
-**Points 1 to 16 are done: do not build them again. Point 17 is new and small (at the end).** Points 1 and 2 are pull request 94, points 3, 10 and 12 to 15 are 95, and points
+**Points 1 to 16 are done: do not build them again. Points 17 and 18 are new and small (at the end).** Points 1 and 2 are pull request 94, points 3, 10 and 12 to 15 are 95, and points
 4 to 9, 11 and 16 are 97. The list below stays as the record of what was asked.
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
@@ -43,3 +43,8 @@ Look at the code first: if a point is already fixed, say so in the pull request 
    But on Windows an open file cannot be renamed, so `test_a_withdrawn_clip_cannot_come_back` fails on Cam's computer (seen by Cam on `main`; the open file was measured on Linux).
    - Change: work out `clip` and call `check_consent`, `check_clip_is_new` and `warn_if_excluded` before `cv2.VideoCapture`, or close the video on every way out.
    - Test: after a refusal the video is closed. Ask Cam to run that one test on Windows.
+18. **`training/data/check_data.py:48`** (`TEST_DAY_NEEDS`): **start only after pull request 124 is merged.** From then on a lap-bar model needs 100 confirmed halfway bars and 100
+   confirmed covered bars on the test day. The data check asks for neither, so it can say READY for a day on which no lap-bar model can pass.
+   - Change: the test day also needs `PARTIAL` and `no_restraint_visible`, with the numbers of `GATE_MIN_HUMAN_PARTIAL` and `GATE_MIN_HUMAN_COVERED` in `backend/app/vision/restraint.py`.
+     Let a test compare them, so that they never differ.
+   - Test: 200 open bars without a halfway one are NOT READY, 99 covered bars are NOT READY, 100 of each are READY.

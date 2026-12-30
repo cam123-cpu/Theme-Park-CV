@@ -239,7 +239,18 @@ points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md
 ### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
 **Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
 while it calls a bar under a jacket "closed".
-**When:** now. Before task 12.
+**Status on 2026-12-30:** built. **Do not build it again.** Pull requests 121, 122 and 123 are finished. **124, 125 and 126 are drafts** and
+wait for three numbers. Joseph and Ryan both say yes or no to each:
+
+| On the test day a model needs | Proposed number | What one filming setup gives |
+|---|---|---|
+| confirmed pictures of a halfway bar | 100 | about 80 |
+| confirmed pictures of a covered bar | 100 | about 40, so film at least 3 setups on day 3 (10 are planned) |
+| phones that the phone model must find | half of them | depends on how many phones are filmed |
+
+At most 0.5 % of the halfway bars, and of the covered bars, may be called closed. With 100 to 199 pictures that means not one.
+When both said yes, Cam changes "not agreed yet" in the code and the model cards, and turns the three drafts into normal pull requests.
+
 **What to do**
 1. Agree on the numbers with Joseph and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
 2. Let the gate also need human-labelled halfway bars (`PARTIAL`) and covered bars (`no_restraint_visible`).
@@ -338,7 +349,9 @@ training/.venv/bin/python training/eval/eval_phone.py --model data/runs/<run>_ph
    people. In a rehearsal, models trained for two minutes on cartoons passed the gates for the bar and the belt that way.
    Write next to the result how many test days it stands on (`n_human_groups` in `gate.json`) and how many of the closed
    bars and buckled belts the model accepted at all.
-   Add the file's size and hash to `model_table.py` only after Joseph said yes in writing: from then on the app says
+   Only after Joseph said yes in writing, add two things to `model_table.py`: the file's size and hash, and the line
+   `gate_entry_sha256=...` that the gate run printed after PASSED. The app needs both
+   ([models/README.md](../../models/README.md) says who does what). From then on the app says
    "closed" and "buckled". Without it the demo works the same and shows raw readings.
 3. If it fails, say so. The demo still works: the bench screen shows raw readings either way.
 4. Put the three final model files on the private drive, also when a gate failed, and tell Joseph that they are final. Joseph
