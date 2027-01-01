@@ -27,7 +27,7 @@ describe("RideWatchBar", () => {
   it("says how often it was not sure, and nothing when it always was", async () => {
     expect(await shown({ unsure: 2 })).toContain("Not sure 2 more times: the camera moved");
   });
-  it("says it when the camera turned away, but not about a watch that has stopped", async () => {
+  it("says it when the camera does not see the track, but not about a watch that has stopped", async () => {
     await shown({ lost: true });
     expect(screen.getByRole("alert")).toHaveTextContent("trains are not counted now");
   });

@@ -47,7 +47,7 @@ When the camera moved, use a new name.
   than about 10 pictures a second it only counts. Many machine faults are smaller and faster than that: those need a vibration sensor bolted to the ride.
 
 ## What it was tested with (2027-01-01)
-- **A real coaster, filmed by hand** (a stock clip of 32 seconds, [Pexels 3031953](https://www.pexels.com/video/people-enjoying-the-roller-coaster-ride-3031953/)): one train, seen at four
+- **A real coaster, filmed by hand** (a stock clip of 32 seconds, [Pexels 3031953](https://www.pexels.com/video/people-enjoying-the-roller-coaster-ride-3031953/)): one train, seen at three
   places of the track. Counted once at every place, with the right length (4 to 6 seconds), and never in the empty sky.
 - **A real park filmed with a jerky hand,** 23 seconds in which nothing passes: no false count at five places. It said "not sure" instead.
 - Drawn scenes with a known truth: trains close together, clouds, people in front, a shaking camera, a parked train.

@@ -16,7 +16,7 @@ export function RideWatchLine({ w }: { w: RideWatchNow }) {
       </span>
       {w.running && w.lost && (
         <span className="ride-alarm" role="alert">
-          The camera turned away: trains are not counted now
+          The camera does not see the track: trains are not counted now
         </span>
       )}
       {w.unsure > 0 && (
