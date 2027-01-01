@@ -975,8 +975,12 @@ b {
 .ride-data b {
   color: var(--fg);
 }
-.ride-data a {
+.ride-links {
+  display: inline-flex;
+  gap: 16px;
   margin-left: auto;
+}
+.ride-data a {
   color: inherit;
 }
 .ride-alarm {

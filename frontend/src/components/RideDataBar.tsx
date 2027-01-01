@@ -30,9 +30,14 @@ export function RideDataBar({ data }: { data: RideData }) {
           {data.not_saved === 1 ? "1 ride is" : `${data.not_saved} rides are`} missing in the file
         </span>
       )}
-      <a href="api/rides.csv" download>
-        Download ride data
-      </a>
+      <span className="ride-links">
+        <a href="api/rides/report.html" target="_blank" rel="noreferrer">
+          Ride report
+        </a>
+        <a href="api/rides.csv" download>
+          Download ride data
+        </a>
+      </span>
     </section>
   );
 }

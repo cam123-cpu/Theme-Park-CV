@@ -20,7 +20,8 @@ describe("RideDataBar", () => {
     expect(t).toContain("People carried 5");
     expect(t).toContain("2 on the last ride, 62 s");
     expect(t).not.toContain("Practice");
-    expect(screen.getByRole("link")).toHaveAttribute("href", "api/rides.csv");
+    expect(screen.getByRole("link", { name: "Download ride data" })).toHaveAttribute("href", "api/rides.csv");
+    expect(screen.getByRole("link", { name: "Ride report" })).toHaveAttribute("href", "api/rides/report.html");
   });
   it("never hides a seat it is not sure about", () => {
     const t = text({ people_now: 1, seats_unsure: 1, unsure_total: 2 });
