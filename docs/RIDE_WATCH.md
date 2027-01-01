@@ -40,6 +40,8 @@ When the camera moved, use a new name.
 - **It does not know when a part will break.** For that it would need measurements from before real failures, and we have none.
   It only says that a ride shakes more than it did before.
 - **"AS USUAL" does not mean safe.** It never replaces an inspection.
+- **Never hold the camera by hand.** Tried on a real coaster, filmed by hand for half a minute (2027-01-01): it counted the train, but
+  after that the view had moved so far that the next train would have been missed. It notices this after a minute, says so and starts again.
 - A camera sees no shake smaller than about 0.2 to 0.3 pixels. It measures the average over the shakiest second around a pass. With fewer
   than about 10 pictures a second it only counts. Many machine faults are smaller and faster than that: those need a vibration sensor bolted to the ride.
 - Tested with drawn scenes only, not yet with a real ride.
