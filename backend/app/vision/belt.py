@@ -12,7 +12,9 @@ Expected ONNX IO for ``models/belt_classifier.onnx`` (contract 2):
          (``preprocess_belt_crop`` is the restraint preprocessing: same crop, same function).
   output float32 [1, 3] logits or probabilities in the order (UNBUCKLED, BUCKLED, NOT_VISIBLE).
 The output shape is validated at load time with a dummy inference: anything other than exactly 3 finite
-values makes the model unavailable (placeholder). At run time a crop whose output is not exactly 3 finite
+values makes the model unavailable (placeholder). So does a file that names its classes in another order
+(``onnx_guard.class_order``); one without names is used, and ``detail()["belt_class_order"]`` says "class order not
+confirmed". At run time a crop whose output is not exactly 3 finite
 values, an unusable crop (not an HxWx3 uint8 image) or any inference error gives (NOT_VISIBLE, 0.0).
 
 Decision rule (probabilities p after softmax):
@@ -51,7 +53,7 @@ import numpy as np
 from app.domain.models import BeltState
 
 from .model_table import LOCAL_BY_FILENAME, sha256_of
-from .onnx_guard import check_classifier_ops, load_checked_onnx
+from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import models_dir
 from .restraint import (
     CROP_SIZE,
@@ -214,6 +216,8 @@ class OnnxBeltClassifier:
         self.hazard_min = hazard_min
         self.name = f"onnx:{self.model_path.name}"
         self._validate_output()
+        self.class_order = class_order(model_bytes, tuple(c.value for c in BELT_CLASSES))  # raises when it is another one
+        log.info("belt classifier: class order: %s", self.class_order)
         # Gate on the hash of the very bytes onnxruntime loaded (no second read of the file).
         self.sha256 = hashlib.sha256(model_bytes).hexdigest()
         g = belt_gate(
@@ -260,6 +264,7 @@ class OnnxBeltClassifier:
     def detail(self) -> dict:
         d = {
             "belt_model": self.name,
+            "belt_class_order": self.class_order,
             "belt_min_conf": self.min_confidence,
             "belt_gate": "passed" if self.gate.passed else "not passed",
             "belt_gate_reason": self.gate.reason,

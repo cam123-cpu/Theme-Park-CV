@@ -634,7 +634,7 @@ def test_eval_scripts_can_score_val_without_opening_test(common, repo, monkeypat
     r = _load("eval_restraint", TRAINING / "eval" / "eval_restraint.py")
     m = r if script == "eval_restraint" else _load("eval_phone", TRAINING / "eval" / "eval_phone.py")
     task, k = script[5:], 2 if script == "eval_phone" else 5
-    monkeypatch.setattr(common, "load_onnx", lambda p: common.OnnxModel(None, "x", "0" * 64))
+    monkeypatch.setattr(common, "load_onnx", lambda p, task: common.OnnxModel(None, "x", "0" * 64))
     monkeypatch.setattr(common, "onnx_scores", lambda net, s, pre, k_: np.eye(k)[[0] * len(s)] if s else np.zeros((0, k)))
     argv = ["x", "--model", "m.onnx", "--name", "n"]
     monkeypatch.setattr(sys, "argv", argv)  # val is the default
