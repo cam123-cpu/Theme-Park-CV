@@ -499,6 +499,31 @@ def closing_is_ctrl_c() -> None:
         signal.signal(name, close)
 
 
+def stay_awake(screen: bool = False) -> None:
+    """Until this program ends, the laptop does not go to sleep by itself, and with ``screen`` the screen stays on too.
+    A closed lid or an empty battery still stops it. Linux is left alone. Without this everything works all the same."""
+    try:
+        if sys.platform == "darwin":  # part of every Mac. -w: it ends by itself when this program does
+            subprocess.Popen(["caffeinate", "-di" if screen else "-i", "-w", str(os.getpid())],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
+        elif sys.platform == "win32":
+            import ctypes
+
+            always, system, display = 0x80000000, 1, 2
+            ctypes.windll.kernel32.SetThreadExecutionState(always | system | (display if screen else 0))
+    except OSError:
+        pass
+
+
+def quiet_when_closed() -> None:
+    """When the Terminal window is gone, every print fails. Then print into nothing, so that the results are still saved."""
+    if closed.is_set():
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for stream in (1, 2):
+            os.dup2(nowhere, stream)
+        os.close(nowhere)
+
+
 def note_start(port: int, token: str, setup: dict) -> None:
     try:
         (BENCH_DIR / f"running_{port}.json").write_text(json.dumps({"token": token, "setup": setup}), encoding="utf-8")

@@ -200,6 +200,9 @@ verified result. See the table in the README and
 - **What is stored.** SQLite at `data/ctd.sqlite3` (override with `CTD_DB_PATH`) holds runs, audit
   events and evidence snapshots (StationSnapshot JSON, plus the annotated JPEG in video mode).
   Uploaded clips are stored under `data/uploads/` (`CTD_UPLOAD_DIR`).
+- **Ride log: counts only.** The same file keeps one row per ride: when it was sent off, how many seats were taken, how many
+  the app was not sure about, and how long it took. No name, track id or picture. These rows stay when an old run is deleted.
+  `delete_pictures.py` deletes them too, so download the file first (**Download ride data** under the picture).
 - **Retention.** The oldest runs beyond `audit.retention_runs` (default 50) are deleted when a new run
   starts, including their events and evidence snapshots (JPEGs are stored in the snapshots table). The active run is never deleted. Each deletion
   first appends a signed tombstone (run id, last hash, event count, holds) to the audit anchor log, so a pruned run

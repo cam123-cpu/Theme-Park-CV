@@ -25,14 +25,14 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 6. A full practice run | Half done. Joseph's Claude went from drawn clips to import, undo and zip. **You:** do it once with your real 1-minute clip and only the guide |
 | 7. Handing images to Cam | Done (32) |
 | 13. Close the gaps a review found | Done (93), all 11 points |
-| 15. Open points from the reviews | **Your next task.** 16 points in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md). Part A before filming day 1 |
-| 16. What is still missing after a filming day | After task 15. Before filming day 1 if there is time, else before day 2 |
-| 8, 9 and 11. The three filming days | After the mock seat and part A of task 15 |
+| 15. Open points from the reviews | Points 1 to 16 are done (94, 95, 97). **Points 17 and 18 are new and small** (18 only after you said yes or no to the three numbers), in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md) |
+| 16. What is still missing after a filming day | Done (96). **You:** run it after every filming day |
+| 8, 9 and 11. The three filming days | After the mock seat |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
 | 12. Pick with Joseph | After the demo |
 
-**Next: part A of task 15.** It closes three gaps about people who take back their consent, and it must be merged before filming
-day 1. It is in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md).
+**All code before filming is done, except two small points** (task 15, points 17 and 18). Next, by hand: finish the mock seat, and do the practice run (task 6) with your real clip.
+Tell Joseph how far the mock seat is: the first filming day waits for it.
 
 You do not need your branches `ryan/same-video-twice` and `ryan/covered-belt-clips` any more (both came in with task 13), nor `ryan/task-10-label-check` (an older version of the same check).
 
@@ -257,7 +257,7 @@ done when all eleven points are merged.
 **Done when:** points 1, 4, 5, 6 and 9 each have a test, and someone followed `docs/FILMING.md` with a made-up clip up to READY or
 to an honest NOT READY.
 
-### Task 16. A report of what is still missing (new on 2026-12-29, Cam's idea)
+### Task 16. A report of what is still missing (done, pull request 96)
 **Why:** there are only three filming days. `check_data.py` counts labels, but not combinations. If every halfway bar was filmed
 in bright light, nobody notices until the model fails in the dark.
 **When:** after tasks 13 and 15. Before filming day 1 if there is time, else before day 2.
@@ -300,7 +300,9 @@ in bright light, nobody notices until the model fails in the dark.
    must begin with the date of that day, like `consent-2027-01-05-01`.
 5. Zip the images for Cam, and open a pull request with the manifests.
 6. On the private drive, replace the old zip with the new one. Each zip holds every image of ours that may still be used,
-   so an old zip can still hold an image you excluded later.
+   so an old zip can still hold an image you excluded later. Send Cam the numbers and the delete list that the zip command prints.
+7. Run `.venv/bin/python training/data/whats_missing.py` and send Joseph the last lines: they say what to film more of next time.
+   What counts as dark or bright is a first guess. After day 1, look at some pictures and adjust the two numbers if needed.
 
 **Only if the webcam or the laptop fails on the day:** film with a phone, with the clip names of `docs/FILMING.md`. Draw exactly
 our two seats in `training/label_tool/seats.html`, seat 1 first, and save the file beside the clips as `day1_setup01_seats.json`
@@ -337,16 +339,23 @@ The same with `--day 2`, which goes into `val`. Then Cam trains for the first ti
 ### When somebody takes back their consent
 Our consent form promises that their video is deleted. Do this the same day, in this order. Marking pictures as excluded is
 not enough: the clip would still be there, and the next import would cut new pictures out of it.
+**Before step 2, get the latest `main`,** so that nobody blocks clips in an old list.
 1. Find the row of this consent number in the list on the private drive. It says the person's rider code (R1, R2, ...) and all
    their consent numbers. Look the code up in the paper log of every filming day: which setups was this person in? Every clip of those setups goes, also when a second person is in it.
-2. Take each of those clips out of the lists with the command from task 13, point 5. **Do this before you delete the clip:** the
-   command needs the file. It also deletes the pictures that were cut from it.
+2. Take each of those clips out of the lists, **with `--consent-withdrawn`.** Do this before you delete the clip, because the
+   command needs the file. For setup 3 of day 1:
+   ```bash
+   .venv/bin/python training/data/undo_import.py --clip data/footage/day1_setup03_*.mp4 --consent-withdrawn
+   ```
+   It deletes the pictures that were cut from these clips, and the import refuses the clips from then on. If the import once said
+   that pictures are "listed under clip ..." (copies), take that clip out too.
 3. Delete the clips themselves (all files that begin with, for example, `day1_setup03_`): from the private drive, from
    `data/footage/` on Joseph's laptop and on every other computer that has them, and from phones. Also delete the 1-minute
    test clip and the temporary project copy of task 6 (you can do that for everybody as soon as task 6 is done). Empty the trash
-   there too. **Do not import that day again before every one of these clips is gone from your computer:** the next import would
-   bring the pictures back, and nothing would warn you.
-4. Make a new zip, replace the old one on the private drive, and delete older copies. Open a pull request with the lists.
+   there too. A clip that another program cut or converted counts as a new file, and the import would accept it: delete those
+   copies too.
+4. Make a new zip, replace the old one on the private drive, and delete older copies. Open a pull request with the lists
+   and `training/data/withdrawn_clips.txt`. That file holds only clip numbers, never a name. Never delete it.
 5. Tell Cam and Joseph the days and setups, never the name. Their own steps are in CAM.md (after task 11) and JOSEPH.md. Cam
    also deletes the contact sheets on the private drive. Look there yourself: no old zip and no sheet may be left.
 6. When both have answered "deleted", write the date on the signed form and tell the person that it is done.

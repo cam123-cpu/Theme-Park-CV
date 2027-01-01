@@ -356,7 +356,7 @@ class RateRule:
 
 
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-HEAVY_GET_RE = re.compile(r"^/api/runs/[^/]+/(?:export\.json|report\.html)$")
+HEAVY_GET_RE = re.compile(r"^/api/runs/[^/]+/(?:export\.json|report\.html)$|^/api/rides\.csv$")
 VERIFY_GET_RE = re.compile(r"^/api/runs/[^/]+/verify$")
 INTEGRITY_PATH = "/api/audit/integrity"
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})

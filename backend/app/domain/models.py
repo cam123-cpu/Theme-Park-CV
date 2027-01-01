@@ -717,6 +717,22 @@ class AvailableActions(Contract):
     dispatch_disabled_reason: str | None = None
 
 
+class RideData(Contract):
+    """Counts for the screen and the ride log (runtime/ride_log.py). DISPLAY ONLY: no check reads them.
+    Totals are of this run. ``people_now`` is None without a good picture."""
+
+    source: str  # "camera", "recorded clip" or "simulator"
+    people_now: int | None = None
+    seats_unsure: int = 0
+    seats: int = 0
+    rides: int = 0
+    people_total: int = 0
+    unsure_total: int = 0  # seats the app was not sure about when the train left: not in people_total
+    last_people: int | None = None
+    last_seconds: float | None = None  # from sent off until back, None while it is away
+    not_saved: int = 0  # rides missing in the file
+
+
 class StationSnapshot(Contract):
     schema_version: str = SCHEMA_VERSION
     run_id: str
@@ -747,6 +763,7 @@ class StationSnapshot(Contract):
     last_event_seq: int = 0
     # Cameras that fed this snapshot (primary first; >1 = multi-camera fusion).
     camera_ids: list[str] = Field(default_factory=list)
+    ride_data: RideData | None = None
 
 
 # --------------------------------------------------------------------------

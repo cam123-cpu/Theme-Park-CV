@@ -265,9 +265,9 @@ def main(argv: list[str] | None = None) -> int:
             ok, frame = cap.read()
             if ok and frame is not None and (why := picture_problem(frame, seats)):
                 print(f"WARNING: {why}. Press Ctrl+C to stop and fix it.", file=sys.stderr, flush=True)
-            now_do = "Do rows 2 to 7 of docs/DEMO_SCRIPT.md." if a.name == BACKUP else "Hold still."
+            now_do = "Do rows 2 to 8 of docs/DEMO_SCRIPT.md." if a.name == BACKUP else "Hold still."
             print(f"RECORDING for {a.seconds:.0f} seconds. {now_do}", flush=True)
-            # Row 7 covers the camera on purpose, so a dark picture is no mistake in the backup clip.
+            # Row 8 covers the camera on purpose, so a dark picture is no mistake in the backup clip.
             count, size = record(cap, path, a.seconds, look=None if a.name == BACKUP else look)
         except KeyboardInterrupt:
             print("\nStopped. Nothing was saved.", file=sys.stderr)
@@ -287,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     bench.closing_is_ctrl_c()  # or half a recording of people would stay behind
+    bench.stay_awake(screen=True)
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:  # Ctrl+C while it opens the camera or lets it go, so it does not say what was saved
