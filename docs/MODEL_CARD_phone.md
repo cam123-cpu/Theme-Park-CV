@@ -26,9 +26,17 @@ missing), one `"cell phone"` detection with `class_id = -1` and the crop box is 
 is `min(P, 0.6)`. The loose-article engine treats it like any other phone evidence.
 
 Gate criteria (re-computed by the backend from raw counts, for the exact pinned file): ≥ 200 HUMAN-labelled
-real test crops, ≥ 50 of them positive, phone precision ≥ 95 % at the threshold. Only then is the 0.6 cap
+real test crops, ≥ 50 of them positive, phone precision ≥ 95 %, and ≥ 50 % of the phones found (recall) at the threshold. Only then is the 0.6 cap
 lifted. Even gated, the classifier only ever adds evidence. A gate entry that has not passed can lower the 0.9 threshold
-(more evidence) but never raise it.
+(more evidence) but never raise it. The app also refuses an entry that the evaluation refused (`refused_because`), and one with impossible
+counts, such as more phones than pictures.
+
+**The recall rule is new (task 16) and a proposal: Joseph and Ryan still have to agree to the 50 %.** Before it, a model that finds 1
+of 50 phones without a false alarm passed. The number is a judgement, not from a standard: 25 of 50 found shows a true rate of at least
+37.6 % (one-sided 95 % limit) if the crops are independent, and frames of one clip are not. It stands in one place, `GATE_MIN_RECALL` in
+`backend/app/vision/phone_classifier.py`. A model refused for this keeps its threshold (at most 0.9) and the cap, so no phone is
+hidden. The shipped model finds 69 of 124 phones on val, whose labels no person checked. It stays not gated: no human-labelled test, and no
+threshold reached 95 % precision on val.
 
 **Two pins, both in `backend/app/vision/model_table.py`.** The model file (`sha256`) and its exact entry in `gate.json`
 (`gate_entry_sha256`). After a passed gate `--write-gate` prints the second line; [models/README.md](../models/README.md) says who puts

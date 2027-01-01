@@ -10,7 +10,8 @@ model_table.py), so the missed phones are counted at both. With --write-gate it 
 reviewed and pinned (the run prints the line for model_table.py).
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file in training/eval/gate.json. The
-entry gets no threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or
+entry gets no threshold, which the app reads as not passed, when none worked on val. A model that finds fewer than half of the
+phones does not pass either, but keeps its threshold, so that the app does not find fewer. The last line printed is PASSED or
 NOT PASSED, after a warning when the human test pictures come from fewer than 2 filming days or photos.
 """
 
@@ -40,7 +41,15 @@ from eval_restraint import (  # noqa: E402
     write_gate,
 )
 
-from app.vision.phone_classifier import PHONE_MODEL_FILE, PhoneGate, phone_gate  # noqa: E402
+from app.vision.phone_classifier import (  # noqa: E402
+    GATE_MIN_HUMAN_POSITIVE,
+    GATE_MIN_HUMAN_TEST,
+    GATE_MIN_PRECISION,
+    GATE_MIN_RECALL,
+    PHONE_MODEL_FILE,
+    PhoneGate,
+    phone_gate,
+)
 from eval.metrics import confusion, ece, tally  # noqa: E402
 
 
@@ -88,8 +97,12 @@ def gate_entry(y: np.ndarray, p1: np.ndarray, srcs: np.ndarray, thr: float, why:
         "refused_because": refused,
         "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
         "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
-        "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
-        "passed": bool(not refused and bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
+        "criteria": f">= {GATE_MIN_HUMAN_TEST} human test crops, >= {GATE_MIN_HUMAN_POSITIVE} human positives, "
+                    f"phone precision >= {GATE_MIN_PRECISION * 100:.0f} %, at least {GATE_MIN_RECALL * 100:.0f} % of the phones found",
+        # Too few phones found does not empty the threshold: the app would then use 0.9 and might find even fewer.
+        "passed": bool(not refused and bh["n"] >= GATE_MIN_HUMAN_TEST and bh["n_positive"] >= GATE_MIN_HUMAN_POSITIVE
+                       and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= GATE_MIN_PRECISION
+                       and bh["tp"] / bh["n_positive"] >= GATE_MIN_RECALL),
         "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
         "evaluated": now,
     }

@@ -188,7 +188,7 @@ or whether a new model made one thing better and another worse.
 * Every listed picture must be in the zip. `train_all.py` stops if one is missing.
 * The gate needs at least 200 human-labelled test pictures per model. For belts, 200 must be unbuckled, and some must
   show a covered belt (`no_belt_visible`), or no belt model can pass; for lap bars, 200 must
-  be open or halfway, at least 100 of them halfway, and another 100 must show a covered bar (task 16, numbers not agreed yet); for phones, 50 must show a phone. 200 without a mistake still allows a true error rate of 1.5 %.
+  be open or halfway, at least 100 of them halfway, and another 100 must show a covered bar (task 16, numbers not agreed yet); for phones, 50 must show a phone, and the model must find half of them (task 16, not agreed yet). 200 without a mistake still allows a true error rate of 1.5 %.
 
 **Everyone**
 * Mistake sheets can show real people. Keep them on the private drive, never on GitHub.
