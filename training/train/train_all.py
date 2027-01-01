@@ -1,5 +1,6 @@
 """One command: check the data, train the lap-bar, belt and phone models, score them, print one table.
 
+    training/.venv/Scripts/python training/train/train_all.py --draw          # once: draws the practice pictures
     training/.venv/Scripts/python training/train/train_all.py                 # scores on val
     ... --check-only                 only the data check: listed, found and missing pictures per task
     ... --tasks belt phone           leave a task out
@@ -30,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from train import data_checks as D  # noqa: E402
+from train import draw as W  # noqa: E402
 from train import results_table as T  # noqa: E402
 from train.run_files import git_commit, only_window, write_json  # noqa: E402
 from train.tasks import TASKS  # noqa: E402
@@ -121,26 +123,33 @@ def require_same_data(key: str, want: dict, data: dict) -> None:
 # --------------------------------------------------------------------------- checks
 
 
-def check_task(C, task: str, recipe: dict, final: bool) -> dict:
-    """All checks of one task, printed. Missing pictures are only counted here: the caller stops for all tasks at once."""
+def check_task(C, task: str, recipe: dict, final: bool, finished_models: bool = False) -> dict:
+    """All checks of one task, printed. Missing pictures and drawn sets with other settings are only noted here: the caller
+    stops for all tasks at once. ``finished_models``: nothing will be trained, so how a set was drawn no longer matters."""
     print(f"\n== {task} ==", flush=True)
     real = D.check_real(C, task, C.SPLITS if final else ("train", "val"))
     drawn_only = task == "belt" and real["manifest_sha256"] is None
     n = {k: sum(f[k] for f in real["files"].values()) for k in ("listed", "found", "missing")}
-    info = {"task": task, "real": real, "drawn_only": drawn_only, "missing": n["missing"], "synth": {}, "skip": None}
+    info = {"task": task, "real": real, "drawn_only": drawn_only, "missing": n["missing"], "synth": {}, "skip": None, "bad_sets": []}
     print(f"{task} real pictures: listed={n['listed']} found={n['found']} missing={n['missing']}"
           + ("" if final else f" (of these test={real['files']['test']['listed']}, not opened)"), flush=True)
     if real["manifest_sha256"] is None and not drawn_only:
         info["skip"] = f"there is no training/data/{task}_manifest.jsonl"
         return info
+    asked = {s["out"]: s for _, s in W.sets(recipe, [task])}
     for folder in synth_folders(recipe, task, drawn_only):
+        if folder not in asked:
+            print(f"note: recipe.json does not say how {folder} was drawn, so its settings were not checked", flush=True)
+        elif not finished_models and not W.absent(C.REPO / folder) and (why := W.why_not(task, C.REPO / folder, asked[folder])):
+            info["bad_sets"].append(f"{folder}: {why}")
+            continue
         s = info["synth"][folder] = D.check_synth(C, task, folder)
         info["missing"] += s["missing"]
         print(f"{task} drawn pictures, {folder}: listed={s['listed']} found={s['found']} missing={s['missing']}", flush=True)
     if drawn_only:
         print("belt: there is no training/data/belt_manifest.jsonl, so ONLY DRAWN belts are used. The scores say nothing "
               "about real belts.", flush=True)
-    if info["missing"]:
+    if info["missing"] or info["bad_sets"]:
         return info
     if info["synth"]:
         frac = {"restraint": 0.05, "belt": 0.15}[task]  # the trainers' defaults; a wrong one is noticed after training
@@ -416,11 +425,12 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tasks", nargs="+", choices=list(TASKS), help="default: all three")
     ap.add_argument("--resume", metavar="RUN", help="go on with data/runs/RUN")
     ap.add_argument("--check-only", action="store_true", help="only check the data")
+    ap.add_argument("--draw", action="store_true", help="draw the practice pictures that are not there yet, then stop")
     ap.add_argument("--final-test", action="store_true", help="also score on the TEST split. Once, with your final models (use --resume)")
     ap.add_argument("--smoke", action="store_true", help="tiny run on drawn pictures in a temporary copy")
     a = ap.parse_args(argv)
     if a.smoke:
-        if a.tasks or a.resume or a.check_only or a.final_test:
+        if a.tasks or a.resume or a.check_only or a.final_test or a.draw:
             ap.error("--smoke goes alone")
         from train.smoke import run_smoke
 
@@ -428,6 +438,8 @@ def main(argv: list[str] | None = None) -> None:
         return run_smoke()
     if a.check_only and (a.final_test or a.resume):
         ap.error("--check-only does not go with --final-test or --resume")
+    if a.draw and (a.final_test or a.resume or a.check_only):
+        ap.error("--draw goes alone, or with --tasks")
     if a.final_test:
         print(FINAL_WARNING, flush=True)
         if not a.resume:
@@ -437,6 +449,9 @@ def main(argv: list[str] | None = None) -> None:
     except ModuleNotFoundError as e:
         raise SystemExit(f"{e}. Run this with the training Python: training/.venv/Scripts/python (Mac: training/.venv/bin/python)") from e
 
+    if a.draw:
+        recipe = json.loads((C.REPO / "training" / "train" / "recipe.json").read_bytes())
+        return W.draw(C, recipe, [t for t in TASKS if t in (a.tasks or TASKS)])
     with contextlib.ExitStack() as held:
         run_all(C, a, held)
 
@@ -460,7 +475,9 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
     if a.final_test:
         for t in tasks:
             print(f"{t}: the test split was scored at least {times_tested(C, t)} times before", flush=True)
-    infos = {t: check_task(C, t, recipe, a.final_test) for t in tasks}
+    infos = {t: check_task(C, t, recipe, a.final_test, old_models) for t in tasks}
+    if bad := [b for i in infos.values() for b in i["bad_sets"]]:
+        raise SystemExit("\nSTOPPED, nothing was trained: drawn pictures cannot be used:\n  " + "\n  ".join(bad) + f"\n{W.HOW}")
     if lost := {t: i["missing"] for t, i in infos.items() if i["missing"]}:
         raise SystemExit("\nSTOPPED, nothing was trained: pictures are listed but not on this disk ("
                          + ", ".join(f"{t}: {n} missing" for t, n in lost.items())

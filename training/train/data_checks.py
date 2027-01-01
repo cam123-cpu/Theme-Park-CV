@@ -86,8 +86,8 @@ def check_synth(C, task: str, folder: str) -> dict:
     d = C.REPO / folder
     labels = d / "labels.jsonl"
     if not labels.is_file():
-        raise SystemExit(f"{task}: the drawn pictures in {folder} are missing ({folder}/labels.jsonl). Copy that folder, "
-                         "make it again (training/train/recipe.json lists how), or leave this task out with --tasks")
+        raise SystemExit(f"{task}: the drawn pictures in {folder} are missing ({folder}/labels.jsonl). Draw them "
+                         "with train_all.py --draw, copy that folder, or leave this task out with --tasks")
     n: Counter = Counter()
     missing = 0
     raw = labels.read_bytes()
