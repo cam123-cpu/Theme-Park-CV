@@ -239,7 +239,7 @@ points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md
 ### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
 **Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
 while it calls a bar under a jacket "closed".
-**Status on 2026-12-30:** built. **Do not build it again.** Pull requests 121, 122 and 123 are finished. **124, 125 and 126 are drafts** and
+**Status on 2027-01-01:** built. **Do not build it again.** Pull requests 121, 122 and 123 are merged. **124, 125 and 126 are drafts** and
 wait for three numbers. **Joseph said yes to all three on 2027-01-01. Ryan still has to say yes or no to each:**
 
 | On the test day a model needs | Proposed number | What one filming setup gives (day 3 is imported with `--every 2`) |
