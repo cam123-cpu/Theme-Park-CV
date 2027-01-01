@@ -143,7 +143,7 @@ def _gate(tmp_path: Path, **entry) -> Path:
     return g
 
 
-GOOD = dict(threshold=0.95, n_human_test=600, n_human_unsafe=400, false_secure_human=2)
+GOOD = dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=600, n_human_unsafe=400, false_secure_human=2)
 
 
 def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
@@ -205,10 +205,59 @@ def test_committed_gate_file_is_well_formed_and_backend_agrees():
     data = json.loads(g.read_text(encoding="utf-8"))
     for name, e in data["models"].items():
         assert len(e["model_sha256"]) == 64
+        assert not e["passed"] or len(e.get("seen_sha256") or "") == 64  # without the list no entry may say passed
         if name == R.RESTRAINT_MODEL_FILE:
             recomputed = (e["n_human_test"] >= R.GATE_MIN_HUMAN_TEST and e["n_human_unsafe"] >= R.GATE_MIN_HUMAN_UNSAFE
                           and e["false_secure_human"] / max(e["n_human_unsafe"], 1) <= R.GATE_MAX_FALSE_SECURE)
             assert e["passed"] == recomputed
+
+
+def _readers():
+    from app.vision import belt as B
+    from app.vision import phone_classifier as P
+
+    return {R.RESTRAINT_MODEL_FILE: (R, R.restraint_gate, GOOD),
+            B.BELT_MODEL_FILE: (B, B.belt_gate, dict(threshold=0.95, n_human_test=600, n_human_unbuckled=400, false_buckled_human=0)),
+            P.PHONE_MODEL_FILE: (P, P.phone_gate, dict(threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=0))}
+
+
+@pytest.mark.parametrize("name", list(_readers()))
+@pytest.mark.parametrize("seen", ["absent", None, "", True, 5, "5" * 63, "5" * 65, "5" * 64 + "\n", "g" * 64, "\u0665" * 64, ["5" * 64]])
+def test_entry_without_the_list_of_trained_pictures_never_passes(tmp_path, monkeypatch, name, seen):
+    """Code from before the list wrote such entries: nobody checked that the test pictures were new to the model."""
+    mod, gate, good = _readers()[name]
+    m = tmp_path / name
+    m.write_bytes(b"\x3a\x00")
+    sha = hashlib.sha256(b"\x3a\x00").hexdigest()
+    monkeypatch.setattr(mod, "LOCAL_BY_FILENAME", {name: ModelSpec(name, "", 2, sha, "test", False, "test", "local")})
+    g = tmp_path / "gate.json"
+
+    def ask(**more):
+        g.write_text(json.dumps({"models": {name: {"passed": True, "model_sha256": sha, **good, **more}}}), encoding="utf-8")
+        return gate(m, g)
+
+    assert ask(seen_sha256="0123456789abcdef" * 4).passed
+    if seen == "absent":
+        good = {k: v for k, v in good.items() if k != "seen_sha256"}
+    d = ask() if seen == "absent" else ask(seen_sha256=seen)
+    assert not d.passed and "seen_sha256" in d.reason
+
+
+def test_committed_entries_do_not_gate_even_with_enough_human_pictures(tmp_path, monkeypatch):
+    """The entries of today are from before the list. Better counts alone must not be enough to let one pass."""
+    data = json.loads((REPO_ROOT / "training" / "eval" / "gate.json").read_text(encoding="utf-8"))
+    for name, e in data["models"].items():
+        mod, gate, good = _readers()[name]
+        sha = e["model_sha256"]
+        monkeypatch.setattr(mod, "LOCAL_BY_FILENAME", {name: ModelSpec(name, "", 1, sha, "test", False, "test", "local")})
+        assert gate(Path(name), file_sha256=sha, gate_path=REPO_ROOT / "training" / "eval" / "gate.json").passed is e["passed"]
+        if "seen_sha256" in e:
+            continue  # written since, by code that checks the list
+        g = tmp_path / "gate.json"
+        better = {**e, **{k: v for k, v in good.items() if k != "seen_sha256"}}
+        g.write_text(json.dumps({"models": {name: better}}), encoding="utf-8")
+        d = gate(Path(name), g, file_sha256=sha)
+        assert not d.passed and "seen_sha256" in d.reason
 
 
 # ------------------------------------------------------------------ model table / real model

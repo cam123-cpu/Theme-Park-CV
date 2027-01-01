@@ -39,7 +39,9 @@ video mode stricter than having no model at all.
 Safety gate: the model may certify CLOSED/LOCKED only if ALL hold, re-checked here from raw counts
 (the committed ``training/eval/gate.json`` is evidence, its "passed" flag is not trusted):
   1. the model file matches a pinned locally-built entry in ``model_table.LOCAL_MODELS`` (sha256);
-  2. ``gate.json`` has an entry for this file whose ``model_sha256`` equals the file's sha256;
+  2. ``gate.json`` has an entry for this file whose ``model_sha256`` equals the file's sha256, and whose
+     ``seen_sha256`` is the hash of the list of pictures the model was trained on (an entry without it was
+     written by older code, which did not check that the test pictures were new to the model);
   3. that entry was measured on >= ``GATE_MIN_HUMAN_TEST`` (200) HUMAN-labelled real test crops,
      including >= ``GATE_MIN_HUMAN_UNSAFE`` (200) truly OPEN/PARTIAL ones (a 0.5 % rate is not
      resolvable on fewer), and
@@ -54,6 +56,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -113,6 +116,15 @@ def _int(v) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+NO_SEEN_LIST = "gate.json entry has no seen_sha256: nothing shows that the test pictures were new to the model"
+
+
+def _has_seen_list(entry: dict) -> bool:
+    v = entry.get("seen_sha256")
+    return isinstance(v, str) and _SHA256.fullmatch(v) is not None
+
+
 def _threshold_ok(thr) -> bool:
     return isinstance(thr, (int, float)) and not isinstance(thr, bool) and 0.5 <= thr <= 1.0
 
@@ -132,6 +144,8 @@ def restraint_gate(model_path: Path, gate_path: Path | None = None, file_sha256:
         return GateDecision(False, None, entry)
     if entry.get("model_sha256") != sha:
         return GateDecision(False, None, "gate.json was measured on a different model file (sha256 mismatch)")
+    if not _has_seen_list(entry):
+        return GateDecision(False, None, NO_SEEN_LIST)
     n_test, n_unsafe, n_fs = (_int(entry.get(k)) for k in ("n_human_test", "n_human_unsafe", "false_secure_human"))
     thr = entry.get("threshold")
     if n_test is None or n_unsafe is None or n_fs is None or not _threshold_ok(thr):

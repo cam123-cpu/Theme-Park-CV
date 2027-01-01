@@ -284,7 +284,7 @@ def test_counts_what_the_app_decides(ev, monkeypatch):
     assert called(0.49, 0.51, 0.0) and not called(0.0, 0.5, 0.5 + 1e-9)
     assert not called(float("nan"), 1.0, 0.0) and not ev.m.called_buckled(np.array([[0, 1, 0]]), float("nan")).any()
     ev.gate.write_text(json.dumps({"models": {B.BELT_MODEL_FILE: {
-        "model_sha256": "", "threshold": float("nan"), "n_human_test": 400, "n_human_unbuckled": 400, "false_buckled_human": 0}}}))
+        "model_sha256": "", "seen_sha256": "5" * 64, "threshold": float("nan"), "n_human_test": 400, "n_human_unbuckled": 400, "false_buckled_human": 0}}}))
     m = _model(ev.dir / "m.onnx", *GOOD)
     ev.gate.write_text(ev.gate.read_text().replace('""', f'"{ev.C.sha256_file(m)}"'))
     g = _app_gate(ev, monkeypatch, m)

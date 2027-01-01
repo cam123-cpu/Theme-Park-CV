@@ -118,7 +118,7 @@ def _pin_and_gate(tmp_path, monkeypatch, **entry):
     return m, g
 
 
-GOOD = dict(threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3)
+GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3)
 
 
 def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
