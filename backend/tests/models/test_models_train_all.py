@@ -21,6 +21,9 @@ from test_models_training_data_safety import (  # noqa: F401 (common is a fixtur
 )
 
 TRAINING = Path(__file__).resolve().parents[3] / "training"
+sys.path.insert(0, str(TRAINING))
+from train import run_record  # noqa: E402
+
 LABELS = {"restraint": ("OPEN", "PARTIAL", "CLOSED_UNVERIFIED", "no_restraint_visible"),
           "belt": ("UNBUCKLED", "BUCKLED", "no_belt_visible"), "phone": ("no_phone", "phone")}
 RECIPE = {
@@ -59,7 +62,8 @@ def write_drawn(d, classes, n):
     for idx in range(n * len(classes)):
         y = idx % len(classes)
         data = _png(100 + len(d.name) + 20 * (d.name == "r"), idx) + d.name.encode()
-        rows.append({"path": f"{classes[y]}{idx}.png", "idx": idx, "class": y, "label": classes[y], "sha256": _sha(data)})
+        rows.append({"path": f"{classes[y]}{idx}.png", "idx": idx, "class": y, "label": classes[y], "sha256": _sha(data),
+                     "bg": "procedural", "photo_content": False})
         (d / rows[-1]["path"]).write_bytes(data)
     (d / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
@@ -106,7 +110,8 @@ class Fakes:
             folders = [C.REPO / f for f in self.ta.synth_of(args)]
             drawn = C.load_synth(folders, {"belt": 0.15}.get(task, 0.05), spec.classes)[0] if folders else []
             stats = {}
-            real = C.load_real(task, splits=("train", "val"), stats=stats)["train"]
+            both = C.load_real(task, splits=("train", "val"), stats=stats)
+            real = both["train"]
             y = [s.y for s in drawn + (real if task == "phone" or "--real" in args else [])]
             data = {"manifest": manifest, "files": {s: stats[s] for s in ("train", "val")},
                     "synth_labels_sha256": [_sha((f / "labels.jsonl").read_bytes()) for f in folders],
@@ -118,6 +123,8 @@ class Fakes:
             (d / "summary.json").write_text(json.dumps({
                 "task": task, "name": opt["--name"], "onnx_sha256": _sha(onnx.read_bytes()), "data": data,
                 "selection_on": "real", "best_epoch": 0} | self.lie))
+            init = C.REPO / opt["--init"] if "--init" in opt else None
+            run_record.write_seen(d, both, onnx, C.RUNS, init, run_record.drawn_sources(folders, C.MANIFESTS))
             return
         split = "synth" if "--synth" in args else opt["--split"]
         k = len(self.ta.TASKS[task].classes)
@@ -260,6 +267,54 @@ def test_final_test_warns_first_counts_uses_and_scores_once(ta, repo, fakes, cap
     assert use["kind"] == "test_use" and {"model_sha256", "manifest_sha256", "threshold", "git_commit", "time"} <= set(use)
     ta.main(["--resume", name, "--final-test"])  # shows the same result, scores nothing again
     assert len(fakes.calls) == 1 and "scored at least 1 times in all" in capsys.readouterr().out
+
+
+def forget_sources(folder):
+    """As if the drawn set came from an older generator."""
+    p = folder / "labels.jsonl"
+    p.write_text("".join(json.dumps(json.loads(x) | {"bg": "real"}) + "\n" for x in p.read_text().splitlines()), encoding="utf-8")
+
+
+@pytest.mark.parametrize("resume", [True, False])
+def test_final_test_is_not_spent_on_a_model_nobody_can_vouch_for(ta, repo, fakes, common, resume):  # noqa: F811
+    """The lap-bar model is refused, and no task is scored on test: also not the phone model, whose list is complete."""
+    forget_sources(repo / "data" / "synth" / "r")
+    for task in ("restraint", "phone"):
+        write_manifest(repo, task, test="ok")
+    args = ["--tasks", "restraint", "phone"]
+    if resume:
+        ta.main(args)
+        args = ["--resume", run_name(repo), *args]
+    with pytest.raises(SystemExit, match="--final-test refused: nobody can tell .*drawn set r can have a real photo.*Train it again"):
+        ta.main([*args, "--final-test"])
+    assert not any("test" in c[1] for c in fakes.calls)
+    assert ta.times_tested(common, "restraint") == ta.times_tested(common, "phone") == 0
+    ta.main(["--resume", run_name(repo), "--final-test", "--tasks", "phone"])  # by itself it can still be tested
+    assert ta.times_tested(common, "phone") == 1
+
+
+def test_check_only_says_when_a_drawn_set_makes_the_model_useless(ta, repo, fakes, capsys):
+    def check():
+        ta.main(["--check-only"])
+        out = capsys.readouterr().out
+        assert "Ready to train: restraint, belt, phone" in out
+        return out
+
+    assert "WARNING" not in check()
+    forget_sources(repo / "data" / "synth" / "b2")  # belts are only scored on this one, so it is not inside the model
+    assert "WARNING" not in check()
+    forget_sources(repo / "data" / "synth" / "r")
+    out = check()
+    assert out.count("WARNING: this model can never pass a safety gate or take the final test") == 1 and "in the drawn set r can have a real photo" in out
+
+
+def test_final_test_needs_the_list_of_every_model(ta, repo, fakes, common):  # noqa: F811
+    write_manifest(repo, "phone", test="ok")
+    ta.main(["--tasks", "phone"])
+    (repo / "data" / "runs" / f"{run_name(repo)}_phone" / run_record.SEEN).unlink()
+    with pytest.raises(SystemExit, match="--final-test refused: .*no list belongs to this exact file"):
+        ta.main(["--resume", run_name(repo), "--final-test"])
+    assert ta.times_tested(common, "phone") == 0
 
 
 def reports(root):

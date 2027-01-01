@@ -32,7 +32,12 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
 it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
 reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256` and
 `per_crop_results_sha256`. `--write-gate` refuses to run if a listed val or test picture is missing or appears twice.
-The last line it prints is PASSED or NOT PASSED. It is NOT PASSED, and the entry gets no threshold (which the app also
+It also refuses a model when nobody can tell which real pictures it has seen, and so does `train_all.py --final-test`, before
+the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
+r3_hardneg: those sets do not say which photos are inside them, and those runs have no `seen.json`.
+A `seen.json` from older code, which did not look inside the drawn sets, is not trusted either. `train_all.py --check-only` and the
+trainers warn before the training.
+The last line that `--write-gate` prints is PASSED or NOT PASSED. It is NOT PASSED, and the entry gets no threshold (which the app also
 refuses), when no threshold worked on val, when val has no OPEN or PARTIAL picture to try one on, or when the model recognised none of the human-labelled closed bars.
 The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
 that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.

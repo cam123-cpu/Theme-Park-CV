@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from train import data_checks as D  # noqa: E402
 from train import draw as W  # noqa: E402
 from train import results_table as T  # noqa: E402
+from train import run_record  # noqa: E402
 from train.run_files import git_commit, only_window, write_json  # noqa: E402
 from train.tasks import TASKS  # noqa: E402
 
@@ -166,7 +167,12 @@ def check_task(C, task: str, recipe: dict, final: bool, finished_models: bool = 
         args = train_steps(recipe, task, drawn_only)[0]["args"]
         if "--synth-val-frac" in args:
             frac = float(args[args.index("--synth-val-frac") + 1])
-        D.check_usable(C, task, info["synth"], recipe[task]["synth_test"] if drawn_only else None, frac)
+        scored_only = recipe[task]["synth_test"] if drawn_only else None
+        D.check_usable(C, task, info["synth"], scored_only, frac)
+        # the trainer says this too, but hours later: a model made from these sets would be refused by the gate and the final test
+        drawn = run_record.drawn_sources([C.REPO / f for f in info["synth"] if f != scored_only], C.MANIFESTS)
+        run_record.warn_unknown(drawn)
+        run_record.warn_reused(C, task, drawn)
     info["skip"] = D.not_enough(task, TASKS[task], real, drawn_counts(info), drawn_only)
     if info["skip"] is None:
         for why, ids in D.picture_warnings(C, real["samples"]["train"] + real["samples"]["val"]).items():
@@ -587,6 +593,10 @@ def files_to_send(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool) 
 
 def final_test(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool, notes: list[str]) -> None:
     reports, notes = {}, list(notes)
+    for t, i in todo.items():  # all tasks first: nothing is scored, and no use of the test is noted, for a model that could never pass
+        if not i["drawn_only"] and i["real"]["files"]["test"]["listed"]:
+            model = run.model(t, train_steps(recipe, t, False)[-1]["key"])
+            run_record.require_honest_test(t, model, D.file_sha256(model), i["real"]["samples"], run.C.RUNS, "--final-test")
     for t, i in infos.items():
         if t in todo and (i["drawn_only"] or not i["real"]["files"]["test"]["listed"]):
             infos = {**infos, t: {**i, "skip": "there are no real test pictures"}}

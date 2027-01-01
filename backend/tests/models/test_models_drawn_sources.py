@@ -1,4 +1,4 @@
-"""Task 15, point 1: the list of pictures a model has seen also names the real pictures inside its drawn sets. Pictures
+"""Task 15, points 1 and 2: the list of pictures a model has seen also names the real pictures inside its drawn sets. Pictures
 are made up; the generator, the trainer and the gate script are the real ones."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_models_belt_trainer import _torch_python
-from test_models_training_data_safety import _png, _rec, _sha
+from test_models_training_data_safety import _png, _rec, _sha, common  # noqa: F401 (common is a fixture)
 from test_synth_safety import _load, patch_folder
 
 TRAINING = Path(__file__).resolve().parents[3] / "training"
@@ -165,6 +165,29 @@ def test_the_list_of_decoded_pictures_is_only_there_when_it_is_complete(tmp_path
         assert not there or [len(seen["pixels"][k]) for k in ("train", "val")] == [1, 1]
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_decoded_pictures_of_an_earlier_model_are_taken_over(tmp_path, complete):
+    """The trainers look the earlier list up before the training and hand it to write_seen."""
+    first, _ = listed(tmp_path, None)
+    if not complete:
+        edit(first / run_record.SEEN, lambda s: s | {"pixels": None})
+    earlier = run_record.earlier_list(first / "best.pt", _sha(b"checkpoint"), first.parent)
+    path = tmp_path / "new.png"
+    path.write_bytes(_png(50))
+    new = SimpleNamespace(rid="new", path=str(path), sha256=_sha(_png(50)), group="day8", parent=None, y=0)
+    out = first.parent / "second"
+    out.mkdir()
+    (out / "best.pt").write_bytes(b"second checkpoint")
+    (out / "m.onnx").write_bytes(b"second model")
+    run_record.write_seen(out, {"train": [new], "val": []}, out / "m.onnx", first.parent, first / "best.pt", None, earlier)
+    pixels = json.loads((out / run_record.SEEN).read_text(encoding="utf-8"))["pixels"]
+    if not complete:
+        assert pixels is None
+        return
+    old = json.loads((first / run_record.SEEN).read_text(encoding="utf-8"))["pixels"]
+    assert len(pixels["train"]) == 2 and set(old["train"]) < set(pixels["train"]) and pixels["val"] == old["val"]
+
+
 @pytest.mark.parametrize("why", [None, 5])
 def test_a_list_from_before_drawn_sets_were_checked_is_not_trusted(tmp_path, why):
     """Older code wrote known=true without looking inside the drawn sets."""
@@ -175,6 +198,29 @@ def test_a_list_from_before_drawn_sets_were_checked_is_not_trusted(tmp_path, why
         ask("day4")
     seen = run_record.find_seen(out / "best.pt", _sha(b"checkpoint"), out.parent, "checkpoint_sha256")
     assert seen["known"] is False  # so a model that goes on from this one is not known either
+
+
+def test_pictures_that_are_val_or_test_today_are_named_before_training(common, tmp_path, monkeypatch, capsys):  # noqa: F811
+    recs = [_rec(tmp_path, f"{s}.png", s, data=_png(90, i), label="OPEN", group_id=f"Day {s}", parent_image_id=f"Photo {s}")
+            for i, s in enumerate(("train", "val", "test"))]
+    for r in recs:
+        (tmp_path / r["path"]).unlink()  # only the text of the list is read
+    man = tmp_path / "restraint_manifest.jsonl"
+    man.write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    none = {"known": True, "why": [], **{k: [] for k in run_record.KEYS}}
+
+    def warned(*parts):
+        why = run_record.warn_reused(common, "restraint", *parts)
+        assert ("WARNING: with today's list" in capsys.readouterr().out) == bool(why)
+        return why
+
+    assert warned() == warned(None, None) == warned(none, None) == warned(none | {"groups": ["day train"]}) == []
+    for part in ({"sha256": [recs[2]["sha256"]]}, {"groups": ["day test"]}, {"parents": ["photo test"]}):
+        assert "1 test pictures" in warned(None, none | part)[0]
+    assert "1 val pictures" in warned(none | {"groups": ["day val"]})[0]
+    assert warned(none | {"groups": ["day val"], "trained": none}) == []  # an earlier model may have the same val pictures
+    man.write_text("\n".join(json.dumps(r | {"excluded": "taken back"}) for r in recs), encoding="utf-8")
+    assert warned(none | {"groups": ["day test"]}) == []
 
 
 BELT = """
@@ -260,8 +306,53 @@ def test_a_day_behind_drawn_bars_that_is_moved_to_test_is_refused(tmp_path):
                        env={**os.environ, "CTD_TORCH_THREADS": "2"})
     assert r.returncode == 0, r.stderr[-2000:]
     out = json.loads((tmp_path / "out.json").read_text())
+    warned = r.stdout.index("WARNING: with today's list the safety gate and the final test will refuse")
+    assert "restraint: 6 test pictures" in r.stdout[warned:] and warned < r.stdout.index('"epoch": 0')  # said before the training
     assert "refused: restraint: 6 test pictures" in out["attack"] and not out["gate_after_attack"]
     assert out["control"] == "written"
     model = (tmp_path / "data" / "runs" / "m" / "restraint_classifier.onnx").read_bytes()
     entry = json.loads((tmp_path / "gate.json").read_text())["models"]["restraint_classifier.onnx"]
     assert entry["model_sha256"] == _sha(model) and entry["n_human_test"] == 6 and len(entry["seen_sha256"]) == 64
+
+
+GO_ON = """
+import sys
+from pathlib import Path
+training, t = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(training / "train"), str(training)]
+import common as C, train_restraint
+C.REPO, C.DATA_TRAIN, C.MANIFESTS, C.RUNS = t, t / "data" / "train", t, t / "data" / "runs"
+make, export = C.make_model, C.export_onnx
+C.make_model = lambda k: make(k, pretrained=False)  # offline
+def train(*args):
+    sys.argv = ["x", "--real", "--epochs", "1", "--samples-per-epoch", "16", "--bs", "8", "--workers", "0", *args]
+    train_restraint.main()
+def moved(*a):  # somebody tidies up while the training runs
+    (C.RUNS / "old" / "best.pt").unlink()
+    export(*a)
+train("--name", "old")
+(C.RUNS / "old" / "seen.json").unlink()  # like every model from before the list
+C.export_onnx = moved
+train("--name", "new", "--init", str(C.RUNS / "old" / "best.pt"))
+"""
+
+
+def test_going_on_from_a_model_without_a_list_warns_before_training(tmp_path):
+    py = _torch_python()
+    if py is None:
+        pytest.skip("no Python with torch here")
+    (tmp_path / "data" / "train").mkdir(parents=True)
+    recs = [_rec(tmp_path, f"i{i}.png", "train" if i % 2 else "val", data=_png(20 + 5 * i, i), group_id=f"day{i % 2}",
+                 label=("OPEN", "CLOSED_UNVERIFIED")[i // 2 % 2]) for i in range(24)]
+    (tmp_path / "restraint_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    r = subprocess.run([py, "-c", GO_ON, str(TRAINING), str(tmp_path)], capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "CTD_TORCH_THREADS": "2"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert r.stdout.count("WARNING: this model can never pass") == 1
+    assert '"epoch": 0' in r.stdout.split("WARNING: this model can never pass")[1]  # said before the training, not after it
+    why = {"known": False, "why": ["it went on from a model without such a list"]}
+    runs = tmp_path / "data" / "runs"
+    assert json.loads((runs / "new" / "summary.json").read_text())["seen"] == why
+    assert json.loads((runs / "old" / "summary.json").read_text())["seen"] == {"known": True, "why": []}
+    seen = json.loads((runs / "new" / "seen.json").read_text())
+    assert {k: seen[k] for k in why} == why and len(seen["sha256"]) == 24

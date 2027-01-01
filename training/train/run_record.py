@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -19,6 +20,9 @@ FRESH = ("imagenet", "random")  # "init" of a run that did not start from anothe
 SEEN = "seen.json"  # in the run's private folder, never in history.jsonl: it holds the ids of the pictures
 KEYS = ("sha256", "groups", "parents")
 OLD_LIST = "its list was made before drawn sets were checked for real pictures"
+NO_LIST = "it went on from a model without such a list"
+ADVICE = ("  Copying files does not help. Train it again: without --init, or from a model whose own list is complete, and on drawn "
+          "sets made\n  with today's training/synth/ in a new folder.")
 
 
 def read_record(model: Path, model_sha256: str, runs: Path | None = None) -> dict | None:
@@ -155,10 +159,53 @@ def _by_hash(manifest: Path) -> dict[str, list[dict]]:
     return out
 
 
-def warn_unknown(why: list[str]) -> None:
+def earlier_list(init: Path, init_sha256: str, runs: Path) -> dict:
+    """What the model saw that a trainer goes on from (--init). Ask right after loading it, with the hash of the bytes that
+    were loaded. Without a list "known" is false, and that is passed on to every model after it."""
+    found = find_seen(init, init_sha256, runs, "checkpoint_sha256")
+    if found is None:
+        found = {"known": False, "trained": {k: [] for k in KEYS}, **{k: [] for k in KEYS}}
+    return found if found["known"] else {**found, "why": found.get("why") or [NO_LIST]}
+
+
+def warn_unknown(*parts: dict | None) -> dict:
+    """{known, why} of what a model is about to be made from, for summary.json. Loud, and before the training, because it
+    makes hours of training useless for the gate and for the final test."""
+    why = [w for p in parts if p is not None and not p["known"] for w in p["why"]]
     if why:
-        print("\nWARNING: this model can never pass a safety gate, because nobody can tell which real pictures it has seen:\n"
-              + "".join(f"  - {w}\n" for w in why) + "  Draw the set again with training/synth/ of today (a new folder), and train on that.\n", flush=True)
+        _loud("WARNING: this model can never pass a safety gate or take the final test, because nobody can tell "
+              "which real pictures it has seen:\n" + "".join(f"  - {w}\n" for w in why) + ADVICE)
+    return {"known": not why, "why": why}
+
+
+def _loud(text: str) -> None:
+    print("\n" + "!" * 100 + f"\n{text}\n" + "!" * 100 + "\n", flush=True)
+
+
+def warn_reused(C, task: str, *parts: dict | None) -> list[str]:
+    """Before the training: are the pictures inside the drawn sets, or those of the earlier model, val or test pictures today?
+    The gate and the final test would refuse the finished model. Their own rule is used, on the text of the manifest alone:
+    no picture is opened. ``C`` is training/train/common.py."""
+    path, why = C.MANIFESTS / f"{task}_manifest.jsonl", []
+    parts = [p for p in parts if p is not None]
+    if not parts or not path.is_file():
+        return why
+    skipped: dict = {s: {} for s in (*C.SPLITS, "no split")}
+    recs = C._checked_records(task, path.read_bytes(), C.TASKS[task].label_map, skipped)
+    for split in ("test", "val"):
+        now = [SimpleNamespace(rid=r["id"], sha256=r["sha256"], group=_fold(r["group_id"]),
+                               parent=None if r.get("parent_image_id") is None else _fold(r["parent_image_id"]))
+               for r in recs if r["split"] == split]
+        for p in parts:
+            try:
+                D.require_unseen(task, now, p if split == "test" else p.get("trained", p), split)
+            except SystemExit as e:
+                why.append(str(e))
+    if why:
+        _loud("WARNING: with today's list the safety gate and the final test will refuse this model, because real pictures inside its drawn "
+              "sets,\nor pictures of the model it goes on from, are val or test pictures now:\n" + "".join(f"  - {w}\n" for w in why)
+              + "  Draw the sets again from today's train pictures, in a new folder, and train without --init.")
+    return why
 
 
 def picture_pixels(real: dict[str, list], earlier: dict | None, went_on: bool, drawn: dict | None = None) -> dict | None:
@@ -188,29 +235,24 @@ def picture_pixels(real: dict[str, list], earlier: dict | None, went_on: bool, d
     return {k: sorted(v) for k, v in out.items()}
 
 
-def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: Path | None = None, drawn: dict | None = None) -> None:
+def write_seen(out: Path, real: dict[str, list], onnx: Path, runs: Path, init: Path | None = None,
+               drawn: dict | None = None, earlier: dict | None = None) -> None:
     """Writes down every real picture this model has seen, together with those inside its drawn sets (``drawn``, from
-    ``drawn_sources``) and those of the model it went on from (--init). "known" is false when one of these cannot be
-    told; then nobody can say what this model has learned."""
+    ``drawn_sources``) and those of the model it went on from (``earlier``, from ``earlier_list``; looked up here when only
+    ``init`` is given). "known" is false when one of these cannot be told; then nobody can say what this model has learned."""
     seen = D.used_pictures({"samples": real})
     trained = D.used_pictures({"samples": {"train": real["train"], "val": []}})
-    known, why, earlier = True, [], None
-    if drawn is not None:
-        known, why = drawn["known"], list(drawn["why"])
+    if init is not None and earlier is None:
+        earlier = earlier_list(init, _sha256(init), runs)
+    parts = [p for p in (drawn, earlier) if p is not None]
+    for p in parts:
         for k in KEYS:
-            seen[k] = sorted({*seen[k], *drawn[k]})
-            trained[k] = sorted({*trained[k], *drawn[k]})
-    if init is not None:
-        earlier = find_seen(init, _sha256(init), runs, "checkpoint_sha256")
-        if earlier is None or not earlier["known"]:
-            known = False
-            why += (earlier or {}).get("why") or ["it went on from a model without such a list"]
-        for k in KEYS if earlier else ():
-            seen[k] = sorted({*seen[k], *earlier[k]})
-            trained[k] = sorted({*trained[k], *earlier["trained"][k]})
-    record = {"known": known, "why": why, "onnx_sha256": _sha256(onnx), "checkpoint_sha256": _sha256(out / "best.pt"),
+            seen[k] = sorted({*seen[k], *p[k]})
+            trained[k] = sorted({*trained[k], *p.get("trained", p)[k]})  # a drawn set is only trained on
+    record = {"known": all(p["known"] for p in parts), "why": [w for p in parts if not p["known"] for w in p["why"]],
+              "onnx_sha256": _sha256(onnx), "checkpoint_sha256": _sha256(out / "best.pt"),
               **seen, "trained": {k: trained[k] for k in KEYS},
-              "pixels": picture_pixels(real, earlier, init is not None, drawn)}
+              "pixels": picture_pixels(real, earlier, earlier is not None, drawn)}
     (out / SEEN).write_text(json.dumps(record, indent=1), encoding="utf-8")
 
 
@@ -229,19 +271,19 @@ def find_seen(model: Path, model_sha256: str, runs: Path, key: str = "onnx_sha25
     return None
 
 
-def require_honest_test(task: str, model: Path, model_sha256: str, real: dict[str, list], runs: Path) -> dict:
-    """--write-gate only: stop unless it is known that the model never saw a test picture, nor another picture of the
+def require_honest_test(task: str, model: Path, model_sha256: str, real: dict[str, list], runs: Path, asked: str = "--write-gate") -> dict:
+    """For --write-gate, and for train_all.py --final-test before it opens the test: stop unless it is known that the model never saw a test picture, nor another picture of the
     same photo or filming day, and that the limit is chosen on the val pictures of its own run. The manifest cannot show this:
     a day can be moved to another split after training."""
     seen = find_seen(model, model_sha256, runs)
     if seen is None or not seen["known"]:
-        why = "; ".join(seen.get("why") or ["it went on from a model without such a list"]) if seen else "no list belongs to this exact file"
-        raise SystemExit(f"--write-gate refused: nobody can tell which pictures {model.name} was trained on ({why}). "
-                         f"Train it again, or copy its whole run folder, with {SEEN}, into data/runs")
+        why = "; ".join(seen.get("why") or [NO_LIST]) if seen else "no list belongs to this exact file"
+        advice = ADVICE.strip() if seen else f"Train it again, or copy its whole run folder, with {SEEN}, into data/runs"
+        raise SystemExit(f"{asked} refused: nobody can tell which pictures {model.name} was trained on ({why}). {advice}")
     try:
         D.require_unseen(task, real["test"], seen)
         D.require_same_val(task, real["val"], seen)
         D.require_unseen(task, real["val"], seen["trained"], "val")
     except SystemExit as e:
-        raise SystemExit(f"--write-gate refused: {e}") from None
+        raise SystemExit(f"{asked} refused: {e}") from None
     return seen
