@@ -667,6 +667,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def start() -> int:
     bench.closing_is_ctrl_c()  # closing the window keeps the results too: a check can take an hour
+    bench.stay_awake()
     try:
         with bench.without_chatter():
             return main()

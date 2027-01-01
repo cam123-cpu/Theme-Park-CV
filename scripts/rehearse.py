@@ -576,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def start() -> int:
     bench.closing_is_ctrl_c()  # or closing the window would lose a dangerous answer, and the rehearsal before would still count
+    bench.stay_awake(screen=True)
     try:
         return main()
     except KeyboardInterrupt:
