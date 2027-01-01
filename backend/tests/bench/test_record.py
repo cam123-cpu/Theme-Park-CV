@@ -398,7 +398,7 @@ def test_the_step_it_sends_people_to_exists():
 
 
 def test_the_backup_clip_keeps_its_own_seats_and_may_cover_the_camera(monkeypatch, tmp_path, capsys):
-    """For demo day. The demo's seats may be drawn again before the clip is needed, and row 7 of the demo script covers
+    """For demo day. The demo's seats may be drawn again before the clip is needed, and row 8 of the demo script covers
     the camera on purpose, so a dark picture in the middle is no reason to film it again."""
     seats = {"width": 640, "height": 480, "seats": {"C1-R1-S1": [[0, 0], [300, 0], [300, 480]], "C1-R1-S2": [[320, 0], [640, 0], [640, 480]]}}  # fmt: skip
     covered = np.zeros((480, 640, 3), np.uint8)
