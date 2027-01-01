@@ -316,3 +316,55 @@ def test_the_tool_says_when_it_was_not_sure(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Not counted. Fix the camera" in out and "Not sure" in out
     assert json.loads((tmp_path / "x.live.json").read_text())["unsure"] >= 1
+
+
+def _turned(frames, start, end, dx=62):
+    """The camera points elsewhere for a while. What comes into view is new to it."""
+    other = _bricks(11)
+    for g, t in frames:
+        if start <= t < end:
+            new = other[:H, :W].astype(np.uint8)
+            new[:, : W - dx] = g[:, dx:]
+            g = new
+        yield g, t
+
+
+def test_a_camera_that_turned_away_says_so_and_counts_again_later(tmp_path, capsys):
+    """The box at the left edge leaves the picture, and a train passes there meanwhile. It must not stay silent."""
+    left = (0.02, 0.3, 0.14, 0.3)
+    frames = list(_turned(scene(20, [(3, 1.5), (9, 1.5), (15, 1.5)]), 7, 13))
+    passes, w = run(frames, left)
+    assert [round(p.start) for p in passes] == [3, 15] and not w.lost
+    pictures = [(cv2.cvtColor(g, cv2.COLOR_GRAY2BGR), t) for g, t in frames if t < 12]
+    tool.watch(iter(pictures), {"passing": left}, tmp_path / "x.csv", "clip")
+    assert "NOTHING IS COUNTED" in capsys.readouterr().out
+    assert json.loads((tmp_path / "x.live.json").read_text())["lost"] is True
+
+
+def test_a_box_that_is_half_in_the_picture_is_still_watched():
+    passes, w = run(_turned(scene(12, [(3, 1.5), (9, 1.5)]), 7, 99, dx=20), (0.02, 0.3, 0.14, 0.3))
+    assert not w.lost and len(passes) == 2
+
+
+def test_a_camera_that_points_somewhere_else_never_counts_there():
+    """Nothing of the old view is left, for more than the minute after which a parked train is forgotten."""
+    rng = np.random.default_rng(3)
+    elsewhere = _bricks(12)[:H, :W]
+
+    def frames():
+        for i in range(100 * 10):
+            t = i / 10
+            g = (elsewhere if 5 <= t < 90 else BACK[20 : H + 20, 20 : W + 20]).copy()
+            if 80 <= t < 81.5 or 94 <= t < 95.5:  # something passes there, and later a train at the right place
+                g[50:112, 120:200] = 235
+            yield np.clip(g + rng.normal(0, 2, g.shape), 0, 255).astype(np.uint8), t
+
+    passes, w = run(frames(), PASSING)
+    assert [round(p.start) for p in passes] == [94]
+    assert not w.lost and w.stuck == 0 and w.unsure == 1
+
+
+def test_the_dark_or_a_bright_sun_is_not_another_place():
+    trains = [(3, 1.5), (18, 1.5), (26, 1.5)]
+    passes, w = run(scene(30, trains, light=lambda t: -45 * min(1, max(0, (t - 6) / 8))), PASSING)
+    assert len(passes) == 3 and not w.lost

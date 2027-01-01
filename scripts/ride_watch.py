@@ -142,7 +142,7 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
     shakes, stuck, unsure, first, last_t, told = earlier(table), 0, 0, True, 0.0, 0.0
     wandered = False
     starts: list[float] = []
-    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "unsure": 0, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
+    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "unsure": 0, "lost": False, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
     live = table.with_suffix(".live.json")
 
     def tell(p) -> None:
@@ -179,6 +179,10 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
             if p := w.add(gray, t):
                 tell(p)
             tell_unsure(t)
+            if w.lost != now["lost"]:
+                now["lost"] = w.lost
+                print(f"At {t:.0f} s " + ("the camera does not see the passing box any more: it turned away, or something hides the view. NOTHING IS COUNTED until it points there again."
+                      if w.lost else "it sees the passing box again. Counting goes on."), flush=True)  # fmt: skip
             if w.wandered > WANDERED and not wandered:
                 wandered = True
                 print("The camera has moved since the start. The count follows the view, but the shake no longer compares with earlier days: "

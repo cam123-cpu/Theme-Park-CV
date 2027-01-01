@@ -14,6 +14,11 @@ export function RideWatchLine({ w }: { w: RideWatchNow }) {
       <span>
         Passes <b className="tnum">{w.passes}</b>
       </span>
+      {w.running && w.lost && (
+        <span className="ride-alarm" role="alert">
+          The camera turned away: trains are not counted now
+        </span>
+      )}
       {w.unsure > 0 && (
         <span className="ride-lost">
           Not sure <b className="tnum">{w.unsure}</b> more times: the camera moved

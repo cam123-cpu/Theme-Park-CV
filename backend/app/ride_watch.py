@@ -33,6 +33,8 @@ NEAR_PX = 3
 # When the view itself moves this much (part of its width) around a pass, nobody can tell a train from the jerk. Measured on
 # two real clips filmed by hand (2027-01-01): at most 0.014 around the real trains, and 0.040 or more around the false ones.
 JERK = 0.025
+MOST_OUTSIDE = 0.5  # of the passing box
+STRANGE_S = 10.0  # the view looks like another place for this long: the camera points elsewhere, or something hides it all
 STUCK_S = 60.0  # longer is no pass: the light changed, or a train is parked there
 MIN_DETAIL = 6.0  # a plain wall has nothing to measure a movement by
 MIN_SIDE = 32  # pixels
@@ -123,6 +125,7 @@ class View:
         self._window = cv2.createHanningWindow(self.SMALL, cv2.CV_32F)
         self._new: deque[tuple[float, float, float]] = deque()
         self.moved = (0.0, 0.0)
+        self.known_at: float | None = None  # when it last looked like the view at the start
 
     def _edges(self, gray: np.ndarray) -> np.ndarray:
         small = cv2.resize(gray, self.SMALL, interpolation=cv2.INTER_AREA).astype(np.float32)
@@ -131,10 +134,14 @@ class View:
     def learn(self, gray: np.ndarray) -> None:
         self._ref, self.moved = self._edges(gray), (0.0, 0.0)
         self._new.clear()
+        self.known_at = None
 
     def follow(self, gray: np.ndarray, t: float) -> tuple[float, float]:
         (dx, dy), sure = cv2.phaseCorrelate(self._ref, self._edges(gray), self._window)
+        if self.known_at is None:
+            self.known_at = t
         if sure >= self.SURE:
+            self.known_at = t
             self._new.append((t, dx * gray.shape[1] / self.SMALL[0], dy * gray.shape[0] / self.SMALL[1]))
             while t - self._new[0][0] > self.KEEP_S:
                 self._new.popleft()
@@ -182,6 +189,7 @@ class RideWatch:
         self._view = View()
         self.unsure = 0  # something came by while the camera moved: not counted
         self._path: deque[tuple[float, float, float]] = deque()  # where the view was, from a second before the pass
+        self.lost = False  # the camera points elsewhere, or something hides the whole view: nothing is counted
         self.wandered = 0.0  # how far the view is from where it started, as a part of its width
         self._first: list[np.ndarray] = []
         self._t0: float | None = None
@@ -207,6 +215,13 @@ class RideWatch:
         self._empty = np.mean([crop(g, self.passing) for g in grays], axis=0).astype(np.float32)
         self._around = np.mean([self._rest(g) for g in grays], axis=0).astype(np.float32)
         self._view.learn(grays[-1])
+
+    def _outside(self, gray: np.ndarray, moved: tuple[float, float]) -> float:
+        """The part of the passing box that lies outside the picture, now that the view has moved."""
+        x, y, w, h = self.passing
+        x, y = x + moved[0] / gray.shape[1], y + moved[1] / gray.shape[0]
+        inside = max(0.0, min(1.0, x + w) - max(0.0, x)) * max(0.0, min(1.0, y + h) - max(0.0, y))
+        return 1 - inside / (w * h)
 
     def _rest(self, gray: np.ndarray) -> np.ndarray:
         """Every eighth pixel outside the passing box. The light is judged here: a train can fill the whole box."""
@@ -257,6 +272,12 @@ class RideWatch:
         self._path.append((t, moved[0] / gray.shape[1], moved[1] / gray.shape[1]))
         while self._since is None and t - self._path[0][0] > WINDOW_S:
             self._path.popleft()
+        self.lost = self._outside(gray, moved) > MOST_OUTSIDE or t - self._view.known_at > STRANGE_S
+        if self.lost:
+            self.unsure += self._since is not None  # a train was just there: nobody saw it leave
+            self._since, self._left = None, t
+            self._before.clear()
+            return None
         camera = self._still(gray) if self._still else None
         changed = self._changed(gray, camera)
         move = (t, self._move(gray, camera))
