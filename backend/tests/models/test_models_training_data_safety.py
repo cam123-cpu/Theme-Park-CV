@@ -598,7 +598,9 @@ def test_list_of_seen_pictures_covers_the_earlier_model_and_only_the_exact_file(
 def test_every_trainer_writes_the_list():
     for task in ("belt", "restraint", "phone"):
         text = (Path(__file__).resolve().parents[3] / "training" / "train" / f"train_{task}.py").read_text(encoding="utf-8")
-        assert text.count("run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)") == 1
+        drawn = "" if task == "phone" else ", drawn"  # phones are never trained on drawn pictures
+        assert text.count(f"run_record.write_seen(out, real, onnx_path, C.RUNS, a.init{drawn})") == 1
+        assert text.count("drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)") == bool(drawn)
 
 
 def test_model_with_the_wrong_number_of_scores_is_not_evaluated(ev, monkeypatch):

@@ -150,6 +150,8 @@ def main() -> None:
     synth_dirs = [C.REPO / d for d in a.synth]
     synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
     syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=a.synth_val_frac, classes=C.B_CLASSES, need_sha256=True)
+    drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)  # real pictures inside the drawn ones
+    run_record.warn_unknown(drawn["why"])
     stats: dict = {}
     real = C.load_real(TASK, splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
@@ -250,7 +252,7 @@ def main() -> None:
         "init": C.public_path(a.init, C.REPO) if a.init else ("random" if a.no_pretrained else "imagenet"),
         "init_sha256": init_sha,
     }
-    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, drawn)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     for name, v in val.items():

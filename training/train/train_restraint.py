@@ -145,6 +145,8 @@ def main() -> None:
     synth_dirs = [C.REPO / d for d in a.synth]
     synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
     syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=SYNTH_VAL_FRAC)
+    drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)  # real pictures inside the drawn ones
+    run_record.warn_unknown(drawn["why"])
     stats: dict = {}
     real = C.load_real("restraint", splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
@@ -256,7 +258,7 @@ def main() -> None:
                    "unsafe_secure_penalty": a.unsafe_secure_penalty, "degrade_p": a.degrade_p, "lpft_epochs": a.lpft_epochs,
                    "augment": "augment_restraint (no crop)"},
     }
-    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init)
+    run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, drawn)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")
     C.append_history({k2: v for k2, v in summary.items() if k2 != "epochs"} | {"n_epochs": len(epochs), "kind": "train"})
     print(json.dumps({k2: summary[k2] for k2 in ("best_epoch", "best_sel_bal_acc", "temperature", "calibration", "onnx_parity_max_abs")}))

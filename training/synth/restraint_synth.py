@@ -792,8 +792,12 @@ def run_jobs(work, n: int, seed: int, out: Path, cond: dict, workers: int, step:
         with Pool(min(workers, len(jobs))) as pool:
             for r in pool.imap(work, jobs):
                 recs += r
+    # Together with bg_source and texture_sources of each crop this names every real picture in the set; the trainers pass
+    # it on to the safety gate (training/train/run_record.py, drawn_sources).
+    used = {r["bg_source"] for r in recs if r.get("bg") == "real_train_negative"}
+    crops = {p: sha for p, sha in _real_train_negatives() if p in used} if used else None
     IO.finish_output(out, recs, n, {"n": n, "seed": seed, "conditions": cond, "classes": classes, "size": OUT_SIZE,
-                                    "background_photos": photos})
+                                    "background_photos": photos, "background_crops": crops})
     return recs
 
 
