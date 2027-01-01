@@ -411,8 +411,9 @@ def zoom_out(img: np.ndarray, rng: np.random.Generator, max_scale: float = 2.0) 
 
 def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowres_p: float = 0.3,
             crop_min_area: float = 0.6) -> np.ndarray:
-    """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation (no label-changing
-    occlusion: a cutout over a restraint could turn CLOSED into 'not visible')."""
+    """uint8 BGR -> uint8 BGR. Geometry / photometric / sensor augmentation, for phones only: the random crop cuts
+    away up to 1 - ``crop_min_area`` of the picture. The bar and the belt have versions of their own that cut nothing
+    (train_restraint.augment_restraint, train_belt.augment_belt)."""
     h, w = img.shape[:2]
     # random resized crop (seat-box jitter)
     area = rng.uniform(crop_min_area, 1.0)
@@ -427,8 +428,11 @@ def augment(img: np.ndarray, rng: np.random.Generator, strong: bool = True, lowr
         hh, ww = img.shape[:2]
         M = cv2.getRotationMatrix2D((ww / 2, hh / 2), rng.uniform(-10, 10), rng.uniform(1.0, 1.1))
         img = cv2.warpAffine(img, M, (ww, hh), borderMode=cv2.BORDER_REFLECT)
-    if not strong:
-        return img
+    return photometric(img, rng, lowres_p) if strong else img
+
+
+def photometric(img: np.ndarray, rng: np.random.Generator, lowres_p: float = 0.3) -> np.ndarray:
+    """Light, colour, blur, resolution, noise and JPEG: the part of ``augment`` that moves and cuts nothing."""
     f = img.astype(np.float32)
     f = f * rng.uniform(0.6, 1.4) + rng.uniform(-30, 30)  # brightness / contrast
     if rng.random() < 0.8:
@@ -466,12 +470,15 @@ class CropDataset(torch.utils.data.Dataset):
     def __len__(self) -> int:
         return len(self.samples)
 
+    def augment_crop(self, img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        return augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+
     def __getitem__(self, i: int):
         s = self.samples[i]
         img = read_image(s)
         if self.train:
             rng = np.random.default_rng([self.seed, self.epoch, i, int(time.perf_counter_ns() % 1000)])
-            img = augment(img, rng, lowres_p=self.lowres_p, crop_min_area=self.crop_min_area)
+            img = self.augment_crop(img, rng)
             if self.zoomout_p > 0 and rng.random() < self.zoomout_p:
                 img = zoom_out(img, rng)
             if self.degrade_p > 0 and rng.random() < self.degrade_p:
