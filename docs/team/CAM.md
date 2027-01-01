@@ -242,10 +242,10 @@ while it calls a bar under a jacket "closed".
 **Status on 2026-12-30:** built. **Do not build it again.** Pull requests 121, 122 and 123 are finished. **124, 125 and 126 are drafts** and
 wait for three numbers. **Joseph said yes to all three on 2027-01-01. Ryan still has to say yes or no to each:**
 
-| On the test day a model needs | Proposed number | What one filming setup gives |
+| On the test day a model needs | Proposed number | What one filming setup gives (day 3 is imported with `--every 2`) |
 |---|---|---|
-| confirmed pictures of a halfway bar | 100 | about 80 |
-| confirmed pictures of a covered bar | 100 | about 40, so film at least 3 setups on day 3 (10 are planned) |
+| confirmed pictures of a halfway bar | 100 | about 40 |
+| confirmed pictures of a covered bar | 100 | about 20, so 5 setups at the very least. Film all 10 that are planned: unclear pictures do not count |
 | phones that the phone model must find | half of them | depends on how many phones are filmed |
 
 At most 0.5 % of the halfway bars, and of the covered bars, may be called closed. With 100 to 199 pictures that means not one.
