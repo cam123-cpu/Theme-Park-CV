@@ -5,6 +5,7 @@
  * statuses, article boxes from `snapshot.articles` tracks.
  */
 import type { KeyboardEvent } from "react";
+import { articleMarkers } from "../lib/articleMarkers";
 import type {
   BBox,
   CheckStatus,
@@ -810,19 +811,17 @@ export function SimScene({ snapshot, highlight, pulse, onSelect }: SimSceneProps
         />
       ))}
 
-      {/* tracked articles (evaluated) */}
-      {snapshot.articles
-        .filter((t) => t.bbox && t.status !== "CLEARED")
-        .map((t) => (
-          <ArticleBox
-            key={t.track_id}
-            t={t}
-            hl={highlight.articles.has(t.track_id)}
-            pulse={!!pulse?.articles.has(t.track_id)}
-            seatPolys={scene.seat_polygons}
-            onSelect={() => onSelect({ kind: "article", id: t.track_id })}
-          />
-        ))}
+      {/* tracked articles (evaluated), one marker per physical object */}
+      {articleMarkers(snapshot).map(({ track: t, trackIds }) => (
+        <ArticleBox
+          key={trackIds[0]}
+          t={t}
+          hl={trackIds.some((id) => highlight.articles.has(id))}
+          pulse={!!pulse && trackIds.some((id) => pulse.articles.has(id))}
+          seatPolys={scene.seat_polygons}
+          onSelect={() => onSelect({ kind: "article", id: t.track_id })}
+        />
+      ))}
 
       {/* occluders */}
       {scene.occluders.map((o, i) => (
