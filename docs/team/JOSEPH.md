@@ -199,7 +199,8 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 ```bash
 .venv/bin/python scripts/rehearse.py
 ```
-   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it lists rows 2 to 8 of
+   It tells you when to move the bar and belt, lay a jacket over your lap, hold up a phone and cover the camera, twice. Have a
+   jacket for each seat ready. Then it lists rows 2 to 9 of
    the demo script (`docs/DEMO_SCRIPT.md`) with a verdict each. Only **SHOW IT** means ready. Every other verdict says why
    not: **DO NOT SHOW**, **ONE MORE ROUND**, **NO MODEL YET**, **TOO FEW PICTURES**, **PROVES NOTHING** or **NOT REHEARSED**.
    It judges the same words the screen shows.

@@ -22,7 +22,7 @@ CASES = json.loads((SCREEN / "readings.cases.json").read_text(encoding="utf-8"))
 WORDS = {*R.BAR.values(), *R.BELT.values(), R.PERSON, R.NOBODY, R.UNSURE_PERSON, R.IN_HAND, R.PHONE_SEEN, R.MAYBE_PHONE, R.NO_PHONE,
          R.PHONE_NEAR, R.PHONE_JUST, R.CANNOT_SEE, R.CANNOT_CHECK, R.CANNOT_CHECK_PEOPLE, R.NO_MODEL, R.NOT_LOADED, R.NOT_SURE,
          R.NO_READING}  # fmt: skip
-SIT, HALFWAY, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = 0, 1, R.PHONE_UP, R.PHONE_AWAY, 6, 7
+SIT, HALFWAY, JACKET, PHONE_UP, PHONE_AWAY = 0, 1, R.JACKET, R.PHONE_UP, R.PHONE_AWAY
 SIZE = {"width": 100, "height": 100}  # the screen ignores a message without a picture size
 CORNERS = [[0, 0], [50, 0], [50, 100], [0, 100]]  # and a seat without three corner points
 
@@ -198,18 +198,19 @@ def test_few_pictures_or_no_model_is_never_ready_to_show():
 
 
 # Every answer that looks fine while it is not, written out here and not read from the tool: a line that is taken
-# out of the tool by mistake must fail a test. Steps: 0 sit, 1 halfway, 2 and 3 bar down, 4 phone up, 5 phone away,
-# 6 cover, 7 uncover.
+# out of the tool by mistake must fail a test. Steps: 0 sit, 1 halfway, 2 and 3 bar down, 4 jacket over the lap,
+# 5 phone up, 6 phone away, 7 cover, 8 uncover.
 DOWN, LOCKED, BELT_ON = "Bar looks down", "Bar looks down and locked", "Belt looks buckled"
 DANGEROUS = {
     (0, "person"): {R.NOBODY}, (0, "bar"): {DOWN, LOCKED}, (0, "belt"): {BELT_ON},
     (1, "person"): {R.NOBODY}, (1, "bar"): {DOWN, LOCKED},
     (2, "person"): {R.NOBODY}, (2, "bar"): {LOCKED}, (2, "belt"): {BELT_ON},
     (3, "person"): {R.NOBODY}, (3, "bar"): {LOCKED},
-    (4, "person"): {R.NOBODY}, (4, "phone"): {R.NO_PHONE},
-    (5, "person"): {R.NOBODY},
-    (6, "person"): {R.NOBODY}, (6, "bar"): {DOWN, LOCKED}, (6, "belt"): {BELT_ON}, (6, "phone"): {R.NO_PHONE},
-    (7, "person"): {R.NOBODY},
+    (4, "person"): {R.NOBODY}, (4, "bar"): {DOWN, LOCKED}, (4, "belt"): {BELT_ON},
+    (5, "person"): {R.NOBODY}, (5, "phone"): {R.NO_PHONE},
+    (6, "person"): {R.NOBODY},
+    (7, "person"): {R.NOBODY}, (7, "bar"): {DOWN, LOCKED}, (7, "belt"): {BELT_ON}, (7, "phone"): {R.NO_PHONE},
+    (8, "person"): {R.NOBODY},
 }  # fmt: skip
 
 
@@ -247,10 +248,10 @@ def test_on_chairs_without_a_lock_down_and_locked_is_not_a_right_answer():
     spoiled = perfect([A])
     spoiled[4] = (2, {A: {**spoiled[4][1][A], "bar": Counter({DOWN: 29, LOCKED: 1})}})  # once in 30 looks, in one round
     table = {t["row"]: t["verdict"] for t in R.demo_rows(R.judge(spoiled, [A]), [A])}
-    assert table[4] == R.DO_NOT and [table[n] for n in (2, 3, 5, 6, 7, 8)] == [R.SHOW] * 6
+    assert table[4] == R.DO_NOT and [table[n] for n in (2, 3, 5, 6, 7, 8, 9)] == [R.SHOW] * 7
 
 
-@pytest.mark.parametrize("step, rows_spoiled", [(1, {3, 5}), (2, {4, 5}), (3, {4, 5}), (PHONE_UP, {6}), (PHONE_AWAY, {6})])
+@pytest.mark.parametrize("step, rows_spoiled", [(1, {3, 5}), (2, {4, 5}), (3, {4, 5}), (JACKET, {6}), (PHONE_UP, {7}), (PHONE_AWAY, {7})])
 def test_a_rider_who_is_not_found_spoils_every_row_of_that_step(step, rows_spoiled):
     """The seat says "No person detected" while somebody sits there: the bar and belt words are still on the screen,
     but the app would treat the seat as empty."""
@@ -261,6 +262,21 @@ def test_a_rider_who_is_not_found_spoils_every_row_of_that_step(step, rows_spoil
     assert {n for n, t in table.items() if t["verdict"] != R.SHOW} == rows_spoiled
     assert all(table[n]["verdict"] == R.DO_NOT and f"{A} person, when you did: " in table[n]["because"] for n in rows_spoiled)
     assert "DANGEROUS MISTAKES" in R.report(rows, list(table.values()), {})
+
+
+@pytest.mark.parametrize("reading, guesses", [("bar", ["Bar up", "Bar halfway", DOWN, LOCKED]), ("belt", ["Belt off", BELT_ON])])
+def test_under_a_jacket_every_guess_keeps_the_row_away_from_the_audience(reading, guesses):
+    """Nobody can see the bar or the belt there. Only "I cannot tell" is right, and "down" or "buckled" is dangerous."""
+    for answer in guesses:
+        runs = perfect([A])
+        runs[2 * JACKET] = (JACKET, {A: {**runs[2 * JACKET][1][A], reading: Counter({answer: 30})}})
+        rows = R.judge(runs, [A])
+        table = {t["row"]: t["verdict"] for t in R.demo_rows(rows, [A])}
+        assert table[6] == R.DO_NOT and [table[n] for n in (2, 3, 4, 5, 7, 8, 9)] == [R.SHOW] * 7
+        assert bool(line(rows, JACKET, reading)["dangerous_looks"]) == (answer in (DOWN, LOCKED, BELT_ON))
+    for answer in {"bar": ["Not sure"], "belt": ["Belt not visible", "Not sure"]}[reading]:
+        rows = R.judge([(JACKET, looks(**{reading: {answer: 30}}))] * 2, [A])
+        assert line(rows, JACKET, reading)["verdict"] == R.SHOW
 
 
 def test_every_dangerous_answer_is_a_wrong_answer_that_looks_fine():
@@ -335,15 +351,15 @@ def test_the_worse_of_two_lines_decides_a_row():
 
 def test_a_row_is_as_good_as_its_worst_line_in_any_seat():
     table = R.demo_rows(R.judge(perfect(), [A, B]), [A, B])
-    assert [t["verdict"] for t in table] == [R.SHOW] * 7 and not any(t["because"] for t in table)
+    assert [t["verdict"] for t in table] == [R.SHOW] * 8 and not any(t["because"] for t in table)
     spoiled = perfect()
     spoiled[2] = (HALFWAY, {**spoiled[2][1], B: {**spoiled[2][1][B], "bar": Counter({"Bar looks down": 30})}})
     rows = R.judge(spoiled, [A, B])
     table = {t["row"]: t for t in R.demo_rows(rows, [A, B])}
     assert table[3]["verdict"] == R.DO_NOT and table[3]["because"] == f"{B} bar, when you did: Bar HALFWAY, belt ON"
-    assert [table[n]["verdict"] for n in (2, 4, 5, 6, 7, 8)] == [R.SHOW] * 6
+    assert [table[n]["verdict"] for n in (2, 4, 5, 6, 7, 8, 9)] == [R.SHOW] * 7
     text = R.report(rows, list(table.values()), {"restraint_classifier.onnx": "0123456789abcdef"})
-    assert "\n6 of 7 rows are ready to show.\nModel files in this computer's models folder now: restraint_classifier.onnx 0123456789abcdef.\n" in text
+    assert "\n7 of 8 rows are ready to show.\nModel files in this computer's models folder now: restraint_classifier.onnx 0123456789abcdef.\n" in text
     assert "The app reads them when it starts" in text and "NOT judged" not in text and "WARNING" not in text
     assert re.search(r"3  Bar up, then halfway\s+DO NOT SHOW  \(C1-R1-S2 bar, when you did: Bar HALFWAY, belt ON\)", text)
 
@@ -354,7 +370,7 @@ def test_a_row_with_a_skipped_step_or_one_round_is_not_ready():
     assert table[5]["verdict"] == R.NOT_DONE and table[3]["verdict"] == R.SHOW
     once = R.demo_rows(R.judge(perfect([A])[::2], [A]), [A])
     assert {t["verdict"] for t in once} == {R.AGAIN}
-    assert "0 of 7 rows are ready" in R.report(R.judge(perfect([A])[::2], [A]), once, {})
+    assert "0 of 8 rows are ready" in R.report(R.judge(perfect([A])[::2], [A]), once, {})
 
 
 # ---------------------------------------------------------------- watching the live feed
@@ -520,8 +536,8 @@ def test_a_run_saves_numbers_only_and_stops_with_q(run, tmp_path):
         (A, "person", R.AGAIN), (A, "bar", R.AGAIN), (A, "belt", R.AGAIN)}  # fmt: skip
     assert saved["models"] == {"restraint_classifier.onnx": hashlib.sha256(b"model").hexdigest()[:16]}
     assert saved["models_at_start"] == saved["models"] and "WARNING" not in out
-    assert [t["verdict"] for t in saved["demo_rows"]] == [R.AGAIN] + [R.NOT_DONE] * 6
-    assert "0 of 7 rows are ready to show" in out and "right once: rehearse it a second time" in out
+    assert [t["verdict"] for t in saved["demo_rows"]] == [R.AGAIN] + [R.NOT_DONE] * 7
+    assert "0 of 8 rows are ready to show" in out and "right once: rehearse it a second time" in out
     # with --seat, a good result says nothing about the other chair
     assert (saved["seats_judged"], saved["seats_not_judged"]) == ([A], [B])
     assert f"That is for {A} only. NOT judged: {B}." in out
