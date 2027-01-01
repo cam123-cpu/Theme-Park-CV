@@ -62,8 +62,8 @@ class RideLog:
             log.exception("ride %s could not be saved", self.rides)
 
     def came_back(self, t: float) -> None:
-        if self._left_at is None:
-            return
+        if self._left_at is None or self.source != "simulator":
+            return  # with a camera the station goes on by a timer: nobody saw the train come back
         self.last_seconds, self._left_at = max(0.0, t - self._left_at), None
         try:
             self.db.set_ride_seconds(self.run_id, self.rides, self.last_seconds)

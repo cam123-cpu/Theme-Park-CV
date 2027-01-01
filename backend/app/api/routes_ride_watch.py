@@ -30,12 +30,15 @@ class RideWatchNow(BaseModel):
     running: bool
     updated: float  # the computer's clock
     passes: int = Field(ge=0)
+    not_watched_s: float = Field(default=0.0, ge=0)  # could not see the track: any number of trains can have passed
+    slow: bool = False  # few pictures a second: a fast train can be missed
+    not_saved: int = Field(default=0, ge=0)  # lines that wait for the table
     lost: bool = False  # the camera turned away: nothing is counted
-    unsure: int = Field(default=0, ge=0)  # came by, or not, while the camera jerked: not counted
+    unsure: int = Field(default=0, ge=0)  # something came by, or not: not counted
     per_hour: float | None = None
     last_seconds: float | None = None
     shake: float | None = None
-    word: Literal["LEARNING", "AS USUAL", "CHECKING", "MORE THAN USUAL"] | None = None
+    word: Literal["LEARNING", "AS USUAL", "CHECKING", "MORE THAN USUAL", "NOT MEASURED"] | None = None
     why: str | None = Field(default=None, max_length=400)
 
 

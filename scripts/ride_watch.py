@@ -34,7 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 FOLDER = bench.REPO / "data" / "ride_watch"  # git ignores it
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BOXES = ("passing", "shaking", "still")
-COLUMNS = ("when", "source", "pass", "seconds", "shake_px")
+# One line per pass. A line without a pass number says how often it was not sure, or how long it could not see the track.
+COLUMNS = ("when", "source", "pass", "seconds", "shake_px", "picture", "unsure", "not_watched_s")
 LOST_S = 5.0
 WANDERED = 0.03  # of the picture's width
 TELL_S = 2.0  # how often the live screen gets news
@@ -93,13 +94,16 @@ def save_grid(frame, path: Path) -> None:
     cv2.imwrite(str(path), pic)
 
 
-def earlier(path: Path) -> list[float]:
-    """The shake of every measured pass so far. A line that is cut off is skipped."""
+def earlier(path: Path, source: str, picture: str) -> list[float]:
+    """The shake of every pass measured so far in the same way: a phone's clip and a webcam do not compare, as shake is in
+    pixels. A line that is cut off is skipped."""
     if not path.is_file():
         return []
     out = []
     with path.open(newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
+            if (row.get("source"), row.get("picture")) != (source, picture):
+                continue
             try:
                 out.append(float(row["shake_px"]))
             except (TypeError, ValueError, KeyError):
@@ -107,19 +111,35 @@ def earlier(path: Path) -> list[float]:
     return out
 
 
-def add_row(path: Path, row: list) -> None:
+def add_rows(path: Path, rows: list[list]) -> bool:
+    """False when the file cannot be written now: Excel on Windows locks a table that is open in it."""
+    try:
+        _add_rows(path, rows)
+    except OSError:
+        return False
+    return True
+
+
+def _add_rows(path: Path, rows: list[list]) -> None:
     new = not path.is_file() or path.stat().st_size == 0
+    cut_off = not new and path.read_bytes()[-1:] != b"\n"  # the power went off while it wrote
     with path.open("a", newline="", encoding="utf-8") as f:
+        if cut_off:
+            f.write("\r\n")
         w = csv.writer(f)
         if new:
             w.writerow(COLUMNS)
-        w.writerow(row)
+        w.writerows(rows)
 
 
-def per_hour(starts: list[float]) -> float | None:
-    """How often the train comes by, from the newest passes (at most 20). Needs three: one gap alone says little."""
+def per_hour(starts: list[float], now: float) -> float | None:
+    """How often the train comes by, from the newest passes (at most 20). Needs three: one gap alone says little. None when
+    the last train is long ago: then the ride does not run like that any more."""
     s = starts[-20:]
-    return 3600 * (len(s) - 1) / (s[-1] - s[0]) if len(s) >= 3 and s[-1] > s[0] else None
+    if len(s) < 3 or s[-1] <= s[0]:
+        return None
+    usual = (s[-1] - s[0]) / (len(s) - 1)
+    return None if now - s[-1] > 5 * usual else 3600 / usual
 
 
 def tell_screen(path: Path, now: dict) -> None:
@@ -139,40 +159,63 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
     from app.ride_watch import RideWatch, verdict
 
     w = RideWatch(*(tuple(boxes[n]) if n in boxes else None for n in BOXES))
-    shakes, stuck, unsure, first, last_t, told = earlier(table), 0, 0, True, 0.0, 0.0
-    wandered = False
+    shakes: list[float] = []
+    unsure, blind, first, last_t, told = 0, 0.0, True, 0.0, 0.0
+    wandered = slow = False
+    picture = ""
+    waiting: list[list] = []  # lines that are not in the table yet
     starts: list[float] = []
-    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "unsure": 0, "lost": False, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
+    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "unsure": 0, "not_watched_s": 0.0, "lost": False, "slow": False, "not_saved": 0, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
     live = table.with_suffix(".live.json")
+
+    def save(*values) -> None:
+        """Keeps what cannot be written now, and tries again with the next line and every two seconds."""
+        if values:
+            waiting.append([time.strftime("%Y-%m-%d %H:%M:%S"), source, *values])
+        if waiting and add_rows(table, waiting):
+            waiting.clear()
+        if waiting and not now["not_saved"]:
+            print(f"The table {table} cannot be written now. Is it open in Excel? Close it there: nothing is lost, it is saved later.", flush=True)
+        now["not_saved"] = len(waiting)
+
+    def save_blind(at_least: float) -> None:
+        nonlocal blind
+        now["not_watched_s"] = w.blind_s
+        if w.blind_s - blind >= at_least:
+            save("", "", "", picture, "", f"{w.blind_s - blind:.0f}")
+            blind = w.blind_s
 
     def tell(p) -> None:
         nonlocal shakes
-        add_row(table, [time.strftime("%Y-%m-%d %H:%M:%S"), source, p.number, f"{p.seconds:.2f}", "" if p.shake is None else f"{p.shake:.3f}"])
+        save(p.number, f"{p.seconds:.2f}", "" if p.shake is None else f"{p.shake:.3f}", picture, "", "")
         line = f"Pass {p.number} at {p.start:.1f} s, took {p.seconds:.1f} s"
         if "shaking" in boxes:
             if p.shake is None:
                 line += ". Shake: could not be measured (too few pictures, or something stood in front of a box, such as the train itself)"
+                now.update(word="NOT MEASURED", why="the newest pass could not be measured")
             else:
                 shakes = [*shakes, p.shake]
                 word, why = verdict(shakes)
                 line += f". Shake {p.shake:.2f} px. {word}: {why}"
                 now.update(word=word, why=why)
         starts.append(p.start)
-        now.update(passes=p.number, per_hour=per_hour(starts), last_seconds=p.seconds, shake=p.shake)
+        now.update(passes=p.number, last_seconds=p.seconds, shake=p.shake)
         print(line, flush=True)
 
     def tell_unsure(t: float) -> None:
         nonlocal unsure
         if w.unsure > unsure:
+            save("", "", "", picture, w.unsure - unsure, "")
             unsure = now["unsure"] = w.unsure
-            print(f"At {t:.0f} s something came by, or not: the camera itself jerked, so nobody can tell. Not counted. Fix the camera to "
-                  "something solid.", flush=True)  # fmt: skip
+            print(f"At {t:.0f} s something came by, or not: {w.why_unsure}. Not counted.", flush=True)
 
     try:
         for frame, t in pictures:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             if first:
                 first = False
+                picture = f"{gray.shape[1]}x{gray.shape[0]}"
+                shakes = earlier(table, source, picture)
                 if problem := w.problem(gray):
                     raise SystemExit(f"{problem[0].upper()}{problem[1:]}.")
             last_t = t
@@ -189,10 +232,14 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
                       "fix the camera to something solid and use a new name.", flush=True)  # fmt: skip
             if time.monotonic() - told >= TELL_S:
                 told = time.monotonic()
+                save()
+                save_blind(60)
+                now["per_hour"] = per_hour(starts, t)
                 tell_screen(live, {**now, "updated": time.time()})
-            if w.stuck > stuck:
-                stuck = w.stuck
-                print("Something stood in the passing box for a minute. Not counted: a parked train, or the light changed.", flush=True)
+            if w.slow != slow:
+                slow = now["slow"] = w.slow
+                if slow:
+                    print(f"Only about {1 / w.gap_s:.0f} pictures a second: a very fast train can pass between two of them and is then missed.", flush=True)
     except KeyboardInterrupt:
         pass
     if first:
@@ -200,9 +247,14 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
     if p := w.end():
         tell(p)
     tell_unsure(last_t)
+    save_blind(1)
+    save()
+    now["per_hour"] = per_hour(starts, last_t)
     tell_screen(live, {**now, "running": False, "updated": time.time()})
     speed = f", about {now['per_hour']:.0f} an hour" if now["per_hour"] else ""
-    missed = f" Not sure {w.unsure} more times, because the camera jerked." if w.unsure else ""
+    missed = f" Not sure {w.unsure} more times, see above." if w.unsure else ""
+    missed += f" For {w.blind_s:.0f} s it could not see the track." if w.blind_s >= 1 else ""
+    missed += f" {len(waiting)} lines could NOT be saved." if waiting else ""
     print(f"\nPasses counted: {w.count} in {last_t - (w._t0 or 0):.0f} s{speed}.{missed} Saved in {table}")
     return w.count
 

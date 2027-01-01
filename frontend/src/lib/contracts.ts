@@ -481,10 +481,13 @@ export interface RideWatchNow {
   passes: number;
   lost: boolean;
   unsure: number;
+  not_watched_s: number;
+  slow: boolean;
+  not_saved: number;
   per_hour: number | null;
   last_seconds: number | null;
   shake: number | null;
-  word: "LEARNING" | "AS USUAL" | "CHECKING" | "MORE THAN USUAL" | null;
+  word: "LEARNING" | "AS USUAL" | "CHECKING" | "MORE THAN USUAL" | "NOT MEASURED" | null;
   why: string | null;
 }
 

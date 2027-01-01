@@ -151,3 +151,19 @@ def test_the_file_can_be_downloaded():
         r = c.get("/api/rides.csv")
     assert r.status_code == 200 and "rides.csv" in r.headers["content-disposition"]
     assert r.text.splitlines()[0] == ",".join(COLUMNS) and len(r.text.splitlines()) == 2
+
+
+def test_with_a_camera_nobody_saw_the_train_come_back():
+    """The station goes on by a timer then. That time says nothing about the ride, so it stays unknown."""
+    from app.runtime.ride_log import RideLog
+
+    class Db:
+        def insert_ride(self, *a): ...
+        def set_ride_seconds(self, *a):
+            raise AssertionError("made up")
+
+    for source in ("camera", "recorded clip"):
+        ride_log = RideLog(Db(), "r", "Coaster", source)
+        ride_log.sent_off(None, 10.0)
+        ride_log.came_back(20.0)
+        assert ride_log.last_seconds is None

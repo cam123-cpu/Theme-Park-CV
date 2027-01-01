@@ -34,6 +34,9 @@ NEAR_PX = 3
 # two real clips filmed by hand (2027-01-01): at most 0.014 around the real trains, and 0.040 or more around the false ones.
 JERK = 0.025
 MOST_OUTSIDE = 0.5  # of the passing box
+GAP_S = 0.5  # no picture for this long: a whole train can have passed meanwhile
+FAST_S = 0.1  # a fast coaster is in the box for about this long. Anything shorter is a flash
+REFRESH = 0.05  # once a second without a train, the remembered picture follows the light and the shadows this much
 STRANGE_S = 10.0  # the view looks like another place for this long: the camera points elsewhere, or something hides it all
 STUCK_S = 60.0  # longer is no pass: the light changed, or a train is parked there
 MIN_DETAIL = 6.0  # a plain wall has nothing to measure a movement by
@@ -76,6 +79,7 @@ class Offset:
     def __init__(self, box: Box) -> None:
         self.box = box
         self._ref: np.ndarray | None = None
+        self._back: np.ndarray | None = None  # the newest picture, when it looks less like the start than it used to
         self._window: np.ndarray | None = None
 
     def learn(self, grays: list[np.ndarray]) -> None:
@@ -107,7 +111,13 @@ class Offset:
         # Somebody in front of it gives a movement too, a made-up one. Moved back, it must look like it did at the start.
         back = cv2.warpAffine(part, np.float32([[1, 0, -dx], [0, 1, -dy]]), (w, h), borderMode=cv2.BORDER_REPLICATE)
         like = float(np.corrcoef(back.ravel(), self._ref.ravel())[0, 1])
+        self._back = back if 0.7 < like < 0.9 else None
         return (dx, dy) if like > 0.7 else None
+
+    def refresh(self) -> None:
+        """Follows the shadows over a day. With the picture moved back first, so a camera that slips is not forgotten."""
+        if self._back is not None:
+            self._ref += REFRESH * (self._back - self._ref)
 
 
 class View:
@@ -125,6 +135,7 @@ class View:
         self._window = cv2.createHanningWindow(self.SMALL, cv2.CV_32F)
         self._new: deque[tuple[float, float, float]] = deque()
         self.moved = (0.0, 0.0)
+        self._fading: tuple[np.ndarray, float, float] | None = None
         self.known_at: float | None = None  # when it last looked like the view at the start
 
     def _edges(self, gray: np.ndarray) -> np.ndarray:
@@ -136,8 +147,17 @@ class View:
         self._new.clear()
         self.known_at = None
 
+    def refresh(self) -> None:
+        """Follows the shadows over a day, like ``Offset.refresh``."""
+        if self._fading is not None:
+            now, dx, dy = self._fading
+            back = cv2.warpAffine(now, np.float32([[1, 0, -dx], [0, 1, -dy]]), self.SMALL, borderMode=cv2.BORDER_REPLICATE)
+            self._ref += REFRESH * (back - self._ref)
+
     def follow(self, gray: np.ndarray, t: float) -> tuple[float, float]:
-        (dx, dy), sure = cv2.phaseCorrelate(self._ref, self._edges(gray), self._window)
+        now = self._edges(gray)
+        (dx, dy), sure = cv2.phaseCorrelate(self._ref, now, self._window)
+        self._fading = (now, dx, dy) if self.SURE <= sure < 0.9 else None
         if self.known_at is None:
             self.known_at = t
         if sure >= self.SURE:
@@ -187,7 +207,14 @@ class RideWatch:
         self.count = 0
         self.stuck = 0
         self._view = View()
-        self.unsure = 0  # something came by while the camera moved: not counted
+        self.unsure = 0  # something came by, or not: not counted
+        self.why_unsure = ""  # the newest reason
+        self.blind_s = 0.0  # seconds in which it could not see the track at all: any number of trains can have passed
+        self.gap_s = 1 / 30  # the usual time between two pictures
+        self._last_t: float | None = None
+        self._was: float = 0.0  # the picture before the train came
+        self._gone: float | None = None  # the first picture without it
+        self._older: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=3)  # earlier looks of the empty track
         self._path: deque[tuple[float, float, float]] = deque()  # where the view was, from a second before the pass
         self.lost = False  # the camera points elsewhere, or something hides the whole view: nothing is counted
         self.wandered = 0.0  # how far the view is from where it started, as a part of its width
@@ -237,13 +264,25 @@ class RideWatch:
         if camera is not None:  # the same piece of the world as at the start, wherever it is in the picture now
             x, y = round(self.passing[0] * gray.shape[1]), round(self.passing[1] * gray.shape[0])
             now = cv2.getRectSubPix(gray, (w, h), (x + camera[0] + (w - 1) / 2, y + camera[1] + (h - 1) / 2)).astype(np.float32)
-        light = np.median(self._rest(gray) - self._around)  # a cloud makes everything darker at once: that is no train
-        self._now, now = now, now - light
+        self._now, rest = now, self._rest(gray)
+        changed = self._unlike(now, rest, self._empty, self._around)
+        if changed >= LEAVE:  # a parked train that has left again: the track looks as it did before
+            for i, (empty, around) in enumerate(self._older):
+                if self._unlike(now, rest, empty, around) < LEAVE:
+                    self._empty, self._around = empty, around
+                    del self._older[i]
+                    self._since, self._left = None, self._last_t
+                    return 0.0
+        return changed
+
+    def _unlike(self, now: np.ndarray, rest: np.ndarray, empty: np.ndarray, around: np.ndarray) -> float:
+        """The part of the box that does not look like ``empty``."""
+        now = now - np.median(rest - around)  # a cloud makes everything darker at once: that is no train
         if max(map(abs, self._view.moved)) >= FOLLOW_PX:  # following is right to a few pixels: an edge that near is the same edge
             near = np.ones((2 * NEAR_PX + 1,) * 2, np.uint8)
-            diff = now - np.clip(now, cv2.erode(self._empty, near), cv2.dilate(self._empty, near))
+            diff = now - np.clip(now, cv2.erode(empty, near), cv2.dilate(empty, near))
         else:
-            diff = now - self._empty
+            diff = now - empty
         return float((np.abs(diff) > (CHANGED if self._still is None else CHANGED_STILL)).mean())
 
     def _move(self, gray: np.ndarray, camera: tuple[float, float] | None) -> tuple[float, float] | None:
@@ -255,7 +294,9 @@ class RideWatch:
 
     def add(self, gray: np.ndarray, t: float) -> Pass | None:
         if self._t0 is None:
-            self._t0 = t
+            self._t0 = self._last_t = t
+        gap, before, self._last_t = t - self._last_t, self._last_t, t
+        self.gap_s += 0.05 * (min(gap, GAP_S) - self.gap_s)
         if self._empty is None:
             self._first.append(gray)
             if t - self._t0 >= LEARN_S and len(self._first) >= 5:
@@ -267,6 +308,8 @@ class RideWatch:
                         o.learn(self._first)
                 self._first = []
             return None
+        if gap > GAP_S:
+            self.blind_s += gap
         moved = self._view.follow(gray, t)
         self.wandered = max(abs(moved[0]), abs(moved[1])) / gray.shape[1]
         self._path.append((t, moved[0] / gray.shape[1], moved[1] / gray.shape[1]))
@@ -274,7 +317,10 @@ class RideWatch:
             self._path.popleft()
         self.lost = self._outside(gray, moved) > MOST_OUTSIDE or t - self._view.known_at > STRANGE_S
         if self.lost:
-            self.unsure += self._since is not None  # a train was just there: nobody saw it leave
+            if gap <= GAP_S:
+                self.blind_s += gap
+            if self._since is not None:
+                self._not_sure("the camera lost sight of the track while something was there")
             self._since, self._left = None, t
             self._before.clear()
             return None
@@ -288,20 +334,25 @@ class RideWatch:
                     self._around += 0.02 * (self._rest(gray) - self._around)
                 self._quiet(move)
                 return None
-            self._since, self._seen = t, 0
+            self._since, self._seen, self._was = t, 0, before
             self._moves = [m for m in self._before if t - m[0] <= BEFORE_S]
             self._before.clear()
             while self._calm and self._calm[-1][0] > t - CALM_S:
                 self._calm.pop()  # a ride can tremble before the train is here: that is no noise
         self._moves.append(move)
         if changed >= LEAVE:
-            self._last_seen = t
+            self._last_seen, self._gone = t, None
             self._seen += 1
             if t - self._since > STUCK_S:
                 self.stuck += 1
+                self._not_sure("something stood there for a minute, such as a parked train, or the light changed")
                 self._since, self._left = None, t
-                self._learn_track([gray])
+                # It goes on from how the track looks now, but remembers how it looked before.
+                self._older.append((self._empty, self._around))
+                self._empty, self._around = self._now.copy(), self._rest(gray)
             return None
+        if self._gone is None:
+            self._gone = t
         return self._finish(t) if t - self._last_seen >= CLEAR_S else None
 
     def _quiet(self, move: Move) -> None:
@@ -312,6 +363,10 @@ class RideWatch:
             self._before.popleft()
         if t - self._left >= CALM_S and t - self._calm_at >= WINDOW_S:
             self._calm_at = t
+            self._view.refresh()
+            for o in (self._shaking, self._still):
+                if o:
+                    o.refresh()
             calm = shakiest_second(list(self._before))
             if calm is not None:
                 self._calm.append((t, calm))
@@ -320,12 +375,23 @@ class RideWatch:
         start, seconds = self._since, self._last_seen - self._since
         self._since, self._left = None, t
         if self._seen < MIN_SEEN:
+            if (self._gone or self._last_seen) - self._was >= FAST_S:  # long enough for a fast train between two pictures
+                self._not_sure("it was in one picture only: a fast train, or a flash")
             return None
         if self.jerk() > JERK:
-            self.unsure += 1
+            self._not_sure("the camera itself jerked")
             return None
         self.count += 1
         return Pass(self.count, start - self._t0, seconds, self._shake())
+
+    @property
+    def slow(self) -> bool:
+        """So few pictures that a fast train can pass between two of them, without a trace."""
+        return self.gap_s > 0.75 * FAST_S
+
+    def _not_sure(self, why: str) -> None:
+        self.unsure += 1
+        self.why_unsure = why
 
     def jerk(self) -> float:
         """How much the view moved in the newest second, or since a second before the train that is here now."""

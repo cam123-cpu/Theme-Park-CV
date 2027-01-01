@@ -210,7 +210,9 @@ def test_the_tool_from_the_first_picture_to_the_table(clip, capsys):
     assert tool.main(["coaster", "--clip", str(clip)]) == 0  # remembers the boxes, and goes on in the same table
     rows = list(csv.DictReader((out / "coaster.csv").open()))
     assert len(rows) == 4 and all(0.5 < float(r["shake_px"]) < 1.6 for r in rows)
-    assert len(tool.earlier(out / "coaster.csv")) == 4
+    assert len(tool.earlier(out / "coaster.csv", "clip", rows[0]["picture"])) == 4
+    assert tool.earlier(out / "coaster.csv", "camera", rows[0]["picture"]) == []  # a clip says nothing about what is normal for a webcam
+    assert tool.earlier(out / "coaster.csv", "clip", "1920x1080") == []
     with pytest.raises(SystemExit):  # other boxes do not compare with these numbers
         tool.main(["coaster", "--clip", str(clip), "--passing", "10,10,20,20"])
     assert "Use a new name" in capsys.readouterr().err
@@ -227,9 +229,10 @@ def test_counting_only_and_bad_input(clip, capsys):
 
 
 def test_passes_an_hour():
-    assert tool.per_hour([0.0, 120.0]) is None
-    assert tool.per_hour([0.0, 120.0, 240.0]) == pytest.approx(30)
-    assert tool.per_hour([0.0, *(10_000 + 60.0 * i for i in range(20))]) == pytest.approx(60)  # the newest ones count
+    assert tool.per_hour([0.0, 120.0], 130) is None
+    assert tool.per_hour([0.0, 120.0, 240.0], 300) == pytest.approx(30)
+    assert tool.per_hour([0.0, 120.0, 240.0], 3600) is None  # the ride has stopped since
+    assert tool.per_hour([0.0, *(10_000 + 60.0 * i for i in range(20))], 11_200) == pytest.approx(60)  # the newest ones count
 
 
 def test_the_live_screen_gets_news_that_it_can_read(tmp_path):
@@ -314,7 +317,7 @@ def test_the_tool_says_when_it_was_not_sure(tmp_path, capsys):
     pictures = ((cv2.cvtColor(g, cv2.COLOR_GRAY2BGR), t) for g, t in shaky)
     assert tool.watch(pictures, {"passing": PASSING}, tmp_path / "x.csv", "clip") == 0
     out = capsys.readouterr().out
-    assert "Not counted. Fix the camera" in out and "Not sure" in out
+    assert "the camera itself jerked. Not counted." in out and "Not sure" in out
     assert json.loads((tmp_path / "x.live.json").read_text())["unsure"] >= 1
 
 
@@ -368,3 +371,115 @@ def test_the_dark_or_a_bright_sun_is_not_another_place():
     trains = [(3, 1.5), (18, 1.5), (26, 1.5)]
     passes, w = run(scene(30, trains, light=lambda t: -45 * min(1, max(0, (t - 6) / 8))), PASSING)
     assert len(passes) == 3 and not w.lost
+
+
+def _parked(frames, slip=0):
+    """A train stands in the box from 4 to 9 seconds. The camera slips a little just before."""
+    for g, t in frames:
+        if 4 <= t < 9:
+            g = g.copy()
+            cv2.rectangle(g, (100, 50), (220, 112), 235, -1)
+        yield cv2.warpAffine(g, np.float32([[1, 0, slip if t > 3.6 else 0], [0, 1, 0]]), (W, H), borderMode=cv2.BORDER_REFLECT), t
+
+
+@pytest.mark.parametrize(("slip", "boxes"), [(0, (PASSING,)), (0, (PASSING, SHAKING, STILL)), (3, (PASSING, SHAKING, STILL)), (8, (PASSING, SHAKING, STILL)), (12, (PASSING,))])
+def test_trains_after_a_parked_one_are_all_counted(slip, boxes, monkeypatch):
+    """Found in a review: the parked train became the 'empty track', and the next ones were lost or counted wrong."""
+    monkeypatch.setattr("app.ride_watch.STUCK_S", 3.0)
+    passes, w = run(_parked(scene(18, [(1.6, 1), (10, 1), (12, 1), (16, 1)]), slip), *boxes)
+    assert [round(p.start) for p in passes] == [2, 10, 12, 16] and max(p.seconds for p in passes) < 1
+    assert w.stuck == 1 and w.unsure == 1  # the parked one itself is a doubt, not a silence
+
+
+def test_a_lasting_change_of_the_light_in_the_box_does_not_stop_the_count(monkeypatch):
+    monkeypatch.setattr("app.ride_watch.STUCK_S", 3.0)
+
+    def lamp():
+        for g, t in scene(16, [(1.6, 1), (10, 1), (13, 1)]):
+            f = g.astype(np.float32)
+            if t > 4:
+                f[54:108, 128:192] *= 0.55
+            yield f.astype(np.uint8), t
+
+    passes, w = run(lamp(), PASSING)
+    assert [round(p.start) for p in passes] == [2, 10, 13] and w.stuck == 1
+
+
+def test_few_pictures_or_none_are_never_silent():
+    def every(n, trains, seconds=8):
+        return (f for i, f in enumerate(scene(seconds, trains)) if i % n == 0)
+
+    passes, w = run(every(5, [(2, 0.35), (4, 0.35), (6, 0.35)]), PASSING)  # six pictures a second
+    assert passes == [] and w.unsure == 3 and w.slow
+    _, w = run(every(1, [(3, 1.5)]), PASSING)
+    assert w.unsure == 0 and not w.slow and w.blind_s == 0
+    passes, w = run(((g, t) for g, t in scene(8, [(3, 1.5)]) if not 2.8 < t < 4.8), PASSING)  # the camera hangs while a train passes
+    assert passes == [] and w.blind_s == pytest.approx(2, abs=0.1)
+
+
+def test_the_shake_is_measured_all_day_while_the_shadows_change():
+    other = _bricks(21)[:H, :W]
+
+    def day():
+        for i, (g, t) in enumerate(scene(150, [(5 + 15 * k, 1.5) for k in range(10)], shake=1.5)):
+            if i % 2 == 0:
+                yield np.clip(g + (other - 120) * min(1, t / 120), 0, 255).astype(np.uint8), t
+
+    passes, w = run(day())
+    assert len(passes) == 10 and all(p.shake is not None for p in passes) and not w.lost
+
+
+def _colour(frames):
+    return ((cv2.cvtColor(g, cv2.COLOR_GRAY2BGR), t) for g, t in frames)
+
+
+def test_a_table_that_is_open_in_excel_does_not_stop_the_watch(tmp_path, monkeypatch, capsys):
+    table, write, locked = tmp_path / "x.csv", tool._add_rows, [True]
+
+    def maybe(path, rows):
+        if locked[0]:
+            raise PermissionError(13, "in use")
+        write(path, rows)
+
+    def frames():
+        for f in scene(12, [(2, 1.5), (6, 1.5), (9, 1.5)]):
+            locked[0] = f[1] < 8
+            yield f
+
+    monkeypatch.setattr(tool, "_add_rows", maybe)
+    assert tool.watch(_colour(frames()), {"passing": PASSING}, table, "camera") == 3
+    assert [r["pass"] for r in csv.DictReader(table.open())] == ["1", "2", "3"]
+    assert capsys.readouterr().out.count("open in Excel") == 1
+    assert json.loads((tmp_path / "x.live.json").read_text())["not_saved"] == 0
+    locked = [True]
+    monkeypatch.setattr(tool, "_add_rows", lambda *_: (_ for _ in ()).throw(OSError(28, "disk full")))
+    tool.watch(_colour(scene(5, [(2, 1.5)])), {"passing": PASSING}, tmp_path / "y.csv", "camera")
+    assert "1 lines could NOT be saved" in capsys.readouterr().out
+
+
+def test_a_line_that_was_cut_off_does_not_swallow_the_next_one(tmp_path):
+    table = tmp_path / "x.csv"
+    table.write_text("when,source,pass,seconds,shake_px\n2027-01-01 10:00:00,camera,1,1.0")
+    assert tool.add_rows(table, [["2027-01-01 10:02:00", "camera", 2, "1.00", "", "320x180", "", ""]])
+    assert [r["pass"] for r in csv.DictReader(table.open())] == ["1", "2"]
+
+
+def test_the_word_about_the_shake_never_outlives_the_measurement(tmp_path):
+    """23 normal passes are in the table. Then somebody stands in front of the support."""
+    table = tmp_path / "x.csv"
+    tool.add_rows(table, [["2027-01-01 10:00:00", "camera", i + 1, "1.00", "1.06", f"{W}x{H}", "", ""] for i in range(23)])
+    boxes = {"passing": PASSING, "shaking": SHAKING, "still": STILL}
+    said = []
+    for cover in (None, (3, 9)):
+        tool.watch(_colour(scene(9, [(5, 1.5)], shake=1.5, cover=cover)), boxes, table, "camera")
+        said.append(json.loads((tmp_path / "x.live.json").read_text())["word"])
+    assert said == ["AS USUAL", "NOT MEASURED"]
+
+
+def test_doubt_goes_into_the_table(tmp_path):
+    shaky = _wandering(scene(8, [(3, 1.5)]), lambda t: (25 * np.sin(2 * np.pi * 1.5 * (t - 3)), 0) if 3 <= t < 4.5 else (0, 0))
+    gap = ((g, t + 8) for g, t in scene(8, []) if not 3 < t < 6)
+    tool.watch(_colour([*shaky, *gap]), {"passing": PASSING}, tmp_path / "x.csv", "camera")
+    rows = list(csv.DictReader((tmp_path / "x.csv").open()))
+    assert sum(int(r["unsure"] or 0) for r in rows) >= 1 and sum(float(r["not_watched_s"] or 0) for r in rows) == 3
+    assert not any(r["pass"] for r in rows)

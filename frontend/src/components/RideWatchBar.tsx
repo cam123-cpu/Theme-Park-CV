@@ -21,8 +21,18 @@ export function RideWatchLine({ w }: { w: RideWatchNow }) {
       )}
       {w.unsure > 0 && (
         <span className="ride-lost">
-          Not sure <b className="tnum">{w.unsure}</b> more times: the camera moved
+          Not sure <b className="tnum">{w.unsure}</b> more times
         </span>
+      )}
+      {w.not_watched_s >= 1 && (
+        <span className="ride-lost">
+          Could not see the track for{" "}
+          <b className="tnum">{w.not_watched_s < 120 ? `${Math.round(w.not_watched_s)} s` : `${Math.round(w.not_watched_s / 60)} min`}</b>
+        </span>
+      )}
+      {w.running && w.slow && <span className="ride-lost">Few pictures a second: a very fast train can be missed</span>}
+      {w.not_saved > 0 && (
+        <span className="ride-lost">Table not saved: {w.running ? "close it in Excel" : `${w.not_saved} lines are missing`}</span>
       )}
       {w.per_hour !== null && (
         <span>
@@ -37,6 +47,7 @@ export function RideWatchLine({ w }: { w: RideWatchNow }) {
       {/* Never green, and never "fine": it only compares the ride with itself. */}
       {w.word === "LEARNING" && <span>Shake: still learning what is normal</span>}
       {w.word === "AS USUAL" && <span>Shake: as usual. Not an inspection</span>}
+      {w.word === "NOT MEASURED" && <span>Shake: the last pass could not be measured</span>}
       {w.word === "CHECKING" && <b>Shook more this time: checking the next passes</b>}
       {w.word === "MORE THAN USUAL" && (
         <span className="ride-alarm" role="alert">

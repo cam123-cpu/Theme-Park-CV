@@ -70,7 +70,7 @@ HEADS = ["Rides", "People", "Seats filled", "Time between rides", "Length of a r
 
 
 def read_passes(folder: Path) -> list[dict[str, Any]]:
-    """Every pass that the camera beside the track counted. Practice clips and broken lines stay out."""
+    """Every line of the camera beside the track: a pass, or how often it was not sure, or how long it could not see. Practice clips and broken lines stay out."""
     out = []
     for f in sorted(folder.glob("*.csv")):
         try:
@@ -80,9 +80,15 @@ def read_passes(folder: Path) -> list[dict[str, Any]]:
                         try:
                             shake = float(row.get("shake_px") or "nan")
                             time.strptime(row["when"], "%Y-%m-%d %H:%M:%S")
+                            unsure, blind = int(row.get("unsure") or 0), float(row.get("not_watched_s") or 0)
+                            if not (0 <= unsure < 1e6 and 0 <= blind < 1e6):
+                                raise ValueError("no such number")
                         except ValueError:
                             continue
-                        out.append({"name": f.stem, "day": row["when"][:10], "shake": None if shake != shake else shake})
+                        out.append({
+                            "name": f.stem, "day": row["when"][:10], "shake": None if shake != shake else shake,
+                            "passes": int(bool(row.get("pass"))), "unsure": unsure, "blind": blind,
+                        })  # fmt: skip
         except (OSError, UnicodeDecodeError, csv.Error):
             continue
     return out
@@ -113,18 +119,19 @@ def report_html(rides: list[dict[str, Any]], passes: list[dict[str, Any]], now: 
     if not rides:
         out.append("<p>No ride was sent off yet.</p>")
     if passes:
-        by: dict[tuple[str, str], list[float | None]] = defaultdict(list)
+        by: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         for p in passes:
-            by[(p["day"], p["name"])].append(p["shake"])
+            by[(p["day"], p["name"])].append(p)
         rows_ = []
         for (d, n), all_ in sorted(by.items(), reverse=True)[:MOST_DAYS]:
-            known = [s for s in all_ if s is not None]
+            known = [p["shake"] for p in all_ if p["shake"] is not None]
             px = [f"{statistics.median(known):.2f} px", f"{max(known):.2f} px"] if known else ["–", "–"]
-            rows_.append((f"{d} {n}", [str(len(all_)), *px]))
-        out.append("<h2>Passes counted beside the track</h2>" + _table("Day and ride", rows_, ["Passes", "Typical shake", "Largest shake"]))
+            sure, maybe, blind = (sum(p[k] for p in all_) for k in ("passes", "unsure", "blind"))
+            rows_.append((f"{d} {n}", [_range(sure, sure + maybe), _length(blind) if blind >= 1 else "–", *px]))
+        out.append("<h2>Passes counted beside the track</h2>" + _table("Day and ride", rows_, ["Passes", "Could not see the track", "Typical shake", "Largest shake"]))
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Ride report</title>'
         f"<style>{CSS}</style></head><body><h1>Ride report</h1><p><small>Made {time.strftime('%Y-%m-%d %H:%M', time.localtime(now))}. "
-        "Counts only, nothing about a person. “3 to 5” means that the app was not sure about two seats. Times are the typical "
+        "Counts only, nothing about a person. “3 to 5” means that the app was not sure about two of them. Times are the typical "
         "(middle) value. This is no safety report and replaces no inspection.</small></p>" + "".join(out) + "</body></html>"
     )

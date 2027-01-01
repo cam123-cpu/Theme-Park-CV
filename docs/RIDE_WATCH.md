@@ -34,6 +34,18 @@ When the camera moved, use a new name.
 | AS USUAL | The newest pass did not shake clearly more than normal |
 | CHECKING | The newest pass did. One can be chance, so it waits for three in a row |
 | MORE THAN USUAL | The last three all did, by half or more. Have the ride inspected, and check that the camera did not move |
+| NOT MEASURED | Something stood in front of a box, or there were too few pictures |
+
+Only passes from the same source (camera or clip) and the same picture size are compared with each other.
+
+## When it does not know, it says so
+
+| On the screen and in the report | Meaning |
+|---|---|
+| Not sure 2 more times | Something came by, or not: the camera jerked, or a train stood there for a minute. The report says "30 to 32" passes |
+| Could not see the track for 4 min | The camera hung, pointed elsewhere or was covered. Any number of trains can have passed |
+| Few pictures a second | Fewer than about 13: a very fast train can pass between two pictures, without a trace |
+| Table not saved: close it in Excel | On Windows, Excel locks an open table. Nothing is lost: the lines are saved as soon as it is closed |
 
 ## What it cannot do
 
@@ -44,7 +56,7 @@ When the camera moved, use a new name.
   it counts nothing, says "not sure" and tells you to fix the camera. When it points somewhere else, or something hides the whole view,
   the tool and the live screen say that nothing is counted, until it sees the same place again. The shake needs a camera that stands still.
 - A camera sees no shake smaller than about 0.2 to 0.3 pixels. It measures the average over the shakiest second around a pass. With fewer
-  than about 10 pictures a second it only counts. Many machine faults are smaller and faster than that: those need a vibration sensor bolted to the ride.
+  than about 10 pictures a second it only counts, and it can miss a very fast train. Many machine faults are smaller and faster than that: those need a vibration sensor bolted to the ride.
 
 ## What it was tested with (2027-01-01)
 - **A real coaster, filmed by hand** (a stock clip of 32 seconds, [Pexels 3031953](https://www.pexels.com/video/people-enjoying-the-roller-coaster-ride-3031953/)): one train, seen at three

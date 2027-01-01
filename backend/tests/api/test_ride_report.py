@@ -42,7 +42,7 @@ def test_hours_and_days():
 
 
 def test_a_name_cannot_put_code_on_the_page():
-    page = report_html([ride(0, name="<script>x</script>")], [{"name": "<b>", "day": "2027-01-01", "shake": 1.0}], T0)
+    page = report_html([ride(0, name="<script>x</script>")], [{"name": "<b>", "day": "2027-01-01", "shake": 1.0, "passes": 1, "unsure": 0, "blind": 0}], T0)
     assert "<script>" not in page and "<b>" not in page
 
 
@@ -53,7 +53,16 @@ def test_passes_come_from_the_camera_only(tmp_path):
     )
     (tmp_path / "bad.csv").write_bytes(b"\xff\xfe\x00")
     page = report_html([], read_passes(tmp_path), T0)
-    assert "<td>2027-01-01 coaster</td><td>3</td><td>0.70 px</td><td>0.90 px</td>" in page and "No ride was sent off yet" in page
+    assert "<td>2027-01-01 coaster</td><td>3</td><td>–</td><td>0.70 px</td><td>0.90 px</td>" in page and "No ride was sent off yet" in page
+
+
+def test_doubt_beside_the_track_reaches_the_report(tmp_path):
+    (tmp_path / "coaster.csv").write_text(
+        "when,source,pass,seconds,shake_px,picture,unsure,not_watched_s\n2027-01-01 10:00:00,camera,1,1.0,0.5,1280x720,,\n"
+        "2027-01-01 10:02:00,camera,,,,1280x720,2,\n2027-01-01 10:04:00,camera,,,,1280x720,,90\n2027-01-01 10:05:00,camera,,,,1280x720,,nan\n"
+    )
+    page = report_html([], read_passes(tmp_path), T0)
+    assert "<td>1 to 3</td><td>90 s</td><td>0.50 px</td>" in page
 
 
 def test_the_page_opens(tmp_path, monkeypatch):
