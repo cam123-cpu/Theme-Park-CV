@@ -415,6 +415,68 @@ def test_last_line_says_passed_and_the_app_agrees(ev, monkeypatch, capsys, scrip
         assert (e["recognised_human_closed"], e["n_human_closed"]) == (5, 5) and any(x.startswith("recognised 5 of 5 closed bars") for x in out)
 
 
+@pytest.mark.parametrize("days", [1, 2, "one per class"])
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_passed_on_one_filming_day_comes_with_a_warning(ev, monkeypatch, capsys, script, days):
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    recs = _crops(ev, *enough[script], task=script)
+    for i, r in enumerate(recs):
+        if r["split"] == "test":
+            r["group_id"] = r["label"] if days == "one per class" else f"day{i % days}"
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    e = _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    n = sum(r["split"] == "test" for r in recs)
+    assert out[-1] == "PASSED" and e["passed"]  # a warning, no new limit
+    said = [x for x in out if x.startswith("WARNING")]
+    if days == 1:
+        assert out[-2] == said[0] and len(said) == 1 and f"all {n} human test pictures come from 1 filming day (or one photo)" in said[0]
+    elif days == 2:
+        assert not said
+    else:
+        assert e["n_human_groups"] == len(said) > 1 and all("come from 1 filming day" in x for x in said)
+
+
+def _with_belt(ev, monkeypatch):
+    monkeypatch.setitem(sys.modules, "eval_belt", None)
+    ev.belt = _load("eval_belt", TRAIN.parent / "eval" / "eval_belt.py")
+    monkeypatch.setattr(ev.belt, "REPORTS", ev.dir / "reports")
+    return (SCORES | {"belt": ([-9, 9, 0], [0, 0, 0])},
+            ENOUGH | {"belt": ((200, 10, "UNBUCKLED"), (4, 245, "BUCKLED"), (4, 115, "no_belt_visible"))})
+
+
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_the_warning_is_true_when_no_person_checked_a_test_picture(ev, monkeypatch, capsys, script):
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    recs = [r | ({"label_source": "ai_assisted"} if r["split"] == "test" else {}) for r in _crops(ev, *enough[script], task=script)]
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    e = _run(ev, monkeypatch, m, script=script)
+    out = capsys.readouterr().out.splitlines()
+    assert not e["passed"] and e["n_human_test"] == 0 and out[-1] == "NOT PASSED"
+    assert out[-2] == "WARNING: no test picture has a label that a person checked, so nothing was measured that counts"
+    assert sum(x.startswith("WARNING") for x in out) == 1
+
+
+@pytest.mark.parametrize("split", ["val", "test"])
+@pytest.mark.parametrize("script", ["restraint", "phone", "belt"])
+def test_a_picture_the_app_would_not_look_at_is_no_evidence(ev, monkeypatch, script, split):
+    """The app answers "unknown" for a crop one pixel wide without asking the model. As the only open belt in val it would
+    count as proof that the limit was tried on one."""
+    scores, enough = _with_belt(ev, monkeypatch)
+    m = _model(ev.dir / "m.onnx", *scores[script])
+    recs = _crops(ev, *enough[script], task=script)
+    r = next(r for r in recs if r["split"] == split)
+    data = cv2.imencode(".png", np.full((40, 1, 3), 10, np.uint8))[1].tobytes()
+    (ev.dir / r["path"]).write_bytes(data)
+    r["sha256"] = _sha(data)
+    (ev.dir / f"{script}_manifest.jsonl").write_text("\n".join(map(json.dumps, recs)), encoding="utf-8")
+    with pytest.raises(SystemExit, match=f"the app would not even look at {split} crop '{r['id']}'"):
+        _run(ev, monkeypatch, m, script=script)
+    assert not ev.gate.exists()
+
+
 @pytest.mark.parametrize("script", ["restraint", "phone"])
 def test_no_limit_that_works_on_val_is_not_passed_here_or_in_the_app(ev, monkeypatch, capsys, script):
     m = _model(ev.dir / "m.onnx", *SCORES[script])
