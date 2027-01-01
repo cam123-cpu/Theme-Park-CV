@@ -67,7 +67,7 @@ DOCS_CSP = (
 )
 # Exact paths only: a prefix match would hand the loose docs CSP to e.g. /docsx (an SPA route).
 DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})
-REPORT_PATH_RE = re.compile(r"^/api/runs/[^/]+/report\.html$")
+REPORT_PATH_RE = re.compile(r"^/api/(?:runs/[^/]+|rides)/report\.html$")
 # Host header values we are willing to echo into connect-src (anything else: plain 'self').
 _HOST_RE = re.compile(r"^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$")
 
@@ -356,7 +356,7 @@ class RateRule:
 
 
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-HEAVY_GET_RE = re.compile(r"^/api/runs/[^/]+/(?:export\.json|report\.html)$")
+HEAVY_GET_RE = re.compile(r"^/api/runs/[^/]+/(?:export\.json|report\.html)$|^/api/rides(?:\.csv|/report\.html)$")
 VERIFY_GET_RE = re.compile(r"^/api/runs/[^/]+/verify$")
 INTEGRITY_PATH = "/api/audit/integrity"
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})
