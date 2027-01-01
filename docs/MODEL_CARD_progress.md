@@ -104,8 +104,9 @@ Merged with pull request 44:
    model had learned them.
 7. `gate.json` is not signed. Since task 16 the app accepts only the exact entry that is pinned in `model_table.py`. Somebody who can
    change both files is still stopped only by careful review.
-8. **The lap-bar gate has two blind spots.** It passes a model that was never tested on a halfway bar, and one that calls a covered bar
-   closed. The belt gate already looks at covered belts. See "Three new tasks" below.
+8. **The lap-bar gate had two blind spots.** It passed a model that was never tested on a halfway bar, and one that called a covered bar
+   closed. Task 16 closes both, in the script and in the app: at least 100 human-labelled halfway and 100 covered bars, at most 0.5 % of
+   each called closed. Joseph and Ryan still have to agree to the two numbers.
 9. **Some licence answers may be too generous.** A check on 2026-12-24 found that 33 of the 118 "Public domain" crops come from
    photos that Wikimedia Commons may delete, because the copyright release is in doubt. Row D5 of
    [MODEL_CARD_licences.md](MODEL_CARD_licences.md) still says "yes". Look again before anything is sold.
@@ -187,7 +188,7 @@ or whether a new model made one thing better and another worse.
 * Every listed picture must be in the zip. `train_all.py` stops if one is missing.
 * The gate needs at least 200 human-labelled test pictures per model. For belts, 200 must be unbuckled, and some must
   show a covered belt (`no_belt_visible`), or no belt model can pass; for lap bars, 200 must
-  be open or halfway; for phones, 50 must show a phone. 200 without a mistake still allows a true error rate of 1.5 %.
+  be open or halfway, at least 100 of them halfway, and another 100 must show a covered bar (task 16, numbers not agreed yet); for phones, 50 must show a phone. 200 without a mistake still allows a true error rate of 1.5 %.
 
 **Everyone**
 * Mistake sheets can show real people. Keep them on the private drive, never on GitHub.

@@ -18,7 +18,7 @@ the gate exists. Nothing here is a certified or field-validated accuracy claim.
 | Runtime | onnxruntime CPU, opset 17, weights embedded (passes `onnx_guard`). torch vs onnxruntime max \|Δp\| = 2.7e-6 at export. Also checked by `backend/tests/vision/test_vision_trained_restraint.py` against `models/restraint_classifier.parity.npz` |
 | Built by | training run `r3_hardneg` (best of 5 rounds, below). Rebuild with `training/train/build_models.py` (recipe `training/train/recipe.json`) |
 | File | locally built, gitignored, not downloadable. SHA-256 `da1457ee…dd0d06a`, pinned in `model_table.LOCAL_MODELS` |
-| Gate | `training/eval/gate.json`: **not passed**. It needs ≥ 200 HUMAN-labelled real test crops including ≥ 200 OPEN/PARTIAL, false-secure ≤ 0.5 %. There are 0 human-labelled test crops |
+| Gate | `training/eval/gate.json`: **not passed**. It needs ≥ 200 HUMAN-labelled real test crops including ≥ 200 OPEN/PARTIAL, false-secure ≤ 0.5 %, and since task 16 ≥ 100 halfway and ≥ 100 covered bars with the same limit for each. There are 0 human-labelled test crops |
 
 ## How the app uses it (`backend/app/vision/restraint.py`)
 hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
@@ -57,8 +57,20 @@ A `seen.json` from older code, which did not look inside the drawn sets, is not 
 trainers warn before the training.
 The last line that `--write-gate` prints is PASSED or NOT PASSED. It is NOT PASSED, and the entry gets no threshold (which the app also
 refuses), when no threshold worked on val, when val has no OPEN or PARTIAL picture to try one on, or when the model recognised none of the human-labelled closed bars.
-The entry also records OPEN, PARTIAL and hidden-restraint counts separately. They are for the reviewer: today a model
-that calls every hidden restraint LOCKED, or that was tested on no PARTIAL crops, can still pass.
+
+**Halfway and covered bars count apart (task 16).** Many easy open bars used to hide them: a model could pass without one halfway bar in
+its test, or while it called every covered bar locked. Now the script and the app both also need, from human labels only:
+* at least 100 halfway bars (`PARTIAL`), at most 0.5 % of them called closed or locked;
+* at least 100 covered bars (`no_restraint_visible`), at most 0.5 % of them called closed or locked.
+
+So between 100 and 199 pictures not one mistake is allowed. The old limits for open and halfway bars together stay as they were.
+**The two numbers are a proposal: Joseph and Ryan still have to agree to them.** They are our own choice, not from a standard. They stand in one
+place, `GATE_MIN_HUMAN_PARTIAL` and `GATE_MIN_HUMAN_COVERED` in `backend/app/vision/restraint.py`. **What they show is limited:** 0
+mistakes in 100 still allow a true rate of 2.95 % (one-sided 95 % limit) if the pictures were independent. Pictures of one clip
+are nearly copies, so the real limit is higher, and one filming day says nothing about another day. The check finds a model that is blind to such bars; it
+does not prove 0.5 %. When the app refuses for one of these, `restraint_gate_reason` says which.
+The app also checks again that at least one closed bar was recognised, and that the open, halfway, covered and closed bars add up to the
+number of human test pictures.
 
 `detail.restraint_probs` shows the raw probabilities. `detail.restraint_gate` / `restraint_gate_reason` show
 why the model is ungated. A rebuilt file has a different SHA-256, so it is not the pinned file and stays
@@ -238,7 +250,7 @@ What would help is real OPEN and PARTIAL crops from the target ride. No recipe c
 
 **How many crops the gate really needs:** the gate's 200 OPEN / PARTIAL crops are a minimum, not proof of 0.5 %. With 0
 errors in 200, the true error rate can still be 1.49 % (one-sided 95 % limit). Showing 0.5 % or less takes 598
-independent crops without one error; frames of the same moment are not independent. The gate itself is unchanged.
+independent crops without one error; frames of the same moment are not independent. (Task 16 later added minimums for halfway and covered bars, see above.)
 
 ## Task 14, point 8: no more random crop
 Until now the trainer could cut away up to 40 % of a picture and keep its label, so it could learn "OPEN" from a picture
