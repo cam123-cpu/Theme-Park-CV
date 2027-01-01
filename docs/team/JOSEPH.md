@@ -20,6 +20,7 @@ What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every 
 | 7. Put Cam's models in | Waiting for Cam |
 | 8. Write down what is good enough | Built. **You three:** agree on the numbers. See below |
 | 9. Ride data (new on 2027-01-01) | **Built:** people seated now, rides sent off, people carried, a file for Excel, and a ride report per day and hour (seats filled, time between rides). Counts only. A camera that counts the train by itself and checks the shake: [RIDE_WATCH.md](../RIDE_WATCH.md). **You:** try it on a clip of a real ride. Its numbers are on the live screen too |
+| 10. Simulator (new on 2027-01-01) | **Built:** simulated filming days and a 70-second demo clip, for the whole chain from import to live screen. Results and how to run it: [SIMULATION.md](../SIMULATION.md). Models trained on it never go into the real `models/` folder |
 
 **Task 8.** Cam's task 10 trains up to five rounds, so write down first when a model is good enough for the demo.
 1. **You, with Cam and Ryan (about 15 minutes):** read [DEMO_GOALS.md](../DEMO_GOALS.md) together and agree on one number per
@@ -255,7 +256,8 @@ hidden belt: below 200, one wrong answer fails the belt gate. One picture every 
 | "camera looks covered, or the wall behind is too plain" and nothing covers it | A smooth wall looks like a covered lens to the app. Hang something patterned behind the chairs (a blanket, posters), or move the camera closer. Do this **before** drawing the seats and filming |
 | "seat blocked from view" with nothing in the way | The seat area itself looks too smooth. Put something patterned on or behind that seat |
 | "picture too dark or too bright" | Change the light |
-| "hand check paused: this computer is too slow" | Close other apps, and run without `--better-phones` |
+| "Can't check" and "hand check paused: this computer is too slow" | Nobody looks at the hands now. Close other apps, and run without `--better-phones` |
+| "Rider standing" about somebody who sits | Known, seen in the simulator: from the front, sitting looks like standing. It needs real people to fix it: see "What the simulator found" in [SIMULATION.md](../SIMULATION.md) |
 | "FAULT, Camera fault" right after starting with `--better-phones` | Check that the camera is plugged in. If it is, this computer is too slow for the larger detector: run without it |
 | "FAULT, Camera fault" while the picture still moves | The app gets too few pictures. It needs clearly more than 5 a second and no stop of over half a second. Add light (a webcam can slow down in a dim room), close other heavy apps (a video call, a game), and run without `--better-phones` |
 

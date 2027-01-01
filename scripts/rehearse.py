@@ -76,6 +76,7 @@ STEPS = [
         "phone": ({CANNOT_SEE}, {NO_PHONE})}),
     ("UNCOVER the camera and sit still", {"person": SEATED}),
 ]  # fmt: skip
+PAUSED = re.compile(r"load shedding level [23]")  # the app saves time and does not look at the hands
 PAUSED_SHARE = 0.1  # the same as in scripts/speed.py
 JACKET, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = range(4, 9)  # the places of these steps in STEPS
 
@@ -239,7 +240,9 @@ def answers(seat: dict, overlay: dict, blocked: str | None, on_screen: set[str])
     elif just:
         out["phone"] = PHONE_JUST
     else:
-        out["phone"] = CANNOT_CHECK if "phone check failed" in _list(overlay.get("notes")) else NO_PHONE
+        notes = [n for n in _list(overlay.get("notes")) if isinstance(n, str)]
+        too_slow = bool(_text(model.get("pose")) if isinstance(model, dict) else None) and any(map(PAUSED.match, notes))
+        out["phone"] = CANNOT_CHECK if "phone check failed" in notes or too_slow else NO_PHONE
     return out
 
 
@@ -374,7 +377,7 @@ def demo_rows(rows: list[dict], seats: list[str]) -> list[dict]:
 
 def hands_paused(notes: Counter, pictures: int) -> float:
     """In which share of the pictures the app did not look closely at the hands, because this computer was too slow."""
-    return sum(n for note, n in notes.items() if re.match(r"load shedding level [23]", note)) / max(1, pictures)
+    return sum(n for note, n in notes.items() if PAUSED.match(note)) / max(1, pictures)
 
 
 def report(rows: list[dict], table: list[dict], models: dict[str, str] | None, not_judged=(), models_changed=False,
