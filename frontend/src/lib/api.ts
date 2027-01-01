@@ -13,6 +13,7 @@ import type {
   OperatorActionResult,
   OperatorActionType,
   RideConfig,
+  RideWatchNow,
   RunMode,
   RunSummary,
   ScenarioCategory,
@@ -124,6 +125,7 @@ export interface Api {
   verify(runId: string): Promise<VerifyResult>;
   uploadVideo(file: File): Promise<{ video_source: string }>;
   visionStatus(): Promise<VisionStatus>;
+  rideWatch(): Promise<RideWatchNow[]>;
 }
 
 export const exportJsonUrl = (runId: string) => `api/runs/${encodeURIComponent(runId)}/export.json`;
@@ -399,6 +401,9 @@ export class HttpApi implements Api {
     if (!src)
       throw new ApiError("Upload response did not include a video source", 200, "/api/video/upload", r);
     return { video_source: src };
+  }
+  async rideWatch() {
+    return listFrom(await this.request("GET", "/api/ride-watch"), "items") as RideWatchNow[];
   }
   async visionStatus() {
     return normaliseVision(await this.request("GET", "/api/vision/status"));

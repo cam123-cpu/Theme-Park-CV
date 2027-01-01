@@ -213,14 +213,15 @@ export function phoneReading(
   // The app does not say which rider's hands it could not read, so no seat may claim "no phone".
   if (o.notes.includes("phone check failed"))
     return { text: "Can't check", tone: "none", score: null, note: "phone check failed: look for phones yourself" };
+  // Seen in a live run (2027-01-01): a phone was held up, and the seat said "No phone detected" because nobody looked at the hands.
+  if (o.model.pose && o.notes.some((n) => /^load shedding level [23]/.test(n)))
+    return { text: "Can't check", tone: "none", score: null, note: "hand check paused: this computer is too slow" };
   return { text: "No phone detected", tone: "none", score: null, note: whoLooks(s, o) };
 }
 
 /** What a "No phone detected" is worth: when nobody looked at the hands with the phone model, more phones are missed. */
 function whoLooks(s: OverlaySeat, o: Pick<VisionOverlay, "model" | "notes">): string | undefined {
   if (!o.model.pose) return "hand check off: pose model not installed";
-  if (o.notes.some((n) => /^load shedding level [23]/.test(n)))
-    return "hand check paused: this computer is too slow";
   if (s.readings?.phone_not_loaded) return "phone model did not load: only the general detector is looking";
   if (s.readings && s.readings.phone_gate === null) return "no phone model yet: only the general detector is looking";
   // The model is there, but it has not seen this person's hands lately. An empty chair has no hands to look at.

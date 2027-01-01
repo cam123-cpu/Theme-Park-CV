@@ -490,6 +490,24 @@ def test_more_pictures_later_keep_the_labels_a_person_confirmed(folder, monkeypa
     assert all(many[i]["label"] == "BUCKLED" and many[i]["label_source"] == "human" for i in few)
 
 
+@pytest.mark.parametrize("day, asked, seconds", [(1, [], 4), (2, [], 4), (3, [], 2), (3, ["--every", "1"], 1), (3, ["--every", "4"], 4)])
+def test_the_final_test_takes_more_pictures_without_being_told(folder, monkeypatch, capfd, day, asked, seconds):
+    """A forgotten --every 2 halves the pictures of the test day, and nobody can film that day again."""
+    answers(monkeypatch)
+    film(day)
+    ran = []
+
+    def run(command, **_):
+        ran.append(command)
+        return film_day.subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(film_day.subprocess, "run", run)
+    assert film_day.main(["import", "--day", str(day), "--no-phone", *asked]) == 0
+    assert len(ran) == len(film_day.SHOTS)
+    assert {float(command[command.index("--fps") + 1]) for command in ran} == {1 / seconds}
+    assert ("every second." if seconds == 1 else f"every {seconds} seconds.") in capfd.readouterr().out
+
+
 def test_every_clip_gets_the_consent_number_of_its_own_date(folder, monkeypatch, capsys):
     """Task 11 says to film more on a new day when the test day is not ready yet. Importing day 3 again with the new
     number also put it on the pictures of the first date, without a word."""

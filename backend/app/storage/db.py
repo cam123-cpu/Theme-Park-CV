@@ -99,6 +99,18 @@ CREATE TABLE IF NOT EXISTS snapshots (
     jpeg BLOB
 );
 CREATE INDEX IF NOT EXISTS idx_snapshots_run ON snapshots(run_id);
+CREATE TABLE IF NOT EXISTS rides (
+    run_id TEXT NOT NULL,
+    ride_number INTEGER NOT NULL,
+    started_at REAL NOT NULL,
+    ride_name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    people INTEGER NOT NULL,
+    seats_unsure INTEGER NOT NULL,
+    seats INTEGER NOT NULL,
+    seconds REAL,
+    PRIMARY KEY (run_id, ride_number)
+);
 CREATE TABLE IF NOT EXISTS audit_meta (
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL
@@ -500,6 +512,28 @@ class Database:
             for rid in doomed:
                 self.delete_run(rid, reason="retention")
         return doomed
+
+    # -- rides (counts only, nothing about a person, so they stay when an old run is deleted) -------------
+    def insert_ride(
+        self, run_id: str, number: int, started_at: float, ride_name: str, source: str, people: int, unsure: int, seats: int
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO rides (run_id, ride_number, started_at, ride_name, source, people, seats_unsure, seats)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (run_id, number, started_at, ride_name, source, people, unsure, seats),
+            )
+            self._conn.commit()
+
+    def set_ride_seconds(self, run_id: str, number: int, seconds: float) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE rides SET seconds=? WHERE run_id=? AND ride_number=?", (seconds, run_id, number))
+            self._conn.commit()
+
+    def list_rides(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM rides ORDER BY started_at, run_id, ride_number").fetchall()
+        return [dict(r) for r in rows]
 
     # -- events -------------------------------------------------------------
     def append_event(self, event: AuditEvent) -> None:
