@@ -12,7 +12,7 @@ Steps (recipe: training/train/recipe.json, the stages that produced the shipped 
   3. phone training (train_phone.py)
   4. copy the final ONNX files to models/ (gitignored), write <model>.parity.npz (torch reference
      probabilities for fixed real crops; checked by backend/tests/vision/test_vision_trained_*.py),
-     run training/eval/eval_*.py --write-gate on the copies (updates training/eval/gate.json)
+     run training/eval/eval_*.py --split test --write-gate on the copies (updates training/eval/gate.json)
   5. print the sha256 / size lines for backend/app/vision/model_table.py LOCAL_MODELS.
 CPU training is not bit-reproducible across machines / thread counts: a rebuilt file gets a new
 sha256, so it is NOT the pinned file and the backend runs it strictness-only (ungated) until the
@@ -81,7 +81,8 @@ def main() -> None:
         dst.write_bytes(data)
         sha = hashlib.sha256(data).hexdigest()
         parity_reference(C.RUNS / run_name, task, dst.with_suffix(".parity.npz"))
-        run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name", f"final_{task}_{sha[:8]}", "--write-gate")
+        run(f"training/eval/eval_{task}.py", "--model", str(dst.relative_to(C.REPO)), "--name", f"final_{task}_{sha[:8]}",
+            "--split", "test", "--write-gate")
         gate = json.loads((C.REPO / "training" / "eval" / "gate.json").read_text(encoding="utf-8"))["models"][fname]
         if gate["model_sha256"] != sha or C.sha256_file(dst) != sha:
             raise SystemExit(f"{fname} changed while it was being evaluated; run this again")

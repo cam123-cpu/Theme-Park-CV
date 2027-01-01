@@ -367,7 +367,7 @@ def write_history(ev, model, task):
 def _run(ev, monkeypatch, model, *extra, script="restraint", history=True):
     if history:
         write_history(ev, model, script)
-    monkeypatch.setattr(sys, "argv", ["x", "--model", str(model), "--name", "t", "--write-gate", *extra])
+    monkeypatch.setattr(sys, "argv", ["x", "--model", str(model), "--name", "t", "--split", "test", "--write-gate", *extra])
     getattr(ev, script).main()
     return json.loads(ev.gate.read_text())["models"][f"{script}_classifier.onnx"]
 
@@ -646,7 +646,9 @@ def test_trainers_never_open_test_pictures():
     for name in ("train_restraint.py", "train_phone.py"):
         text = (TRAIN / name).read_text(encoding="utf-8")
         assert text.count("load_real(") == 1 and 'splits=("train", "val")' in text and 'real["test"]' not in text
-    assert 'splits=("val",)' in (TRAIN / "build_models.py").read_text(encoding="utf-8")
+    build = (TRAIN / "build_models.py").read_text(encoding="utf-8")
+    assert 'splits=("val",)' in build
+    assert build.count('"--write-gate"') == build.count('"--split", "test", "--write-gate"') == 1  # the gate needs it said
 
 
 def test_checkpoint_is_read_once_hashed_and_never_fully_unpickled(common, tmp_path):

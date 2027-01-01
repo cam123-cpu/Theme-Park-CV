@@ -1,8 +1,7 @@
-"""Evaluate a restraint ONNX model on REAL crops of one split (default test; never synthetic).
+"""Evaluate a restraint ONNX model on REAL crops of one split (default val; test is for the final check only).
 
     training/.venv/Scripts/python training/eval/eval_restraint.py --model data/runs/r1/restraint_classifier.onnx --name r1
-    ... --model models/restraint_classifier.onnx --name final --write-gate
-    ... --model data/runs/r1/restraint_classifier.onnx --name r1 --split val   # while choosing: never opens test
+    ... --model models/restraint_classifier.onnx --name final --split test --write-gate
 
 Runs the exported ONNX through onnxruntime with the backend's own preprocessing (what the app runs).
 Reports, overall AND separately per label_source (human / ai_assisted / open_images_bbox):
@@ -12,7 +11,7 @@ per-class precision/recall, confusion matrix, ECE + reliability table, and the s
 REAL VAL split (smallest threshold with zero false-secure on val, floor 0.9, default 0.95 when val
 has no OPEN/PARTIAL crops) — never on test.
 
---write-gate records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
+--write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in training/eval/gate.json;
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py).
 The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
 when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
@@ -169,7 +168,7 @@ def main() -> None:
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--name", type=report_run_name, required=True)
     ap.add_argument("--round", type=int, default=0)
-    ap.add_argument("--split", choices=("val", "test"), default="test", help="val never opens a test picture")
+    ap.add_argument("--split", choices=("val", "test"), default="val", help="val never opens a test picture")
     ap.add_argument("--write-gate", action="store_true", help="needs --split test")
     a = ap.parse_args()
     if a.write_gate and a.split != "test":
