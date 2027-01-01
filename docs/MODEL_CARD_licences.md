@@ -56,7 +56,7 @@ Read from the installed package metadata in both venvs on 2026-12-23. These are 
 |---|---|---|---|---|---|---|---|
 | L1 | torch 2.15.0 (CPU) | Training only | Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND others (all permissive) | https://pypi.org/project/torch/ | 2026-12-23 | yes | - |
 | L2 | torchvision 0.29.2 (code only; the weights are W1) | Training only | BSD | https://pypi.org/project/torchvision/ | 2026-12-23 | yes | - |
-| L3 | onnx 1.23.2 | Training (export) | Apache-2.0 | https://pypi.org/project/onnx/ | 2026-12-23 | yes | - |
+| L3 | onnx 1.24.0 | Training (export) | Apache-2.0 | https://pypi.org/project/onnx/ | 2026-12-29 | yes | - |
 | L4 | onnxruntime 1.32.0 | App and training | MIT | https://pypi.org/project/onnxruntime/ | 2026-12-23 | yes | - |
 | L5 | opencv-python-headless 5.1.0.95 | App and training | Apache 2.0 | https://pypi.org/project/opencv-python-headless/ | 2026-12-23 | yes | - |
 | L6 | mediapipe 1.4.0 (the library; the model is W6) | App (optional) | Apache 2.0 | https://pypi.org/project/mediapipe/ | 2026-12-23 | yes | - |
