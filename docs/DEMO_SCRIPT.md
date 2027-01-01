@@ -12,10 +12,11 @@ Everyone on camera has signed consent that also covers this: being shown live on
 demo saves on this laptop, and the backup clip.
 Plug the laptop in. The demo page keeps its screen on while the page is in front, but a browser may stop doing that on a low
 battery.
-While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 8, twice, and gives
+While the demo runs, `.venv/bin/python scripts/rehearse.py` in a second window walks you through rows 2 to 9, twice, and gives
 each a verdict. Only **SHOW IT** means ready. It watches the bench demo, not the backup: if the bench demo runs on another
 port, add `--port` and its number.
-**Only show a row that worked in rehearsal.** The lap bar and belt rows need Cam's trained models.
+**Only show a row that worked in rehearsal.** The lap bar, belt and jacket rows need Cam's trained models.
+Have a jacket or hoodie ready for each seat. It has to hide the whole bar and the whole belt.
 
 **Showing it to people?** Press **Big picture**, next to the yellow banner. The picture and the two seats get larger, and the
 station's own list makes room for them. How many things are still open stays on the screen. Press **Normal view** for the list.
@@ -28,7 +29,7 @@ the real projector before the audience comes.
 first start may have to download something.
 
 **Film a backup clip, in case the webcam fails.** Do it after the last good rehearsal, with the same chairs, seats and light.
-Stop the demo (only one program can use the webcam), then do rows 2 to 7 in front of the camera:
+Stop the demo (only one program can use the webcam), then do rows 2 to 8 in front of the camera:
 ```bash
 .venv/bin/python scripts/record.py backup --seconds 90
 ```
@@ -53,9 +54,10 @@ it too.
 | 3 | Bar up, then halfway | Bar up, Bar halfway | "It spots a bar that is not down." |
 | 4 | Bar down | Bar looks down | "It says *looks* down. The operator and the ride's own sensors still decide." |
 | 5 | Belt off, then on | Belt off, Belt looks buckled | "Same for the belt." |
-| 6 | Hold up a phone, then put it away | Phone in hand, Phone seen, Phone seen a moment ago or Maybe a phone, then No phone detected | "Loose items matter on a ride." |
-| 7 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
-| 8 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
+| 6 | Lay a jacket over the lap | Not sure for the bar, Belt not visible or Not sure for the belt | "It cannot see through a jacket, and it does not guess. Somebody has to look." |
+| 7 | Hold up a phone, then put it away | Phone in hand, Phone seen, Phone seen a moment ago or Maybe a phone, then No phone detected | "Loose items matter on a ride." |
+| 8 | Cover the camera | Can't see, on every line | "This is the important one. When it cannot see, it says so." |
+| 9 | Uncover it | Readings come back | "Next step: a silent trial, where it only records what it would have said." |
 
 Someone standing right in front of a chair also counts as "Person in seat", so keep the space in front clear.
 
@@ -64,6 +66,9 @@ you, not out to the side.
 
 If a seat says "Bar looks down and locked", do not show the bar rows. These chairs have no lock, so the model would be
 claiming something nobody can see. Tell Cam.
+
+If a seat says "Bar looks down" or "Belt looks buckled" while the jacket hides it, the model is guessing. Leave row 6 out, and tell
+Cam. The bar and belt rows before it then only show what it does in plain view, so do not claim more than that.
 
 The big banner at the top never gives an all-clear here. That is correct: a webcam cannot see gates or the train.
 

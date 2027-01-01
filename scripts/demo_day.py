@@ -34,12 +34,15 @@ def day_time(at: float) -> str:
 def rehearsals() -> list[dict]:
     """The saved results of scripts/rehearse.py, newest first."""
     found = []
+    # By the words of a row, not its number: a new row in the script gives the rows after it another number.
+    numbers = {words: number for number, words, _ in rehearse.DEMO_ROWS}
     for path in bench.BENCH_DIR.glob("rehearsal_*.json"):
         try:
             # The time in the name, not that of the file: copying the project gives every file a new time.
             at = time.mktime(time.strptime(path.stem, "rehearsal_%Y%m%d_%H%M%S"))
             saved = json.loads(path.read_text(encoding="utf-8"))
-            rows = {r["row"]: {"verdict": r["verdict"], "because": r["because"]} for r in saved["demo_rows"]}
+            rows = {numbers[r["do"]]: {"verdict": r["verdict"], "because": r["because"]} for r in saved["demo_rows"]
+                    if r["do"] in numbers}  # fmt: skip
             found.append({"at": at, "setup": saved["setup"], "rows": rows, "seats": saved["seats_judged"],
                           "other_seats": saved["seats_not_judged"], "lost_app": saved.get("lost_app", False)})  # fmt: skip
         except (OSError, ValueError, KeyError, TypeError):

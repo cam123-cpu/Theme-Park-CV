@@ -961,6 +961,25 @@ b {
   font-weight: 600;
   letter-spacing: 0.1em;
 }
+.ride-data {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+.ride-data b {
+  color: var(--fg);
+}
+.ride-data a {
+  margin-left: auto;
+  color: inherit;
+}
+.ride-lost {
+  font-weight: 600;
+  color: var(--fg);
+}
 .sv-caption {
   display: flex;
   align-items: center;

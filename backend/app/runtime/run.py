@@ -15,6 +15,7 @@ from app.domain.interfaces import Evaluator, FrameSource, SourceFrame, StateMach
 from app.domain.models import (
     AuditEvent,
     AuditEventType,
+    CameraStatus,
     CheckStatus,
     EvaluationResult,
     EvidenceSource,
@@ -30,6 +31,7 @@ from app.storage.db import Database
 
 from .clock import Clock
 from .failsafe import RUNTIME_CHECK_ID, evaluator_fault_result, runtime_fault_result
+from .ride_log import RideLog, source_kind
 from .snapshot import build_snapshot
 
 log = logging.getLogger(__name__)
@@ -105,6 +107,7 @@ class Run:
         self._health_key: tuple[Any, ...] | None = None
         self._extra_health_keys: dict[str, tuple[Any, ...]] = {}
         self._snap_counter = 0
+        self.ride_log = RideLog(db, run_id, config.ride_name, source_kind(mode, video_source))
         self.eval_error: str | None = None
         # Fail-safe runtime faults (key -> message). While any is set the station is held in
         # FAULT: evaluation is replaced by a synthetic ``system.runtime`` FAULT result and
@@ -292,10 +295,19 @@ class Run:
             last_event_seq=self.audit.last_seq,
             source_version=self.source_version,
         )
-        self.snapshot = self._guard_actions(self.snapshot)
+        ride_data = self.ride_log.view(self.last_result, self.camera_now(now))
+        self.snapshot = self._guard_actions(self.snapshot).model_copy(update={"ride_data": ride_data})
         if publish and self._stream_clients() > 0:
             self._publish({"type": "snapshot", "data": self.snapshot.model_dump(mode="json")})
         return self.snapshot
+
+    def camera_now(self, now: float) -> CameraStatus | None:
+        """The camera's own word, or STALE when its last picture is too old to say anything about now."""
+        if self.last_frame is None:
+            return None
+        h = self.last_frame.observation.health
+        old = (now - h.frame_timestamp) * 1000.0 > self.config.system_health.stale_frame_timeout_ms
+        return CameraStatus.STALE if old else h.status
 
     def invalidate_result(self, reason: str) -> None:
         """The world changed under the last evaluation (H4): refuse CONFIRM / DISPATCH until a
@@ -737,9 +749,12 @@ class Run:
                     source=EvidenceSource.OPERATOR_CONFIRMED,
                     data={"dispatch_number": self.dispatches, "simulated": True},
                 )
+                self.ride_log.sent_off(self.last_result, t.t)
             elif t.to_state in CYCLE_STATES or (
                 t.from_state == StationState.UNLOADING and t.to_state == StationState.LOADING
             ):
+                if t.to_state == StationState.UNLOADING:
+                    self.ride_log.came_back(t.t)
                 label = {
                     StationState.CYCLE_RUNNING: "Train departed — ride cycle running",
                     StationState.UNLOADING: "Train returned — unloading",
