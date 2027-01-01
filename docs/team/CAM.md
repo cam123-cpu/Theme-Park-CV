@@ -23,15 +23,14 @@ Anything else belongs to Joseph or Ryan: message them, do not edit it.
 | 6. See the mistakes | Done (37) |
 | 7. Is it fast enough? | Done (38). Yes, for the three models alone |
 | 8. Can we sell this? | Done (19). The answer is "not yet": a lawyer has to look at some licences |
-| 14. Close the gaps a review found | **Your next task: points 2 to 9.** Points 1 and 10 are done (91) |
-| 15. Open points from the reviews | After task 14. 29 open points in [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md). Part A before the first real training. Part B is done (91) |
-| 16. Close two blind spots of the lap-bar gate | After task 14 and part C of task 15, before task 12 |
+| 14. Close the gaps a review found | Done (91 and 99 to 110) |
+| 15. Open points from the reviews | Done, all 38 points (91, 103, 108 to 120) |
+| 16. Close two blind spots of the lap-bar gate | **Your next task.** Agree on the numbers with Joseph and Ryan first |
 | 9 to 12. Train, improve, final test, safety gate | Waiting for Ryan's filming days |
 | 13. Pick with Joseph | After the demo |
 
 **Also open for you:**
 - Approve Joseph's pull requests. Only you or Ryan can.
-- Close pull requests 35 and 36 without merging. Everything in them came in with 44. Do not resolve their conflicts.
 
 **Already built by Joseph, so please do not build it:** `scripts/check_clips.py` plays filmed clips through the demo with your
 models and lists the dangerous mistakes. The bench screen shows your models' answers as soon as the files are there.
@@ -192,7 +191,9 @@ Contact sheets of real people go on the private drive, never on GitHub.
 a replacement for each risky one. Write it in the model cards.
 **Done when:** each has yes, no or "ask a lawyer". Your agent must not guess: unclear means "ask a lawyer".
 
-### Task 14. Close the gaps a review found (new on 2026-12-26; do this before task 9)
+### Task 14. Close the gaps a review found (new on 2026-12-26)
+**Done (pull requests 91 and 99 to 110). Do not build it again.** What it asked for:
+
 **Why:** as it is now, the first real training stops before it starts, the final test cannot finish, and some numbers can look
 better than they are.
 **What to do:** one small pull request per point, titled "Task 14, point 1: ..." and so on. The task is done when all ten are
@@ -238,9 +239,21 @@ points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md
 ### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
 **Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
 while it calls a bar under a jacket "closed".
-**When:** after task 14 and part C of task 15, because they change the same files. Before task 12.
+**Status on 2027-01-01:** built. **Do not build it again.** Pull requests 121 to 124 are merged, 124 before Ryan answered. That only makes the
+gate stricter. **125 and 126 are drafts** and wait for Ryan. **Joseph said yes to all three numbers on 2027-01-01. Ryan still has to say yes or no to each:**
+
+| On the test day a model needs | Proposed number | What one filming setup gives (day 3 is imported with `--every 2`) |
+|---|---|---|
+| confirmed pictures of a halfway bar | 100 | about 40 |
+| confirmed pictures of a covered bar | 100 | about 20, so 5 setups at the very least. Film all 10 that are planned: unclear pictures do not count |
+| phones that the phone model must find | half of them | depends on how many phones are filmed |
+
+At most 0.5 % of the halfway bars, and of the covered bars, may be called closed. With 100 to 199 pictures that means not one.
+When Ryan said yes too, Cam changes "not agreed yet" in the code and the model cards, and turns 125 and 126 into normal pull requests. If Ryan says no
+to a number, Cam changes it in a new pull request (`GATE_MIN_HUMAN_PARTIAL` and `GATE_MIN_HUMAN_COVERED` in `backend/app/vision/restraint.py`).
+
 **What to do**
-1. Agree on the numbers with Joseph and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
+1. Agree on the numbers with Joseph (said yes) and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
 2. Let the gate also need human-labelled halfway bars (`PARTIAL`) and covered bars (`no_restraint_visible`).
 3. Refuse a model that calls covered bars closed or locked too often. Start from the rule of the belt gate.
 4. Check the same things again in the app (`restraint.py`), as for the open bars. This only makes the gate stricter.
@@ -260,9 +273,8 @@ refused by the script and by the app.
    `data/train/phone/own` and your older copy of the zip, then unzip in the project folder so the files land in
    `data/train/`. If you only unzip over the old folders, pictures that were taken out since then stay on your computer.
 4. Run `train_all.py --check-only` and check that 0 are missing. Without `--check-only` it goes on and trains.
-   Until task 14 is done, that count includes the public pictures of task 5, which are not in Ryan's zip.
-   `training/data/check_data.py` counts ours alone ("Missing on disk: 0 of our images"). After point 2 of task 14 (or if you
-   still have the drawn pictures in `data/synth/belt/t3_b1`), `--tasks belt` trains the belt without any public pictures.
+   Public pictures that are no longer online are left out and counted apart ("LEFT OUT"). The lines "that no ... label
+   lists" must end in 0: above 0, you have pictures without Ryan's newest labels, or pictures that were taken back.
 
 **Before the first real training (new on 2026-12-25):** your pull request 44 must be merged. Its trainers write down which
 pictures a model has seen (`seen.json`). A model trained without that list can never get a gate, so it would have to be
@@ -271,7 +283,9 @@ trained again. For the same reason, train without `--init`, or use `--init` only
 
 ### Task 9. First real training
 **Needs:** Ryan's day 1 (`train`) and day 2 (`val`), labelled. Do not wait for day 3.
-1. Run `train_all.py` and look at the `val` results.
+1. Once: run `train_all.py --draw` (about half an hour). It never changes a set that is there: if it names your old r1, r2 or r3,
+   rename those folders yourself and run it again. Models made from the old sets can never pass a gate.
+   Then run `train_all.py` and look at the `val` results.
 2. Run your mistakes tool on `val` and look at every dangerous mistake.
 3. Send Ryan a short list of what to film more of, for example "10 more halfway bars with hands on them".
 4. Put the three model files on the private drive for Joseph to try on the bench screen. `train_all.py` prints the name of its
@@ -330,13 +344,15 @@ training/.venv/bin/python training/eval/eval_belt.py --model data/runs/<run>_bel
 ```bash
 training/.venv/bin/python training/eval/eval_phone.py --model data/runs/<run>_phone/phone_classifier.onnx --name gate_phone --split test --write-gate
 ```
-   Until task 14 is done, only the belt prints whether it passed. For the other two, ask your agent to read `gate.json` to
-   you, and check in the table of task 11 that the lap-bar model recognised closed bars at all.
+   The last line of each says PASSED or NOT PASSED. For the lap bar, also read the line "recognised N of M closed bars": in a
+   rehearsal a model that recognised only 7 of 538 passed. That is not dangerous, but the app would almost never say "closed".
 2. **A passed gate is not yet proof.** It counts pictures, and all our test pictures come from one filming day with a few
    people. In a rehearsal, models trained for two minutes on cartoons passed the gates for the bar and the belt that way.
    Write next to the result how many test days it stands on (`n_human_groups` in `gate.json`) and how many of the closed
    bars and buckled belts the model accepted at all.
-   Add the file's size and hash to `model_table.py` only after Joseph said yes in writing: from then on the app says
+   Only after Joseph said yes in writing, add two things to `model_table.py`: the file's size and hash, and the line
+   `gate_entry_sha256=...` that the gate run printed after PASSED. The app needs both
+   ([models/README.md](../../models/README.md) says who does what). From then on the app says
    "closed" and "buckled". Without it the demo works the same and shows raw readings.
 3. If it fails, say so. The demo still works: the bench screen shows raw readings either way.
 4. Put the three final model files on the private drive, also when a gate failed, and tell Joseph that they are final. Joseph

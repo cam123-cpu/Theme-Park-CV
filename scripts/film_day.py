@@ -28,6 +28,7 @@ import record
 SPLIT = {1: "train", 2: "val", 3: "test"}
 BAR = {"up": "OPEN", "halfway": "PARTIAL", "down": "CLOSED_UNVERIFIED"}  # file name -> label of import_footage.py
 BELT = {"off": "UNBUCKLED", "on": "BUCKLED", "covered": "no_belt_visible"}
+EVERY = {1: 4, 2: 4, 3: 2}  # seconds between imported pictures: the final test needs enough of every bar and belt state
 LAP_COVERED = ("no_restraint_visible", "no_belt_visible")  # lap-bar label, belt label
 # The 9 clips and file names of docs/FILMING.md. Every bar position comes with both belt states: if the belt were only
 # ever off while the bar is up, the AI would look at the bar instead of the buckle.
@@ -292,10 +293,12 @@ def hands_found(commands: list[list[str]]) -> str:
 
 def import_day(a: argparse.Namespace) -> int:
     try:
-        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone, a.every)
+        every = a.every or EVERY[a.day]
+        commands = import_commands(a.day, a.consent_ref, a.ride, a.no_phone, every)
     except ValueError as e:
         print(f"Cannot import: {e}.", file=sys.stderr)
         return 1
+    print(f"Taking one picture every {every} seconds." if every > 1 else "Taking one picture every second.")
     for n, command in enumerate(commands, 1):
         print(f"{n}/{len(commands)} {Path(command[2]).name}", flush=True)
         done = subprocess.run(command, cwd=bench.REPO, stderr=subprocess.PIPE)
@@ -322,8 +325,9 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--consent-ref", help="how the numbers on the consent forms begin, never a name (default: consent- and the "
                    "date the clip was filmed on)")  # fmt: skip
     i.add_argument("--ride", default="mock-seat")
-    i.add_argument("--every", type=int, default=4, choices=(1, 2, 4), help="seconds between pictures. A person confirms every "
-                   "picture, so start with 4; a smaller number later adds pictures and keeps confirmed labels")  # fmt: skip
+    i.add_argument("--every", type=int, choices=(1, 2, 4), help="seconds between pictures (default: 4, and 2 for day 3, the "
+                   "final test). A person confirms every picture, so start with that; a smaller number "
+                   "later adds pictures and keeps confirmed labels")  # fmt: skip
     i.add_argument("--no-phone", action="store_true", help="only bar and belt pictures (if the importer asks for it)")
     for p in (f, i):
         p.add_argument("--day", type=int, required=True, choices=sorted(SPLIT))
@@ -337,4 +341,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     bench.closing_is_ctrl_c()  # or half a recording of people would stay behind
+    bench.stay_awake(screen=True)
     raise SystemExit(main())

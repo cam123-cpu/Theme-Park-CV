@@ -8,6 +8,8 @@ import { useVideoStream } from "../lib/useVideoStream";
 import { BenchView } from "./bench/BenchView";
 import { Icon } from "./Icon";
 import { LiveCvView } from "./livecv/LiveCvView";
+import { RideDataBar } from "./RideDataBar";
+import { RideWatchBar } from "./RideWatchBar";
 import { SimScene } from "./SimScene";
 import { useHoldPulse } from "./useHoldPulse";
 
@@ -153,6 +155,8 @@ export function StationView() {
           </div>
         )}
       </div>
+      {snapshot?.ride_data && !replay && !notLive && <RideDataBar data={snapshot.ride_data} />}
+      {!replay && <RideWatchBar />}
       {snapshot && (
         <div className="sv-caption">
           {isVideo && !replay && (

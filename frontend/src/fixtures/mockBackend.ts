@@ -174,6 +174,10 @@ export class MockBackend implements Api {
   async uploadVideo(): Promise<{ video_source: string }> {
     throw new ApiError("Upload is unavailable in mock mode", 409, "/api/video/upload");
   }
+  async rideWatch() {
+    return [];
+  }
+
   async visionStatus(): Promise<VisionStatus> {
     return {
       model_available: false,
