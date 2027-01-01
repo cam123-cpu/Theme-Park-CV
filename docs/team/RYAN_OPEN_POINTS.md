@@ -43,7 +43,7 @@ Look at the code first: if a point is already fixed, say so in the pull request 
    But on Windows an open file cannot be renamed, so `test_a_withdrawn_clip_cannot_come_back` fails on Cam's computer (seen by Cam on `main`; the open file was measured on Linux).
    - Change: work out `clip` and call `check_consent`, `check_clip_is_new` and `warn_if_excluded` before `cv2.VideoCapture`, or close the video on every way out.
    - Test: after a refusal the video is closed. Ask Cam to run that one test on Windows.
-18. **`training/data/check_data.py:48`** (`TEST_DAY_NEEDS`): **start only after pull request 124 is merged.** From then on a lap-bar model needs 100 confirmed halfway bars and 100
+18. **`training/data/check_data.py:48`** (`TEST_DAY_NEEDS`): **start after you said yes or no to the three numbers in [CAM.md](CAM.md), task 16.** Since pull request 124 a lap-bar model needs 100 confirmed halfway bars and 100
    confirmed covered bars on the test day. The data check asks for neither, so it can say READY for a day on which no lap-bar model can pass.
    - Change: the test day also needs `PARTIAL` and `no_restraint_visible`, with the numbers of `GATE_MIN_HUMAN_PARTIAL` and `GATE_MIN_HUMAN_COVERED` in `backend/app/vision/restraint.py`.
      Let a test compare them, so that they never differ.

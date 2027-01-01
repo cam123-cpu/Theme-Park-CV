@@ -25,7 +25,7 @@ the files of somebody else (the check `ownership`). The exact list is in [CONTRA
 
 | Order | Joseph | Cam | Ryan |
 |---|---|---|---|
-| **1. Now** | Try the demo with a real webcam | Task 16: the rest is built and waits as drafts (pull requests 124, 125, 126) until Ryan agrees to three numbers (Joseph said yes on 2027-01-01). Do not build it again | By hand: the mock seat. Task 6: practice run with one real clip |
+| **1. Now** | Try the demo with a real webcam | Task 16: all built. The last two parts wait as drafts (pull requests 125 and 126) until Ryan agrees to three numbers (Joseph said yes on 2027-01-01). Do not build it again | By hand: the mock seat. Task 6: practice run with one real clip |
 | **2. Before filming** | Fit the seat map to the mock seat, set the filming dates | Draw the practice pictures (`train_all.py --draw`, half an hour) | Say yes or no to the three numbers of task 16 (in [CAM.md](CAM.md)). Finish the mock seat. Two small code tasks: task 15, point 17, and point 18 once the numbers are agreed |
 | **3. While waiting** | Task 8: all three agree on the numbers in [DEMO_GOALS.md](../DEMO_GOALS.md) (15 minutes). The three numbers of task 16 (in [CAM.md](CAM.md)) only need Ryan's yes. Rehearse the demo script | Nothing: tell Joseph | Print the consent forms, find people for the filming days |
 | **4. Filming days** | Bring laptop and webcam, start the filming helper | Task 9: first real training, after day 2 | Tasks 8, 9, 11: film, import, label. Task 10: check labels |

@@ -239,8 +239,8 @@ points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md
 ### Task 16. Close two blind spots of the lap-bar gate (new on 2026-12-29, Cam's own idea)
 **Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
 while it calls a bar under a jacket "closed".
-**Status on 2027-01-01:** built. **Do not build it again.** Pull requests 121, 122 and 123 are merged. **124, 125 and 126 are drafts** and
-wait for three numbers. **Joseph said yes to all three on 2027-01-01. Ryan still has to say yes or no to each:**
+**Status on 2027-01-01:** built. **Do not build it again.** Pull requests 121 to 124 are merged, 124 before Ryan answered. That only makes the
+gate stricter. **125 and 126 are drafts** and wait for Ryan. **Joseph said yes to all three numbers on 2027-01-01. Ryan still has to say yes or no to each:**
 
 | On the test day a model needs | Proposed number | What one filming setup gives (day 3 is imported with `--every 2`) |
 |---|---|---|
@@ -249,7 +249,8 @@ wait for three numbers. **Joseph said yes to all three on 2027-01-01. Ryan still
 | phones that the phone model must find | half of them | depends on how many phones are filmed |
 
 At most 0.5 % of the halfway bars, and of the covered bars, may be called closed. With 100 to 199 pictures that means not one.
-When Ryan said yes too, Cam changes "not agreed yet" in the code and the model cards, and turns the three drafts into normal pull requests.
+When Ryan said yes too, Cam changes "not agreed yet" in the code and the model cards, and turns 125 and 126 into normal pull requests. If Ryan says no
+to a number, Cam changes it in a new pull request (`GATE_MIN_HUMAN_PARTIAL` and `GATE_MIN_HUMAN_COVERED` in `backend/app/vision/restraint.py`).
 
 **What to do**
 1. Agree on the numbers with Joseph (said yes) and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.

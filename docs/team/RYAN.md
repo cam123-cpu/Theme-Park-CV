@@ -25,7 +25,7 @@ Anything else belongs to Joseph or Cam: message them, do not edit it.
 | 6. A full practice run | Half done. Joseph's Claude went from drawn clips to import, undo and zip. **You:** do it once with your real 1-minute clip and only the guide |
 | 7. Handing images to Cam | Done (32) |
 | 13. Close the gaps a review found | Done (93), all 11 points |
-| 15. Open points from the reviews | Points 1 to 16 are done (94, 95, 97). **Points 17 and 18 are new and small** (18 only after pull request 124), in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md) |
+| 15. Open points from the reviews | Points 1 to 16 are done (94, 95, 97). **Points 17 and 18 are new and small** (18 only after you said yes or no to the three numbers), in [RYAN_OPEN_POINTS.md](RYAN_OPEN_POINTS.md) |
 | 16. What is still missing after a filming day | Done (96). **You:** run it after every filming day |
 | 8, 9 and 11. The three filming days | After the mock seat |
 | 10. Check your labels | The tool is done (7). The checking itself comes after filming |
