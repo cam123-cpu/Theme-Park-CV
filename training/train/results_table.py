@@ -3,6 +3,9 @@
 A mistake count is always "k of n" with the highest true rate it still allows. That limit is the one per independent
 group (filming day, photo) when it is the higher one: 300 frames of one day without a mistake allow 95 %, not 1 %.
 Without pictures it is "no data", never 0 %.
+
+Phones are counted at two limits: the one the app uses for this exact model today, and the model's own, chosen on val. The
+app keeps using the first one until the model has passed its gate, so the second alone can hide phones that the app drops.
 """
 
 from __future__ import annotations
@@ -20,6 +23,16 @@ def rate(t: dict, grouped: bool = True) -> str:
 
 def _train(real: dict, drawn: int) -> str:
     return f"{real['n']} real ({real['human']} human)" + (f" + {drawn} drawn" if drawn else "")
+
+
+def _both_limits(report: dict, app: dict | None, n: int, limit_at: str, own: str, grouped: bool) -> str:
+    if app is None:  # a report from before both were counted
+        return f"{own}; at the app's limit: not counted in this report"
+    if app["n"] != n:
+        raise SystemExit("phone: the report disagrees with itself about the phone pictures")
+    at = f"({limit_at})"
+    return (f"{MISTAKE['phone']}: {rate(app, grouped)} (the app's limit {report['app_threshold']:g}); "
+            + own.replace(at, f"(the model's own {limit_at})"))
 
 
 def rows(task: str, spec, report: dict, train: dict, drawn: dict[str, int], scored: dict | None) -> list[tuple[str, ...]]:
@@ -41,6 +54,8 @@ def rows(task: str, spec, report: dict, train: dict, drawn: dict[str, int], scor
                 raise SystemExit(f"{task}: the report disagrees with itself about the {c} pictures")
             top = f"{MISTAKE[task]}: {rate(best, scored is not None)}"
             limit = f"{MISTAKE[task]}: {rate(at, scored is not None)} ({limit_at})"
+            if task == "phone":
+                limit = _both_limits(report, ov["danger"][c].get("at_app_limit"), n, limit_at, limit, scored is not None)
         elif c in ov.get("accepted", {}):
             a = ov["accepted"][c]
             limit = f"accepted: {a['k']} of {a['n']}" if a["n"] else "no data"
@@ -58,6 +73,13 @@ def warnings(task: str, report: dict) -> list[str]:
     acc = report["overall"].get("accepted", {}).values()
     if acc and any(a["n"] for a in acc) and not any(a["k"] for a in acc):
         out.append(f"{task}: at the app's limit this model accepts NOTHING, so few or no dangerous mistakes there say nothing good about it.")
+    if (app := report.get("app_threshold")) is not None:
+        out.append(f"{task}: 'the app's limit' is the one the app uses for this model today, gate passed or not.")
+        if app != report["threshold"]:
+            out[-1] += f" It is {app:g}, not the model's own {report['threshold']:g}: {report['app_threshold_reason']}."
+        missed = report["overall"].get("danger", {}).get("phone", {}).get("at_app_limit", {"n": 0})
+        if missed["n"] and missed["k"] == missed["n"]:
+            out.append(f"{task}: at the app's limit this model finds NO phone.")
     return out
 
 

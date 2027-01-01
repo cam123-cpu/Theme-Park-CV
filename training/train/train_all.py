@@ -445,8 +445,9 @@ def table(run: Run, infos: dict[str, dict], reports: dict[str, dict], split: str
     return T.render(f"{SMOKE_BANNER + chr(10) if smoke else ''}RESULTS ON {split.upper()} ({run.dir.name})", body, [
         *first,
         "'up to X%': the true rate can still be that high (95 % limit), counting each filming day or photo as one piece of evidence.",
-        "'Best guess' is the model's likeliest answer. 'At the app's limit' is what the app would report if the model had passed the "
-        "safety gate. No model has passed it because of this run.",
+        "'Best guess' is the model's likeliest answer. For the lap bar and the belt, 'at the app's limit' is what the app would report "
+        "if the model had passed the safety gate. For phones both limits are shown, each with its name. No model has passed the gate "
+        "because of this run.",
         "A model that always says 'open' or 'unbuckled' makes no dangerous mistake either: look at RIGHT and 'accepted' too.",
         "Only labels marked human count for the safety gate."])
 

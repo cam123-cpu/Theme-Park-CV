@@ -169,6 +169,7 @@ def test_whole_run_trains_all_three_and_prints_one_table(ta, repo, fakes, capsys
     assert [c[0] for c in fakes.calls] == ["train_restraint", "train_restraint", "train_belt", "train_phone",
                                            "eval_restraint", "eval_belt", "eval_phone"]
     assert out.count("RESULTS ON") == 1 and "SMOKE" not in out
+    assert "For phones both limits are shown" in out  # they are not "if the model had passed", as for the other two
     assert "restraint real pictures: listed=112 found=112 missing=0 (of these test=12, not opened)" in out
     line = {(a[0], a[1]): a for a in ([c.strip() for c in x.split(" | ")] for x in out.splitlines()) if len(a) > 2}
     assert line["restraint", "OPEN"][2:] == ["20 real (20 human) + 20 drawn", "5 (5 human, 5 groups)", "4 of 5",
