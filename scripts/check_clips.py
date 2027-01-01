@@ -19,6 +19,7 @@ import re
 import sys
 import tempfile
 import time
+import traceback
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -150,8 +151,13 @@ def in_the_lists(clips: list[Path]) -> dict[str, set[str]]:
                     splits.setdefault(picture["clip_id"], set()).add(picture["split"])
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue  # a public picture has no clip
-    # import_footage.py names a clip by the start of its fingerprint
-    return {path.stem: splits.get(hashlib.sha256(path.read_bytes()).hexdigest()[:10], set()) for path in clips}
+    out = {}
+    for path in clips:
+        try:  # import_footage.py names a clip by the start of its fingerprint
+            out[path.stem] = splits.get(hashlib.sha256(path.read_bytes()).hexdigest()[:10], set())
+        except OSError:  # one clip that cannot be read must not stop the final test: nobody knows its split
+            out[path.stem] = set()
+    return out
 
 
 def about_day_3(checked: list[str], lists: dict[str, set[str]], gaps: list[str]) -> str:
@@ -597,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rows: list[dict] = []
     swapped: list[str] = []
+    broke: list[str] = []
     done = 0
     began = time.monotonic()
     try:
@@ -611,6 +618,12 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as e:
                 print(f"  Skipped: {e}.", flush=True)
                 continue
+            except Exception as e:  # anything else must not cost the results of the clips before it: that can be an hour of work
+                print(f"  Skipped: something went wrong ({type(e).__name__}: {e}).", flush=True)
+                if not broke:
+                    traceback.print_exc()  # once, so that somebody can find the cause
+                broke.append(path.stem)
+                continue
             done += 1
             rows += mine
             if memory:
@@ -618,9 +631,13 @@ def main(argv: list[str] | None = None) -> int:
             if clip.string.endswith("_mixed") and looks_swapped(mine):
                 swapped.append(path.stem)
     except KeyboardInterrupt:
+        bench.quiet_when_closed()
         print(f"\nStopped after {done} of {len(clips)} clips.")
     finally:
         getattr(loaded["pose"], "close", lambda: None)()  # else Python prints a long error when it ends
+    if broke:
+        print(f"\n{len(broke)} of {len(clips)} clips broke off with an error, the first one {broke[0]}. Run this again. If it happens "
+              "again, give the error above to your AI agent.")  # fmt: skip
     if not rows:
         print("Nothing was checked.", file=sys.stderr)
         return 1
@@ -648,10 +665,16 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+def start() -> int:
+    bench.closing_is_ctrl_c()  # closing the window keeps the results too: a check can take an hour
     try:
         with bench.without_chatter():
-            raise SystemExit(main())
+            return main()
     except KeyboardInterrupt:  # Ctrl+C before the first clip
+        bench.quiet_when_closed()
         print("\nStopped.", file=sys.stderr)
-        raise SystemExit(130) from None
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(start())

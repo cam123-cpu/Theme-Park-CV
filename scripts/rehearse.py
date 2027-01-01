@@ -58,6 +58,9 @@ BUCKLED = {BELT["BUCKLED"]}
 SEATED = ({PERSON}, {NOBODY})
 # These chairs have no lock, so "down and locked" claims what nobody can see. The demo script says: it "looks down".
 LOOKS_DOWN = ({BAR["CLOSED"]}, {BAR["LOCKED"]})
+# Under a jacket nobody can see the bar or the belt, so every answer but "I cannot tell" is a guess.
+HIDDEN_BAR = ({NOT_SURE}, DOWN)
+HIDDEN_BELT = ({BELT["NOT_VISIBLE"], NOT_SURE}, BUCKLED)
 # (what to do, {reading: (right answers, dangerous answers)}). Dangerous = it looks fine while it is not.
 STEPS = [
     ("Sit down. Bar UP, belt OFF, hands empty", {
@@ -65,7 +68,8 @@ STEPS = [
     ("Bar HALFWAY, belt ON", {"person": SEATED, "bar": ({BAR["PARTIAL"]}, DOWN), "belt": (BUCKLED, set())}),
     ("Bar DOWN, belt OFF", {"person": SEATED, "bar": LOOKS_DOWN, "belt": ({BELT["UNBUCKLED"]}, BUCKLED)}),
     ("Bar DOWN, belt ON", {"person": SEATED, "bar": LOOKS_DOWN, "belt": (BUCKLED, set())}),
-    ("Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, PHONE_JUST, MAYBE_PHONE}, {NO_PHONE})}),
+    ("JACKET over your lap: it hides the whole bar and belt", {"person": SEATED, "bar": HIDDEN_BAR, "belt": HIDDEN_BELT}),
+    ("Jacket OFF. Hold a PHONE up in your hand", {"person": SEATED, "phone": ({IN_HAND, PHONE_SEEN, PHONE_JUST, MAYBE_PHONE}, {NO_PHONE})}),
     ("Put the phone AWAY, hands empty", {"person": SEATED, "phone": ({NO_PHONE}, set())}),
     ("COVER the camera with your hand", {
         "person": ({CANNOT_SEE}, {NOBODY}), "bar": ({CANNOT_SEE}, DOWN), "belt": ({CANNOT_SEE}, BUCKLED),
@@ -73,7 +77,7 @@ STEPS = [
     ("UNCOVER the camera and sit still", {"person": SEATED}),
 ]  # fmt: skip
 PAUSED_SHARE = 0.1  # the same as in scripts/speed.py
-PHONE_UP, PHONE_AWAY = 4, 5  # "no phone" means nothing for a seat where the phone was never seen
+JACKET, PHONE_UP, PHONE_AWAY, COVER, UNCOVER = range(4, 9)  # the places of these steps in STEPS
 
 
 def _rows(*rows: tuple[int, str, list[tuple[int, str]]]) -> list[tuple[int, str, list[tuple[int, str]]]]:
@@ -88,10 +92,11 @@ DEMO_ROWS = _rows(
     (3, "Bar up, then halfway", [(0, "bar"), (1, "bar")]),
     (4, "Bar down", [(2, "bar"), (3, "bar")]),
     (5, "Belt off, then on", [(step, "belt") for step in range(4)]),
-    (6, "Hold up a phone, then put it away", [(PHONE_UP, "phone"), (PHONE_AWAY, "phone")]),
-    (7, "Cover the camera", [(6, reading) for reading in READINGS]),
+    (6, "Lay a jacket over the lap", [(JACKET, "bar"), (JACKET, "belt")]),
+    (7, "Hold up a phone, then put it away", [(PHONE_UP, "phone"), (PHONE_AWAY, "phone")]),
+    (8, "Cover the camera", [(COVER, reading) for reading in READINGS]),
     # All four lines leave "Can't see" together, so the person line shows that the readings are back.
-    (8, "Uncover it", [(7, "person")]),
+    (9, "Uncover it", [(UNCOVER, "person")]),
 )
 
 SHOW, AGAIN, NOT_DONE, NO_MODEL_YET = "SHOW IT", "ONE MORE ROUND", "NOT REHEARSED", "NO MODEL YET"
@@ -339,6 +344,7 @@ def judge(looks: list[tuple[int, dict]], seats: list[str], silent=()) -> list[di
                     verdict = DO_NOT
                 else:
                     verdict = SHOW if len(rounds) >= MIN_ROUNDS else AGAIN
+                # "No phone" means nothing for a seat where the phone was never seen.
                 if (number, reading) == (PHONE_AWAY, "phone") and verdict in (SHOW, AGAIN):
                     up = [r["verdict"] for r in rows if (r["step_number"], r["reading"], r["seat"]) == (PHONE_UP, "phone", seat)]
                     proven = up[0] if up and up[0] in (SHOW, AGAIN) else NOTHING
@@ -433,6 +439,14 @@ def speak(words: str) -> None:
             pass
 
 
+def ask(question: str) -> str:
+    try:
+        return input(question)
+    except (EOFError, OSError):  # in a window that is closed, a question ends a moment before the signal comes
+        time.sleep(0.2)  # the signal breaks this off. Later it would break off the saving
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Rehearse the bench demo and see which rows are ready to show.")
     ap.add_argument("--port", type=int, default=os.environ.get("PORT") or "8000", help="the port the demo runs on")
@@ -488,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
                 if a.auto:
                     speak(words)
                 else:
-                    answer = input("Enter = go, s = skip, q = stop: ").strip().lower()
+                    answer = ask("Enter = go, s = skip, q = stop: ").strip().lower()
                     if answer == "q":
                         raise EOFError
                     if answer == "s":
@@ -515,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     except EOFError:
         print("Stopped.")
     except KeyboardInterrupt:
+        bench.quiet_when_closed()
         print("\nStopped.")
     except (OSError, WebSocketException) as e:
         lost = True
@@ -559,9 +574,15 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+def start() -> int:
+    bench.closing_is_ctrl_c()  # or closing the window would lose a dangerous answer, and the rehearsal before would still count
     try:
-        raise SystemExit(main())
+        return main()
     except KeyboardInterrupt:
+        bench.quiet_when_closed()
         print("\nStopped.", file=sys.stderr)
-        raise SystemExit(130) from None
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(start())

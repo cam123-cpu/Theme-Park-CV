@@ -654,6 +654,45 @@ def test_the_hand_finder_is_closed_once_at_the_very_end(day, monkeypatch):
     assert open_before == [0, 0] and pose.closed == 1
 
 
+@pytest.mark.parametrize("error", [OSError("the drive is gone"), RuntimeError("the model gave up"), MemoryError()])
+@pytest.mark.parametrize("day_number", [2, 3])
+def test_an_unexpected_error_in_one_clip_does_not_lose_the_others(day, monkeypatch, capsys, error, day_number):
+    """A whole filming day takes long. One bad clip near the end must not throw the rest away, and is named as missing."""
+    for shot in ("bar-down_belt-off", "bar-up_belt-off", "no-phone"):
+        film(f"day{day_number}_setup01_{shot}", ("down", "off", False), ("down", "off", False), seconds=2)
+    real = C.check_clip
+
+    def one_breaks(path, *args):
+        if path.stem.endswith("bar-up_belt-off"):
+            raise error
+        return real(path, *args)
+
+    monkeypatch.setattr(C, "check_clip", one_breaks)
+    assert C.main(["--day", str(day_number)]) == 0
+    printed = capsys.readouterr()
+    assert f"  Skipped: something went wrong ({type(error).__name__}: {error})." in printed.out
+    assert f"1 of 3 clips broke off with an error, the first one day{day_number}_setup01_bar-up_belt-off." in printed.out
+    assert printed.err.count("Traceback") == 1
+    result = saved(day)[0]
+    assert (result["clips_checked"], result["clips_found"]) == (2, 3)
+    assert {c["clip"].split("_", 2)[2] for c in result["checks"]} == {"bar-down_belt-off", "no-phone"}
+    assert any(gap.startswith("setup 1: 9 of 11 clips") for gap in result["not_checked"])  # the broken clip is one of them
+
+
+def test_when_every_clip_breaks_it_says_so_and_saves_nothing(day, monkeypatch, capsys):
+    for shot in ("bar-up_belt-off", "no-phone"):
+        film(f"day2_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=0.5)
+
+    def breaks(*args):
+        raise RuntimeError("the model gave up")
+
+    monkeypatch.setattr(C, "check_clip", breaks)
+    assert C.main(["--day", "2"]) == 1
+    printed = capsys.readouterr()
+    assert "2 of 2 clips broke off" in printed.out and "Nothing was checked." in printed.err
+    assert printed.err.count("Traceback") == 1 and saved(day) == []
+
+
 def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     for shot in ("bar-down_belt-off", "bar-up_belt-off"):
         film(f"day2_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=2)
@@ -670,6 +709,71 @@ def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Stopped after 1 of 2 clips." in out and "on 1 clip from 1 setup" in out
     assert saved(day)[0]["clips_checked"] == 1 and saved(day)[0]["clips_found"] == 2
+
+
+WINDOW = """
+import fcntl, sys, termios, time
+from pathlib import Path
+sys.path.insert(0, "backend/tests/bench")
+import test_check_clips as T
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # this terminal is the program's own
+C, home = T.C, Path(sys.argv[1])
+sys.argv = ["check_clips.py", "--day", "1"]
+C.record.FOLDER, C.bench.BENCH_DIR, C.load_models = home / "footage", home / "bench", T.stand_ins
+C.bench.model_report, C.bench.model_fingerprints = lambda: [], lambda: {"restraint_classifier.onnx": "aaaa"}
+real, done = C.check_clip, []
+def slow_second_clip(*args):
+    if done:
+        print("SECOND CLIP", flush=True)
+        time.sleep(60)
+    done.append(1)
+    return real(*args)
+C.check_clip = slow_second_clip
+raise SystemExit(C.start())
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such terminal")
+def test_closing_the_terminal_window_keeps_the_results(day):
+    """In a real terminal that really goes away: from then on every print fails, and it must still save."""
+    import os
+    import pty
+
+    for shot in ("bar-down_belt-off", "bar-up_belt-off"):
+        film(f"day1_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=2)
+    window, inside = pty.openpty()
+    run = subprocess.Popen([sys.executable, "-c", WINDOW, str(day)], cwd=REPO, stdin=inside, stdout=inside, stderr=inside,
+                           start_new_session=True)  # fmt: skip
+    os.close(inside)
+    try:
+        shown = b""
+        while b"SECOND CLIP" not in shown:
+            shown += os.read(window, 4096)  # raises OSError when the program ended too early
+        os.close(window)  # the window is closed: the system sends SIGHUP by itself
+        assert run.wait(30) == 0
+    finally:
+        run.kill()
+        run.wait()
+    (result,) = saved(day)
+    assert (result["clips_checked"], result["clips_found"]) == (1, 2) and result["checks"]
+
+
+def test_one_unreadable_clip_does_not_stop_the_final_test(day, monkeypatch, capsys):
+    for shot in ("bar-down_belt-off", "bar-up_belt-off"):
+        film(f"day3_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=2)
+    monkeypatch.setattr(C, "LISTS", ())
+    broken = C.record.FOLDER / "day3_setup01_bar-down_belt-off.mp4"
+    real = Path.read_bytes
+
+    def read(path):
+        if path.name == broken.name:
+            raise OSError(5, "Input/output error")
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert C.in_the_lists([broken, broken.with_name("day3_setup01_bar-up_belt-off.mp4")]) == {
+        broken.stem: set(), "day3_setup01_bar-up_belt-off": set()}  # fmt: skip
+    assert C.main(["--day", "3"]) == 0
 
 
 @pytest.mark.parametrize("script", ["check_clips.py", "rehearse.py", "demo_day.py"])
