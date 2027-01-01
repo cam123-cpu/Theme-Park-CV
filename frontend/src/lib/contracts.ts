@@ -472,6 +472,20 @@ export interface RideData {
   not_saved: number;
 }
 
+/** What scripts/ride_watch.py sees right now (GET /api/ride-watch). */
+export interface RideWatchNow {
+  name: string;
+  source: "camera" | "clip";
+  running: boolean;
+  updated: number;
+  passes: number;
+  per_hour: number | null;
+  last_seconds: number | null;
+  shake: number | null;
+  word: "LEARNING" | "AS USUAL" | "CHECKING" | "MORE THAN USUAL" | null;
+  why: string | null;
+}
+
 export interface StationSnapshot {
   schema_version: string;
   run_id: string;

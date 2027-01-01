@@ -36,6 +36,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BOXES = ("passing", "shaking", "still")
 COLUMNS = ("when", "source", "pass", "seconds", "shake_px")
 LOST_S = 5.0
+TELL_S = 2.0  # how often the live screen gets news
 
 
 def box(text: str) -> list[float]:
@@ -114,6 +115,22 @@ def add_row(path: Path, row: list) -> None:
         w.writerow(row)
 
 
+def per_hour(starts: list[float]) -> float | None:
+    """How often the train comes by, from the newest passes (at most 20). Needs three: one gap alone says little."""
+    s = starts[-20:]
+    return 3600 * (len(s) - 1) / (s[-1] - s[0]) if len(s) >= 3 and s[-1] > s[0] else None
+
+
+def tell_screen(path: Path, now: dict) -> None:
+    """For the app's live screen. In one step, so that it never reads half a file. Never stops the watch."""
+    part = path.with_suffix(".part")
+    try:
+        part.write_text(json.dumps(now), encoding="utf-8")
+        part.replace(path)
+    except OSError:
+        pass
+
+
 def watch(pictures, boxes: dict, table: Path, source: str) -> int:
     """Returns the number of passes."""
     import cv2
@@ -121,7 +138,10 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
     from app.ride_watch import RideWatch, verdict
 
     w = RideWatch(*(tuple(boxes[n]) if n in boxes else None for n in BOXES))
-    shakes, stuck, first, last_t = earlier(table), 0, True, 0.0
+    shakes, stuck, first, last_t, told = earlier(table), 0, True, 0.0, 0.0
+    starts: list[float] = []
+    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
+    live = table.with_suffix(".live.json")
 
     def tell(p) -> None:
         nonlocal shakes
@@ -134,6 +154,9 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
                 shakes = [*shakes, p.shake]
                 word, why = verdict(shakes)
                 line += f". Shake {p.shake:.2f} px. {word}: {why}"
+                now.update(word=word, why=why)
+        starts.append(p.start)
+        now.update(passes=p.number, per_hour=per_hour(starts), last_seconds=p.seconds, shake=p.shake)
         print(line, flush=True)
 
     try:
@@ -146,6 +169,9 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
             last_t = t
             if p := w.add(gray, t):
                 tell(p)
+            if time.monotonic() - told >= TELL_S:
+                told = time.monotonic()
+                tell_screen(live, {**now, "updated": time.time()})
             if w.stuck > stuck:
                 stuck = w.stuck
                 print("Something stood in the passing box for a minute. Not counted: a parked train, or the light changed.", flush=True)
@@ -155,7 +181,9 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
         raise SystemExit("There was no picture to read.")
     if p := w.end():
         tell(p)
-    print(f"\nPasses counted: {w.count} in {last_t - (w._t0 or 0):.0f} s. Saved in {table}")
+    tell_screen(live, {**now, "running": False, "updated": time.time()})
+    speed = f", about {now['per_hour']:.0f} an hour" if now["per_hour"] else ""
+    print(f"\nPasses counted: {w.count} in {last_t - (w._t0 or 0):.0f} s{speed}. Saved in {table}")
     return w.count
 
 
@@ -181,8 +209,6 @@ def main(argv: list[str] | None = None) -> int:
     boxes = given or boxes
     if boxes and "passing" not in boxes:
         ap.error("--passing is needed too: it shows when a train goes by")
-    if "still" in boxes and "shaking" not in boxes:
-        ap.error("--still is only used together with --shaking")
 
     cap = None
     if args.clip:

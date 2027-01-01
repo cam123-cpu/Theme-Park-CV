@@ -964,9 +964,12 @@ b {
 .ride-data {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
-  padding: 8px 16px;
-  font-size: 13px;
+  gap: 2px 16px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 3px 16px;
+  font-size: 12.5px;
+  line-height: 1.35;
   color: var(--fg-dim);
 }
 .ride-data b {
@@ -975,6 +978,13 @@ b {
 .ride-data a {
   margin-left: auto;
   color: inherit;
+}
+.ride-alarm {
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-weight: 700;
+  background: #f2b03c;
+  color: #111;
 }
 .ride-lost {
   font-weight: 600;

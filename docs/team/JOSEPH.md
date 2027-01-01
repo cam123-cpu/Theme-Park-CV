@@ -19,7 +19,7 @@ What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every 
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
 | 8. Write down what is good enough | Built. **You three:** agree on the numbers. See below |
-| 9. Ride data (new on 2027-01-01) | **Built:** people seated now, rides sent off, people carried, and a file for Excel. Counts only. A camera that counts the train by itself and checks the shake: [RIDE_WATCH.md](../RIDE_WATCH.md). **You:** try it on a clip of a real ride. **Open:** show it on the live screen |
+| 9. Ride data (new on 2027-01-01) | **Built:** people seated now, rides sent off, people carried, and a file for Excel. Counts only. A camera that counts the train by itself and checks the shake: [RIDE_WATCH.md](../RIDE_WATCH.md). **You:** try it on a clip of a real ride. Its numbers are on the live screen too |
 
 **Task 8.** Cam's task 10 trains up to five rounds, so write down first when a model is good enough for the demo.
 1. **You, with Cam and Ryan (about 15 minutes):** read [DEMO_GOALS.md](../DEMO_GOALS.md) together and agree on one number per

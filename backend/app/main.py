@@ -24,7 +24,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app.api import routes_audit, routes_meta, routes_rides, routes_runs, routes_video, ws
+from app.api import routes_audit, routes_meta, routes_ride_watch, routes_rides, routes_runs, routes_video, ws
 from app.api.deps import (
     API_VERSION,
     LOOPBACK_HOSTS,
@@ -189,6 +189,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.include_router(routes_runs.router)
     app.include_router(routes_audit.router)
     app.include_router(routes_rides.router)
+    app.include_router(routes_ride_watch.router)
     app.include_router(routes_video.router)
     app.include_router(ws.router)
     _mount_frontend(app, s.frontend_dist or REPO_ROOT / "frontend" / "dist")

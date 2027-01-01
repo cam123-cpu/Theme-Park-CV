@@ -72,6 +72,48 @@ def test_a_train_that_fills_the_whole_box_is_one_pass():
     assert len(passes) == 1 and passes[0].seconds > 0.5
 
 
+def test_a_fast_train_counts_and_one_flash_does_not():
+    frames = list(scene(8, [(2, 0.5), (5, 0.35)], shake=1))
+    assert len(run(frames)[0]) == 2
+    flash = list(scene(4, []))
+    flash[70][0][40:130, 120:200] = 250
+    assert run(flash)[0] == []
+
+
+@pytest.mark.parametrize("keep", [1, 2, 3, 5])  # 30, 15, 10 and 6 pictures a second
+def test_a_slow_camera_still_counts(keep):
+    frames = [f for i, f in enumerate(scene(14, [(2, 1.5), (5, 1.5), (9, 2.5)], shake=1)) if i % keep == 0]
+    passes, _ = run(frames)
+    assert len(passes) == 3
+    if keep < 5:
+        assert all(p.shake == pytest.approx(0.71, rel=0.3) for p in passes)
+    else:  # too few pictures to measure a shake: it says so
+        assert all(p.shake is None for p in passes)
+
+
+@pytest.mark.parametrize("grey", [0, 60, 90, 120, 150, 180])
+def test_a_train_about_as_bright_as_the_track_still_counts(grey, monkeypatch):
+    draw = cv2.rectangle
+    monkeypatch.setattr(cv2, "rectangle", lambda img, p, q, c, th: draw(img, p, q, float(grey) if c == 235.0 else c, th))
+    assert len(run(scene(7, [(2, 2)]))[0]) == 1
+
+
+def test_what_moves_without_a_train_is_taken_off():
+    """Wind, or the camera's noise: a support that always moves the same is not a ride that shakes."""
+    frames = []
+    for i, (g, t) in enumerate(scene(16, [(12, 2)])):
+        frames.append((np.where(np.indices((H, W))[0] > 114, np.roll(g, int(round(np.sin(i * 0.9))), 0), g), t))
+    (p,), _ = run(frames, PASSING, SHAKING)
+    assert p.shake < 0.35  # the movement itself is about 0.6
+
+
+def test_trains_close_together_do_not_lower_the_number():
+    """The ride trembles before the train reaches the box. Taken for noise, it was taken off the next passes."""
+    passes, _ = run((g, t) for g, t in scene(33, [(1.2 + 4 * i, 1.5) for i in range(8)], shake=0.8))
+    shakes = [p.shake for p in passes]
+    assert len(shakes) == 8 and shakes[-1] == pytest.approx(shakes[0], rel=0.12)
+
+
 def test_a_train_that_ends_with_the_clip_still_counts():
     assert len(run(scene(3.1, [(2, 2)]))[0]) == 1
 
@@ -79,7 +121,7 @@ def test_a_train_that_ends_with_the_clip_still_counts():
 def test_no_train_means_no_pass_whatever_the_light_and_the_camera_do():
     cloud = run(scene(8, [], light=lambda t: -40 if 3 < t < 5 else 0))[0]
     sunset = run(scene(8, [], light=lambda t: -6 * t))[0]
-    wobble = run(scene(8, [], camera=0.8))[0]
+    wobble = run(scene(8, [], camera=3))[0]
     assert cloud == sunset == wobble == []
 
 
@@ -132,7 +174,8 @@ def test_the_verdict_needs_a_normal_first_and_three_bad_passes_in_a_row():
     normal = [0.5, 0.55, 0.45, 0.5] * (NORMAL_PASSES // 4)
     assert verdict(normal)[0] == "LEARNING"
     assert verdict([*normal, 0.5, 0.5, 0.5])[0] == "AS USUAL"
-    assert verdict([*normal, 2.0, 0.5, 2.0])[0] == "AS USUAL"
+    assert verdict([*normal, 2.0, 2.0, 0.5])[0] == "AS USUAL"
+    assert verdict([*normal, 0.5, 2.0, 2.0])[0] == verdict([*normal, 2.0, 0.5, 2.0])[0] == "CHECKING"
     word, why = verdict([*normal, 0.5, 2.0, 2.0, 2.0])
     assert word == "MORE THAN USUAL" and "inspected" in why
     # slowly more and more: still compared with the first passes, so it cannot creep into normal
@@ -180,6 +223,22 @@ def test_counting_only_and_bad_input(clip, capsys):
                 ["x", "--clip", str(clip), "--shaking", "1,1,20,20"]):  # fmt: skip
         with pytest.raises(SystemExit):
             tool.main(bad)
+
+
+def test_passes_an_hour():
+    assert tool.per_hour([0.0, 120.0]) is None
+    assert tool.per_hour([0.0, 120.0, 240.0]) == pytest.approx(30)
+    assert tool.per_hour([0.0, *(10_000 + 60.0 * i for i in range(20))]) == pytest.approx(60)  # the newest ones count
+
+
+def test_the_live_screen_gets_news_that_it_can_read(tmp_path):
+    from app.api.routes_ride_watch import read_watches
+
+    frames = ((cv2.cvtColor(g, cv2.COLOR_GRAY2BGR), t) for g, t in scene(6, [(2, 2)], shake=1))
+    tool.watch(frames, {"passing": PASSING, "shaking": SHAKING, "still": STILL}, tmp_path / "coaster.csv", "camera")
+    (w,) = read_watches(tmp_path, tool.time.time())
+    assert (w.name, w.passes, w.word, w.running) == ("coaster", 1, "LEARNING", False)
+    assert w.shake == pytest.approx(0.71, rel=0.3)
 
 
 def test_ctrl_c_keeps_the_count(tmp_path, capsys):
