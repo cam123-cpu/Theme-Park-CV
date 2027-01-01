@@ -439,6 +439,14 @@ def speak(words: str) -> None:
             pass
 
 
+def ask(question: str) -> str:
+    try:
+        return input(question)
+    except (EOFError, OSError):  # in a window that is closed, a question ends a moment before the signal comes
+        time.sleep(0.2)  # the signal breaks this off. Later it would break off the saving
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Rehearse the bench demo and see which rows are ready to show.")
     ap.add_argument("--port", type=int, default=os.environ.get("PORT") or "8000", help="the port the demo runs on")
@@ -494,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
                 if a.auto:
                     speak(words)
                 else:
-                    answer = input("Enter = go, s = skip, q = stop: ").strip().lower()
+                    answer = ask("Enter = go, s = skip, q = stop: ").strip().lower()
                     if answer == "q":
                         raise EOFError
                     if answer == "s":
@@ -521,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     except EOFError:
         print("Stopped.")
     except KeyboardInterrupt:
+        bench.quiet_when_closed()
         print("\nStopped.")
     except (OSError, WebSocketException) as e:
         lost = True
@@ -565,9 +574,15 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+def start() -> int:
+    bench.closing_is_ctrl_c()  # or closing the window would lose a dangerous answer, and the rehearsal before would still count
     try:
-        raise SystemExit(main())
+        return main()
     except KeyboardInterrupt:
+        bench.quiet_when_closed()
         print("\nStopped.", file=sys.stderr)
-        raise SystemExit(130) from None
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(start())

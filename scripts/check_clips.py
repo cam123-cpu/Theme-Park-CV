@@ -562,15 +562,6 @@ def against_goals(rows: list[dict], table: list[dict], goals: dict, setups: int,
     return "\n".join(out)
 
 
-def quiet_when_closed() -> None:
-    """When the Terminal window is gone, every print fails. Then print into nothing, so that the results are still saved."""
-    if bench.closed.is_set():
-        nowhere = os.open(os.devnull, os.O_WRONLY)
-        for stream in (1, 2):
-            os.dup2(nowhere, stream)
-        os.close(nowhere)
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check on filmed clips whether the demo's screen says what is true.")
     ap.add_argument("--day", type=int, required=True, choices=sorted(film_day.SPLIT))
@@ -640,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
             if clip.string.endswith("_mixed") and looks_swapped(mine):
                 swapped.append(path.stem)
     except KeyboardInterrupt:
-        quiet_when_closed()
+        bench.quiet_when_closed()
         print(f"\nStopped after {done} of {len(clips)} clips.")
     finally:
         getattr(loaded["pose"], "close", lambda: None)()  # else Python prints a long error when it ends
@@ -680,7 +671,7 @@ def start() -> int:
         with bench.without_chatter():
             return main()
     except KeyboardInterrupt:  # Ctrl+C before the first clip
-        quiet_when_closed()
+        bench.quiet_when_closed()
         print("\nStopped.", file=sys.stderr)
         return 130
 

@@ -708,6 +708,53 @@ def test_what_looked_fine_before_the_app_died_is_not_lost(run, feed, monkeypatch
     assert (line(saved["rows"], 0, "bar")["verdict"] == R.DO_NOT) == dangerous == ("DANGEROUS MISTAKES" in out)
 
 
+WINDOW = """
+import fcntl, sys, termios
+from pathlib import Path
+sys.path.insert(0, "scripts")
+import rehearse as R
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # this terminal is the program's own
+R.bench.BENCH_DIR, R.speak = Path(sys.argv.pop(1)), lambda words: None
+raise SystemExit(R.start())
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such terminal")
+@pytest.mark.parametrize("auto", [True, False])
+def test_closing_the_terminal_window_never_loses_a_dangerous_answer(feed, tmp_path, auto):
+    """The bar is up and the app says down. Whoever then closes the window in the next step, or at its question, must not
+    be told by demo_day.py that the better rehearsal of the day before still counts."""
+    import os
+    import pty
+    import subprocess
+
+    def play(send, since):
+        for n in itertools.count(1):
+            send(overlay(n, bar="CLOSED"))
+            time.sleep(0.02)
+
+    feed["play"] = play
+    window, inside = pty.openpty()
+    options = ["--port", feed["port"], "--wait", "1", "--seconds", "2", *(["--auto"] if auto else [])]
+    run = subprocess.Popen([sys.executable, "-c", WINDOW, str(tmp_path), *options], cwd=REPO, stdin=inside, stdout=inside,
+                           stderr=inside, start_new_session=True)  # fmt: skip
+    os.close(inside)
+    try:
+        shown, pressed = b"", False
+        while b"step 2 of" not in shown or (not auto and shown.count(b"Enter = go") < 2):
+            shown += os.read(window, 4096)  # raises OSError when the program ended too early
+            if not auto and not pressed and b"Enter = go" in shown:
+                pressed = bool(os.write(window, b"\n"))
+        os.close(window)  # the window is closed: the system sends SIGHUP by itself
+        assert run.wait(30) == 0
+    finally:
+        run.kill()
+        run.wait()
+    (path,) = tmp_path.glob("rehearsal_*.json")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert line(saved["rows"], 0, "bar")["verdict"] == R.DO_NOT and saved["lost_app"] is False
+
+
 def test_ctrl_c_in_a_step_keeps_what_looked_fine_but_does_not_spoil_the_rest(run, monkeypatch):
     one_step(monkeypatch)
     real, turns, broken_off = R.watch, [], iter(["Bar looks down", "Bar up"])
