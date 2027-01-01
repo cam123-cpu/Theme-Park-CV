@@ -1,9 +1,7 @@
 # Ryan: open points from the reviews (task 15)
 
-Everything here was still open on 2026-12-28. Task 13 is in `main` now (pull request 93) and does not contain these points. Only Ryan works on this list: every file in it
-is Ryan's.
-
-Start your new branches from the latest `main`.
+**Done, all 16 points: do not build them again.** Points 1 and 2 are pull request 94, points 3, 10 and 12 to 15 are 95, and points
+4 to 9, 11 and 16 are 97. The list below stays as the record of what was asked.
 
 **How:** one small pull request per point (small ones of the same file can go together), with a test, titled "Task 15, point 1: ...".
 Look at the code first: if a point is already fixed, say so in the pull request and go on. Line numbers can have moved.
