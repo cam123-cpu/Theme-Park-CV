@@ -122,8 +122,8 @@ def arrays(net: C.OnnxModel, samples: list[C.Sample]) -> tuple[np.ndarray, np.nd
 
 
 def refusals(nv: dict, other: dict, thr_works: bool, n_val_unbuckled: int) -> list[str]:
-    """Reasons to give the gate entry no threshold, so the app cannot pass it. Stricter than contract and app: the app's
-    own conditions count only false buckled on human labels."""
+    """Reasons to give the gate entry no threshold, so the app cannot pass it. Stricter than the contract. The app checks the
+    same again from the counts in the entry (``belt.belt_gate``)."""
     out = [] if thr_works else ["no threshold works on real val"]
     if not n_val_unbuckled:  # with some, also without a human label, the limit of at least 0.95 stands
         out.append("real val has no UNBUCKLED crops, so no threshold was shown to work")
@@ -150,7 +150,7 @@ def gate_entry(report: dict, y: np.ndarray, p: np.ndarray, srcs: np.ndarray, gro
         "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": report["threshold_rule"],
         "n_human_test": n_test, "n_human_unbuckled": n_unb, "false_buckled_human": n_fb,
         "refused_because": refused,  # each of these alone leaves the threshold empty
-        # recorded for the reviewer
+        # recorded for the reviewer; the app also checks that the unbuckled, buckled and hidden ones add up to n_human_test
         "false_buckled_upper95": fb["upper95"], "n_human_unbuckled_groups": fb["n_groups"],
         "false_buckled_groups": fb["groups_with_any"], "false_buckled_groups_upper95": fb["groups_upper95"],
         "n_human_buckled": int((h & (y == BUCKLED)).sum()),

@@ -464,7 +464,8 @@ def test_exported_models_carry_the_order_they_were_trained_in(tmp_path, monkeypa
     # the pinned hash covers the names too: a file whose names were changed is another file
     m = ours / B.BELT_MODEL_FILE
     entry = {"model_sha256": sha256_of(m), "seen_sha256": "5" * 64, "threshold": 0.95, "n_human_test": 600, "n_human_unbuckled": 400,
-             "false_buckled_human": 0}
+             "n_human_buckled": 100, "false_buckled_human": 0, "refused_because": [], "n_human_not_visible": 100, "not_visible_called_buckled_human": 0,
+             "n_non_human_unbuckled": 0, "false_buckled_non_human": 0}
     spec = ModelSpec(m.name, "", m.stat().st_size, sha256_of(m), "test", False, "test", "local", gate_entry_hash(entry))
     monkeypatch.setattr(B, "LOCAL_BY_FILENAME", {m.name: spec})
     (tmp_path / "gate.json").write_text(json.dumps({"models": {m.name: entry}}))

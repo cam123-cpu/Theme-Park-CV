@@ -102,7 +102,8 @@ def _gate(d: Path, **entry) -> Path:
     return g
 
 
-GOOD = dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=600, n_human_unbuckled=400, false_buckled_human=2)
+GOOD = dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=600, n_human_unbuckled=400, n_human_buckled=100, false_buckled_human=2,
+            refused_because=[], n_human_not_visible=100, not_visible_called_buckled_human=0, n_non_human_unbuckled=0, false_buckled_non_human=0)
 
 
 @pytest.fixture
@@ -323,13 +324,13 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
     m = _stub_file(tmp_path)
     sha = _pin(monkeypatch, m)
     assert B.belt_gate(m, _gate(tmp_path, model_sha256=sha, **GOOD)).passed
-    assert B.belt_gate(m, _gate(tmp_path, model_sha256=sha, **dict(GOOD, n_human_test=200, n_human_unbuckled=200,
-                                                                  false_buckled_human=1))).passed  # 0.5 % exactly
+    assert B.belt_gate(m, _gate(tmp_path, model_sha256=sha, **dict(GOOD, n_human_test=300, n_human_unbuckled=200,
+                                                                  n_human_buckled=0, false_buckled_human=1))).passed  # 0.5 % exactly
     bad = [
         dict(GOOD, n_human_test=199, n_human_unbuckled=199),  # < 200 human test crops
         dict(GOOD, n_human_unbuckled=150),  # too few UNBUCKLED to resolve 0.5 %
         dict(GOOD, false_buckled_human=3),  # 3/400 = 0.75 % > 0.5 %
-        dict(GOOD, n_human_test=200, n_human_unbuckled=200, false_buckled_human=2),  # 1 %
+        dict(GOOD, n_human_test=300, n_human_unbuckled=200, false_buckled_human=2),  # 1 %
         dict(GOOD, threshold=0.3),
         dict(GOOD, threshold=1.5),
         dict(GOOD, threshold=True),
@@ -349,6 +350,40 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
     for e in bad:
         d = B.belt_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e))
         assert not d.passed and "is not pinned" not in d.reason, e
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    (dict(n_human_not_visible=0, n_human_buckled=200), "no human-labelled test crops where the belt is not visible"),
+    (dict(not_visible_called_buckled_human=1), "belt not visible, but called BUCKLED: 1 of 100"),  # 1 % > 0.5 %
+    (dict(not_visible_called_buckled_human=101), "do not add up"),
+    (dict(n_human_not_visible=201), "do not add up"),  # 400 + 201 > 600 test crops
+    (dict(n_non_human_unbuckled=100, false_buckled_non_human=1), "labels no person checked: 1 of 100"),
+    (dict(false_buckled_non_human=1), "do not add up"),
+    # every test crop has one of the three labels
+    (dict(n_human_buckled=5000), "do not add up"),
+    (dict(n_human_buckled=99), "do not add up"),
+    (dict(n_human_test=601), "do not add up"),
+    (dict(refused_because=["real val has no UNBUCKLED crops, so no threshold was shown to work"]), "refused_because"),
+    *((dict([(k, v)]), "refused_because") for k in ("refused_because",) for v in (None, "", False, 0, {}, "gone")),
+    *((dict([(k, v)]), "malformed") for k in ("n_human_buckled", "n_human_not_visible", "not_visible_called_buckled_human", "n_non_human_unbuckled",
+                                             "false_buckled_non_human") for v in (None, "0", -1, True, 0.0, [], "gone")),
+])
+def test_the_app_checks_every_refusal_of_the_evaluation_again(tmp_path, monkeypatch, change, reason):
+    """An entry with a threshold and 0 false buckled, that eval_belt.py would have refused."""
+    m = _stub_file(tmp_path)
+    sha = _pin(monkeypatch, m)
+    entry = dict(GOOD, false_buckled_human=0) | change
+    entry = {k: v for k, v in entry.items() if v != "gone"}
+    d = B.belt_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **entry))
+    assert not d.passed and d.threshold is None and reason in d.reason
+
+
+def test_a_hidden_belt_mistake_within_the_limit_still_passes(tmp_path, monkeypatch):
+    """The same limit as in eval_belt.py, 0.5 %: no new number."""
+    m = _stub_file(tmp_path)
+    sha = _pin(monkeypatch, m)
+    entry = dict(GOOD, n_human_buckled=0, n_human_not_visible=200, not_visible_called_buckled_human=1, n_non_human_unbuckled=200, false_buckled_non_human=1)
+    assert B.belt_gate(m, _gate(tmp_path, model_sha256=sha, **entry)).passed
 
 
 def test_gate_passed_flag_in_file_is_not_trusted(tmp_path, monkeypatch):

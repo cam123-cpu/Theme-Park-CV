@@ -24,7 +24,8 @@ COMMON = {"model_sha256": SHA, "seen_sha256": "5" * 64, "refused_because": [], "
           "evaluated": "2027-01-10T10:00:00", "n_human_test": 600}
 MODELS = {
     R.RESTRAINT_MODEL_FILE: (R, R.restraint_gate, {**COMMON, "threshold": 0.95, "n_human_unsafe": 400, "false_secure_human": 0}),
-    B.BELT_MODEL_FILE: (B, B.belt_gate, {**COMMON, "threshold": 0.95, "n_human_unbuckled": 400, "false_buckled_human": 0}),
+    B.BELT_MODEL_FILE: (B, B.belt_gate, {**COMMON, "threshold": 0.95, "n_human_unbuckled": 400, "n_human_buckled": 100, "false_buckled_human": 0,
+                                              "n_human_not_visible": 100, "not_visible_called_buckled_human": 0, "n_non_human_unbuckled": 0, "false_buckled_non_human": 0}),
     P.PHONE_MODEL_FILE: (P, P.phone_gate, {**COMMON, "threshold": 0.7, "n_human_positive": 120, "tp_human": 100, "fp_human": 0}),
 }
 

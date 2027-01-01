@@ -138,6 +138,11 @@ def _has_seen_list(entry: dict) -> bool:
     return isinstance(v, str) and _SHA256.fullmatch(v) is not None
 
 
+def _refusal(entry: dict) -> str | None:
+    """The evaluation lists here why it refused a model. Anything but an empty list gates nothing."""
+    return None if entry.get("refused_because") == [] else "the evaluation refused this model, or does not say that it did not (refused_because)"
+
+
 def _threshold_ok(thr) -> bool:
     return isinstance(thr, (int, float)) and not isinstance(thr, bool) and 0.5 <= thr <= 1.0
 
