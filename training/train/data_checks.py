@@ -112,7 +112,11 @@ def check_synth(C, task: str, folder: str) -> dict:
     n: Counter = Counter()
     missing = 0
     raw = labels.read_bytes()
-    for r in map(json.loads, raw.decode("utf-8").splitlines()):
+    try:
+        rows = C.json_records(raw, f"{folder}/labels.jsonl")
+    except C.UnsafeData as e:
+        raise SystemExit(f"{e}; refusing to use this data") from None
+    for r in rows:
         if r["label"] not in C.TASKS[task].classes:
             raise SystemExit(f"{folder}: unknown label {r['label']!r}; refusing to use this data")
         n[r["label"]] += 1

@@ -38,7 +38,7 @@ from eval.metrics import (  # noqa: E402
     softmax,
     upper95,
 )
-from train_restraint import onnx_parity, sampler_weights  # noqa: E402
+from train_restraint import export_checked, sampler_weights  # noqa: E402
 
 from train import run_record  # noqa: E402
 
@@ -138,6 +138,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--allow-missing", action="store_true", help="train although listed pictures are not on this disk")
+    ap.add_argument("--allow-temperature-below-1", action="store_true",
+                    help="let the exported model be surer of itself than it was trained to be; a person decides this")
     a = ap.parse_args()
     if a.samples_per_epoch < a.bs or a.bs < 2 or a.epochs < 1:
         raise SystemExit("need --epochs >= 1, --bs >= 2 and --samples-per-epoch >= --bs")
@@ -230,13 +232,12 @@ def main() -> None:
     cal_set = sel_real + sel_syn
     logits = C.predict_logits(model, cal_set, TASK)
     y = np.array([s.y for s in cal_set])
-    T = fit_temperature(logits, y)
+    T, search = fit_temperature(logits, y, a.allow_temperature_below_1)
     p = softmax(logits / T)
     final = {"n": len(y), "bal_acc": balanced_accuracy(confusion(y, p.argmax(1), K)), "nll_raw": nll(y, softmax(logits)),
              "nll_cal": nll(y, p), "ece_raw": ece(y, softmax(logits))[0], "ece_cal": ece(y, p)[0]}
     onnx_path = out / C.TASKS[TASK].onnx
-    C.export_onnx(model, T, onnx_path)
-    parity = onnx_parity(model, T, onnx_path, cal_set[:64], C.preprocess_belt_crop)
+    parity = export_checked(model, T, onnx_path, cal_set[:64], C.preprocess_belt_crop)
     val = {name: false_buckled(y[pick], p[pick], 0.9) for name, pick in
            (("real_val", np.arange(len(y)) < len(sel_real)), ("synthetic_val", np.arange(len(y)) >= len(sel_real)))}
     summary = {
@@ -249,10 +250,12 @@ def main() -> None:
                  "files": files, "manifest": stats.get("manifest")},
         "selection_on": selection, "real_val_class_counts": rv_counts.tolist(),
         "val_false_buckled@0.9": val,  # on the crops that also chose the epoch, so it flatters the model
-        "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs, "temperature": T, "calibration": final,
+        "best_epoch": best_ep, "best_sel_bal_acc": best, "epochs": epochs, "temperature": T, "temperature_search": search, "calibration": final,
         "onnx": C.public_path(onnx_path, C.REPO), "onnx_sha256": C.sha256_file(onnx_path), "onnx_parity_max_abs": parity,
         "seen": seen_note, "init": C.public_path(a.init, C.REPO) if a.init else ("random" if a.no_pretrained else "imagenet"),
         "init_sha256": init_sha,
+        "recipe": {"seed": a.seed, "lr": a.lr, "epochs": a.epochs, "bs": a.bs, "samples_per_epoch": a.samples_per_epoch,
+                   "patience": a.patience, "augment": "augment_belt (no crop, no heavy blur)"},
     }
     run_record.write_seen(out, real, onnx_path, C.RUNS, a.init, drawn, earlier)
     (out / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False), encoding="utf-8")

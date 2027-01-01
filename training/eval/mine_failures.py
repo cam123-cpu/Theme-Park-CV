@@ -381,7 +381,7 @@ def rows_by(key: str, path: Path) -> dict:
 def left_out(task: str, split: str, stats: dict, real: list, rows: dict) -> tuple[list[str], dict]:
     """What the manifest lists for this split but nobody scored: lines for the summary, and the numbers."""
     t, found, skipped = C.TASKS[task], {s.rid for s in real}, stats.get("manifest", {}).get("skipped_by_split", {})
-    missing = [t.label_map[r["label"]] for i, r in rows.items() if i not in found and r.get("split") == split and not r.get("excluded")
+    missing = [t.label_map[r["label"]] for i, r in rows.items() if i not in found and r.get("split") == split and "excluded" not in r
                and isinstance(r.get("label"), str) and r["label"] in t.label_map and r.get("label_source") in C.REAL_LABEL_SOURCES]
     lines = []
     if out := skipped.get(split, {}):
