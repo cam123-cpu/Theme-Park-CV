@@ -188,7 +188,8 @@ hidden belt: below 200, one wrong answer fails the belt gate. One picture every 
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
    At the end it compares the models with your goals (task 8) and with the models before. A MET needs clips of all 10 setups,
-   so check the whole day (about 100 minutes the first time). Send Cam that table too.
+   so check the whole day (about 100 minutes the first time). The laptop stays awake for it: plug it in and leave the lid open.
+   Send Cam that table too.
    **The next rounds are faster:** it keeps what the ready-made parts saw (people, phones and hands), because Cam's new models do
    not change that. After an update of the app, one round is slow again.
    **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one

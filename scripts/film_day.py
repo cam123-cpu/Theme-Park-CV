@@ -341,4 +341,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     bench.closing_is_ctrl_c()  # or half a recording of people would stay behind
+    bench.stay_awake(screen=True)
     raise SystemExit(main())
