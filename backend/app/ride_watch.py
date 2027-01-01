@@ -111,8 +111,8 @@ class Offset:
 class View:
     """How far the whole view has wandered since the start, in pixels: a camera that slips, or one in somebody's hand.
 
-    Measured on a real coaster filmed by hand (2027-01-01): the view wandered 9% of its height within ten seconds. Then
-    the box showed another piece of sky, the first train seemed to stay for ever, and the next one would have been missed."""
+    Measured on a real coaster filmed by hand (2027-01-01): the view wandered 3% of its height in ten seconds and 16%
+    in twenty-five. Then the box showed another piece of sky, the first train seemed to stay for ever, and the next one would have been missed."""
 
     SMALL = (160, 90)
     SURE = 0.5  # how well both pictures agree, 0 to 1. Below it the last answer stays: a train can fill the view
