@@ -18,6 +18,8 @@ MIN_TRAIN_PER_CLASS = 20  # drawn and real pictures together
 MIN_VAL = 10
 #: The lap-bar label LOCKED can seldom be seen on a photo, so real data may have none. Every other class is needed.
 OPTIONAL = {"restraint": {"LOCKED"}, "belt": set(), "phone": set()}
+OWN_FOLDER = {"belt": "restraint"}  # belt and lap-bar labels are about the same seat pictures (import_footage.py)
+PICTURES = (".png", ".jpg", ".jpeg")
 DARK_MEAN, BLUR_VAR, TINY_SIDE = 25.0, 15.0, 24  # warnings only
 
 
@@ -47,6 +49,21 @@ def test_files(C, task: str, raw: bytes) -> dict:
             else:
                 C.count_absent(r, n)
     return n
+
+
+def own_footage(C, task: str) -> dict:
+    """{listed, found, folder, unlisted} of our own pictures, from the file names alone. ``unlisted``: pictures in our own
+    folder that no record of this task names, so nobody trains on them and no "0 missing" shows it."""
+    folder = f"data/train/{OWN_FOLDER.get(task, task)}/own"
+    p = C.MANIFESTS / f"{task}_manifest.jsonl"
+    raw = p.read_bytes() if p.is_file() else b""
+    usable = [r for r in C._checked_records(task, raw, C.TASKS[task].label_map, {s: {} for s in (*C.SPLITS, "no split")})
+              if r.get("source") == "own_footage"]
+    named = {str(r.get("path")).casefold() for r in C.json_records(raw, p.name)}  # also those without a usable label yet
+    d = C.REPO / folder
+    on_disk = [f.relative_to(C.REPO).as_posix() for f in d.rglob("*") if f.suffix.lower() in PICTURES] if d.is_dir() else []
+    return {"listed": len(usable), "found": sum((C.REPO / r["path"]).is_file() for r in usable), "folder": folder,
+            "unlisted": sorted(f for f in on_disk if f.casefold() not in named)}
 
 
 def picture_warnings(C, samples: list) -> dict[str, list[str]]:
