@@ -88,7 +88,7 @@ def test_everything_rehearsed_and_nothing_changed(day, capsys, monkeypatch):
     before = {p: p.read_bytes() for p in day.rglob("*") if p.is_file()}
     out, todo = check(capsys)
     assert todo == [] and "Nothing left to do here." in out
-    assert "to show: 1, 2, 3, 4, 5, 6, 7, 8\n" in out and "leave out" not in out and "careful" not in out
+    assert "to show: 1, 2, 3, 4, 5, 6, 7, 8, 9\n" in out and "leave out" not in out and "careful" not in out
     assert "scripts/run_bench.sh --camera 2 --better-phones\n" in out  # started as it was rehearsed
     assert "Backup clip: 40 seconds" in out
     assert before == {p: p.read_bytes() for p in day.rglob("*") if p.is_file()}  # it only looks
@@ -129,9 +129,9 @@ def test_a_rehearsal_of_another_day_does_not_count(day, capsys):
 def test_the_newest_verdict_of_each_row_counts(day, capsys):
     rehearsal(day, 5, {2: R.DO_NOT, 4: R.NO_MODEL_YET})
     rehearsal(day, 3, {3: R.AGAIN})
-    rehearsal(day, 1, {4: R.DO_NOT, **{n: R.NOT_DONE for n in (2, 5, 6, 7, 8)}})  # only rows 3 and 4 once more
+    rehearsal(day, 1, {4: R.DO_NOT, **{n: R.NOT_DONE for n in (2, 5, 6, 7, 8, 9)}})  # only rows 3 and 4 once more
     out, todo = check(capsys)
-    assert todo == [] and "to show: 1, 2, 3, 5, 6, 7, 8\n" in out
+    assert todo == [] and "to show: 1, 2, 3, 5, 6, 7, 8, 9\n" in out
     assert "leave out 4  Bar down: DO NOT SHOW" in out and out.count("leave out") == 1
     assert "careful with 2" in out and out.count("careful") == 1  # it failed five hours ago
 
@@ -145,9 +145,22 @@ def test_a_rehearsal_with_other_models_does_not_lend_its_verdicts(day, capsys):
 
 
 def test_a_rehearsal_in_which_nothing_worked_is_not_ready(day, capsys):
-    rehearsal(day, 1, {n: R.DO_NOT for n in range(2, 9)})
+    rehearsal(day, 1, {n: R.DO_NOT for n in range(2, 10)})
     out, todo = check(capsys)
     assert len(todo) == 1 and "No row worked" in todo[0] and "to show: 1\n" in out
+
+
+def test_a_rehearsal_from_before_a_new_row_never_counts_for_that_row(day, capsys):
+    """Row 6 was the phone until the jacket row came in. A phone that worked says nothing about a jacket."""
+    rehearsal(day)
+    path = next((day / "bench").glob("rehearsal_*.json"))
+    saved = json.loads(path.read_text())
+    old = [r for r in saved["demo_rows"] if r["do"] != "Lay a jacket over the lap"]
+    saved["demo_rows"] = [{**r, "row": n} for n, r in enumerate(old, 2)]  # the numbers of then: phone 6, cover 7, uncover 8
+    path.write_text(json.dumps(saved))
+    out = check(capsys)[0]
+    assert "to show: 1, 2, 3, 4, 5, 7, 8, 9\n" in out
+    assert "  leave out 6  Lay a jacket over the lap: NOT REHEARSED" in out
 
 
 def test_one_rehearsed_chair_says_which_one_to_leave_empty(day, capsys):
