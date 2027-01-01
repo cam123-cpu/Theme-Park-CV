@@ -742,7 +742,7 @@ def test_choosing_models_by_the_final_test_is_pointed_out(day, monkeypatch, caps
 def test_the_result_holds_numbers_and_names_of_clips_only(day):
     film("day2_setup01_no-phone", ("down", "on", False), ("down", "on", False), seconds=2)
     assert C.main(["--day", "2"]) == 0
-    assert [p.suffix for p in (day / "bench").iterdir()] == [".json"]
+    assert sorted(p.name[:11] for p in (day / "bench").iterdir()) == ["clip_check_", "seen"]
     assert set(saved(day)[0]) == {
         "day", "setup", "better_phones", "clips_checked", "clips_found", "models", "app", "not_checked", "worth", "swapped",
         "summary", "checks",
@@ -1062,3 +1062,35 @@ def test_the_goals_come_after_the_result_is_on_disk(day, monkeypatch, capsys):
         with pytest.raises(RuntimeError):
             C.main(["--day", "2"])
     assert len(saved(day)) == 1
+
+
+@pytest.mark.parametrize(("number", "again"), [(2, False), (3, True)])
+def test_a_new_round_through_the_whole_tool(day, monkeypatch, number, again):
+    """Same table with and without the notes, and the final test never uses them."""
+    asked = []
+
+    class Watched(SeatDetector):
+        def detect(self, frame):
+            asked.append(1)
+            return super().detect(frame)
+
+    monkeypatch.setattr(C, "load_models", lambda: stand_ins(detector=Watched()))
+    film(f"day{number}_setup01_mixed", ("up", "on", True), ("down", "off", False), seconds=2)
+    assert C.main(["--day", str(number)]) == 0
+    first = len(asked)
+    assert first >= 5
+    assert C.main(["--day", str(number)]) == 0
+    assert len(asked) == (2 * first if again else first)
+    one, two = saved(day)[0], saved(day)[-1]
+    assert one["checks"] == two["checks"]
+
+
+@pytest.mark.parametrize("number", ["2", "3"])
+def test_body_points_go_with_the_last_clip_too(day, number):
+    """Somebody takes back their consent, and nothing of that day is left: the check has nothing to do, but cleans up."""
+    name = "day2_setup01_mixed"
+    film(name, ("up", "on", True), ("down", "off", False), seconds=2)
+    assert C.main(["--day", "2"]) == 0 and len(list((day / "bench" / "seen").iterdir())) == 1
+    (C.record.FOLDER / f"{name}.mp4").unlink()
+    assert C.main(["--day", number]) == 1
+    assert not list((day / "bench" / "seen").iterdir())

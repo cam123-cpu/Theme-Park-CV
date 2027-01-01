@@ -19,15 +19,15 @@ the files of somebody else (the check `ownership`). The exact list is in [CONTRA
 |---|---|
 | Joseph | Live screen for two chairs, seat map editor, face blur, phone on the right seat, demo script, filming helper (`film_day.py`), clip checker (`check_clips.py`), rehearsal (`rehearse.py`), demo-day check (`demo_day.py`), speed check (`speed.py`), backup clip, goals of the demo in the clip checker (task 8: MET or NOT YET, better or worse), start with a double-click on a Mac, deleting pictures (`delete_pictures.py`) |
 | Cam | Tasks 1 to 8: belt model plug, drawn belts, trainers and tests for all three models, one command that trains everything (`train_all.py`), "see the mistakes" tool, speed test, licence list. Task 14, points 1 and 10. Task 15, part B (progress log) |
-| Ryan | Tasks 1 to 5, 7 and 13: import of belt and phone pictures, belt labelling, data check, filming guide with 11 clips, zip for Cam, undo of an import (`undo_import.py`), consent form with the live demo. The tool of task 10 |
+| Ryan | Tasks 1 to 5, 7, 13, 15 and 16: import of belt and phone pictures, belt labelling, data check, filming guide with 11 clips, zip for Cam, undo of an import (`undo_import.py`), a clip of somebody who took back their consent can never be imported again, report of what is still missing after a filming day (`whats_missing.py`), consent form with the live demo. The tool of task 10 |
 
 ## Still to do
 
 | Order | Joseph | Cam | Ryan |
 |---|---|---|---|
-| **1. Now** | Try the demo with a real webcam | Task 14, points 2 to 9 (1 and 10 are done) | Task 15, part A (consent). By hand meanwhile: start the mock seat |
-| **2. Before filming** | Fit the seat map to the mock seat, set the filming dates | Task 15, part A (part B is done) | Finish the mock seat. Task 6: practice run with one real clip |
-| **3. While waiting** | Task 8: all three agree on the numbers in [DEMO_GOALS.md](../DEMO_GOALS.md), 15 minutes. Rehearse the demo script | Task 15, parts C to E. Then task 16: stricter lap-bar gate | Task 15, parts B and C. Then task 16: what is still missing |
+| **1. Now** | Try the demo with a real webcam | Task 14, points 2 to 9 (1 and 10 are done) | By hand: the mock seat. Task 6: practice run with one real clip |
+| **2. Before filming** | Fit the seat map to the mock seat, set the filming dates | Task 15, part A (part B is done) | Finish the mock seat. No code tasks are open |
+| **3. While waiting** | Task 8: all three agree on the numbers in [DEMO_GOALS.md](../DEMO_GOALS.md), 15 minutes. Rehearse the demo script | Task 15, parts C to E. Then task 16: stricter lap-bar gate | Print the consent forms, find people for the filming days |
 | **4. Filming days** | Bring laptop and webcam, start the filming helper | Task 9: first real training, after day 2 | Tasks 8, 9, 11: film, import, label. Task 10: check labels |
 | **5. Final** | Put Cam's models in, rehearse, demo day | Tasks 10 to 12: improve, final test, safety gates | Fix labels that Cam finds wrong |
 | **Last** | Figma redesign | Task 13 | Task 12 |
@@ -36,7 +36,7 @@ the files of somebody else (the check `ownership`). The exact list is in [CONTRA
 
 | Waiting | For | Until then |
 |---|---|---|
-| Filming day 1 | Ryan's task 15 part A, the mock seat | Cam does task 14 |
+| Filming day 1 | The mock seat, and a date from Joseph | Cam does task 14 |
 | Cam's task 9 | Cam's task 14, Cam's task 15 part A, and Ryan's filming days 1 and 2, labelled | Cam does task 15 |
 | Joseph's models on the screen | Cam's task 9 | Joseph rehearses with "No model yet" |
 
