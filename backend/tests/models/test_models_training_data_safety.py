@@ -436,13 +436,28 @@ def test_the_line_to_pin_is_what_the_app_asks_for(ev, monkeypatch, capsys, scrip
     assert out.splitlines()[-1] == "NOT PASSED" and "gate_entry_sha256" not in out
 
 
+@pytest.mark.parametrize(("found", "passed"), [(24, False), (25, True)])
+def test_phone_model_that_misses_most_phones_is_refused_here_and_in_the_app(ev, monkeypatch, capsys, found, passed):
+    m = _model(ev.dir / "m.onnx", *SCORES["phone"])
+    _crops(ev, (150, 10, "no_phone"), (found, 245, "phone"), (50 - found, 10, "phone"), (1, 245, "phone", "val"), task="phone")
+    e = _run(ev, monkeypatch, m, script="phone")
+    out = capsys.readouterr().out.splitlines()
+    assert (e["tp_human"], e["n_human_positive"], e["fp_human"]) == (found, 50, 0) and "at least 50 % of the phones found" in e["criteria"]
+    assert out[-1] == ("PASSED" if passed else "NOT PASSED") and e["passed"] is passed
+    assert e["threshold"] is not None  # kept: without it the app would use 0.9, and find fewer phones
+    g = _app_gate(ev, monkeypatch, m, "phone")
+    assert g.passed is passed and g.threshold == e["threshold"] and (passed or "finds 24 of 50" in g.reason)
+
+
 def test_phone_limit_in_the_report_is_the_one_after_the_entry_is_pinned(ev, monkeypatch, capsys):
     m = _model(ev.dir / "m.onnx", [0, 1.0], [0, 1.0])  # 0.95 for a phone; a bright bottle in val gets 0.93
     _crops(ev, *ENOUGH["phone"], (3, 210, "no_phone", "val"), task="phone")
     _pin_phone(ev, monkeypatch, m, ev.gate)
     e = _run(ev, monkeypatch, m, script="phone")
     after = _app_gate(ev, monkeypatch, m, "phone")
-    assert e["passed"] and after.passed and e["threshold"] == after.threshold > 0.9
+    # its limit is above 0.9: with it the app would find fewer phones than without a gate, so it does not pass
+    assert not e["passed"] and not after.passed and e["threshold"] > after.threshold == 0.9 and "fewer phones" in after.reason
+    assert capsys.readouterr().out.splitlines()[-1] == "NOT PASSED"
     rep = json.loads((ev.phone.REPORTS / "phone_t.json").read_text())
     assert (rep["app_threshold"], rep["app_threshold_reason"]) == (after.threshold, after.reason)
 

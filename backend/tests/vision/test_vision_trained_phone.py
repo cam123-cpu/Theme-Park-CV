@@ -119,7 +119,7 @@ def _pin_and_gate(tmp_path, monkeypatch, **entry):
     return m, g
 
 
-GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3)
+GOOD = dict(seen_sha256="5" * 64, threshold=0.7, n_human_test=400, n_human_positive=120, tp_human=100, fp_human=3, refused_because=[])
 
 
 def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
@@ -132,6 +132,65 @@ def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
         m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **bad)
         d = P.phone_gate(m, g)
         assert not d.passed and "is not pinned" not in d.reason, bad
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    (dict(n_human_test=200, n_human_positive=200, tp_human=200, fp_human=10), "do not add up"),  # false alarms, but no picture without a phone
+    (dict(n_human_test=200, n_human_positive=100, fp_human=101, tp_human=100), "do not add up"),
+    (dict(n_human_test=200, n_human_positive=300, tp_human=300, fp_human=0), "do not add up"),  # more phones than pictures
+    (dict(tp_human=121), "do not add up"),
+    *((dict([("refused_because", v)]), "refused_because") for v in (["no threshold worked on val"], None, "", False, 0, {}, "gone")),
+])
+def test_gate_refuses_impossible_counts_and_what_the_evaluation_refused(tmp_path, monkeypatch, change, reason):
+    """As for the lap bar and the belt. The threshold stays, so that no phone is hidden."""
+    entry = {k: v for k, v in (GOOD | change).items() if v != "gone"}
+    m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **entry)
+    d = P.phone_gate(m, g)
+    assert not d.passed and d.threshold == GOOD["threshold"] and reason in d.reason
+
+
+def test_false_alarms_on_every_picture_without_a_phone_are_possible_counts(tmp_path, monkeypatch):
+    m, g = _pin_and_gate(tmp_path, monkeypatch, **dict(GOOD, n_human_test=200, n_human_positive=195, tp_human=195, fp_human=5))
+    assert P.phone_gate(m, g).passed
+
+
+@pytest.mark.parametrize(("tp", "passed"), [(0, False), (1, False), (59, False), (60, True), (100, True)])
+def test_gate_needs_half_of_the_phones(tmp_path, monkeypatch, tp, passed):
+    """One phone found, 119 missed and no false alarm is a precision of 100 %: that lifted the cap before task 16."""
+    assert P.GATE_MIN_RECALL == 0.5
+    m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **dict(GOOD, tp_human=tp, fp_human=0))
+    d = P.phone_gate(m, g)
+    assert d.passed is passed and d.threshold == GOOD["threshold"]
+    assert passed or tp == 0 or f"finds {tp} of 120" in d.reason
+
+
+@pytest.mark.parametrize(("thr", "passed"), [(0.5, True), (0.9, True), (0.91, False), (0.98, False)])
+def test_passing_the_gate_never_makes_the_app_find_fewer_phones(tmp_path, monkeypatch, thr, passed):
+    """Without a passed gate the app uses at most 0.9. An entry with a higher limit would silence phones that it reports today."""
+    crop = np.zeros((40, 40, 3), np.uint8)
+    for p in (0.4, 0.6, 0.9, 0.905, 0.95, 0.99):
+        _fake_ort(monkeypatch, [1 - p, p])
+        m, g = _pin_and_gate(tmp_path, monkeypatch, **dict(GOOD, threshold=thr))
+        with_entry = P.OnnxPhoneClassifier(m, gate_path=g)
+        without = P.OnnxPhoneClassifier(m, gate_path=tmp_path / "none.json")
+        assert with_entry.gate.passed is passed and with_entry.gate.threshold <= P.DEFAULT_THRESHOLD
+        assert passed or "fewer phones" in with_entry.gate.reason
+        assert without.evidence(crop) is None or with_entry.evidence(crop) >= without.evidence(crop)
+
+
+def test_a_refused_recall_hides_no_phone(tmp_path, monkeypatch):
+    """Not passing only puts the cap back. Every phone that the model would report when gated is still reported."""
+    crop = np.zeros((40, 40, 3), np.uint8)
+    for p in (0.1, 0.69, 0.71, 0.89, 0.91, 0.99):
+        for thr in (0.5, 0.7, 0.9):
+            _fake_ort(monkeypatch, [1 - p, p])
+            m, g = _pin_and_gate(tmp_path, monkeypatch, **dict(GOOD, threshold=thr, tp_human=100))
+            gated = P.OnnxPhoneClassifier(m, gate_path=g)
+            m, g = _pin_and_gate(tmp_path, monkeypatch, **dict(GOOD, threshold=thr, tp_human=59, fp_human=0))
+            refused = P.OnnxPhoneClassifier(m, gate_path=g)
+            assert gated.gate.passed and not refused.gate.passed and refused.gate.threshold <= gated.gate.threshold
+            found = refused.evidence(crop)
+            assert gated.evidence(crop) is None or found == pytest.approx(min(p, 0.6))
 
 
 REAL = models_dir() / P.PHONE_MODEL_FILE

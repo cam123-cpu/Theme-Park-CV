@@ -21,8 +21,10 @@ Confidence: UNGATED (the default) a positive is capped at ``UNGATED_CONF_CAP`` (
 lifted only if the committed gate file (``training/eval/gate.json``) has an entry for this exact
 file (sha256, pinned in ``model_table.LOCAL_MODELS``), with the hash of the list of pictures it was trained
 on (``seen_sha256``), measured on >= 200 HUMAN-labelled real test
-wrist crops with phone precision >= ``GATE_MIN_PRECISION`` at the entry's threshold (re-computed here
-from the raw counts), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
+wrist crops with phone precision >= ``GATE_MIN_PRECISION`` and >= ``GATE_MIN_RECALL`` of the phones found at the entry's
+threshold (re-computed here from the raw counts, which must be possible), refused by nothing in the evaluation
+(``refused_because`` is an empty list), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
+An entry with a threshold above ``DEFAULT_THRESHOLD`` does not pass: the app would report fewer phones than without a gate.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from .restraint import (
     _gate_entry,
     _has_seen_list,
     _int,
+    _refusal,
     _threshold_ok,
     _to_probs,
     usable_crop,
@@ -58,6 +61,9 @@ CROP_SIZE = 128
 DEFAULT_THRESHOLD = 0.9  # conservative: a false positive adds a (strict) phone HOLD
 GATE_MIN_HUMAN_POSITIVE = 50
 GATE_MIN_PRECISION = 0.95
+#: Task 16, the only place for this number (eval_phone.py imports it). A judgement, not a standard; Joseph and Ryan still have
+#: to agree. Without it a model that finds 1 of 50 phones passes, because precision says nothing about missed ones.
+GATE_MIN_RECALL = 0.5
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -100,14 +106,22 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
     n_test, n_pos, tp, fp = (_int(entry.get(k)) for k in ("n_human_test", "n_human_positive", "tp_human", "fp_human"))
     if None in (n_test, n_pos, tp, fp) or not thr_ok:
         return PhoneGate(False, threshold, "gate.json entry malformed")
-    if n_test < GATE_MIN_HUMAN_TEST or n_pos < GATE_MIN_HUMAN_POSITIVE or tp > n_pos:
+    if n_test < GATE_MIN_HUMAN_TEST or n_pos < GATE_MIN_HUMAN_POSITIVE:
         return PhoneGate(False, threshold, f"only {n_test} human test crops / {n_pos} human positives")
+    if refused := _refusal(entry):
+        return PhoneGate(False, threshold, refused)
+    if n_pos > n_test or tp > n_pos or fp > n_test - n_pos:
+        return PhoneGate(False, threshold, "gate.json entry: the counts do not add up")
     prec = tp / (tp + fp) if tp + fp else 0.0
     if prec < GATE_MIN_PRECISION:
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
+    if tp / n_pos < GATE_MIN_RECALL:
+        return PhoneGate(False, threshold, f"finds {tp} of {n_pos} phones on human test crops (< {GATE_MIN_RECALL:.0%})")
+    if thr > DEFAULT_THRESHOLD:  # its precision was measured at that limit, so using a lower one and calling it passed is no way out
+        return PhoneGate(False, threshold, f"its limit {thr:.2f} is above {DEFAULT_THRESHOLD}: the app would find fewer phones than without a gate")
     if not as_if_pinned and (problem := gate_entry_problem(spec, entry)):
         return PhoneGate(False, threshold, problem)
-    return PhoneGate(True, float(thr), f"gated: precision {prec:.1%} on {n_test} human test crops at {thr:.2f}")
+    return PhoneGate(True, float(thr), f"gated: precision {prec:.1%}, finds {tp} of {n_pos} phones, on {n_test} human test crops at {thr:.2f}")
 
 
 class OnnxPhoneClassifier:
