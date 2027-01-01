@@ -170,7 +170,7 @@ def check_task(C, task: str, recipe: dict, final: bool, finished_models: bool = 
         scored_only = recipe[task]["synth_test"] if drawn_only else None
         D.check_usable(C, task, info["synth"], scored_only, frac)
         # the trainer says this too, but hours later: a model made from these sets would be refused by the gate and the final test
-        drawn = run_record.drawn_sources([C.REPO / f for f in info["synth"] if f != scored_only], C.MANIFESTS)
+        drawn = run_record.drawn_sources([C.REPO / f for f in info["synth"] if f != scored_only], C.MANIFESTS, C.DATA_TRAIN, C.REPO)
         run_record.warn_unknown(drawn)
         run_record.warn_reused(C, task, drawn)
     info["skip"] = D.not_enough(task, TASKS[task], real, drawn_counts(info), drawn_only)
@@ -295,9 +295,10 @@ class Run:
 
     def test_name(self, task: str, key: str, name: str) -> str:
         """The --name of a final test. One on other pictures than an earlier one gets a name that no report has, so the
-        earlier report stays. After a crash the same test keeps its name."""
-        for t in self.state["tested"].get(task, []):
-            if t.get("key") == key:
+        earlier report stays. After a crash the same test keeps its name, unless it had already written its report: the
+        lists can have changed since, and then that name would be refused for ever."""
+        for t in reversed(self.state["tested"].get(task, [])):
+            if t.get("key") == key and (key in self.state["steps"] or not self.report(task, t["name"], "test").exists()):
                 return t["name"]
         if key in self.state["steps"]:
             return name  # tested before names were written down
@@ -596,7 +597,8 @@ def final_test(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool, not
     for t, i in todo.items():  # all tasks first: nothing is scored, and no use of the test is noted, for a model that could never pass
         if not i["drawn_only"] and i["real"]["files"]["test"]["listed"]:
             model = run.model(t, train_steps(recipe, t, False)[-1]["key"])
-            run_record.require_honest_test(t, model, D.file_sha256(model), i["real"]["samples"], run.C.RUNS, "--final-test")
+            seen = run_record.require_honest_test(t, model, D.file_sha256(model), i["real"]["samples"], run.C.RUNS, "--final-test")
+            run_record.require_no_copies(i["real"]["samples"], seen["pixels"], "--final-test")
     for t, i in infos.items():
         if t in todo and (i["drawn_only"] or not i["real"]["files"]["test"]["listed"]):
             infos = {**infos, t: {**i, "skip": "there are no real test pictures"}}

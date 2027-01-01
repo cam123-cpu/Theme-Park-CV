@@ -556,7 +556,9 @@ def test_list_of_seen_pictures_covers_the_earlier_model_and_only_the_exact_file(
     from train import run_record as R
 
     def pic(i, group):
-        return ev.C.Sample("x", 0, "real", "human", group, f"r{i}", sha256=f"{i:064x}")
+        path = tmp_path / f"r{i}.png"
+        path.write_bytes(_png(100, i))
+        return ev.C.Sample(str(path), 0, "real", "human", group, f"r{i}", sha256=_sha(_png(100, i)))
 
     def run(name, train, val, init=None):
         out = tmp_path / "runs" / name
@@ -600,7 +602,7 @@ def test_every_trainer_writes_the_list():
         text = (Path(__file__).resolve().parents[3] / "training" / "train" / f"train_{task}.py").read_text(encoding="utf-8")
         drawn = ", earlier=earlier" if task == "phone" else ", drawn, earlier"  # phones are never trained on drawn pictures
         assert text.count(f"run_record.write_seen(out, real, onnx_path, C.RUNS, a.init{drawn})") == 1
-        assert text.count("drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)") == (task != "phone")
+        assert text.count("drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS, C.DATA_TRAIN, C.REPO)") == (task != "phone")
         # the earlier model's list is looked up right after loading it, by the hash of the loaded bytes, before training
         load, look, warn, train = (text.index(x) for x in ("ck, init_sha = C.load_init_hashed(a.init, a.init_sha256)",
                                    "earlier = run_record.earlier_list(a.init, init_sha, C.RUNS)", "run_record.warn_unknown(", "for ep in range(a.epochs)"))

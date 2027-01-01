@@ -150,7 +150,7 @@ def main() -> None:
     synth_dirs = [C.REPO / d for d in a.synth]
     synth_sha = [C.sha256_file(d / "labels.jsonl") for d in synth_dirs]
     syn_tr, syn_va = C.load_synth(synth_dirs, val_frac=a.synth_val_frac, classes=C.B_CLASSES, need_sha256=True)
-    drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS)  # real pictures inside the drawn ones
+    drawn = run_record.drawn_sources(synth_dirs, C.MANIFESTS, C.DATA_TRAIN, C.REPO)  # real pictures inside the drawn ones
     stats: dict = {}
     real = C.load_real(TASK, splits=("train", "val"), stats=stats)  # test pictures are never opened here
     n_test = stats.get("manifest", {}).get("usable", {}).get("test", 0)
