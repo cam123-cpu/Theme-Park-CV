@@ -240,7 +240,7 @@ points from earlier reviews are task 15: [CAM_OPEN_POINTS.md](CAM_OPEN_POINTS.md
 **Why:** the gate is what lets the app say "closed". Today a model can pass it without ever being tested on a halfway bar, or
 while it calls a bar under a jacket "closed".
 **Status on 2026-12-30:** built. **Do not build it again.** Pull requests 121, 122 and 123 are finished. **124, 125 and 126 are drafts** and
-wait for three numbers. Joseph and Ryan both say yes or no to each:
+wait for three numbers. **Joseph said yes to all three on 2027-01-01. Ryan still has to say yes or no to each:**
 
 | On the test day a model needs | Proposed number | What one filming setup gives |
 |---|---|---|
@@ -249,10 +249,10 @@ wait for three numbers. Joseph and Ryan both say yes or no to each:
 | phones that the phone model must find | half of them | depends on how many phones are filmed |
 
 At most 0.5 % of the halfway bars, and of the covered bars, may be called closed. With 100 to 199 pictures that means not one.
-When both said yes, Cam changes "not agreed yet" in the code and the model cards, and turns the three drafts into normal pull requests.
+When Ryan said yes too, Cam changes "not agreed yet" in the code and the model cards, and turns the three drafts into normal pull requests.
 
 **What to do**
-1. Agree on the numbers with Joseph and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
+1. Agree on the numbers with Joseph (said yes) and Ryan first: how many halfway and covered bars the test needs. Ryan has to film them.
 2. Let the gate also need human-labelled halfway bars (`PARTIAL`) and covered bars (`no_restraint_visible`).
 3. Refuse a model that calls covered bars closed or locked too often. Start from the rule of the belt gate.
 4. Check the same things again in the app (`restraint.py`), as for the open bars. This only makes the gate stricter.
