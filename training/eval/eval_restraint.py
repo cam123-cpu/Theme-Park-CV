@@ -15,7 +15,9 @@ has no OPEN/PARTIAL crops) — never on test.
 the backend re-checks the gate criteria from those counts (backend/app/vision/restraint.py). After a passed gate it also prints
 the line to pin in backend/app/vision/model_table.py: until a person puts it there, the app does not accept the entry.
 The entry gets no threshold, which the app reads as not passed whatever the counts say, when no threshold worked on val,
-when val has no OPEN/PARTIAL crop to try one on, or when the model recognised none of the human-labelled closed bars. The last line printed is PASSED or NOT PASSED.
+when val has no OPEN/PARTIAL crop to try one on, when the model recognised none of the human-labelled closed bars, or when the test
+has too few human-labelled halfway or covered bars or the model calls too many of either closed (``restraint.blind_spots``; the app
+asks the same function again). The last line printed is PASSED or NOT PASSED.
 A warning stands right before it when the human test pictures, or those of one class, all come from one filming day or photo.
 """
 
@@ -239,7 +241,8 @@ def main() -> None:
         entry = gate_entry(report, y, p, srcs, thr) | evidence(stats, test, p, C.R_CLASSES)
         write_gate("restraint_classifier.onnx", entry)
         say_verdict(entry, f"{entry['false_secure_human']} of {entry['n_human_unsafe']} human OPEN/PARTIAL crops called "
-                           f"closed, {entry['n_human_test']} human test crops")
+                           f"closed ({entry['false_secure_human_partial']} of {entry['n_human_partial']} halfway), "
+                           f"{entry['not_visible_called_secure_human']} of {entry['n_human_not_visible']} covered bars called closed, {entry['n_human_test']} human test crops")
 
 
 def few_days(entry: dict) -> list[str]:
@@ -274,11 +277,14 @@ def say_verdict(entry: dict, measured: str) -> None:
 def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
     from app.vision.restraint import (
         GATE_MAX_FALSE_SECURE,
+        GATE_MIN_HUMAN_COVERED,
+        GATE_MIN_HUMAN_PARTIAL,
         GATE_MIN_HUMAN_TEST,
         GATE_MIN_HUMAN_UNSAFE,
         RESTRAINT_CLASSES_V2,
         SECURE_STATES,
         GateDecision,
+        blind_spots,
         decide,
     )
 
@@ -299,19 +305,21 @@ def gate_entry(report: dict, y, p, srcs, thr: float) -> dict:
         refused.append("real val has no OPEN/PARTIAL crops, so no threshold was shown to work")
     if not n_recognised:
         refused.append(f"recognised 0 of {n_closed} closed bars: a model that never says closed makes no dangerous mistake")
+    refused += blind_spots(n["PARTIAL"], called["PARTIAL"], n["NOT_VISIBLE"], called["NOT_VISIBLE"])
     passed = not refused and n_test >= GATE_MIN_HUMAN_TEST and n_unsafe >= GATE_MIN_HUMAN_UNSAFE and n_fs / max(n_unsafe, 1) <= GATE_MAX_FALSE_SECURE
     return {
         "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": report["threshold_rule"],
         "refused_because": refused,
         "n_human_closed": n_closed, "recognised_human_closed": n_recognised,
         "n_human_test": n_test, "n_human_unsafe": n_unsafe, "false_secure_human": n_fs,
-        # recorded for the reviewer; not (yet) gate conditions
+        # halfway bars apart from open ones, and covered bars: gate conditions since task 16
         "n_human_open": n["OPEN"], "false_secure_human_open": called["OPEN"],
         "n_human_partial": n["PARTIAL"], "false_secure_human_partial": called["PARTIAL"],
         "n_human_not_visible": n["NOT_VISIBLE"], "not_visible_called_secure_human": called["NOT_VISIBLE"],
         "n_ai_assisted_test": int((srcs == "ai_assisted").sum()),
         "criteria": f">= {GATE_MIN_HUMAN_TEST} human test crops, >= {GATE_MIN_HUMAN_UNSAFE} human OPEN/PARTIAL, "
-                    f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%}, at least 1 closed bar recognised",
+                    f">= {GATE_MIN_HUMAN_PARTIAL} of them PARTIAL, >= {GATE_MIN_HUMAN_COVERED} human covered bars, "
+                    f"false-secure <= {GATE_MAX_FALSE_SECURE:.1%} (halfway and covered bars also each alone), at least 1 closed bar recognised",
         "passed": bool(passed),
         "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
         "evaluated": report["time"],
