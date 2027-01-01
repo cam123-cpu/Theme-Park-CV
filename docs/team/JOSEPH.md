@@ -19,7 +19,7 @@ What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every 
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
 | 8. Write down what is good enough | Built. **You three:** agree on the numbers. See below |
-| 9. Ride data (new on 2027-01-01) | **Built:** people seated now, rides sent off, people carried, a file for Excel, and a ride report per day and hour (seats filled, time between rides). Counts only. A camera that counts the train by itself and checks the shake: [RIDE_WATCH.md](../RIDE_WATCH.md). **You:** try it on a clip of a real ride. Its numbers are on the live screen too |
+| 9. Ride data (new on 2027-01-01) | **Built:** people seated now, rides sent off, people carried, a file for Excel, and a ride report per day and hour (seats filled, time between rides). Counts only. A camera that counts the train by itself and checks the shake: [RIDE_WATCH.md](../RIDE_WATCH.md). Its numbers are on the live screen too. **You:** film a real ride for 5 minutes with a phone that stands still (tripod or wall), then run it on that clip |
 | 10. Simulator (new on 2027-01-01) | **Built:** simulated filming days and a 70-second demo clip, for the whole chain from import to live screen. Results and how to run it: [SIMULATION.md](../SIMULATION.md). Models trained on it never go into the real `models/` folder |
 
 **Task 8.** Cam's task 10 trains up to five rounds, so write down first when a model is good enough for the demo.

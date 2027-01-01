@@ -30,6 +30,7 @@ class RideWatchNow(BaseModel):
     running: bool
     updated: float  # the computer's clock
     passes: int = Field(ge=0)
+    unsure: int = Field(default=0, ge=0)  # came by, or not, while the camera jerked: not counted
     per_hour: float | None = None
     last_seconds: float | None = None
     shake: float | None = None

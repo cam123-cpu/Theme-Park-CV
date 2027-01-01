@@ -28,6 +28,11 @@ CHANGED, CHANGED_STILL = 25, 18
 ENTER, LEAVE = 0.20, 0.10  # part of the box that has changed: a train is there from the first, gone below the second
 MIN_SEEN = 2  # pictures with the train in them. A fast coaster is gone in a tenth of a second; one picture can be a flash
 CLEAR_S = 0.5  # the track must be empty this long, or the gap between two cars would count as two trains
+FOLLOW_PX = 2.0  # a view that wandered less than this is left alone: the thumbnail is not more exact than that
+NEAR_PX = 3
+# When the view itself moves this much (part of its width) around a pass, nobody can tell a train from the jerk. Measured on
+# two real clips filmed by hand (2027-01-01): at most 0.014 around the real trains, and 0.040 or more around the false ones.
+JERK = 0.025
 STUCK_S = 60.0  # longer is no pass: the light changed, or a train is parked there
 MIN_DETAIL = 6.0  # a plain wall has nothing to measure a movement by
 MIN_SIDE = 32  # pixels
@@ -103,6 +108,40 @@ class Offset:
         return (dx, dy) if like > 0.7 else None
 
 
+class View:
+    """How far the whole view has wandered since the start, in pixels: a camera that slips, or one in somebody's hand.
+
+    Measured on a real coaster filmed by hand (2027-01-01): the view wandered 9% of its height within ten seconds. Then
+    the box showed another piece of sky, the first train seemed to stay for ever, and the next one would have been missed."""
+
+    SMALL = (160, 90)
+    SURE = 0.5  # how well both pictures agree, 0 to 1. Below it the last answer stays: a train can fill the view
+    KEEP_S = 0.1  # the middle of the newest tenth of a second counts: one wrong picture changes nothing, a jerk is followed
+
+    def __init__(self) -> None:
+        self._ref: np.ndarray | None = None
+        self._window = cv2.createHanningWindow(self.SMALL, cv2.CV_32F)
+        self._new: deque[tuple[float, float, float]] = deque()
+        self.moved = (0.0, 0.0)
+
+    def _edges(self, gray: np.ndarray) -> np.ndarray:
+        small = cv2.resize(gray, self.SMALL, interpolation=cv2.INTER_AREA).astype(np.float32)
+        return small - cv2.GaussianBlur(small, (0, 0), 6)  # without the light
+
+    def learn(self, gray: np.ndarray) -> None:
+        self._ref, self.moved = self._edges(gray), (0.0, 0.0)
+        self._new.clear()
+
+    def follow(self, gray: np.ndarray, t: float) -> tuple[float, float]:
+        (dx, dy), sure = cv2.phaseCorrelate(self._ref, self._edges(gray), self._window)
+        if sure >= self.SURE:
+            self._new.append((t, dx * gray.shape[1] / self.SMALL[0], dy * gray.shape[0] / self.SMALL[1]))
+            while t - self._new[0][0] > self.KEEP_S:
+                self._new.popleft()
+            self.moved = (statistics.median(n[1] for n in self._new), statistics.median(n[2] for n in self._new))
+        return self.moved
+
+
 @dataclass(frozen=True)
 class Pass:
     number: int
@@ -140,6 +179,10 @@ class RideWatch:
         self._still = Offset(still) if still else None
         self.count = 0
         self.stuck = 0
+        self._view = View()
+        self.unsure = 0  # something came by while the camera moved: not counted
+        self._path: deque[tuple[float, float, float]] = deque()  # where the view was, from a second before the pass
+        self.wandered = 0.0  # how far the view is from where it started, as a part of its width
         self._first: list[np.ndarray] = []
         self._t0: float | None = None
         self._empty: np.ndarray | None = None
@@ -158,8 +201,12 @@ class RideWatch:
         return next((p for n, b in boxes.items() if b and (p := box_problem(n, gray, b))), None)
 
     def _learn_track(self, grays: list[np.ndarray]) -> None:
+        self._view.learn(grays[0])
+        if max(map(abs, self._view.follow(grays[-1], 0.0))) >= FOLLOW_PX:
+            grays = grays[-1:]  # the camera moved meanwhile: the average would be a blur
         self._empty = np.mean([crop(g, self.passing) for g in grays], axis=0).astype(np.float32)
         self._around = np.mean([self._rest(g) for g in grays], axis=0).astype(np.float32)
+        self._view.learn(grays[-1])
 
     def _rest(self, gray: np.ndarray) -> np.ndarray:
         """Every eighth pixel outside the passing box. The light is judged here: a train can fill the whole box."""
@@ -168,12 +215,20 @@ class RideWatch:
         return gray[::8, ::8][outside[::8, ::8]].astype(np.float32)
 
     def _changed(self, gray: np.ndarray, camera: tuple[float, float] | None) -> float:
+        h, w = self._empty.shape
+        if camera is None and max(map(abs, self._view.moved)) >= FOLLOW_PX:
+            camera = self._view.moved
         now = crop(gray, self.passing).astype(np.float32)
-        if camera is not None:
-            h, w = now.shape
-            now = cv2.warpAffine(now, np.float32([[1, 0, -camera[0]], [0, 1, -camera[1]]]), (w, h), borderMode=cv2.BORDER_REPLICATE)
-        diff = now - self._empty
-        diff -= np.median(self._rest(gray) - self._around)  # a cloud makes everything darker at once: that is no train
+        if camera is not None:  # the same piece of the world as at the start, wherever it is in the picture now
+            x, y = round(self.passing[0] * gray.shape[1]), round(self.passing[1] * gray.shape[0])
+            now = cv2.getRectSubPix(gray, (w, h), (x + camera[0] + (w - 1) / 2, y + camera[1] + (h - 1) / 2)).astype(np.float32)
+        light = np.median(self._rest(gray) - self._around)  # a cloud makes everything darker at once: that is no train
+        self._now, now = now, now - light
+        if max(map(abs, self._view.moved)) >= FOLLOW_PX:  # following is right to a few pixels: an edge that near is the same edge
+            near = np.ones((2 * NEAR_PX + 1,) * 2, np.uint8)
+            diff = now - np.clip(now, cv2.erode(self._empty, near), cv2.dilate(self._empty, near))
+        else:
+            diff = now - self._empty
         return float((np.abs(diff) > (CHANGED if self._still is None else CHANGED_STILL)).mean())
 
     def _move(self, gray: np.ndarray, camera: tuple[float, float] | None) -> tuple[float, float] | None:
@@ -197,13 +252,18 @@ class RideWatch:
                         o.learn(self._first)
                 self._first = []
             return None
+        moved = self._view.follow(gray, t)
+        self.wandered = max(abs(moved[0]), abs(moved[1])) / gray.shape[1]
+        self._path.append((t, moved[0] / gray.shape[1], moved[1] / gray.shape[1]))
+        while self._since is None and t - self._path[0][0] > WINDOW_S:
+            self._path.popleft()
         camera = self._still(gray) if self._still else None
         changed = self._changed(gray, camera)
         move = (t, self._move(gray, camera))
         if self._since is None:
             if changed < ENTER:
                 if changed < LEAVE:  # the light changes slowly over a day
-                    self._empty += 0.02 * (crop(gray, self.passing) - self._empty)
+                    self._empty += 0.02 * (self._now - self._empty)
                     self._around += 0.02 * (self._rest(gray) - self._around)
                 self._quiet(move)
                 return None
@@ -240,8 +300,15 @@ class RideWatch:
         self._since, self._left = None, t
         if self._seen < MIN_SEEN:
             return None
+        if self.jerk() > JERK:
+            self.unsure += 1
+            return None
         self.count += 1
         return Pass(self.count, start - self._t0, seconds, self._shake())
+
+    def jerk(self) -> float:
+        """How much the view moved in the newest second, or since a second before the train that is here now."""
+        return max((max(p[i] for p in self._path) - min(p[i] for p in self._path) for i in (1, 2)), default=0.0)
 
     def end(self) -> Pass | None:
         """The clip is over while the train is still there: it did pass the front of the box."""

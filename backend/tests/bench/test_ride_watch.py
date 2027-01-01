@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -260,3 +261,58 @@ def test_a_camera_that_dies_ends_the_watch(monkeypatch, capsys):
 
     assert list(tool.camera_pictures(Dead())) == []
     assert "stopped sending" in capsys.readouterr().out
+
+
+def _wandering(frames, path):
+    """The same scene, filmed by a camera whose view moves by ``path(t)`` pixels."""
+    for g, t in frames:
+        dx, dy = path(t)
+        yield cv2.warpAffine(g, np.float32([[1, 0, dx], [0, 1, dy]]), (W, H), borderMode=cv2.BORDER_REFLECT), t
+
+
+def test_the_count_follows_a_view_that_wanders_slowly():
+    """16 pixels is half of a small box: without following, the box would show another piece of the world."""
+    trains = [(3, 1.5), (9, 1.5), (15, 1.5)]
+    passes, w = run(_wandering(scene(18, trains), lambda t: (min(16.0, t), -0.5 * min(16.0, t))), PASSING)
+    assert [round(p.start) for p in passes] == [4, 10, 16]
+    assert w.unsure == 0 and w.wandered > 0.03
+
+
+def test_a_jerk_of_the_camera_is_no_train():
+    """Nothing passes. The camera is pushed 30 pixels aside and comes back."""
+    passes, _ = run(_wandering(scene(8, []), lambda t: (30.0, 12.0) if 3 <= t < 4.5 else (0.0, 0.0)), PASSING)
+    assert passes == []
+
+
+def test_a_pass_during_a_jerk_is_not_sure():
+    passes, w = run(_wandering(scene(8, [(3, 1.5)]), lambda t: (25 * np.sin(2 * np.pi * 1.5 * (t - 3)), 0) if 3 <= t < 4.5 else (0, 0)), PASSING)
+    assert passes == [] and w.unsure >= 1
+
+
+@pytest.mark.parametrize("size", [(200, 150), (320, 180)])
+def test_a_huge_train_in_front_of_a_still_camera_counts(size):
+    """It hides most of the view or all of it. That must not look like a camera that moves."""
+    rng = np.random.default_rng(8)
+    skin = 255 * (cv2.resize(rng.random((12, 20)).astype(np.float32), size) > 0.5)
+
+    def frames():
+        for g, t in scene(9, []):
+            f = g.astype(np.float32)
+            for start in (2, 6):
+                x = int(-size[0] + (t - start) / 1.5 * (W + size[0]))
+                if start <= t < start + 1.5:
+                    a, b = max(0, x), min(W, x + size[0])
+                    f[: size[1], a:b] = skin[:, a - x : b - x]
+            yield f.astype(np.uint8), t
+
+    passes, w = run(frames(), PASSING)
+    assert len(passes) == 2 and w.unsure == 0
+
+
+def test_the_tool_says_when_it_was_not_sure(tmp_path, capsys):
+    shaky = _wandering(scene(8, [(3, 1.5)]), lambda t: (25 * np.sin(2 * np.pi * 1.5 * (t - 3)), 0) if 3 <= t < 4.5 else (0, 0))
+    pictures = ((cv2.cvtColor(g, cv2.COLOR_GRAY2BGR), t) for g, t in shaky)
+    assert tool.watch(pictures, {"passing": PASSING}, tmp_path / "x.csv", "clip") == 0
+    out = capsys.readouterr().out
+    assert "Not counted. Fix the camera" in out and "Not sure" in out
+    assert json.loads((tmp_path / "x.live.json").read_text())["unsure"] >= 1

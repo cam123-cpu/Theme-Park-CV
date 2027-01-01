@@ -14,6 +14,11 @@ export function RideWatchLine({ w }: { w: RideWatchNow }) {
       <span>
         Passes <b className="tnum">{w.passes}</b>
       </span>
+      {w.unsure > 0 && (
+        <span className="ride-lost">
+          Not sure <b className="tnum">{w.unsure}</b> more times: the camera moved
+        </span>
+      )}
       {w.per_hour !== null && (
         <span>
           About <b className="tnum">{Math.round(w.per_hour)}</b> an hour

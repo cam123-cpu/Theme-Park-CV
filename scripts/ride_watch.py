@@ -36,6 +36,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BOXES = ("passing", "shaking", "still")
 COLUMNS = ("when", "source", "pass", "seconds", "shake_px")
 LOST_S = 5.0
+WANDERED = 0.03  # of the picture's width
 TELL_S = 2.0  # how often the live screen gets news
 
 
@@ -138,9 +139,10 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
     from app.ride_watch import RideWatch, verdict
 
     w = RideWatch(*(tuple(boxes[n]) if n in boxes else None for n in BOXES))
-    shakes, stuck, first, last_t, told = earlier(table), 0, True, 0.0, 0.0
+    shakes, stuck, unsure, first, last_t, told = earlier(table), 0, 0, True, 0.0, 0.0
+    wandered = False
     starts: list[float] = []
-    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
+    now = {"name": table.stem, "source": source, "running": True, "passes": 0, "unsure": 0, "per_hour": None, "last_seconds": None, "shake": None, "word": None, "why": None}
     live = table.with_suffix(".live.json")
 
     def tell(p) -> None:
@@ -159,6 +161,13 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
         now.update(passes=p.number, per_hour=per_hour(starts), last_seconds=p.seconds, shake=p.shake)
         print(line, flush=True)
 
+    def tell_unsure(t: float) -> None:
+        nonlocal unsure
+        if w.unsure > unsure:
+            unsure = now["unsure"] = w.unsure
+            print(f"At {t:.0f} s something came by, or not: the camera itself jerked, so nobody can tell. Not counted. Fix the camera to "
+                  "something solid.", flush=True)  # fmt: skip
+
     try:
         for frame, t in pictures:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -169,6 +178,11 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
             last_t = t
             if p := w.add(gray, t):
                 tell(p)
+            tell_unsure(t)
+            if w.wandered > WANDERED and not wandered:
+                wandered = True
+                print("The camera has moved since the start. The count follows the view, but the shake no longer compares with earlier days: "
+                      "fix the camera to something solid and use a new name.", flush=True)  # fmt: skip
             if time.monotonic() - told >= TELL_S:
                 told = time.monotonic()
                 tell_screen(live, {**now, "updated": time.time()})
@@ -181,9 +195,11 @@ def watch(pictures, boxes: dict, table: Path, source: str) -> int:
         raise SystemExit("There was no picture to read.")
     if p := w.end():
         tell(p)
+    tell_unsure(last_t)
     tell_screen(live, {**now, "running": False, "updated": time.time()})
     speed = f", about {now['per_hour']:.0f} an hour" if now["per_hour"] else ""
-    print(f"\nPasses counted: {w.count} in {last_t - (w._t0 or 0):.0f} s{speed}. Saved in {table}")
+    missed = f" Not sure {w.unsure} more times, because the camera jerked." if w.unsure else ""
+    print(f"\nPasses counted: {w.count} in {last_t - (w._t0 or 0):.0f} s{speed}.{missed} Saved in {table}")
     return w.count
 
 

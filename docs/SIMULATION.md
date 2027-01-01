@@ -42,6 +42,10 @@ Train as in Cam's list (`training/data/check_data.py`, then `training/train/trai
 ```bash
 scripts/run_bench.sh --clip sim_demo
 ```
+Check that it counts people right (about a minute):
+```bash
+.venv/bin/python -m sim.people
+```
 `sim_demo` plays rows 2 to 9 of the demo script in 70 seconds, with people, a room and a camera place that are in no other clip.
 
 ## Results (2027-01-01, simulated pictures only)
@@ -60,6 +64,9 @@ Without the simulated filming day, on Cam's drawn pictures alone, the bar model 
 
 The demo clip through the real app: 66 of 72 readings were steady enough to show (right in at least 90% of the pictures) and none
 was dangerous. Person and bar were right in all 1,130 pictures, the belt in 1,084, the phone in 1,093.
+
+**Counting people:** 630 of 630 chairs right, with three pairs of people who get on and off. A jacket on an empty chair was not
+counted as a person.
 
 ## What the simulator found in the app
 1. **Fixed:** on a slow computer the app stops looking at the hands, and the seat still said "No phone detected" while somebody

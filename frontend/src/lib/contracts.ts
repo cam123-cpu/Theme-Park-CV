@@ -479,6 +479,7 @@ export interface RideWatchNow {
   running: boolean;
   updated: number;
   passes: number;
+  unsure: number;
   per_hour: number | null;
   last_seconds: number | null;
   shake: number | null;

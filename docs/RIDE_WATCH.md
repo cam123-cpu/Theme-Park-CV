@@ -40,8 +40,14 @@ When the camera moved, use a new name.
 - **It does not know when a part will break.** For that it would need measurements from before real failures, and we have none.
   It only says that a ride shakes more than it did before.
 - **"AS USUAL" does not mean safe.** It never replaces an inspection.
-- **Never hold the camera by hand.** Tried on a real coaster, filmed by hand for half a minute (2027-01-01): it counted the train, but
-  after that the view had moved so far that the next train would have been missed. It notices this after a minute, says so and starts again.
+- **Do not hold the camera by hand.** The count follows a view that wanders slowly. When the camera jerks while something may be passing,
+  it counts nothing, says "not sure" and tells you to fix the camera. The shake needs a camera that stands still.
 - A camera sees no shake smaller than about 0.2 to 0.3 pixels. It measures the average over the shakiest second around a pass. With fewer
   than about 10 pictures a second it only counts. Many machine faults are smaller and faster than that: those need a vibration sensor bolted to the ride.
-- Tested with drawn scenes only, not yet with a real ride.
+
+## What it was tested with (2027-01-01)
+- **A real coaster, filmed by hand** (a stock clip of 32 seconds, [Pexels 3031953](https://www.pexels.com/video/3031953/)): one train, seen at four
+  places of the track. Counted once at every place, with the right length (4 to 6 seconds), and never in the empty sky.
+- **A real park filmed with a jerky hand,** 23 seconds in which nothing passes: no false count at five places. It said "not sure" instead.
+- Drawn scenes with a known truth: trains close together, clouds, people in front, a shaking camera, a parked train.
+- **Not yet:** a camera on a tripod at a real ride for hours, rain, night. That is the next thing to try.

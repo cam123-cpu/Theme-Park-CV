@@ -5,7 +5,7 @@ import { makeStore, renderApp, spyApi } from "../test/helpers";
 import { RideWatchBar } from "./RideWatchBar";
 
 const now: RideWatchNow = {
-  name: "coaster", source: "camera", running: true, updated: 1_800_000_000, passes: 30, per_hour: 24.4,
+  name: "coaster", source: "camera", running: true, updated: 1_800_000_000, passes: 30, unsure: 0, per_hour: 24.4,
   last_seconds: 1.2, shake: 0.512, word: "AS USUAL", why: null,
 };
 async function shown(w: Partial<RideWatchNow>) {
@@ -23,6 +23,12 @@ describe("RideWatchBar", () => {
     expect(t).toContain("0.51 px");
     expect(t).toContain("Not an inspection");
     expect(t.toLowerCase()).not.toContain("safe");
+  });
+  it("says how often it was not sure, and nothing when it always was", async () => {
+    expect(await shown({ unsure: 2 })).toContain("Not sure 2 more times: the camera moved");
+  });
+  it("does not mention doubt when there was none", async () => {
+    expect(await shown({})).not.toContain("Not sure");
   });
   it("warns when the ride shakes more than usual", async () => {
     await shown({ word: "MORE THAN USUAL" });
