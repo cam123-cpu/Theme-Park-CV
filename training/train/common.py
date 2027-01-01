@@ -201,13 +201,42 @@ def _checked_records(task: str, raw: bytes, lab_map: dict[str, int], skipped: di
     return recs
 
 
+#: Pictures from the internet, by the "source" of their record. They can disappear there. Everything else, also a record
+#: without a source, is treated as our own.
+PUBLIC_SOURCES = ("clip", "wikimedia_commons", "open_images")
+MANY_LEFT_OUT = 0.05  # only a louder warning: so many are not "gone from the internet" but never downloaded
+
+
+def can_do_without(r: dict) -> bool:
+    """May this record be left out when its picture is not on this disk? Only a public one, and never a val or test
+    picture whose label a person confirmed: those choose the limit and count for the safety gate."""
+    public = r.get("source") in PUBLIC_SOURCES and "own" not in str(r["path"]).casefold().split("/") and not (
+        str(r.get("license")).casefold().startswith("own footage"))
+    return public and not (r["split"] != "train" and r.get("label_source") == "human")
+
+
+def count_absent(r: dict, n: dict) -> None:
+    """Counts a picture that is not on this disk: as ``missing``, which stops, or as ``public_missing`` (the key is only
+    there when there is one), which is left out. listed = found + missing + public_missing."""
+    k = "public_missing" if can_do_without(r) else "missing"
+    n[k] = n.get(k, 0) + 1
+
+
+def said_left_out(n: dict) -> str:
+    k = n.get("public_missing", 0)
+    return "" if not k else f"; LEFT OUT: {k} public pictures that are not on this disk" + (
+        ". WARNING: that is many, were they downloaded at all (training/data/fetch_*.py)?" if k > MANY_LEFT_OUT * n["listed"] else "")
+
+
 def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = None) -> dict[str, list[Sample]]:
     """Real crops by split (which records are usable: ``_checked_records``).
 
     Only files of the requested ``splits`` are opened (the others stay empty lists); the manifest checks cover
     every usable record. Each file must match its manifest sha256. ``stats[split]`` is filled with
     {listed, found, missing}, and ``stats["manifest"]`` with the manifest's sha256, the number of records left out
-    per reason and the usable records per split. Missing files are reported, not fatal (--write-gate refuses them)."""
+    per reason and the usable records per split. Missing files are reported, not fatal (the callers and --write-gate
+    refuse them). A public picture that is not there (``can_do_without``) is counted apart, as ``public_missing``, also
+    among the records left out, so every report and gate entry names it."""
     if bad := set(splits) - set(SPLITS):
         raise ValueError(f"unknown splits: {sorted(bad)}")
     lab_map = TASKS[task].label_map
@@ -232,7 +261,7 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
         try:
             path = safe_data_path(r["path"], [DATA_TRAIN], base=REPO)
             if not path.is_file():
-                stats[split]["missing"] += 1
+                count_absent(r, stats[split])
                 continue
             read_verified(path, r["sha256"])
             real = os.path.normcase(path)
@@ -245,11 +274,14 @@ def load_real(task: str, splits: tuple[str, ...] = SPLITS, stats: dict | None = 
         out[split].append(Sample(str(path), lab_map[r["label"]], "real", r.get("label_source"), _fold(r["group_id"]), r["id"],
                                  r.get("crop_method"), r.get("sha256"),
                                  None if r.get("parent_image_id") is None else _fold(r["parent_image_id"])))
+    for s in splits:
+        if k := stats[s].get("public_missing"):
+            by_split[s]["public_missing"] = k
     print(f"{task} records left out: " + " ".join(f"{k}={v}" for k, v in skipped.items()), flush=True)
     for s in splits:
         n = stats[s]
         print(f"{task} {s}: listed={n['listed']} found={n['found']} missing={n['missing']}"
-              + ("  WARNING: files are missing" if n["missing"] else ""), flush=True)
+              + ("  WARNING: files are missing" if n["missing"] else "") + said_left_out(n), flush=True)
     return out
 
 

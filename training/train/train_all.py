@@ -10,7 +10,8 @@
 
 It runs the existing train_*.py and eval_*.py with the settings in recipe.json. Every run gets a new folder
 data/runs/t4_<time>/ with run.json (what went in, what came out), a log per step and the table. It stops, with an exit
-code other than 0, when a listed picture is missing or any step fails. It never copies a model into models/ and never
+code other than 0, when a listed picture is missing or any step fails. Only a public picture may be missing (not a val or
+test picture whose label a person confirmed): it is left out and counted. It never copies a model into models/ and never
 writes gate.json. Test pictures are not opened without --final-test; only whether the files exist is looked up.
 """
 
@@ -133,6 +134,9 @@ def check_task(C, task: str, recipe: dict, final: bool, finished_models: bool = 
     info = {"task": task, "real": real, "drawn_only": drawn_only, "missing": n["missing"], "synth": {}, "skip": None, "bad_sets": []}
     print(f"{task} real pictures: listed={n['listed']} found={n['found']} missing={n['missing']}"
           + ("" if final else f" (of these test={real['files']['test']['listed']}, not opened)"), flush=True)
+    if gone := {s: f["public_missing"] for s, f in real["files"].items() if f.get("public_missing")}:
+        print(f"{task} LEFT OUT: {sum(gone.values())} public pictures that are not on this disk ("
+              + ", ".join(f"{s} {k}" for s, k in gone.items()) + "). Nothing is trained or scored on them.", flush=True)
     if real["manifest_sha256"] is None and not drawn_only:
         info["skip"] = f"there is no training/data/{task}_manifest.jsonl"
         return info
@@ -392,6 +396,10 @@ def table(run: Run, infos: dict[str, dict], reports: dict[str, dict], split: str
         drawn = drawn_counts({"synth": d["synth"]})
         body += T.rows(t, TASKS[t], reports[t], d["classes"]["train"], drawn, None if i["drawn_only"] else i["real"]["classes"][split])
         first += T.warnings(t, reports[t]) + ([] if i["drawn_only"] else left_out(t, i, split))
+        gone = {s: d["files"][s] for s in ("train", "val")}  # when the model was made
+        if n := sum(f.get("public_missing", 0) for f in gone.values()):
+            first.append(f"{t}: this model was made without {n} of the {sum(f['listed'] for f in gone.values())} listed train and val pictures, "
+                         f"public ones that were not on this disk{D.many_left_out(gone, run.C.MANY_LEFT_OUT)}.")
     if smoke:  # the word "real" must not stand beside a drawn picture
         body = [tuple(c.replace(" real (", " stand-in (") for c in r) for r in body]
     if split == "val":
@@ -481,12 +489,18 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
     if lost := {t: i["missing"] for t, i in infos.items() if i["missing"]}:
         raise SystemExit("\nSTOPPED, nothing was trained: pictures are listed but not on this disk ("
                          + ", ".join(f"{t}: {n} missing" for t, n in lost.items())
-                         + "). Get them (Ryan's zip, unpacked in the project folder) and run this again.")
+                         + "). Our own are in Ryan's zip (unpack it in the project folder); a public val or test picture that a person "
+                         "confirmed has to be downloaded again. Then run this again.")
     for t, i in infos.items():
         if i["skip"]:
             print(f"\nSKIPPING {t}: {i['skip']}", flush=True)
     todo = {t: i for t, i in infos.items() if not i["skip"]}
     if a.check_only:
+        for t, i in todo.items():
+            if n := sum(f.get("public_missing", 0) for f in i["real"]["files"].values()):
+                of = sum(f["listed"] for f in i["real"]["files"].values())
+                print(f"\n{t}: {n} of {of} listed pictures are LEFT OUT, public ones that are not on this disk"
+                      + D.many_left_out(i["real"]["files"], C.MANY_LEFT_OUT), flush=True)
         print(f"\ncheck passed: 0 missing. Ready to train: {', '.join(todo) or 'nothing'}", flush=True)
         return
     if not todo:
@@ -506,6 +520,8 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
             print(f"note: {notes[0]}", flush=True)
     else:
         require_same(run.state["inputs"], inp)
+        for t, i in infos.items():
+            D.require_same_pictures(t, i["real"], run.state["seen"][t])
     print(f"\nrun folder: data/runs/{run.dir.name}", flush=True)
     if not old_models:
         for i in todo.values():
