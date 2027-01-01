@@ -22,7 +22,7 @@ lifted only if the committed gate file (``training/eval/gate.json``) has an entr
 file (sha256, pinned in ``model_table.LOCAL_MODELS``), with the hash of the list of pictures it was trained
 on (``seen_sha256``), measured on >= 200 HUMAN-labelled real test
 wrist crops with phone precision >= ``GATE_MIN_PRECISION`` at the entry's threshold (re-computed here
-from the raw counts). Even gated, the classifier only ever ADDS evidence.
+from the raw counts), and exactly that entry is pinned beside the model (``gate_entry_sha256`` in the table). Even gated, the classifier only ever ADDS evidence.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .model_table import LOCAL_BY_FILENAME, sha256_of
+from .model_table import LOCAL_BY_FILENAME, gate_entry_problem, sha256_of
 from .onnx_guard import check_classifier_ops, class_order, load_checked_onnx
 from .paths import models_dir
 from .restraint import (
@@ -75,8 +75,9 @@ class PhoneGate:
     reason: str
 
 
-def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str | None = None) -> PhoneGate:
-    """Re-check the committed gate evidence for ``model_path`` (module docstring, "Confidence")."""
+def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str | None = None, *, as_if_pinned: bool = False) -> PhoneGate:
+    """Re-check the committed gate evidence for ``model_path`` (module docstring, "Confidence"). ``as_if_pinned`` is only for
+    eval_phone.py, which reports the limit that a new entry will give once it is reviewed and pinned."""
     model_path = Path(model_path)
     spec = LOCAL_BY_FILENAME.get(model_path.name)
     try:
@@ -104,6 +105,8 @@ def phone_gate(model_path: Path, gate_path: Path | None = None, file_sha256: str
     prec = tp / (tp + fp) if tp + fp else 0.0
     if prec < GATE_MIN_PRECISION:
         return PhoneGate(False, threshold, f"phone precision {prec:.1%} < {GATE_MIN_PRECISION:.0%} on human test crops")
+    if not as_if_pinned and (problem := gate_entry_problem(spec, entry)):
+        return PhoneGate(False, threshold, problem)
     return PhoneGate(True, float(thr), f"gated: precision {prec:.1%} on {n_test} human test crops at {thr:.2f}")
 
 

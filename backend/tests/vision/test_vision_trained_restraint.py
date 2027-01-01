@@ -13,12 +13,14 @@ import hashlib
 import json
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from app.domain.models import RestraintState as RS
+from app.vision import model_table
 from app.vision import restraint as R
 from app.vision.model_table import LOCAL_MODELS, MODELS, ModelSpec
 from app.vision.paths import REPO_ROOT, models_dir
@@ -137,7 +139,15 @@ def _pin(monkeypatch, path: Path) -> str:
     return sha
 
 
+def _pin_entry(mod, name: str, entry: dict) -> None:
+    """Pin the entry beside the model that the test pinned, so that the counts alone decide."""
+    assert mod.LOCAL_BY_FILENAME is not model_table.LOCAL_BY_FILENAME
+    if name in mod.LOCAL_BY_FILENAME:
+        mod.LOCAL_BY_FILENAME[name] = replace(mod.LOCAL_BY_FILENAME[name], gate_entry_sha256=model_table.gate_entry_hash(entry) or "")
+
+
 def _gate(tmp_path: Path, **entry) -> Path:
+    _pin_entry(R, R.RESTRAINT_MODEL_FILE, entry)
     g = tmp_path / "gate.json"
     g.write_text(json.dumps({"schema": 1, "models": {R.RESTRAINT_MODEL_FILE: entry}}), encoding="utf-8")
     return g
@@ -160,7 +170,8 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
         dict(GOOD, n_human_unsafe=700),  # more unsafe than test crops: inconsistent
     ]
     for e in bad:
-        assert not R.restraint_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e)).passed, e
+        d = R.restraint_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e))
+        assert not d.passed and "is not pinned" not in d.reason, e
 
 
 def test_gate_bound_to_exact_pinned_file(tmp_path, monkeypatch):
@@ -233,7 +244,9 @@ def test_entry_without_the_list_of_trained_pictures_never_passes(tmp_path, monke
     g = tmp_path / "gate.json"
 
     def ask(**more):
-        g.write_text(json.dumps({"models": {name: {"passed": True, "model_sha256": sha, **good, **more}}}), encoding="utf-8")
+        entry = {"passed": True, "model_sha256": sha, **good, **more}
+        _pin_entry(mod, name, entry)
+        g.write_text(json.dumps({"models": {name: entry}}), encoding="utf-8")
         return gate(m, g)
 
     assert ask(seen_sha256="0123456789abcdef" * 4).passed
@@ -255,6 +268,7 @@ def test_committed_entries_do_not_gate_even_with_enough_human_pictures(tmp_path,
             continue  # written since, by code that checks the list
         g = tmp_path / "gate.json"
         better = {**e, **{k: v for k, v in good.items() if k != "seen_sha256"}}
+        _pin_entry(mod, name, better)
         g.write_text(json.dumps({"models": {name: better}}), encoding="utf-8")
         d = gate(Path(name), g, file_sha256=sha)
         assert not d.passed and "seen_sha256" in d.reason

@@ -9,6 +9,7 @@ and the vision package uses it to verify weights before trusting them. The model
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,9 @@ class ModelSpec:
     default: bool
     name: str  # reported model name
     version: str  # reported model version (release tag / versioned URL path)
+    #: LOCAL_MODELS only: ``gate_entry_hash`` of the reviewed entry in training/eval/gate.json. Empty = never gated.
+    #: ``eval_*.py --write-gate`` prints this line after a passed gate; it goes in with the review of that entry.
+    gate_entry_sha256: str = ""
 
 
 MODELS: tuple[ModelSpec, ...] = (
@@ -98,6 +102,26 @@ LOCAL_BY_FILENAME: dict[str, ModelSpec] = {m.filename: m for m in LOCAL_MODELS}
 #: Set to "1" to let the app use model files whose size/SHA-256 do not match the table
 #: (e.g. a locally re-exported detector). They are then reported with version "unverified".
 ALLOW_UNVERIFIED_ENV = "CTD_ALLOW_UNVERIFIED_MODELS"
+
+
+def gate_entry_hash(entry: dict) -> str | None:
+    """SHA-256 of one gate entry in one canonical form: the order of the keys, the line endings of the file and the entries
+    of other models do not matter, everything else does. None when it has no such form (NaN, nested without end)."""
+    try:
+        text = json.dumps(entry, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def gate_entry_problem(spec: ModelSpec, entry: dict) -> str | None:
+    """None if ``entry`` is exactly the one pinned beside this model, else why it gates nothing. This stops a changed, stray or
+    left-over gate.json. It does not stop somebody who can change this file too: only code review does."""
+    if not spec.gate_entry_sha256:
+        return "the gate entry is not pinned (gate_entry_sha256 in model_table.LOCAL_MODELS)"
+    if gate_entry_hash(entry) != spec.gate_entry_sha256:
+        return "the gate entry is not the pinned one: a field was changed, added or removed (model_table.LOCAL_MODELS)"
+    return None
 
 
 def allow_unverified() -> bool:

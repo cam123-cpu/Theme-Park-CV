@@ -102,7 +102,8 @@ Merged with pull request 44:
 5. Fixed (44): the mistakes tool could start a program called `git` that lies in the current folder.
 6. Fixed (44): the bad-picture script could count drawn pictures as new although an earlier version of the
    model had learned them.
-7. `gate.json` is not signed. Only careful review protects it.
+7. `gate.json` is not signed. Since task 16 the app accepts only the exact entry that is pinned in `model_table.py`. Somebody who can
+   change both files is still stopped only by careful review.
 8. **The lap-bar gate has two blind spots.** It passes a model that was never tested on a halfway bar, and one that calls a covered bar
    closed. The belt gate already looks at covered belts. See "Three new tasks" below.
 9. **Some licence answers may be too generous.** A check on 2026-12-24 found that 33 of the 118 "Public domain" crops come from

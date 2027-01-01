@@ -16,7 +16,8 @@ The gate entry also gets no threshold when real val has no UNBUCKLED crop at all
 BUCKLED, or when too many UNBUCKLED crops with labels no person checked are (``refusals``).
 
 --write-gate (only with --split test) records the HUMAN-label counts for this exact file (sha256) in
-training/eval/gate.json; the app re-checks the criteria from those counts (backend/app/vision/belt.py). The last line
+training/eval/gate.json; the app re-checks the criteria from those counts (backend/app/vision/belt.py), and accepts the
+entry only when the line this prints after a passed gate is pinned in backend/app/vision/model_table.py. The last line
 printed is PASSED or NOT PASSED, after a warning when the test pictures come from fewer than 2 filming days.
 """
 

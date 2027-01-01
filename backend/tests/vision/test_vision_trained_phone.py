@@ -14,7 +14,7 @@ from app.loose_articles.taxonomy import map_detector_label
 from app.vision import phone_classifier as P
 from app.vision.augment import PHONE_CLASSIFIER_LABEL, detect_articles_in_crops
 from app.vision.detectors import Detection
-from app.vision.model_table import ModelSpec
+from app.vision.model_table import ModelSpec, gate_entry_hash
 from app.vision.paths import models_dir
 
 
@@ -112,9 +112,10 @@ def test_wrong_output_size_refused(tmp_path, monkeypatch, k):
 def _pin_and_gate(tmp_path, monkeypatch, **entry):
     m = _model(tmp_path)
     sha = hashlib.sha256(m.read_bytes()).hexdigest()
-    monkeypatch.setattr(P, "LOCAL_BY_FILENAME", {m.name: ModelSpec(m.name, "", m.stat().st_size, sha, "t", False, "t", "l")})
+    entry = {"model_sha256": sha, **entry}
+    monkeypatch.setattr(P, "LOCAL_BY_FILENAME", {m.name: ModelSpec(m.name, "", m.stat().st_size, sha, "t", False, "t", "l", gate_entry_hash(entry))})
     g = tmp_path / "gate.json"
-    g.write_text(json.dumps({"models": {P.PHONE_MODEL_FILE: {"model_sha256": sha, **entry}}}), encoding="utf-8")
+    g.write_text(json.dumps({"models": {P.PHONE_MODEL_FILE: entry}}), encoding="utf-8")
     return m, g
 
 
@@ -129,7 +130,8 @@ def test_gate_lifts_cap_only_with_human_evidence(tmp_path, monkeypatch):
     for bad in (dict(GOOD, n_human_test=150), dict(GOOD, n_human_positive=10), dict(GOOD, fp_human=20),
                 dict(GOOD, threshold=0.2), dict(GOOD, tp_human="100")):
         m, g = _pin_and_gate(tmp_path, monkeypatch, passed=True, **bad)
-        assert not P.phone_gate(m, g).passed, bad
+        d = P.phone_gate(m, g)
+        assert not d.passed and "is not pinned" not in d.reason, bad
 
 
 REAL = models_dir() / P.PHONE_MODEL_FILE

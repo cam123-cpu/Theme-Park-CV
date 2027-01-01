@@ -22,6 +22,20 @@ The app verifies size + SHA-256 against the pinned table in `backend/app/vision/
 using a people detector or pose file; an unverified one is treated as missing (the next verified model is tried).
 A lap-bar, belt or phone model that is not in that table is still used, but it can only make a seat stricter: it can raise an open
 bar, an open belt or a phone, and never says closed or buckled.
+
+**Who pins what, and when.** The app lets a lap-bar, belt or phone model say more than that only with two hashes in
+`model_table.py`, both in that model's entry of `LOCAL_MODELS`:
+
+| Hash | What it is | When |
+|---|---|---|
+| `sha256` (with `size`) | exactly this model file | after the final test, when the model does not change any more |
+| `gate_entry_sha256` | exactly its entry in `training/eval/gate.json` | after `eval_*.py --split test --write-gate` ended with PASSED. That run prints the line |
+
+Cam runs the gate and puts both in one pull request, together with the new `gate.json`, only after Joseph said yes in writing. Joseph
+reviews and merges it. The pictures and `seen.json` for a repeat are on the private drive. A repeated run has another time in its
+entry, and so another hash: compare the hashes that the model card names, not this one. A new gate run needs a new pin. Today no entry is pinned, so no model is gated.
+These hashes notice a file that was changed or mixed up. They do not protect against somebody who can change both files: the code review does.
+
 Our trainers write the names of the scores, in order, into such a model file. The app does not load a file that gives another order, and
 reports "class order not confirmed" in the seat's details for one without names (every model made before 2026-12-29). That one is used as before.
 `CTD_ALLOW_UNVERIFIED_MODELS=1` also allows an unverified people detector or pose file, and the model is then reported with version `unverified`.

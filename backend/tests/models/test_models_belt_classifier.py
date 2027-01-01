@@ -20,6 +20,7 @@ import struct
 import sys
 import time
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -29,7 +30,7 @@ import pytest
 from app.domain.models import BeltState as BS
 from app.domain.policies import seat_value_observed
 from app.vision import belt as B
-from app.vision.model_table import LOCAL_BY_FILENAME, ModelSpec
+from app.vision.model_table import LOCAL_BY_FILENAME, ModelSpec, gate_entry_hash
 from app.vision.overlay import seat_readings
 
 UNGATED = B.GateDecision(False, None, "test: ungated")
@@ -92,6 +93,10 @@ def _pin(monkeypatch, path: Path) -> str:
 
 
 def _gate(d: Path, **entry) -> Path:
+    """A gate file whose entry is also pinned (when the test pinned a model): the counts alone decide."""
+    if B.LOCAL_BY_FILENAME is not LOCAL_BY_FILENAME and B.BELT_MODEL_FILE in B.LOCAL_BY_FILENAME:
+        spec = B.LOCAL_BY_FILENAME[B.BELT_MODEL_FILE]
+        B.LOCAL_BY_FILENAME[B.BELT_MODEL_FILE] = replace(spec, gate_entry_sha256=gate_entry_hash(entry) or "")
     g = d / "gate.json"
     g.write_text(json.dumps({"schema": 1, "models": {B.BELT_MODEL_FILE: entry}}), encoding="utf-8")
     return g
@@ -342,7 +347,8 @@ def test_gate_passes_only_with_enough_human_evidence(tmp_path, monkeypatch):
         dict(seen_sha256="5" * 64, threshold=0.95, n_human_test=0, n_human_unbuckled=0, false_buckled_human=0, n_ai_assisted_test=5000),
     ]
     for e in bad:
-        assert not B.belt_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e)).passed, e
+        d = B.belt_gate(m, _gate(tmp_path, model_sha256=sha, passed=True, **e))
+        assert not d.passed and "is not pinned" not in d.reason, e
 
 
 def test_gate_passed_flag_in_file_is_not_trusted(tmp_path, monkeypatch):
@@ -499,6 +505,7 @@ def test_gate_file_with_non_dict_models_is_not_passed_and_keeps_the_hazard_model
     d = B.belt_gate(m, g)
     assert not d.passed and d.threshold is None
     monkeypatch.setenv("CTD_MODEL_GATE_FILE", str(g))
+    monkeypatch.setenv("CTD_MODEL_GATE_REVIEW", "1")
     clf = B.create_belt_classifier(tmp_path)
     assert isinstance(clf, B.OnnxBeltClassifier) and clf.gate.passed is False
     assert clf.classify(CROP) == (BS.UNBUCKLED, pytest.approx(0.6))
