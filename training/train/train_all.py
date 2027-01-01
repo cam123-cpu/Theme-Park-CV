@@ -560,6 +560,22 @@ def run_all(C, a: argparse.Namespace, held: contextlib.ExitStack) -> None:
     publish(run, "val", table(run, infos, val, "val", smoke, notes))
     if a.final_test:
         final_test(run, infos, todo, recipe, smoke, notes)
+    print(files_to_send(run, infos, todo, recipe, smoke), flush=True)
+
+
+def files_to_send(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool) -> str:
+    """The last lines of a run: the model file of each task, still exactly the file that was scored."""
+    lines = ["MODEL FILES OF THE SMOKE RUN (do not send them, they learned nothing real):" if smoke else
+             "FILES FOR JOSEPH (put them on the private drive, never on GitHub):"]
+    for t in TASKS:
+        if t not in todo:
+            lines.append(f"  {t}: no file, the table says why")
+            continue
+        last = train_steps(recipe, t, infos[t]["drawn_only"])[-1]["key"]
+        path, sha = run.model(t, last), run.state["steps"][last]["onnx_sha256"]
+        lines.append(f"  {t}: {run.C.public_path(path, run.C.REPO)} (sha256 {sha[:16]}"
+                     + (", trained on DRAWN belts only)" if infos[t]["drawn_only"] else ")"))
+    return "\n".join(lines)
 
 
 def final_test(run: Run, infos: dict, todo: dict, recipe: dict, smoke: bool, notes: list[str]) -> None:
