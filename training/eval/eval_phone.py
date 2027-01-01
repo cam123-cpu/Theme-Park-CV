@@ -5,7 +5,8 @@
 
 Overall and per label_source: precision / recall / confusion at the operating threshold, ECE +
 reliability. The threshold is chosen on REAL VAL (smallest t >= 0.5 with phone precision >= 0.95,
-else 0.9). --write-gate records the HUMAN-label counts for this exact file in training/eval/gate.json.
+else 0.9). --write-gate records the HUMAN-label counts for this exact file in training/eval/gate.json. The entry gets no
+threshold, which the app reads as not passed, when none worked on val. The last line printed is PASSED or NOT PASSED.
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ from eval_restraint import (  # noqa: E402
     absent,
     evidence,
     keep_earlier_report,
+    read_gate,
     report_run_name,
     require_gate_data,
+    say_verdict,
     write_gate,
 )
 
@@ -66,6 +69,8 @@ def main() -> None:
     a = ap.parse_args()
     if a.write_gate and a.split != "test":
         raise SystemExit("--write-gate needs --split test: val chose the threshold")
+    if a.write_gate:
+        read_gate()
     model = a.model if a.model.is_absolute() else C.REPO / a.model
     stats: dict = {}
     real = C.load_real("phone", splits=C.SPLITS if a.write_gate else ("val", "test") if a.split == "test" else ("val",),
@@ -116,22 +121,27 @@ def main() -> None:
                       "model_sha256": report["model_sha256"], "threshold": thr,
                       "real_val_n": int(len(yv)), "real_val_precision": report["real_val"].get("precision"),
                       "real_val_recall": report["real_val"].get("recall")} | (tested if a.split == "test" else {}))
-    if a.write_gate:
-        h = srcs == "human"
-        bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}
-        write_gate("phone_classifier.onnx", {
-            "model_sha256": report["model_sha256"], "threshold": thr, "threshold_rule": why,
-            "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
-            "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
-            "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
-            "passed": bool(bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
-            "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
-            "evaluated": report["time"],
-        } | evidence(stats, test, p1, C.P_CLASSES))
     print(json.dumps({k: report[k] for k in ("name", "threshold", "threshold_rule", "label_warning")}, indent=1))
     print(json.dumps({k: ov.get(k) for k in ("n", "n_positive", "precision", "recall", "ece")}, indent=1))
     for s, b in report["by_label_source"].items():
         print(s, json.dumps({k: b.get(k) for k in ("n", "n_positive", "precision", "recall")}))
+    if a.write_gate:
+        h = srcs == "human"
+        bh = block(y[h], p1[h], thr) if h.any() else {"n": 0, "n_positive": 0, "tp": 0, "fp": 0}
+        refused = [] if works else [why]  # leaves the threshold empty, so the app cannot pass the entry either
+        entry = {
+            "model_sha256": report["model_sha256"], "threshold": None if refused else thr, "threshold_rule": why,
+            "refused_because": refused,
+            "n_human_test": int(bh["n"]), "n_human_positive": int(bh["n_positive"]), "tp_human": int(bh["tp"]),
+            "fp_human": int(bh["fp"]), "n_non_human_test": int((~h).sum()),
+            "criteria": ">= 200 human test crops, >= 50 human positives, phone precision >= 95 %",
+            "passed": bool(not refused and bh["n"] >= 200 and bh["n_positive"] >= 50 and bh["tp"] / max(bh["tp"] + bh["fp"], 1) >= 0.95),
+            "note": "The backend re-computes 'passed' from the counts; this flag is informational.",
+            "evaluated": report["time"],
+        } | evidence(stats, test, p1, C.P_CLASSES)
+        write_gate("phone_classifier.onnx", entry)
+        say_verdict(entry, f"{bh['tp']} of {bh['n_positive']} human phones found, {bh['fp']} false alarms, "
+                           f"{bh['n']} human test crops")
 
 
 if __name__ == "__main__":
