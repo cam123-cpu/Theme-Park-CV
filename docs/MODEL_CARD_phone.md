@@ -33,7 +33,7 @@ lifted. Even gated, the classifier only ever adds evidence. A gate entry that ha
 **What the gate does not protect against.** `gate.json` is trusted input: nothing signs it, so only code review protects
 it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256`,
 `seen_sha256` and `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
-pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub.
+pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub. The app also refuses an entry without `seen_sha256`.
 
 **`--write-gate` stops without an entry when**
 * no `seen.json` belongs to exactly this model file, or it does not say everything the model has seen: made by older code, no list of the
@@ -42,7 +42,9 @@ pictures the model has seen) must also lie in `data/runs`. Get it from the team'
 * the val pictures or their labels are not the ones the model was made with, or it was trained on one of them;
 * a val or test picture is a copy of another one, also when it was saved again (the decoded pictures are compared);
 * one of our own listed pictures is missing (also a train picture), or a public val or test picture that a person confirmed;
-* `gate.json` is damaged.
+* `gate.json` is damaged;
+* a val or test crop is so small that the app would not even look at it;
+* the model file names its classes in another order than the app, or its list of names is damaged.
 
 The last line it prints is PASSED or NOT PASSED. When no threshold worked on val it is NOT PASSED, and the entry gets no
 threshold, which the app also refuses.

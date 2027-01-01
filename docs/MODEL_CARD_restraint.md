@@ -32,7 +32,7 @@ hazard = p(OPEN) + p(PARTIAL), secure = p(CLOSED) + p(LOCKED).
 it. Anyone who can edit it, or set `CTD_MODEL_GATE_FILE` for the app, can claim counts that were never measured. The
 reading's detail shows `restraint_gate_file_override` when that variable is in use. To check an entry, run the eval script again with `--split test --write-gate` and compare `manifest_sha256`, `model_sha256`,
 `seen_sha256` and `per_crop_results_sha256`. That alone is not enough: the run folder of the model with its `seen.json` (which real
-pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub.
+pictures the model has seen) must also lie in `data/runs`. Get it from the team's private drive; it is never on GitHub. The app also refuses an entry without `seen_sha256`.
 
 **`--write-gate` stops without an entry when**
 * no `seen.json` belongs to exactly this model file, or it does not say everything the model has seen: made by older code, no list of the
@@ -41,7 +41,9 @@ pictures the model has seen) must also lie in `data/runs`. Get it from the team'
 * the val pictures or their labels are not the ones the model was made with, or it was trained on one of them;
 * a val or test picture is a copy of another one, also when it was saved again (the decoded pictures are compared);
 * one of our own listed pictures is missing (also a train picture), or a public val or test picture that a person confirmed;
-* `gate.json` is damaged.
+* `gate.json` is damaged;
+* a val or test crop is so small that the app would not even look at it;
+* the model file names its classes in another order than the app, or its list of names is damaged.
 
 `train_all.py --final-test` refuses a model of which nobody can tell what it has seen too, before the test is used up. That is so for every model made from the drawn sets r1 to r4, or with `--init` from r1_synth, r2_mixed or
 r3_hardneg: those sets do not say which photos are inside them, and those runs have no `seen.json`.
