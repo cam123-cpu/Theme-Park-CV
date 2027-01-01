@@ -654,6 +654,45 @@ def test_the_hand_finder_is_closed_once_at_the_very_end(day, monkeypatch):
     assert open_before == [0, 0] and pose.closed == 1
 
 
+@pytest.mark.parametrize("error", [OSError("the drive is gone"), RuntimeError("the model gave up"), MemoryError()])
+@pytest.mark.parametrize("day_number", [2, 3])
+def test_an_unexpected_error_in_one_clip_does_not_lose_the_others(day, monkeypatch, capsys, error, day_number):
+    """A whole filming day takes long. One bad clip near the end must not throw the rest away, and is named as missing."""
+    for shot in ("bar-down_belt-off", "bar-up_belt-off", "no-phone"):
+        film(f"day{day_number}_setup01_{shot}", ("down", "off", False), ("down", "off", False), seconds=2)
+    real = C.check_clip
+
+    def one_breaks(path, *args):
+        if path.stem.endswith("bar-up_belt-off"):
+            raise error
+        return real(path, *args)
+
+    monkeypatch.setattr(C, "check_clip", one_breaks)
+    assert C.main(["--day", str(day_number)]) == 0
+    printed = capsys.readouterr()
+    assert f"  Skipped: something went wrong ({type(error).__name__}: {error})." in printed.out
+    assert f"1 of 3 clips broke off with an error, the first one day{day_number}_setup01_bar-up_belt-off." in printed.out
+    assert printed.err.count("Traceback") == 1
+    result = saved(day)[0]
+    assert (result["clips_checked"], result["clips_found"]) == (2, 3)
+    assert {c["clip"].split("_", 2)[2] for c in result["checks"]} == {"bar-down_belt-off", "no-phone"}
+    assert any(gap.startswith("setup 1: 9 of 11 clips") for gap in result["not_checked"])  # the broken clip is one of them
+
+
+def test_when_every_clip_breaks_it_says_so_and_saves_nothing(day, monkeypatch, capsys):
+    for shot in ("bar-up_belt-off", "no-phone"):
+        film(f"day2_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=0.5)
+
+    def breaks(*args):
+        raise RuntimeError("the model gave up")
+
+    monkeypatch.setattr(C, "check_clip", breaks)
+    assert C.main(["--day", "2"]) == 1
+    printed = capsys.readouterr()
+    assert "2 of 2 clips broke off" in printed.out and "Nothing was checked." in printed.err
+    assert printed.err.count("Traceback") == 1 and saved(day) == []
+
+
 def test_ctrl_c_still_gives_the_result_so_far(day, monkeypatch, capsys):
     for shot in ("bar-down_belt-off", "bar-up_belt-off"):
         film(f"day2_setup01_{shot}", ("up", "off", False), ("up", "off", False), seconds=2)

@@ -19,6 +19,7 @@ import re
 import sys
 import tempfile
 import time
+import traceback
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -597,6 +598,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rows: list[dict] = []
     swapped: list[str] = []
+    broke: list[str] = []
     done = 0
     began = time.monotonic()
     try:
@@ -611,6 +613,12 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as e:
                 print(f"  Skipped: {e}.", flush=True)
                 continue
+            except Exception as e:  # anything else must not cost the results of the clips before it: that can be an hour of work
+                print(f"  Skipped: something went wrong ({type(e).__name__}: {e}).", flush=True)
+                if not broke:
+                    traceback.print_exc()  # once, so that somebody can find the cause
+                broke.append(path.stem)
+                continue
             done += 1
             rows += mine
             if memory:
@@ -621,6 +629,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nStopped after {done} of {len(clips)} clips.")
     finally:
         getattr(loaded["pose"], "close", lambda: None)()  # else Python prints a long error when it ends
+    if broke:
+        print(f"\n{len(broke)} of {len(clips)} clips broke off with an error, the first one {broke[0]}. Run this again. If it happens "
+              "again, give the error above to your AI agent.")  # fmt: skip
     if not rows:
         print("Nothing was checked.", file=sys.stderr)
         return 1
