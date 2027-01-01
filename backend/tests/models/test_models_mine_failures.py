@@ -175,17 +175,22 @@ def _runs_leads_to_another_repo(d):
     _link_dir(d / "data" / "runs", other)
 
 
+def _where_a_sheet_could_land(d):
+    """Every file of this test: its own folder and the second repo beside it. Not the rest of pytest's shared temp folder: another
+    test can write a file there late."""
+    return {f: f.read_bytes() for top in (d, d.parent / (d.name + "_other")) for f in top.rglob("*") if f.is_file() and ".git" not in f.parts}
+
+
 @pytest.mark.parametrize("trap", [_no_ignore, _ignore_taken_back, _tracked_by_force, _folder_leads_to_reports,
                                   _runs_leads_to_another_repo])
 def test_a_sheet_never_lands_where_git_would_pick_it_up(mine, monkeypatch, trap):
     _crops(mine, "restraint", (1, BRIGHT, "OPEN", "train"))
     trap(mine.dir)
     monkeypatch.setenv("GIT_DIR", str(mine.dir / "nowhere"))  # as inside a git hook: must not blind the check
-    before = {f: f.read_bytes() for d in (mine.dir, mine.dir.parent) for f in d.rglob("*") if f.is_file() and ".git" not in f.parts}
+    before = _where_a_sheet_could_land(mine.dir)
     with pytest.raises(SystemExit, match="REFUSED"):
         mine.run("restraint")
-    after = {f: f.read_bytes() for d in (mine.dir, mine.dir.parent) for f in d.rglob("*") if f.is_file() and ".git" not in f.parts}
-    assert after == before
+    assert _where_a_sheet_could_land(mine.dir) == before
 
 
 def test_the_writer_itself_refuses_a_public_place(mine, monkeypatch):

@@ -49,12 +49,15 @@ def _synth(ev, name, n, cls=0, root=None):  # noqa: F811
 
 
 @pytest.mark.parametrize("name", ["../../models", "x/../../gate", "a:b", "C:/x", "NUL"])
-def test_val_scripts_refuse_a_name_that_is_a_path(ev, name):  # noqa: F811
-    with pytest.raises(SystemExit):
-        _compare(ev, "m.onnx", name=name)
-    for args in (["--base", name, "--runs", "a"], ["--base", "a", "--runs", "b", name]):
-        with pytest.raises(SystemExit):
-            N.main(args)
+def test_val_scripts_refuse_a_name_that_is_a_path(ev, name, capsys):  # noqa: F811
+    def refused(option, script, *args):  # 2 and this message: refused for its name, not because there are no val pictures here
+        with pytest.raises(SystemExit) as e:
+            script(*args)
+        assert e.value.code == 2 and f"argument {option}: invalid" in capsys.readouterr().err
+
+    refused("--name", lambda: _compare(ev, "m.onnx", name=name))
+    refused("--base", N.main, ["--base", name, "--runs", "a"])
+    refused("--runs", N.main, ["--base", "a", "--runs", "b", name])
 
 
 def test_training_never_reuses_a_run_folder(common, tmp_path):  # noqa: F811
