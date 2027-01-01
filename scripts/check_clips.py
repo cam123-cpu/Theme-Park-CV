@@ -151,8 +151,13 @@ def in_the_lists(clips: list[Path]) -> dict[str, set[str]]:
                     splits.setdefault(picture["clip_id"], set()).add(picture["split"])
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue  # a public picture has no clip
-    # import_footage.py names a clip by the start of its fingerprint
-    return {path.stem: splits.get(hashlib.sha256(path.read_bytes()).hexdigest()[:10], set()) for path in clips}
+    out = {}
+    for path in clips:
+        try:  # import_footage.py names a clip by the start of its fingerprint
+            out[path.stem] = splits.get(hashlib.sha256(path.read_bytes()).hexdigest()[:10], set())
+        except OSError:  # one clip that cannot be read must not stop the final test: nobody knows its split
+            out[path.stem] = set()
+    return out
 
 
 def about_day_3(checked: list[str], lists: dict[str, set[str]], gaps: list[str]) -> str:
@@ -557,6 +562,15 @@ def against_goals(rows: list[dict], table: list[dict], goals: dict, setups: int,
     return "\n".join(out)
 
 
+def quiet_when_closed() -> None:
+    """When the Terminal window is gone, every print fails. Then print into nothing, so that the results are still saved."""
+    if bench.closed.is_set():
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for stream in (1, 2):
+            os.dup2(nowhere, stream)
+        os.close(nowhere)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check on filmed clips whether the demo's screen says what is true.")
     ap.add_argument("--day", type=int, required=True, choices=sorted(film_day.SPLIT))
@@ -626,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
             if clip.string.endswith("_mixed") and looks_swapped(mine):
                 swapped.append(path.stem)
     except KeyboardInterrupt:
+        quiet_when_closed()
         print(f"\nStopped after {done} of {len(clips)} clips.")
     finally:
         getattr(loaded["pose"], "close", lambda: None)()  # else Python prints a long error when it ends
@@ -659,10 +674,16 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+def start() -> int:
+    bench.closing_is_ctrl_c()  # closing the window keeps the results too: a check can take an hour
     try:
         with bench.without_chatter():
-            raise SystemExit(main())
+            return main()
     except KeyboardInterrupt:  # Ctrl+C before the first clip
+        quiet_when_closed()
         print("\nStopped.", file=sys.stderr)
-        raise SystemExit(130) from None
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(start())
