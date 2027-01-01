@@ -760,6 +760,14 @@ def test_the_wrong_python_is_explained_in_one_line(module, option):
     assert "Traceback" not in r.stderr and len(r.stderr.strip().splitlines()) == 1
 
 
+@pytest.mark.parametrize("name", ["t3_b1", "t3_b2"])
+def test_the_kept_belt_reports_fit_the_results_table(ta, name):
+    report = json.loads((TRAINING / "eval" / "reports" / f"belt_{name}_synth.json").read_text(encoding="utf-8"))
+    spec = ta.TASKS["belt"]
+    rows = ta.T.rows("belt", spec, report, {c: {"n": 0, "human": 0} for c in spec.classes}, {}, None)
+    assert [r[1] for r in rows] == [*spec.classes, "all"] and rows[0][3] == "30 DRAWN" and "accepts NOTHING" in ta.T.warnings("belt", report)[0]
+
+
 # ------------------------------------------------------------------ the learning curve
 
 
