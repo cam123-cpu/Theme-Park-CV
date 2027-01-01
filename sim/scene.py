@@ -196,7 +196,8 @@ class Rig:
     def _belt(self, cx: float, st: State, wide: float) -> list:
         out, seg = [], lambda p, q, look, name: box((p + q) / 2, v(np.linalg.norm(q - p) / 2 + 0.006, 0.023, 0.004), look, name, axes(q - p))
         if st.belt in ("on", "covered"):
-            a = np.linspace(np.radians(-8), np.radians(188), 15)
+            # Under a hoodie or jacket the strap at the hips is under it too: not a bit of it may show (docs/DATA_LABELING_GUIDE.md).
+            a = np.linspace(np.radians(50), np.radians(130), 15) if st.belt == "covered" else np.linspace(np.radians(-8), np.radians(188), 15)
             r = 0.19 * wide if st.rider else 0.17
             pts = [v(cx + r * np.cos(k), 0.675 if st.rider else 0.52, -0.03 + (0.155 * wide if st.rider else 0.24) * np.sin(k)) for k in a]
             out += [seg(p, q, self.strap, "belt") for p, q in zip(pts, pts[1:], strict=False)]
