@@ -499,6 +499,15 @@ def closing_is_ctrl_c() -> None:
         signal.signal(name, close)
 
 
+def quiet_when_closed() -> None:
+    """When the Terminal window is gone, every print fails. Then print into nothing, so that the results are still saved."""
+    if closed.is_set():
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for stream in (1, 2):
+            os.dup2(nowhere, stream)
+        os.close(nowhere)
+
+
 def note_start(port: int, token: str, setup: dict) -> None:
     try:
         (BENCH_DIR / f"running_{port}.json").write_text(json.dumps({"token": token, "setup": setup}), encoding="utf-8")
