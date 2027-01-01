@@ -457,6 +457,21 @@ export interface AvailableActions {
   dispatch_disabled_reason: string | null;
 }
 
+/** Counts for the screen. Totals are of this run. Nothing here is about one person, and no check reads it. */
+export interface RideData {
+  source: string;
+  /** null without a good picture. */
+  people_now: number | null;
+  seats_unsure: number;
+  seats: number;
+  rides: number;
+  people_total: number;
+  unsure_total: number;
+  last_people: number | null;
+  last_seconds: number | null;
+  not_saved: number;
+}
+
 export interface StationSnapshot {
   schema_version: string;
   run_id: string;
@@ -487,6 +502,7 @@ export interface StationSnapshot {
   last_event_seq: number;
   /** Multi-camera (optional; absent from older backends). */
   camera_ids?: string[];
+  ride_data?: RideData | null;
 }
 
 // ---------------------------------------------------------------- scenarios
