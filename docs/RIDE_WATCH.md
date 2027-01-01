@@ -1,0 +1,45 @@
+# Count the rides, and check how much they shake
+
+`scripts/ride_watch.py` looks at a ride through a camera or a filmed clip. It counts every time the train goes by, and
+measures how much the ride shakes while it does. It needs no AI model and no training.
+
+## Try it with a clip
+
+1. Film a ride for a few minutes. **The camera must not move:** use a tripod, or put the phone down. Start while no train is near.
+2. Put the clip in `data/ride_watch/`, for example as `coaster.mp4`. Then run:
+   ```bash
+   .venv/bin/python scripts/ride_watch.py coaster --clip data/ride_watch/coaster.mp4
+   ```
+3. Open `data/ride_watch/coaster.png`. It has a line at every 10 percent. Read two or three boxes from it, each as
+   LEFT,TOP,WIDTH,HEIGHT:
+   - **passing**: a piece of track that only the train crosses, where nobody walks;
+   - **shaking**: a support of the ride, with edges or bolts. The train must not drive in front of it;
+   - **still**: a building or another thing that never moves. The train must not drive in front of it either.
+4. Run it again with your boxes:
+   ```bash
+   .venv/bin/python scripts/ride_watch.py coaster --clip data/ride_watch/coaster.mp4 --passing 40,30,20,20 --shaking 10,60,15,30 --still 80,5,15,20
+   ```
+
+**On the live screen:** start the demo too, in a second Terminal window. The count, the passes an hour and the shake then stand under
+the picture.
+
+With a webcam, write `--camera 1` in place of `--clip ...`. All passes of one name go into one table, `data/ride_watch/coaster.csv`.
+When the camera moved, use a new name.
+
+## What the words mean
+
+| Word | Meaning |
+|---|---|
+| LEARNING | Fewer than 23 measured passes. The first 20 show what is normal for this ride |
+| AS USUAL | The newest pass did not shake clearly more than normal |
+| CHECKING | The newest pass did. One can be chance, so it waits for three in a row |
+| MORE THAN USUAL | The last three all did, by half or more. Have the ride inspected, and check that the camera did not move |
+
+## What it cannot do
+
+- **It does not know when a part will break.** For that it would need measurements from before real failures, and we have none.
+  It only says that a ride shakes more than it did before.
+- **"AS USUAL" does not mean safe.** It never replaces an inspection.
+- A camera sees no shake smaller than about 0.2 to 0.3 pixels. It measures the average over the shakiest second around a pass. With fewer
+  than about 10 pictures a second it only counts. Many machine faults are smaller and faster than that: those need a vibration sensor bolted to the ride.
+- Tested with drawn scenes only, not yet with a real ride.

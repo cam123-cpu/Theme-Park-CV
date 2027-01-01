@@ -19,6 +19,7 @@ What the others do, and who waits for whom: [STATUS.md](STATUS.md). After every 
 | 6. Demo script | Written: [DEMO_SCRIPT.md](../DEMO_SCRIPT.md). **You:** rehearse it |
 | 7. Put Cam's models in | Waiting for Cam |
 | 8. Write down what is good enough | Built. **You three:** agree on the numbers. See below |
+| 9. Ride data (new on 2027-01-01) | **Built:** people seated now, rides sent off, people carried, and a file for Excel. Counts only. A camera that counts the train by itself and checks the shake: [RIDE_WATCH.md](../RIDE_WATCH.md). **You:** try it on a clip of a real ride. Its numbers are on the live screen too |
 
 **Task 8.** Cam's task 10 trains up to five rounds, so write down first when a model is good enough for the demo.
 1. **You, with Cam and Ryan (about 15 minutes):** read [DEMO_GOALS.md](../DEMO_GOALS.md) together and agree on one number per
@@ -155,8 +156,8 @@ one again. It takes one picture every 4 seconds, about 1,100 per full day (10 se
 with `--every 1`: it adds pictures (about 4,400 per day) and keeps the labels you already confirmed. The new pictures come from
 every clip that is still in the folder, so a clip of somebody who took back their consent must be deleted first (below).
 
-**Day 3:** import it with `--every 2` or `--every 1`. Aim for 200 confirmed pictures with a hidden belt: below 200, one wrong
-answer fails the belt gate. One picture every 4 seconds gives 200 at most.
+**Day 3:** it takes one picture every 2 seconds by itself (add `--every 1` for more). Aim for 200 confirmed pictures with a
+hidden belt: below 200, one wrong answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 
 **When somebody takes back their consent:** Ryan tells you the days and setups, never the name. The same day:
 1. Wait until Ryan says the clips are out of the lists. Then delete every file of those setups in `data/footage/` on your laptop
@@ -188,7 +189,10 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
    webcam and no running demo. One setup (11 clips of 20 seconds) takes about 10 minutes. It says how long is left, and
    Ctrl+C keeps what it has so far. `--setup 1` checks one setup only. Add `--better-phones` if the demo runs with it.
    At the end it compares the models with your goals (task 8) and with the models before. A MET needs clips of all 10 setups,
-   so check the whole day (about 100 minutes). Send Cam that table too.
+   so check the whole day (about 100 minutes the first time). The laptop stays awake for it: plug it in and leave the lid open.
+   Send Cam that table too.
+   **The next rounds are faster:** it keeps what the ready-made parts saw (people, phones and hands), because Cam's new models do
+   not change that. After an update of the app, one round is slow again.
    **Day 3 only once,** when Cam says that task 12 is finished: the three final files are in your `models/` folder, and if one
    passed its gate, Cam's pull request for it is merged and you pulled it. Before that, the app still uses other limits than at
    the demo. The last lines say in how many checks the screen was right, and in how many it was dangerous (it looked fine while
@@ -199,7 +203,8 @@ answer fails the belt gate. One picture every 4 seconds gives 200 at most.
 ```bash
 .venv/bin/python scripts/rehearse.py
 ```
-   It tells you when to move the bar and belt, hold up a phone and cover the camera, twice. Then it lists rows 2 to 8 of
+   It tells you when to move the bar and belt, lay a jacket over your lap, hold up a phone and cover the camera, twice. Have a
+   jacket for each seat ready. Then it lists rows 2 to 9 of
    the demo script (`docs/DEMO_SCRIPT.md`) with a verdict each. Only **SHOW IT** means ready. Every other verdict says why
    not: **DO NOT SHOW**, **ONE MORE ROUND**, **NO MODEL YET**, **TOO FEW PICTURES**, **PROVES NOTHING** or **NOT REHEARSED**.
    It judges the same words the screen shows.
@@ -278,6 +283,9 @@ python3 scripts/delete_pictures.py
 (Windows: `python scripts\delete_pictures.py`.) It shows what it found and asks first. While a copy of the app still runs,
 also the backup simulator, it deletes nothing and says so: that copy would keep the pictures. Do not delete
 `data/ctd.sqlite3` by hand: a copy that still runs keeps the pictures then, and nothing can notice it.
+
+The clip checker keeps body points of our filmed people in `data/bench/seen/`: numbers, no pictures. When somebody takes back
+their consent and you delete their clips from `data/footage/`, the next run of `check_clips.py`, for any day, deletes their body points too.
 
 **Keep the project folder out of Desktop and Documents.** A Mac can copy those two to iCloud by itself (System Settings >
 your name > iCloud > Drive > Desktop & Documents Folders), and the pictures and our clips would go along. Your home folder
